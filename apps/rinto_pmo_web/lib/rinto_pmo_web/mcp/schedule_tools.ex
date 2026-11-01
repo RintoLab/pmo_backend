@@ -19,14 +19,6 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
   alias RintoPMOWeb.V1.ScheduleJSON
   alias RintoPMOWeb.V1.ScheduleParams
 
-  # A year, as `ScheduleController` allows: every week past that is a
-  # projection of a projection.
-  @max_schedule_weeks 52
-
-  # Two years, as `CalibrationController` allows: the window is over finished
-  # work, but a chart of more than that is not read.
-  @max_calibration_weeks 104
-
   @date %{
     "type" => "string",
     "description" => "An ISO 8601 date, for example 2026-09-07"
@@ -84,7 +76,7 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
     Reply.run(fn ->
       with {:ok, from} <- ScheduleParams.date(args, "from", Date.utc_today()),
            {:ok, to} <- ScheduleParams.date(args, "to", from),
-           :ok <- ScheduleParams.validate_span(from, to, @max_schedule_weeks) do
+           :ok <- ScheduleParams.validate_span(from, to, ScheduleParams.max_weeks(:schedule)) do
         %{"data" => weeks} = Reply.as_json(ScheduleJSON.index(%{weeks: Schedule.pack(from, to)}))
         {:ok, %{weeks: weeks}}
       end
@@ -112,7 +104,8 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
            {:ok, from} <- ScheduleParams.date(args, "from", Date.add(to, -7 * 12)),
            {:ok, project_id} <- ScheduleParams.project(args),
            :ok <- ScheduleParams.validate_order(from, to),
-           :ok <- ScheduleParams.validate_span(from, to, @max_calibration_weeks) do
+           :ok <-
+             ScheduleParams.validate_span(from, to, ScheduleParams.max_weeks(:calibration)) do
         %{"data" => data} =
           Reply.as_json(
             CalibrationJSON.index(%{

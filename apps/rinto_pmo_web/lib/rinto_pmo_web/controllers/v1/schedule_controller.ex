@@ -5,12 +5,6 @@ defmodule RintoPMOWeb.V1.ScheduleController do
   alias RintoPMO.Schedule
   alias RintoPMOWeb.V1.ScheduleParams
 
-  # A year. Not a performance limit -- the walk is cheap -- but a limit on how
-  # far a forecast is worth reading: every week further out is a projection of
-  # a projection, and asking for a hundred of them is a client bug rather than
-  # a question.
-  @max_weeks 52
-
   @doc """
   What each week from `from` to `to` holds, and what did not fit.
 
@@ -29,7 +23,7 @@ defmodule RintoPMOWeb.V1.ScheduleController do
   def index(conn, params) do
     with {:ok, from} <- ScheduleParams.date(params, "from", Date.utc_today()),
          {:ok, to} <- ScheduleParams.date(params, "to", from),
-         :ok <- ScheduleParams.validate_span(from, to, @max_weeks) do
+         :ok <- ScheduleParams.validate_span(from, to, ScheduleParams.max_weeks(:schedule)) do
       render(conn, :index, weeks: Schedule.pack(from, to))
     end
   end

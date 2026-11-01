@@ -114,7 +114,7 @@ defmodule RintoPMOWeb.MCP.Guides do
     %{
       command: "requirement estimate ... --wait",
       tool: nil,
-      toolsets: [:architect, :pm],
+      needs: ["requirement_estimate", "job_show"],
       replacement: "`job_show` with `wait_seconds` until the job is not running"
     },
     %{
@@ -124,7 +124,7 @@ defmodule RintoPMOWeb.MCP.Guides do
     %{
       command: "requirement prioritize ... --wait",
       tool: nil,
-      toolsets: [:pm],
+      needs: ["requirement_prioritize", "job_show"],
       replacement: "`job_show` with `wait_seconds` until the job is not running"
     },
     %{command: "task list [<project-slug>] [--status S] [--mine] ...", tool: "task_list"},
@@ -288,10 +288,11 @@ defmodule RintoPMOWeb.MCP.Guides do
     """
   end
 
-  # A replacement that names a tool is only shown where that tool exists; a
+  # A replacement that relies on tools (`needs`) is only shown where every one
+  # of them exists, read from `Toolsets` rather than restated here; a
   # replacement that describes the client or the deployment is shown everywhere.
-  defp visible?(%{tool: nil, toolsets: toolsets}, toolset),
-    do: toolset == :all or toolset in toolsets
+  defp visible?(%{tool: nil, needs: tools}, toolset),
+    do: Enum.all?(tools, &Toolsets.includes?(toolset, &1))
 
   defp visible?(%{tool: nil}, _toolset), do: true
   defp visible?(%{tool: tool}, toolset), do: Toolsets.includes?(toolset, tool)

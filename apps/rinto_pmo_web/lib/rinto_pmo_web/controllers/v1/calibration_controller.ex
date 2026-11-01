@@ -4,12 +4,6 @@ defmodule RintoPMOWeb.V1.CalibrationController do
   alias RintoPMO.Calibration
   alias RintoPMOWeb.V1.ScheduleParams
 
-  # Two years. The window is over finished work, so unlike `/schedule` there is
-  # no projection-of-a-projection to guard against -- but a chart of a hundred
-  # weeks is not read, and the limit keeps one accidental request from summing
-  # the whole table.
-  @max_weeks 104
-
   @doc """
   How the estimates compared with what actually happened.
 
@@ -27,7 +21,7 @@ defmodule RintoPMOWeb.V1.CalibrationController do
          {:ok, from} <- ScheduleParams.date(params, "from", Date.add(to, -7 * 12)),
          {:ok, project_id} <- ScheduleParams.project(params),
          :ok <- ScheduleParams.validate_order(from, to),
-         :ok <- ScheduleParams.validate_span(from, to, @max_weeks) do
+         :ok <- ScheduleParams.validate_span(from, to, ScheduleParams.max_weeks(:calibration)) do
       render(conn, :index,
         weeks: Calibration.weeks(from, to, project_id),
         difficulty: Calibration.by_difficulty(from, to, project_id)

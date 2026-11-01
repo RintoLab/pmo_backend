@@ -24,6 +24,12 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
     for %{tool: tool} when is_binary(tool) <- Guides.commands() do
       assert Toolsets.known?(tool), "#{tool} has no toolset"
     end
+
+    # A replacement that relies on tools is shown only where they all exist, so
+    # a misspelled one would hide the row everywhere without failing anything.
+    for %{needs: tools} <- Guides.commands(), tool <- tools do
+      assert Toolsets.known?(tool), "#{tool} has no toolset"
+    end
   end
 
   test "each row has either a tool or a replacement" do
@@ -35,14 +41,18 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
 
   # `--help` is an argument, not a command: every explicit help invocation is
   # covered by the table's `<any command> --help` row.
+  #
+  # Words are separated by spaces and tabs only. `\s` would also cross a line
+  # break, reading a line that ends in `rinto-pmo schedule` and a next line
+  # that starts with `rinto-pmo` as the one command `schedule rinto-pmo`.
   defp commands(source) do
     source
     |> String.replace(
-      ~r/rinto-pmo\s+[a-z][a-z0-9-]*(\s+(<command>|[a-z][a-z0-9-]*))?\s+--help/,
+      ~r/rinto-pmo[ \t]+[a-z][a-z0-9-]*([ \t]+(<command>|[a-z][a-z0-9-]*))?[ \t]+--help/,
       ""
     )
     |> then(fn text ->
-      ~r/rinto-pmo\s+([a-z][a-z0-9-]*)(?:\s+([a-z][a-z0-9-]*))?/
+      ~r/rinto-pmo[ \t]+([a-z][a-z0-9-]*)(?:[ \t]+([a-z][a-z0-9-]*))?/
       |> Regex.scan(text)
       |> Enum.map(fn
         [_full, top] -> top

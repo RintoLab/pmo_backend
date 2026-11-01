@@ -34,8 +34,8 @@ defmodule RintoPMOWeb.MCP.SearchTools do
         title: "Search by meaning",
         description:
           "Finds things by what they mean rather than by what they are called. `type` is " <>
-            "required and names one kind of thing: annotation, block, conversation, " <>
-            "document, project or task. Each result's `uri` is the address to write into a " <>
+            "required and names one kind of thing, from the schema's list. Each result's " <>
+            "`uri` is the address to write into a " <>
             "document -- copy it, never assemble one from an id. `kind` and " <>
             "`requirement_id` narrow documents, blocks and annotations only. Archived " <>
             "things are left out unless `include_archived` is true.",
