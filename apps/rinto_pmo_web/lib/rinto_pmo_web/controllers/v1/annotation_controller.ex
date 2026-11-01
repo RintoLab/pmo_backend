@@ -3,11 +3,12 @@ defmodule RintoPMOWeb.V1.AnnotationController do
 
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
+  alias RintoPMOWeb.V1.AnnotationFilter
 
   def index(conn, %{"document_id" => document_id} = params) do
     document = get_document!(document_id)
 
-    with {:ok, filter} <- annotation_filter(params) do
+    with {:ok, filter} <- AnnotationFilter.parse(params) do
       annotations = annotations_context().list_annotations(document, filter)
       render(conn, :index, annotations: annotations)
     end
@@ -110,37 +111,6 @@ defmodule RintoPMOWeb.V1.AnnotationController do
     conn
     |> put_view(json: RintoPMOWeb.V1.ConversationJSON)
     |> render(:index, conversations: conversations)
-  end
-
-  defp annotation_filter(params) do
-    with {:ok, filter} <- block_id_filter(params) do
-      confirmed_filter(params, filter)
-    end
-  end
-
-  defp confirmed_filter(params, filter) do
-    case Map.get(params, "confirmed") do
-      nil -> {:ok, filter}
-      "true" -> {:ok, Map.put(filter, :confirmed, true)}
-      "false" -> {:ok, Map.put(filter, :confirmed, false)}
-      _invalid -> {:error, :bad_request, %{"confirmed" => ["is invalid"]}}
-    end
-  end
-
-  defp block_id_filter(params) do
-    case Map.get(params, "block_id") do
-      nil ->
-        {:ok, %{}}
-
-      "none" ->
-        {:ok, %{block_id: nil}}
-
-      value ->
-        case UUIDv7.cast(value) do
-          {:ok, block_id} -> {:ok, %{block_id: block_id}}
-          :error -> {:error, :bad_request, %{"block_id" => ["is invalid"]}}
-        end
-    end
   end
 
   defp get_document!(document_id), do: Utils.module(:documents).get_document!(document_id)

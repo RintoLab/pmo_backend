@@ -20,6 +20,7 @@ defmodule RintoPMOWeb.MCP.Caller do
   """
 
   alias RintoPMO.Actors
+  alias RintoPMOWeb.MCP.Reply
 
   @conversation_header "x-rinto-conversation-id"
 
@@ -60,8 +61,45 @@ defmodule RintoPMOWeb.MCP.Caller do
 
   def conversation_id(_input), do: nil
 
+  @doc """
+  The topic a call names, and a refusal when it names two.
+
+  A topic reaches a tool two ways: the connection's header, which is how a
+  process that lives inside a topic speaks as itself, and the `topic_id`
+  argument, which is how a session started outside one says which topic it
+  found. The header wins, and an argument that disagrees is refused rather than
+  ignored -- a topic's own process must not be able to write into another one
+  because the model passed a different id.
+
+  `{:ok, nil}` is a call outside any topic. Whether that is allowed is the
+  tool's question; a proposal needs one, a note does not.
+  """
+  @spec topic(FastestMCP.Context.t(), map()) :: {:ok, String.t() | nil} | term()
+  def topic(ctx, args) do
+    header = conversation_id(ctx)
+    named = presence(Map.get(args, "topic_id"))
+
+    cond do
+      is_nil(header) ->
+        {:ok, named}
+
+      is_nil(named) ->
+        {:ok, header}
+
+      String.downcase(header) == String.downcase(named) ->
+        {:ok, header}
+
+      true ->
+        Reply.input_error(
+          "this connection is inside topic #{header}, but topic_id names #{named}; " <>
+            "a topic's process can only write to its own topic"
+        )
+    end
+  end
+
   # An unset variable in a client's header template expands to nothing, which
   # is the client saying it is not in a topic.
   defp presence(""), do: nil
-  defp presence(value), do: value
+  defp presence(value) when is_binary(value), do: value
+  defp presence(_absent), do: nil
 end

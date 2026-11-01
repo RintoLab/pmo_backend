@@ -25,7 +25,7 @@ Rinto 里改变计划的方式是**写新文档**，不是回头改老任务。�
 已经落库的旧方案，它产出的活全都指向它：
 
 ```sh
-rinto-pmo task list <project-slug> --document-id <旧方案文档 id> --live
+rinto-pmo task list <project-slug> --document-id <旧方案文档 id> --live true
 ```
 
 `--live` 只列还没结束的活。**已经 done 的不要碰** —— 那些工作已经发生了，
@@ -40,7 +40,7 @@ rinto-pmo task show <task-id>
 看不出取代关系时，把整个项目还没做的活拉出来自己判断：
 
 ```sh
-rinto-pmo task list <project-slug> --live
+rinto-pmo task list <project-slug> --live true
 ```
 
 ## 2. 逐条判断，并说出理由
@@ -58,19 +58,6 @@ rinto-pmo task list <project-slug> --live
 ```sh
 rinto-pmo task cancel <task-id>
 ```
-
-### summary 节点不能 cancel
-
-它不接受任何状态转换，状态是从子任务算出来的。**要作废一整块，把它下面的
-work 任务全部 cancel** —— 全部作废之后，summary 自己就会显示为 cancelled。
-
-先看清楚这一块下面有什么：
-
-```sh
-rinto-pmo task list <project-slug> --parent-id <summary-id>
-```
-
-对 summary 发 cancel 会报错。**看到错误不要重试**，去取消它的子任务。
 
 ### 不要用 delete
 

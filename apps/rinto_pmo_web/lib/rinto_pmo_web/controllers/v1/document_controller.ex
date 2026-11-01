@@ -1,16 +1,14 @@
 defmodule RintoPMOWeb.V1.DocumentController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
+  alias RintoPMOWeb.V1.DocumentFilter
   alias RintoPMOWeb.V1.TaskJSON
 
-  @statuses Map.new(Document.statuses(), &{Atom.to_string(&1), &1})
-
   def index(conn, params) do
-    with {:ok, filter} <- document_filter(params),
+    with {:ok, filter} <- DocumentFilter.parse(params),
          {:ok, scope} <- Scope.parse(params) do
       filter = Map.merge(filter, scope)
       documents = Utils.module(:documents).list_documents(filter)
@@ -187,40 +185,6 @@ defmodule RintoPMOWeb.V1.DocumentController do
 
     with {:ok, result} <- Utils.module(:tasks).sync_document(document, Map.delete(params, "id")) do
       conn |> put_view(TaskJSON) |> render(:sync, result: result)
-    end
-  end
-
-  defp document_filter(params) do
-    with {:ok, filter} <- project_filter(params) do
-      status_filter(filter, params)
-    end
-  end
-
-  defp project_filter(params) do
-    case Map.get(params, "project_id") do
-      nil -> {:ok, %{}}
-      "none" -> {:ok, %{project: :unassigned}}
-      project_id -> cast_project_id(project_id)
-    end
-  end
-
-  defp cast_project_id(project_id) do
-    case UUIDv7.cast(project_id) do
-      {:ok, project_id} -> {:ok, %{project: project_id}}
-      :error -> {:error, :bad_request, %{project_id: ["is invalid"]}}
-    end
-  end
-
-  defp status_filter(filter, params) do
-    case Map.get(params, "status") do
-      nil ->
-        {:ok, filter}
-
-      value ->
-        case Map.fetch(@statuses, value) do
-          {:ok, status} -> {:ok, Map.put(filter, :status, status)}
-          :error -> {:error, :bad_request, %{status: ["is invalid"]}}
-        end
     end
   end
 end

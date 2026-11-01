@@ -38,19 +38,19 @@ rinto-pmo project list
 rinto-pmo project show <project-slug>
 ```
 
-`project show` 返回项目描述以及仓库 URL、目录名和默认分支。确认当前工作区对应任务所属的仓库，
+`project show` 返回项目描述以及仓库名称、URL 和 id。确认当前工作区对应任务所属的仓库，
 不要因为本地恰好打开了另一个仓库就在错误的位置实现。
 
 查看项目里无人领取且尚未结束的实际工作：
 
 ```sh
-rinto-pmo task list <project-slug> --kind work --assignee-id none --live true
+rinto-pmo task list <project-slug> --assignee-id none --live true
 ```
 
 **不带 project slug 就是跨项目的整个任务池**，容量本来就是跨项目共享的：
 
 ```sh
-rinto-pmo task list --kind work --assignee-id none --live true --sort plan
+rinto-pmo task list --assignee-id none --live true --sort plan
 ```
 
 `--sort plan` 是排期板自己的顺序（优先级 → 排到的那天 → 建的时间），
@@ -59,11 +59,8 @@ rinto-pmo task list --kind work --assignee-id none --live true --sort plan
 恢复工作时，先看当前 actor 已领取的任务：
 
 ```sh
-rinto-pmo task list <project-slug> --kind work --mine --live true
+rinto-pmo task list <project-slug> --mine --live true
 ```
-
-`summary` 是工作分解的汇总节点，不是可以领取和执行的工作，
-所以开发任务池必须带 `--kind work`。
 
 ### 这条活在不在计划里
 
@@ -79,7 +76,7 @@ rinto-pmo schedule --from 2026-09-07 --to 2026-09-21
 真要找 backlog 里最该捞的一条：
 
 ```sh
-rinto-pmo task list --kind work --live true --scheduled false --sort plan
+rinto-pmo task list --live true --scheduled false --sort plan
 ```
 
 用户明确指名的任务照做，不必先查计划；上面这些是**自己挑活**时用的。
@@ -104,7 +101,6 @@ rinto-pmo task show <task-id>
 
 - `title` 和 `description`：交付目标与约束
 - `document_id`：实现依据
-- `parent_id`：它在工作分解中的位置
 - `due_on`、`estimate`：期限和估算
 - `assignee_id`：确实是当前 actor
 - `priority`：从所属 Requirement 实时读取，只读；在需求上调整。`planned_start_on`：任务选入计划的日期。
@@ -252,10 +248,15 @@ rinto-pmo task release <task-id>
 注意：`release` 之后这条任务就没有持有人了。如果后来又想把它做完，必须先重新
 `claim` —— 服务端不接受完成一条无人持有的任务。
 
+## 需求
+
+任务归属的需求由产品/架构维护。开发端只通过 `requirement_update` 改变进度标记
+（`status`：draft / analyzed / active / completed），不要改它的标题、描述或优先级 ——
+那是产品判断，不是执行任务的一部分。
+
 ## 状态纪律
 
 - 不要处理未领取的任务。
-- 不要对 `summary` 节点执行 claim/start/complete。
 - `open → start → in_progress → complete → done` 是正常路径。
 - claim 冲突后换任务，不自动重试。
 - 收到 `403 task_not_yours` 不要重试，也不要试图绕过：换一条自己领的任务。

@@ -19,16 +19,14 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
 
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
-
-  @statuses Map.new(BlockProposal.statuses(), &{Atom.to_string(&1), &1})
+  alias RintoPMOWeb.V1.ProposalFilter
 
   def index(conn, %{"document_id" => document_id} = params) do
     document = get_document!(document_id)
 
-    with {:ok, filter} <- proposal_filter(params),
+    with {:ok, filter} <- ProposalFilter.parse(params),
          {:ok, review} <- documents_context().review_proposals(document, filter) do
       render(conn, :index, review: review)
     end
@@ -213,39 +211,6 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
     with {:ok, conversation_id} <- cast_id(conversation_id, "conversation_id"),
          {:ok, view} <- context.conversation_document_view(document, conversation_id) do
       render(conn, :blocks, view)
-    end
-  end
-
-  defp proposal_filter(params) do
-    with {:ok, filter} <- status_filter(params, %{}),
-         {:ok, filter} <- id_filter(params, filter, "block_id", :block_id) do
-      id_filter(params, filter, "conversation_id", :conversation_id)
-    end
-  end
-
-  defp status_filter(params, filter) do
-    case Map.get(params, "status") do
-      nil ->
-        {:ok, filter}
-
-      value ->
-        case Map.fetch(@statuses, value) do
-          {:ok, status} -> {:ok, Map.put(filter, :status, status)}
-          :error -> {:error, :bad_request, %{"status" => ["is invalid"]}}
-        end
-    end
-  end
-
-  defp id_filter(params, filter, key, field) do
-    case Map.get(params, key) do
-      nil ->
-        {:ok, filter}
-
-      value ->
-        case UUIDv7.cast(value) do
-          {:ok, id} -> {:ok, Map.put(filter, field, id)}
-          :error -> {:error, :bad_request, %{key => ["is invalid"]}}
-        end
     end
   end
 

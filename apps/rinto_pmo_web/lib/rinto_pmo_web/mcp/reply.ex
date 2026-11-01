@@ -68,7 +68,14 @@ defmodule RintoPMOWeb.MCP.Reply do
   @spec as_json(map()) :: map()
   def as_json(view), do: view |> JSON.encode!() |> JSON.decode!()
 
-  defp refusal(code, details) do
+  @doc """
+  An error result the model reads, for a refusal this layer makes itself.
+
+  The wording is the REST API's, so a refusal made here reads like the one the
+  same request would get over HTTP.
+  """
+  @spec error(atom(), map()) :: Result.t()
+  def error(code, details \\ %{}) do
     status = ErrorJSON.status!(code)
     %{message: message} = ErrorJSON.render("#{status}.json", %{code: code, details: details})
 
@@ -82,6 +89,8 @@ defmodule RintoPMOWeb.MCP.Reply do
 
     Result.new(text, is_error: true)
   end
+
+  defp refusal(code, details), do: error(code, details)
 
   defp more(count) when count > @max_details, do: ["  ... and #{count - @max_details} more"]
   defp more(_count), do: []
