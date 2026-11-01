@@ -2,21 +2,13 @@ defmodule RintoPMOWeb.V1.TaskController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Jobs
-  alias RintoPMO.Tasks.Task
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.JobJSON
+  alias RintoPMOWeb.V1.TaskFilter
   alias RintoPMOWeb.V1.TaskSchemaJSON
 
-  @statuses Map.new(Task.statuses(), &{Atom.to_string(&1), &1})
-  @priorities Task.priorities()
   @estimation_kinds %{"difficulty" => :difficulty, "time" => :time}
-
-  # `plan` is the board's own order -- priority, then the day the task was
-  # selected for, then age. Named for what it answers ("what would the plan do
-  # next") rather than for the columns it sorts on, which are three and would
-  # make a parameter nobody could remember.
-  @sorts %{"oldest" => :oldest, "plan" => :plan}
 
   # The status machine is exposed one endpoint per event rather than as a
   # settable field. `PATCH {status: "done"}` would let a client invent
@@ -26,7 +18,7 @@ defmodule RintoPMOWeb.V1.TaskController do
   def index(conn, %{"project_slug" => project_slug} = params) do
     project = get_project!(project_slug)
 
-    with {:ok, filter} <- task_filter(params) do
+    with {:ok, filter} <- TaskFilter.parse(params) do
       tasks = tasks_context().list_tasks(project, filter)
       render(conn, :index, tasks: tasks)
     end
@@ -44,7 +36,7 @@ defmodule RintoPMOWeb.V1.TaskController do
   Same filters as the project-scoped list, and the same rendering.
   """
   def index(conn, params) do
-    with {:ok, filter} <- task_filter(params) do
+    with {:ok, filter} <- TaskFilter.parse(params) do
       render(conn, :index, tasks: tasks_context().list_tasks(filter))
     end
   end
@@ -140,7 +132,8 @@ defmodule RintoPMOWeb.V1.TaskController do
         {:ok, nil}
 
       value ->
-        with {:ok, filter} <- uuid_filter(value, %{}, :id, "project_id"), do: {:ok, filter.id}
+        with {:ok, filter} <- TaskFilter.uuid_filter(value, %{}, :id, "project_id"),
+             do: {:ok, filter.id}
     end
   end
 
@@ -300,99 +293,6 @@ defmodule RintoPMOWeb.V1.TaskController do
 
     with {:ok, task} <- context.transition_task(task, event, actor_id, attrs) do
       render(conn, :show, task: task)
-    end
-  end
-
-  defp repo_filter(params, filter) do
-    case Map.get(params, "repo_id") do
-      nil -> {:ok, filter}
-      value -> uuid_filter(value, filter, :repo_id, "repo_id")
-    end
-  end
-
-  defp reject_wbs_filters(params) do
-    case Enum.find(["kind", "parent_id"], &Map.has_key?(params, &1)) do
-      nil -> :ok
-      field -> {:error, :bad_request, %{field => ["is no longer supported"]}}
-    end
-  end
-
-  defp task_filter(params) do
-    with :ok <- reject_wbs_filters(params),
-         {:ok, filter} <- enum_filter(params, %{}, "status", :status, @statuses),
-         {:ok, filter} <- assignee_filter(params, filter),
-         {:ok, filter} <- document_filter(params, filter),
-         {:ok, filter} <- repo_filter(params, filter),
-         {:ok, filter} <- boolean_filter(params, filter, "live", :live),
-         {:ok, filter} <- boolean_filter(params, filter, "overdue", :overdue),
-         {:ok, filter} <- priority_filter(params, filter),
-         {:ok, filter} <- boolean_filter(params, filter, "scheduled", :scheduled) do
-      enum_filter(params, filter, "sort", :sort, @sorts)
-    end
-  end
-
-  # `scheduled=false` is the backlog, and it is a filter rather than a status
-  # for the reason there is no `:backlog` status: which slot of the plan a task
-  # sits in is a many-valued question, and the column that answers it is
-  # `planned_start_on`.
-  defp priority_filter(params, filter) do
-    case Map.get(params, "priority") do
-      nil ->
-        {:ok, filter}
-
-      value ->
-        case Integer.parse(value) do
-          {priority, ""} when priority in @priorities ->
-            {:ok, Map.put(filter, :priority, priority)}
-
-          _invalid ->
-            {:error, :bad_request, %{"priority" => ["is invalid"]}}
-        end
-    end
-  end
-
-  defp enum_filter(params, filter, parameter, key, allowed) do
-    case Map.get(params, parameter) do
-      nil ->
-        {:ok, filter}
-
-      value ->
-        case Map.fetch(allowed, value) do
-          {:ok, parsed} -> {:ok, Map.put(filter, key, parsed)}
-          :error -> {:error, :bad_request, %{parameter => ["is invalid"]}}
-        end
-    end
-  end
-
-  # `none` selects unassigned tasks; an absent parameter leaves ownership unfiltered.
-  defp assignee_filter(params, filter) do
-    case Map.get(params, "assignee_id") do
-      nil -> {:ok, filter}
-      "none" -> {:ok, Map.put(filter, :assignee_id, nil)}
-      value -> uuid_filter(value, filter, :assignee_id, "assignee_id")
-    end
-  end
-
-  defp document_filter(params, filter) do
-    case Map.get(params, "document_id") do
-      nil -> {:ok, filter}
-      value -> uuid_filter(value, filter, :document_id, "document_id")
-    end
-  end
-
-  defp uuid_filter(value, filter, key, parameter) do
-    case UUIDv7.cast(value) do
-      {:ok, id} -> {:ok, Map.put(filter, key, id)}
-      :error -> {:error, :bad_request, %{parameter => ["is invalid"]}}
-    end
-  end
-
-  defp boolean_filter(params, filter, parameter, key) do
-    case Map.get(params, parameter) do
-      nil -> {:ok, filter}
-      "true" -> {:ok, Map.put(filter, key, true)}
-      "false" -> {:ok, Map.put(filter, key, false)}
-      _invalid -> {:error, :bad_request, %{parameter => ["is invalid"]}}
     end
   end
 

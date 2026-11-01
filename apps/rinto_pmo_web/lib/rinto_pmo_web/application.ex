@@ -12,8 +12,8 @@ defmodule RintoPMOWeb.Application do
       # Runs channel commands off the channel process; see
       # RintoPMOWeb.PiSessionChannel.
       {Task.Supervisor, name: RintoPMOWeb.TaskSupervisor},
-      # Start a worker by calling: RintoPMOWeb.Worker.start_link(arg)
-      # {RintoPMOWeb.Worker, arg},
+      # Before the endpoint, which forwards `/mcp` to it.
+      RintoPMOWeb.MCP.Server,
       # Start to serve requests, typically the last entry
       RintoPMOWeb.Endpoint
     ]

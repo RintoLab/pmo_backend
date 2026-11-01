@@ -47,7 +47,8 @@ defmodule RintoPMOWeb.MixProject do
       {:gettext, "~> 1.0"},
       {:rinto_pmo, in_umbrella: true},
       {:jason, "~> 1.2"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      {:fastest_mcp, "~> 1.0"}
     ]
   end
 

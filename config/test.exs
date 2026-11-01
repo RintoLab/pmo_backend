@@ -74,6 +74,9 @@ config :rinto_pmo, Oban, testing: :manual, queues: false, plugins: false
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
+# `Phoenix.ConnTest` addresses its requests to `www.example.com`.
+config :rinto_pmo_web, :mcp_allowed_hosts, ["localhost", "www.example.com"]
+
 config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "wyKtLkZb6+UMmL2WyZQvFhhQ4naR37ZNq2ON76Zaa6geaGOMc1E0HghHwKp+2ouy",

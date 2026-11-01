@@ -316,4 +316,15 @@ defmodule RintoPMOWeb.Router do
     resources "/repo_credentials", RepoCredentialController,
       only: [:index, :show, :create, :update, :delete]
   end
+
+  # The same system over MCP, for agents that call tools instead of a CLI.
+  #
+  # Outside the `:api` pipeline on purpose: `:accepts ["json"]` would refuse the
+  # event streams an MCP client may open, and `ActorToken` halts with its own
+  # 401, hiding the `WWW-Authenticate` challenge MCP clients look for. The
+  # server authenticates the same token itself; see `RintoPMOWeb.MCP.Caller`.
+  scope "/" do
+    forward "/mcp", RintoPMOWeb.MCP.Server,
+      allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
+  end
 end
