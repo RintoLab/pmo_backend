@@ -1,8 +1,8 @@
 defmodule RintoPMOWeb.V1.CalibrationController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Calendar
   alias RintoPMO.Calibration
+  alias RintoPMOWeb.V1.ScheduleParams
 
   # Two years. The window is over finished work, so unlike `/schedule` there is
   # no projection-of-a-projection to guard against -- but a chart of a hundred
@@ -23,53 +23,15 @@ defmodule RintoPMOWeb.V1.CalibrationController do
   short enough that the estimator being checked is the current one.
   """
   def index(conn, params) do
-    with {:ok, to} <- date_param(params, "to", Date.utc_today()),
-         {:ok, from} <- date_param(params, "from", Date.add(to, -7 * 12)),
-         {:ok, project_id} <- project_param(params),
-         :ok <- validate_span(from, to) do
+    with {:ok, to} <- ScheduleParams.date(params, "to", Date.utc_today()),
+         {:ok, from} <- ScheduleParams.date(params, "from", Date.add(to, -7 * 12)),
+         {:ok, project_id} <- ScheduleParams.project(params),
+         :ok <- ScheduleParams.validate_order(from, to),
+         :ok <- ScheduleParams.validate_span(from, to, @max_weeks) do
       render(conn, :index,
         weeks: Calibration.weeks(from, to, project_id),
         difficulty: Calibration.by_difficulty(from, to, project_id)
       )
-    end
-  end
-
-  defp project_param(params) do
-    case Map.get(params, "project_id") do
-      nil ->
-        {:ok, nil}
-
-      value ->
-        case UUIDv7.cast(value) do
-          {:ok, id} -> {:ok, id}
-          :error -> {:error, :bad_request, %{"project_id" => ["is invalid"]}}
-        end
-    end
-  end
-
-  defp date_param(params, name, default) do
-    case Map.get(params, name) do
-      nil ->
-        {:ok, default}
-
-      value ->
-        case Date.from_iso8601(value) do
-          {:ok, date} -> {:ok, date}
-          {:error, _reason} -> {:error, :bad_request, %{name => ["must be an ISO 8601 date"]}}
-        end
-    end
-  end
-
-  defp validate_span(from, to) do
-    cond do
-      Date.after?(from, to) ->
-        {:error, :bad_request, %{"from" => ["must not be after to"]}}
-
-      length(Calendar.weeks(Calendar.monday_of(from), Calendar.monday_of(to))) > @max_weeks ->
-        {:error, :bad_request, %{"to" => ["must be at most #{@max_weeks} weeks after from"]}}
-
-      true ->
-        :ok
     end
   end
 end

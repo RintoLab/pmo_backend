@@ -39,7 +39,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert names == Toolsets.names(toolset)
       end
 
-      assert length(Toolsets.names(:all)) == 38
+      assert length(Toolsets.names(:all)) == 43
       assert Toolsets.names(:dev) -- Toolsets.names(:all) == []
       assert "doc_propose" in Toolsets.names(:architect)
       refute "doc_propose" in Toolsets.names(:dev)
@@ -79,14 +79,17 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert guide =~ "# 执行 Rinto 任务与查阅项目文档"
       refute guide =~ "description: "
       refute guide =~ "| `rinto-pmo doc propose"
+      refute guide =~ "`job_show`"
     end
 
-    test "says a command with no tool has no counterpart" do
+    test "says what replaces a command that has no tool" do
       assert {:ok, guide} =
                call(Toolsets.server(:all), "guide", %{"name" => "rinto-document-authoring"})
 
-      assert guide =~ "no MCP tool; say it cannot be done here"
       assert guide =~ "`rinto-pmo doc create"
+      assert guide =~ "`rinto-pmo repo checkout"
+      assert guide =~ "`project_show` for the repository URL"
+      assert guide =~ "`rinto-pmo update` | nothing to do"
     end
 
     test "a guide from another toolset fails schema validation" do

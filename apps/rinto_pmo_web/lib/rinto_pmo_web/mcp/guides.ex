@@ -107,11 +107,26 @@ defmodule RintoPMOWeb.MCP.Guides do
       tool: "requirement_create"
     },
     %{
-      command: "requirement update <requirement-id> [--title T] [--priority P]",
+      command: "requirement update <requirement-id> [--title T] [--priority P] [--status S]",
       tool: "requirement_update"
     },
-    %{command: "requirement estimate <requirement-id>...", tool: "requirement_estimate"},
-    %{command: "requirement prioritize <requirement-id>", tool: "requirement_prioritize"},
+    %{command: "requirement estimate <requirement-id>... [--wait]", tool: "requirement_estimate"},
+    %{
+      command: "requirement estimate ... --wait",
+      tool: nil,
+      toolsets: [:architect, :pm],
+      replacement: "`job_show` with `wait_seconds` until the job is not running"
+    },
+    %{
+      command: "requirement prioritize <requirement-id> [--wait]",
+      tool: "requirement_prioritize"
+    },
+    %{
+      command: "requirement prioritize ... --wait",
+      tool: nil,
+      toolsets: [:pm],
+      replacement: "`job_show` with `wait_seconds` until the job is not running"
+    },
     %{command: "task list [<project-slug>] [--status S] [--mine] ...", tool: "task_list"},
     %{command: "task show <task-id>", tool: "task_show"},
     %{command: "task stats <project-slug>", tool: "task_stats"},
@@ -146,14 +161,28 @@ defmodule RintoPMOWeb.MCP.Guides do
     %{command: "skill install", tool: nil, replacement: "`guide` and the server instructions"},
     %{command: "skill sync", tool: nil, replacement: "`guide` and the server instructions"},
     %{command: "<any command> --help", tool: nil, replacement: "the tool's own input schema"},
-    %{command: "schedule", tool: nil, replacement: "no MCP tool; say it cannot be done here"},
-    %{command: "history", tool: nil, replacement: "no MCP tool; say it cannot be done here"},
-    %{command: "calibration", tool: nil, replacement: "no MCP tool; say it cannot be done here"},
-    %{command: "search", tool: nil, replacement: "no MCP tool; say it cannot be done here"}
+    %{command: "schedule [--from D] [--to D]", tool: "schedule"},
+    %{command: "history [--from D] [--to D] [--project-id ID]", tool: "history"},
+    %{command: "calibration [--from D] [--to D] [--project-id ID]", tool: "calibration"},
+    %{command: "search <query> --type T [--project-id ID] ...", tool: "search"},
+    %{
+      command: "update",
+      tool: nil,
+      replacement: "nothing to do: a deployed server is what the next connection gets"
+    }
   ]
 
   @doc false
   def __mix_recompile__?, do: @pattern |> Path.wildcard() |> Enum.sort() != @paths
+
+  @doc """
+  The CLI-to-tool table, one entry per command.
+
+  Public so a test can check that every command a skill names appears here,
+  and that every tool it names exists on some server.
+  """
+  @spec commands() :: [map()]
+  def commands, do: @commands
 
   @doc "Every guide's name, whatever server returns it."
   @spec all_names() :: [String.t()]
@@ -235,10 +264,7 @@ defmodule RintoPMOWeb.MCP.Guides do
   defp table(toolset) do
     rows =
       @commands
-      |> Enum.filter(fn
-        %{tool: nil} -> true
-        %{tool: tool} -> Toolsets.includes?(toolset, tool)
-      end)
+      |> Enum.filter(&visible?(&1, toolset))
       |> Enum.map_join("\n", &row/1)
 
     """
@@ -261,6 +287,14 @@ defmodule RintoPMOWeb.MCP.Guides do
     say so, rather than working around it.
     """
   end
+
+  # A replacement that names a tool is only shown where that tool exists; a
+  # replacement that describes the client or the deployment is shown everywhere.
+  defp visible?(%{tool: nil, toolsets: toolsets}, toolset),
+    do: toolset == :all or toolset in toolsets
+
+  defp visible?(%{tool: nil}, _toolset), do: true
+  defp visible?(%{tool: tool}, toolset), do: Toolsets.includes?(toolset, tool)
 
   defp row(%{tool: nil, command: command, replacement: replacement}),
     do: "| `rinto-pmo #{command}` | #{replacement} |"

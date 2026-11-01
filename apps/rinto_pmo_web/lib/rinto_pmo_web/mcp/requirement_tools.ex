@@ -98,8 +98,9 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
         description:
           "Queues a model to fill in missing task estimates and difficulty ratings under " <>
             "the given open leaf requirements, descendants included. Answers with one " <>
-            "entry per requirement: a job id, or the reason nothing was queued. Read the " <>
-            "requirements again later; there is no waiting tool.",
+            "entry per requirement: a job id, or the reason nothing was queued. Call " <>
+            "`job_show` with that job id (optionally with `wait_seconds`) until its status " <>
+            "is not running; on failure read `error`, and do not retry automatically.",
         input_schema:
           Schema.object(
             %{
@@ -116,8 +117,9 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
         title: "Prioritize a requirement",
         description:
           "Queues a model to set one requirement's priority directly. A manual edit made " <>
-            "while the job is queued wins, and the job then stops. Read the requirement " <>
-            "again later; there is no waiting tool.",
+            "while the job is queued wins, and the job then stops. Call `job_show` with the " <>
+            "returned job id (optionally with `wait_seconds`) until its status is not " <>
+            "running; on failure read `error`, and do not retry automatically.",
         input_schema: Schema.object(%{"id" => Schema.uuid("The requirement's id")}, ["id"])
       )
     ]

@@ -23,6 +23,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     requirement_list requirement_show
     task_list task_show task_stats
     doc_list doc_show doc_backlinks doc_annotations doc_annotation
+    search schedule
   )
 
   @architect @common ++
@@ -31,6 +32,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
                  doc_contentions doc_annotate doc_annotation_reply
                  topic_list topic_messages
                  requirement_create requirement_update requirement_estimate
+                 job_show
                  task_create task_update task_sync
                )
 
@@ -40,7 +42,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
           doc_contentions doc_annotate doc_annotation_reply
           topic_list topic_messages
           requirement_create requirement_update requirement_estimate
-          requirement_prioritize
+          requirement_prioritize job_show
+          history calibration
           task_create task_update task_sync task_assign task_cancel
           task_reopen task_delete
         )

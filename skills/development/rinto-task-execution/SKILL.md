@@ -250,9 +250,13 @@ rinto-pmo task release <task-id>
 
 ## 需求
 
-任务归属的需求由产品/架构维护。开发端只通过 `requirement_update` 改变进度标记
-（`status`：draft / analyzed / active / completed），不要改它的标题、描述或优先级 ——
-那是产品判断，不是执行任务的一部分。
+任务归属的需求由产品/架构维护。开发端只改它的进度标记：
+
+```sh
+rinto-pmo requirement update <requirement-id> --status <draft|analyzed|active|completed>
+```
+
+不要改它的标题、描述或优先级 —— 那是产品判断，不是执行任务的一部分。
 
 ## 状态纪律
 
