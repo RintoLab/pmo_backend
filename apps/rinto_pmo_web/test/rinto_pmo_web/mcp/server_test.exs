@@ -85,7 +85,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert {:ok, guide} =
                call(Toolsets.server(:all), "guide", %{"name" => "rinto-document-authoring"})
 
-      assert guide =~ "no MCP tool; use `doc_list`"
+      assert guide =~ "no MCP tool; say it cannot be done here"
       assert guide =~ "`rinto-pmo doc create"
     end
 

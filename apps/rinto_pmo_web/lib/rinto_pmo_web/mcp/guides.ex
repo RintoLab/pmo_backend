@@ -145,14 +145,11 @@ defmodule RintoPMOWeb.MCP.Guides do
     %{command: "skill list", tool: nil, replacement: "`guide` and the server instructions"},
     %{command: "skill install", tool: nil, replacement: "`guide` and the server instructions"},
     %{command: "skill sync", tool: nil, replacement: "`guide` and the server instructions"},
+    %{command: "<any command> --help", tool: nil, replacement: "the tool's own input schema"},
     %{command: "schedule", tool: nil, replacement: "no MCP tool; say it cannot be done here"},
     %{command: "history", tool: nil, replacement: "no MCP tool; say it cannot be done here"},
     %{command: "calibration", tool: nil, replacement: "no MCP tool; say it cannot be done here"},
-    %{
-      command: "search",
-      tool: nil,
-      replacement: "no MCP tool; use `doc_list`, `requirement_list` or `task_list`"
-    }
+    %{command: "search", tool: nil, replacement: "no MCP tool; say it cannot be done here"}
   ]
 
   @doc false
