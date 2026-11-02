@@ -3,12 +3,7 @@ defmodule RintoPMOWeb.V1.ScheduleController do
 
   alias RintoPMO.Calendar
   alias RintoPMO.Schedule
-
-  # A year. Not a performance limit -- the walk is cheap -- but a limit on how
-  # far a forecast is worth reading: every week further out is a projection of
-  # a projection, and asking for a hundred of them is a client bug rather than
-  # a question.
-  @max_weeks 52
+  alias RintoPMOWeb.V1.ScheduleParams
 
   @doc """
   What each week from `from` to `to` holds, and what did not fit.
@@ -26,9 +21,9 @@ defmodule RintoPMOWeb.V1.ScheduleController do
   hand it the whole week and overstate what fits in it.
   """
   def index(conn, params) do
-    with {:ok, from} <- date_param(params, "from", Date.utc_today()),
-         {:ok, to} <- date_param(params, "to", from),
-         :ok <- validate_span(from, to) do
+    with {:ok, from} <- ScheduleParams.date(params, "from", Date.utc_today()),
+         {:ok, to} <- ScheduleParams.date(params, "to", from),
+         :ok <- ScheduleParams.validate_span(from, to, ScheduleParams.max_weeks(:schedule)) do
       render(conn, :index, weeks: Schedule.pack(from, to))
     end
   end
@@ -50,46 +45,10 @@ defmodule RintoPMOWeb.V1.ScheduleController do
   A record is a record whichever project it belongs to.
   """
   def history(conn, params) do
-    with {:ok, from} <- date_param(params, "from", Calendar.current_week()),
-         {:ok, to} <- date_param(params, "to", Date.utc_today()),
-         {:ok, project_id} <- project_param(params) do
+    with {:ok, from} <- ScheduleParams.date(params, "from", Calendar.current_week()),
+         {:ok, to} <- ScheduleParams.date(params, "to", Date.utc_today()),
+         {:ok, project_id} <- ScheduleParams.project(params) do
       render(conn, :history, records: Schedule.history(from, to, project_id))
-    end
-  end
-
-  defp project_param(params) do
-    case Map.get(params, "project_id") do
-      nil ->
-        {:ok, nil}
-
-      value ->
-        case UUIDv7.cast(value) do
-          {:ok, id} -> {:ok, id}
-          :error -> {:error, :bad_request, %{"project_id" => ["is invalid"]}}
-        end
-    end
-  end
-
-  defp date_param(params, name, default) do
-    case Map.get(params, name) do
-      nil ->
-        {:ok, default}
-
-      value ->
-        case Date.from_iso8601(value) do
-          {:ok, date} -> {:ok, date}
-          {:error, _reason} -> {:error, :bad_request, %{name => ["must be an ISO 8601 date"]}}
-        end
-    end
-  end
-
-  defp validate_span(from, to) do
-    weeks = Calendar.weeks(Calendar.monday_of(from), Calendar.monday_of(to))
-
-    if length(weeks) > @max_weeks do
-      {:error, :bad_request, %{"to" => ["must be at most #{@max_weeks} weeks after from"]}}
-    else
-      :ok
     end
   end
 end

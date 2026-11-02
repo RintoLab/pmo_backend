@@ -243,6 +243,12 @@ if config_env() == :prod do
       list -> list |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
     end
 
+  # `/mcp` answers to the public name, and to loopback for the topic agents
+  # running on this host, which dial it directly rather than through the proxy.
+  config :rinto_pmo_web,
+         :mcp_allowed_hosts,
+         ["localhost", "127.0.0.1", System.get_env("PHX_HOST") || "localhost"]
+
   config :rinto_pmo_web, RintoPMOWeb.Endpoint,
     # The external address this is reached at, through the reverse proxy in
     # front of it. Only `url/1` and verified routes read it, and this API

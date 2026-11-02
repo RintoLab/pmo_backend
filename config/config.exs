@@ -353,6 +353,11 @@ config :rinto_pmo_web,
   ecto_repos: [RintoPMO.Repo],
   generators: [context_app: :rinto_pmo, binary_id: true]
 
+# The hosts `/mcp` answers to. FastestMCP refuses any other `Host` with a 403,
+# which keeps a local server out of reach of a web page that rebinds a DNS name
+# to 127.0.0.1. Production lists its public name in `config/runtime.exs`.
+config :rinto_pmo_web, :mcp_allowed_hosts, :localhost
+
 # Configures the endpoint
 config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   url: [host: "localhost"],

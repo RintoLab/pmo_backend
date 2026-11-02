@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.V1.MessageController do
 
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
+  alias RintoPMOWeb.V1.MessageFilter
 
   # Read and append only. A conversation is a record of what happened, so there
   # is no update and no delete for a message.
@@ -10,7 +11,7 @@ defmodule RintoPMOWeb.V1.MessageController do
     context = conversations_context()
     conversation = context.get_conversation!(conversation_id)
 
-    with {:ok, opts} <- message_opts(params) do
+    with {:ok, opts} <- MessageFilter.parse(params) do
       messages = context.list_messages(conversation, opts)
       render(conn, :index, messages: messages)
     end
@@ -52,38 +53,6 @@ defmodule RintoPMOWeb.V1.MessageController do
   end
 
   defp attribute(attrs, _conn), do: attrs
-
-  defp message_opts(params) do
-    with {:ok, opts} <- after_position(params) do
-      limit(params, opts)
-    end
-  end
-
-  defp after_position(params) do
-    case Map.get(params, "after_position") do
-      nil ->
-        {:ok, %{}}
-
-      value ->
-        case Integer.parse(to_string(value)) do
-          {position, ""} when position >= 0 -> {:ok, %{after_position: position}}
-          _invalid -> {:error, :bad_request, %{"after_position" => ["is invalid"]}}
-        end
-    end
-  end
-
-  defp limit(params, opts) do
-    case Map.get(params, "limit") do
-      nil ->
-        {:ok, opts}
-
-      value ->
-        case Integer.parse(to_string(value)) do
-          {limit, ""} when limit in 1..200 -> {:ok, Map.put(opts, :limit, limit)}
-          _invalid -> {:error, :bad_request, %{"limit" => ["must be between 1 and 200"]}}
-        end
-    end
-  end
 
   defp conversations_context, do: Utils.module(:conversations)
 end

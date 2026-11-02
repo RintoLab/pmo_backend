@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.V1.RequirementController do
   alias RintoPMO.Documents
   alias RintoPMO.Projects
   alias RintoPMO.Requirements
+  alias RintoPMOWeb.V1.RequirementFilter
 
   def schedule(conn, %{"id" => id}) do
     with {:ok, result} <- Requirements.Scheduling.request(id, conn.body_params) do
@@ -25,8 +26,8 @@ defmodule RintoPMOWeb.V1.RequirementController do
   end
 
   def overview(conn, params) do
-    with {:ok, sort} <- sort_filter(params["sort"]),
-         {:ok, parent_id} <- parent_filter(:all, params["parent_id"]) do
+    with {:ok, %{sort: sort, parent_id: parent_id}} <-
+           RequirementFilter.parse(:all, params) do
       render(conn, :index, requirements: Requirements.list_requirements(:all, parent_id, sort))
     end
   end
@@ -34,30 +35,9 @@ defmodule RintoPMOWeb.V1.RequirementController do
   def index(conn, %{"project_slug" => slug} = params) do
     project = Projects.get_project_by_slug!(slug)
 
-    with {:ok, sort} <- sort_filter(params["sort"]),
-         {:ok, parent_id} <- parent_filter(project, params["parent_id"]) do
+    with {:ok, %{sort: sort, parent_id: parent_id}} <-
+           RequirementFilter.parse(project, params) do
       render(conn, :index, requirements: Requirements.list_requirements(project, parent_id, sort))
-    end
-  end
-
-  defp sort_filter(value) when value in [nil, "created"], do: {:ok, :created}
-  defp sort_filter("updated"), do: {:ok, :updated}
-  defp sort_filter("priority"), do: {:ok, :priority}
-  defp sort_filter(_value), do: {:error, :bad_request, %{sort: ["is invalid"]}}
-
-  defp parent_filter(_project, value) when value in [nil, "none"], do: {:ok, nil}
-  defp parent_filter(_project, "all"), do: {:ok, :all}
-
-  defp parent_filter(:all, value) do
-    with {:ok, id} <- requirement_id(value, :parent_id) do
-      {:ok, Requirements.get_requirement!(id).id}
-    end
-  end
-
-  defp parent_filter(project, value) do
-    case Ecto.UUID.cast(value) do
-      {:ok, id} -> {:ok, Requirements.get_requirement!(project, id).id}
-      :error -> {:error, :bad_request, %{parent_id: ["is invalid"]}}
     end
   end
 
