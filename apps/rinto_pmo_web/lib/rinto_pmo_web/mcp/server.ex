@@ -22,6 +22,7 @@ defmodule RintoPMOWeb.MCP.Server do
   once, when the server process starts.
   """
 
+  alias RintoPMOWeb.MCP.ActorTools
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.Guides
@@ -50,6 +51,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> module.base_server()
     |> FastestMCP.add_auth(&Caller.authenticate/2)
     |> Guides.register(toolset)
+    |> ActorTools.register(toolset)
     |> ProjectTools.register(toolset)
     |> RequirementTools.register(toolset)
     |> TaskTools.register(toolset)

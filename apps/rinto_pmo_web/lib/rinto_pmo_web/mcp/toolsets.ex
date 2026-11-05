@@ -19,6 +19,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
 
   @common ~w(
     guide
+    actor_list
     project_list project_show
     requirement_list requirement_show
     task_list task_show task_stats
@@ -30,7 +31,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
                ~w(
                  doc_create doc_classify doc_propose doc_proposals doc_proposal
                  doc_contentions doc_annotate doc_annotation_reply
-                 topic_list topic_messages
+                  topic_create topic_list topic_messages
                  requirement_create requirement_update requirement_estimate
                  job_show
                  task_create task_update task_sync
@@ -40,7 +41,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
         ~w(
           doc_create doc_classify doc_propose doc_proposals doc_proposal
           doc_contentions doc_annotate doc_annotation_reply
-          topic_list topic_messages
+          topic_create topic_list topic_messages
           requirement_create requirement_update requirement_estimate
           requirement_prioritize job_show
           history calibration

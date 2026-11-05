@@ -2,12 +2,11 @@ defmodule RintoPMOWeb.MCP.Guides do
   @moduledoc """
   The repository's skills, served as the `guide` tool.
 
-  `skills/<bundle>/<skill>/SKILL.md` stays the only source: the files are read
-  when this module compiles, the way the CLI's build embeds them, so a release
-  carries the guides that describe its own tools and needs nothing installed
-  beside it. Adding or removing a skill recompiles this module
-  (`__mix_recompile__?/0`); editing one recompiles it through
-  `@external_resource`.
+  `skills/<bundle>/<skill>/SKILL.md` stays the only registry and metadata source.
+  Each skill's `MCP.md` companion supplies its MCP-native body. Both files are
+  embedded at compilation, so a release needs no installed skill files.
+  Adding or removing a skill recompiles this module (`__mix_recompile__?/0`);
+  editing either file recompiles it through `@external_resource`.
 
   A skill's `description` goes into the server instructions and into the
   `guide` tool's own description; its body is only sent when asked for -- the
@@ -17,10 +16,8 @@ defmodule RintoPMOWeb.MCP.Guides do
   the tools.
 
   Each guide belongs to the toolsets that use it, so a server lists only its
-  own. The guides are written for the CLI, and each one is served behind a
-  table of which tool stands for which command, limited to the tools this
-  server actually has: a second copy of every guide would be the drift the
-  single source exists to prevent.
+  own. When a body references tools outside the current toolset, its response
+  names those unavailable tools explicitly, using `Toolsets` as the authority.
   """
 
   alias FastestMCP.Tools.Result
@@ -29,13 +26,14 @@ defmodule RintoPMOWeb.MCP.Guides do
   @skills_root Path.expand("../../../../../skills", __DIR__)
   @pattern Path.join(@skills_root, "*/*/SKILL.md")
   @paths @pattern |> Path.wildcard() |> Enum.sort()
+  @companions Enum.map(@paths, &Path.join(Path.dirname(&1), "MCP.md"))
 
-  for path <- @paths, do: @external_resource(path)
+  for path <- @paths ++ @companions, do: @external_resource(path)
 
   @guides Map.new(@paths, fn path ->
             source = File.read!(path)
 
-            [_empty, frontmatter, body] =
+            [_empty, frontmatter, _cli_body] =
               String.split(source, ~r/^---\s*$/m, parts: 3)
 
             fields =
@@ -47,13 +45,25 @@ defmodule RintoPMOWeb.MCP.Guides do
               end)
 
             name = Map.fetch!(fields, "name")
+            companion = Path.join(Path.dirname(path), "MCP.md")
+
+            body =
+              case File.read(companion) do
+                {:ok, body} ->
+                  String.trim(body)
+
+                {:error, reason} ->
+                  raise ArgumentError,
+                        "guide #{name} requires an MCP-native companion at #{companion}: " <>
+                          to_string(:file.format_error(reason))
+              end
 
             {name,
              %{
                name: name,
                bundle: path |> Path.dirname() |> Path.dirname() |> Path.basename(),
                description: Map.fetch!(fields, "description"),
-               body: String.trim(body)
+               body: body
              }}
           end)
 
@@ -71,118 +81,8 @@ defmodule RintoPMOWeb.MCP.Guides do
 
   @names @guides |> Map.keys() |> Enum.sort()
 
-  # Every command the guides talk about, and the tool that stands for it. The
-  # ones with no tool say what replaces them, or that there is no way to do it
-  # over MCP -- the point of the table is that a model does not have to guess
-  # whether a command it read about exists here.
-  @commands [
-    %{command: "doc list <flags>", tool: "doc_list"},
-    %{command: "doc show <document-id> [--working] [--with-block-ids]", tool: "doc_show"},
-    %{command: "doc create --title T --body B [--kind K] ...", tool: "doc_create"},
-    %{
-      command: "doc classify <document-id> [--kind K] [--requirement-id ID]",
-      tool: "doc_classify"
-    },
-    %{command: "doc propose <document-id> --base-revision-id ID ...", tool: "doc_propose"},
-    %{command: "doc proposals <document-id> [--mine] [--status S]", tool: "doc_proposals"},
-    %{command: "doc proposal <document-id> <proposal-id>", tool: "doc_proposal"},
-    %{
-      command: "doc annotations <document-id> [--block B] [--unconfirmed]",
-      tool: "doc_annotations"
-    },
-    %{command: "doc annotation <document-id> <annotation-id>", tool: "doc_annotation"},
-    %{
-      command: "doc annotation-reply <document-id> <annotation-id> --body B",
-      tool: "doc_annotation_reply"
-    },
-    %{command: "doc annotate <document-id> --body B [--block B]", tool: "doc_annotate"},
-    %{command: "doc backlinks <document-id>", tool: "doc_backlinks"},
-    %{command: "doc contentions <document-id>", tool: "doc_contentions"},
-    %{command: "project list", tool: "project_list"},
-    %{command: "project show <project-slug>", tool: "project_show"},
-    %{command: "requirement list [--project SLUG] [--parent-id P]", tool: "requirement_list"},
-    %{command: "requirement show <requirement-id>", tool: "requirement_show"},
-    %{
-      command: "requirement create --title T (--project S | --parent-id P)",
-      tool: "requirement_create"
-    },
-    %{
-      command: "requirement update <requirement-id> [--title T] [--priority P] [--status S]",
-      tool: "requirement_update"
-    },
-    %{command: "requirement estimate <requirement-id>... [--wait]", tool: "requirement_estimate"},
-    %{
-      command: "requirement estimate ... --wait",
-      tool: nil,
-      needs: ["requirement_estimate", "job_show"],
-      replacement: "`job_show` with `wait_seconds` until the job is not running"
-    },
-    %{
-      command: "requirement prioritize <requirement-id> [--wait]",
-      tool: "requirement_prioritize"
-    },
-    %{
-      command: "requirement prioritize ... --wait",
-      tool: nil,
-      needs: ["requirement_prioritize", "job_show"],
-      replacement: "`job_show` with `wait_seconds` until the job is not running"
-    },
-    %{command: "task list [<project-slug>] [--status S] [--mine] ...", tool: "task_list"},
-    %{command: "task show <task-id>", tool: "task_show"},
-    %{command: "task stats <project-slug>", tool: "task_stats"},
-    %{command: "task create <project-slug> --input FILE", tool: "task_create"},
-    %{command: "task update <task-id> --input FILE", tool: "task_update"},
-    %{command: "task sync <document-id> --input FILE", tool: "task_sync"},
-    %{command: "task assign <task-id> --actor-id ID", tool: "task_assign"},
-    %{command: "task claim <task-id>", tool: "task_claim"},
-    %{command: "task release <task-id>", tool: "task_release"},
-    %{command: "task start <task-id>", tool: "task_start"},
-    %{command: "task complete <task-id> [--actual-minutes N]", tool: "task_complete"},
-    %{command: "task cancel <task-id>", tool: "task_cancel"},
-    %{command: "task reopen <task-id>", tool: "task_reopen"},
-    %{command: "task delete <task-id>", tool: "task_delete"},
-    %{command: "task schema", tool: nil, replacement: "the write tool's own input schema"},
-    %{
-      command: "repo checkout <project-slug>/<repo-name>",
-      tool: nil,
-      replacement: "`project_show` for the repository URL, then clone it with git"
-    },
-    %{
-      command: "config init",
-      tool: nil,
-      replacement: "the client's MCP connection configuration"
-    },
-    %{
-      command: "config show",
-      tool: nil,
-      replacement: "the client's MCP connection configuration"
-    },
-    %{command: "skill list", tool: nil, replacement: "`guide` and the server instructions"},
-    %{command: "skill install", tool: nil, replacement: "`guide` and the server instructions"},
-    %{command: "skill sync", tool: nil, replacement: "`guide` and the server instructions"},
-    %{command: "<any command> --help", tool: nil, replacement: "the tool's own input schema"},
-    %{command: "schedule [--from D] [--to D]", tool: "schedule"},
-    %{command: "history [--from D] [--to D] [--project-id ID]", tool: "history"},
-    %{command: "calibration [--from D] [--to D] [--project-id ID]", tool: "calibration"},
-    %{command: "search <query> --type T [--project-id ID] ...", tool: "search"},
-    %{
-      command: "update",
-      tool: nil,
-      replacement: "nothing to do: a deployed server is what the next connection gets"
-    }
-  ]
-
   @doc false
   def __mix_recompile__?, do: @pattern |> Path.wildcard() |> Enum.sort() != @paths
-
-  @doc """
-  The CLI-to-tool table, one entry per command.
-
-  Public so a test can check that every command a skill names appears here,
-  and that every tool it names exists on some server.
-  """
-  @spec commands() :: [map()]
-  def commands, do: @commands
 
   @doc "Every guide's name, whatever server returns it."
   @spec all_names() :: [String.t()]
@@ -203,11 +103,17 @@ defmodule RintoPMOWeb.MCP.Guides do
     Rinto keeps a team's requirements, tasks and documents. These tools read and \
     change them as the actor the caller's token names.
 
+    Use `actor_list` to discover actors before assigning tasks. Actor discovery \
+    does not change the caller's identity.
+
+    #{topic_instructions(toolset)}
+
     Some tools write to a document: a new document, a note, or a change put up \
     for review. Name the topic with `topic_id` when the work belongs to one -- \
     a proposal must, and the others use it to sign the work as the topic's \
     rather than the caller's. A connection that already carries a topic header \
-    is in that topic, and its `topic_id` may only repeat it.
+    is in that topic, and its `topic_id` may only repeat it; it cannot be switched \
+    to another topic. A document proposal never bypasses human review.
 
     Before following any of the workflows below, call `guide` with its name and \
     follow what it says. The guides carry the rules the tool descriptions do not: \
@@ -245,7 +151,8 @@ defmodule RintoPMOWeb.MCP.Guides do
   @doc false
   def guide(%{"name" => name}, _ctx, toolset) do
     if name in names(toolset) do
-      table(toolset) <> "\n---\n\n" <> Map.fetch!(@guides, name).body
+      body = Map.fetch!(@guides, name).body
+      scope_notice(body, toolset) <> body
     else
       Result.new(
         "no guide named #{name} is offered by this server; it has #{Enum.join(names(toolset), ", ")}",
@@ -261,45 +168,43 @@ defmodule RintoPMOWeb.MCP.Guides do
   defp offered(:all), do: "every tool from every toolset"
   defp offered(toolset), do: "the #{Toolsets.label(toolset)} tools"
 
-  defp table(toolset) do
-    rows =
-      @commands
-      |> Enum.filter(&visible?(&1, toolset))
-      |> Enum.map_join("\n", &row/1)
-
-    """
-    This guide was written for the `rinto-pmo` CLI. Over MCP, call these tools instead:
-
-    | CLI | Tool |
-    |---|---|
-    #{rows}
-
-    Flags become arguments of the same name in snake_case. A body is passed as the \
-    `body` argument directly: the advice to write it to a file first is about shell \
-    quoting, which a tool argument does not go through. The prose below describes how \
-    the CLI behaves; where the table replaces a command, the replacement is what applies \
-    here.
-
-    Commands that map to a tool this server does not offer are not listed -- \
-    `/mcp/all` has every tool. A row whose tool column is a replacement rather \
-    than a tool name means the command cannot be run here: do what the row says \
-    instead. A row that says there is no MCP tool is work this channel cannot do; \
-    say so, rather than working around it.
-    """
+  defp topic_instructions(toolset) do
+    if Toolsets.includes?(toolset, "topic_create") do
+      "Use `topic_create` with a title to create a cold topic attributed to the caller, " <>
+        "without starting a model, sending a message or binding the connection. " <>
+        "Pass the returned `topic.id` explicitly as `topic_id` for subsequent writes. " <>
+        "A connection already bound to a topic must reuse that existing topic, not create another."
+    else
+      "This toolset cannot create topics; use an existing topic or a toolset that offers topic creation."
+    end
   end
 
-  # A replacement that relies on tools (`needs`) is only shown where every one
-  # of them exists, read from `Toolsets` rather than restated here; a
-  # replacement that describes the client or the deployment is shown everywhere.
-  defp visible?(%{tool: nil, needs: tools}, toolset),
-    do: Enum.all?(tools, &Toolsets.includes?(toolset, &1))
+  defp scope_notice(body, toolset) do
+    unavailable =
+      ~r/`([^`\n]+)`/
+      |> Regex.scan(body, capture: :all_but_first)
+      |> Enum.flat_map(fn [code] ->
+        ~r/\b[a-z][a-z0-9_]*\b/ |> Regex.scan(code) |> List.flatten()
+      end)
+      |> Enum.filter(&Toolsets.known?/1)
+      |> Enum.uniq()
+      |> Enum.reject(&Toolsets.includes?(toolset, &1))
+      |> Enum.sort()
 
-  defp visible?(%{tool: nil}, _toolset), do: true
-  defp visible?(%{tool: tool}, toolset), do: Toolsets.includes?(toolset, tool)
+    unavailable_notice(unavailable, toolset)
+  end
 
-  defp row(%{tool: nil, command: command, replacement: replacement}),
-    do: "| `rinto-pmo #{command}` | #{replacement} |"
+  defp unavailable_notice([], _toolset), do: ""
 
-  defp row(%{tool: tool, command: command}),
-    do: "| `rinto-pmo #{command}` | `#{tool}` |"
+  defp unavailable_notice(tools, toolset) do
+    """
+    Toolset scope: #{Enum.map_join(tools, ", ", &"`#{&1}`")} mentioned in this guide \
+    are unavailable in the #{Toolsets.label(toolset)} toolset. Do not call them on \
+    this endpoint; use `/mcp/all` or a toolset that offers them. This notice does \
+    not grant permission or bypass human review.
+
+    ---
+
+    """
+  end
 end

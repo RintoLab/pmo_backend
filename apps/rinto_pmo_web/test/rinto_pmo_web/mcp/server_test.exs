@@ -39,10 +39,20 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert names == Toolsets.names(toolset)
       end
 
-      assert length(Toolsets.names(:all)) == 43
+      assert length(Toolsets.names(:all)) == 45
       assert Toolsets.names(:dev) -- Toolsets.names(:all) == []
       assert "doc_propose" in Toolsets.names(:architect)
       refute "doc_propose" in Toolsets.names(:dev)
+
+      for toolset <- Toolsets.toolsets() do
+        assert "actor_list" in Toolsets.names(toolset)
+      end
+
+      for toolset <- [:architect, :pm, :all] do
+        assert "topic_create" in Toolsets.names(toolset)
+      end
+
+      refute "topic_create" in Toolsets.names(:dev)
     end
 
     test "guides are listed only on the servers that offer them" do
@@ -71,25 +81,40 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       refute description =~ "rinto-requirements"
     end
 
-    test "serves the skill's own text behind the tools this server has" do
+    test "serves native MCP workflow text for the tools this server has" do
       assert {:ok, guide} =
                call(Toolsets.server(:dev), "guide", %{"name" => "rinto-task-execution"})
 
-      assert guide =~ "| `rinto-pmo task claim <task-id>` | `task_claim` |"
-      assert guide =~ "# 执行 Rinto 任务与查阅项目文档"
+      assert guide =~ "`task_claim`"
+      assert guide =~ "# 执行 Rinto 任务与查阅依据"
+      assert guide =~ "`actor_list`"
       refute guide =~ "description: "
-      refute guide =~ "| `rinto-pmo doc propose"
+      refute guide =~ "rinto-pmo "
+      refute guide =~ "`doc_propose`"
       refute guide =~ "`job_show`"
     end
 
-    test "says what replaces a command that has no tool" do
+    test "serves native document guidance with topic creation and human review boundaries" do
       assert {:ok, guide} =
                call(Toolsets.server(:all), "guide", %{"name" => "rinto-document-authoring"})
 
-      assert guide =~ "`rinto-pmo doc create"
-      assert guide =~ "`rinto-pmo repo checkout"
-      assert guide =~ "`project_show` for the repository URL"
-      assert guide =~ "`rinto-pmo update` | nothing to do"
+      assert guide =~ "# 在 MCP 中写文档"
+      assert guide =~ "`doc_create`"
+      assert guide =~ "`topic_create`"
+      assert guide =~ "`topic.id`"
+      assert guide =~ "`topic_id`"
+      assert guide =~ "你写，人审"
+      refute guide =~ "rinto-pmo "
+    end
+
+    test "code guidance describes repository metadata without promising source access" do
+      assert {:ok, guide} =
+               call(Toolsets.server(:architect), "guide", %{"name" => "rinto-code-reference"})
+
+      assert guide =~ "# 通过 MCP 确认代码依据"
+      assert guide =~ "`project_show`"
+      assert guide =~ "不提供仓库检出、文件读取、代码搜索或远端文件系统访问"
+      refute guide =~ "rinto-pmo "
     end
 
     test "a guide from another toolset fails schema validation" do

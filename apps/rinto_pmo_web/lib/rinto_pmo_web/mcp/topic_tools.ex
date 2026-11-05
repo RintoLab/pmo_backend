@@ -1,15 +1,17 @@
 defmodule RintoPMOWeb.MCP.TopicTools do
   @moduledoc """
-  Finding the topic a piece of work belongs to.
+  Finding or creating the topic a piece of work belongs to.
 
   A local session starts outside any topic. The model asks what the work is,
   then looks for the discussion it came from; a proposal written after that
   lands in that topic, where a person reviews it on the web. These tools answer
   that question -- which topics touched this document, and what was said in
-  one -- without inventing a topic, which only a person does.
+  one. When the work has no existing discussion, a local session can create a
+  cold topic for proposals without starting an assistant or publishing changes.
   """
 
   alias RintoPMO.Utils
+  alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Params
   alias RintoPMOWeb.MCP.Reply
   alias RintoPMOWeb.MCP.Schema
@@ -25,6 +27,22 @@ defmodule RintoPMOWeb.MCP.TopicTools do
   @doc false
   def tools do
     [
+      Tool.new("topic_create", &__MODULE__.topic_create/2,
+        title: "Create a topic",
+        description:
+          "Creates a cold topic for work that has no existing discussion. Returns its id " <>
+            "and title; pass the id as topic_id to doc_propose. Does not start a model, " <>
+            "send a message, or publish document changes: proposals still need human " <>
+            "review. Only available outside a topic-bound connection; reuse your own " <>
+            "topic inside one.",
+        input_schema:
+          Schema.object(
+            %{
+              "title" => Schema.string("The topic's title, at most 255 characters")
+            },
+            ["title"]
+          )
+      ),
       Tool.new("topic_list", &__MODULE__.topic_list/2,
         title: "List topics",
         description:
@@ -57,6 +75,23 @@ defmodule RintoPMOWeb.MCP.TopicTools do
         annotations: Tool.read_only()
       )
     ]
+  end
+
+  @doc false
+  def topic_create(args, ctx) do
+    Reply.run(fn ->
+      with {:ok, nil} <- creation_scope(ctx),
+           {:ok, conversation} <-
+             conversations().create_conversation(
+               args
+               |> Map.take(~w(title))
+               |> Map.put("actor_id", Caller.actor(ctx).id)
+             ) do
+        %{"data" => topic} = Reply.as_json(ConversationJSON.show(%{conversation: conversation}))
+
+        {:ok, %{topic: Map.take(topic, ~w(id title hot))}}
+      end
+    end)
   end
 
   @doc false
@@ -98,6 +133,19 @@ defmodule RintoPMOWeb.MCP.TopicTools do
     %{"limit" => Map.get(args, "limit", 20)}
     |> put_if("after_position", Map.get(args, "after_position"))
     |> Params.stringify()
+  end
+
+  defp creation_scope(ctx) do
+    case Caller.conversation_id(ctx) do
+      nil ->
+        {:ok, nil}
+
+      topic_id ->
+        Reply.input_error(
+          "this connection is inside topic #{topic_id}; a topic's process can only write " <>
+            "to its own topic, not create another one"
+        )
+    end
   end
 
   defp put_if(params, _key, nil), do: params
