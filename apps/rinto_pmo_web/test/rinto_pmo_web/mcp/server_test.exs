@@ -39,7 +39,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert names == Toolsets.names(toolset)
       end
 
-      assert length(Toolsets.names(:all)) == 45
+      assert length(Toolsets.names(:all)) == 57
       assert Toolsets.names(:dev) -- Toolsets.names(:all) == []
       assert "doc_propose" in Toolsets.names(:architect)
       refute "doc_propose" in Toolsets.names(:dev)

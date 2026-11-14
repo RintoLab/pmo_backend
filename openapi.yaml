@@ -39,6 +39,8 @@ servers:
   - url: https://pmo-api.kenton.wang/api/v1
     description: Production
 tags:
+- name: Reviews
+  description: Cross-session review collections with exclusive, directly editable Markdown documents and version history. Independent from ordinary documents and Pi.
 - name: Actors
   description: Global human participants and AI personas.
 - name: AI Models
@@ -119,6 +121,500 @@ tags:
 
     Deliberately runtime state rather than deploy configuration: which model does a job is tuned by reading what came back, and a config file would make each adjustment a release. The set of jobs is fixed -- a role exists because code reads it by name -- so there is no `POST`.
 paths:
+  "/reviews":
+    get:
+      tags:
+        - "Reviews"
+      operationId: "listReviews"
+      summary: "List review collections"
+      parameters:
+        -
+          name: "project_slug"
+          in: "query"
+          description: "Filter by owning project"
+          schema:
+            type: "string"
+        -
+          name: "q"
+          in: "query"
+          description: "Literal substring in title or description, case insensitive"
+          schema:
+            type: "string"
+        -
+          name: "archived"
+          in: "query"
+          description: "List archived reviews instead of active reviews"
+          schema:
+            type: "boolean"
+            default: false
+      responses:
+        "200":
+          description: "Resource directory without Markdown bodies"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      "$ref": "#/components/schemas/Review"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    post:
+      tags:
+        - "Reviews"
+      operationId: "createReview"
+      summary: "Create a review collection"
+      description: "Independent from ordinary documents and Pi. No execution is started."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ReviewCreate"
+      responses:
+        "201":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+  "/reviews/{id}":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Review ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Reviews"
+      operationId: "showReview"
+      summary: "Read a review and its document directory"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    patch:
+      tags:
+        - "Reviews"
+      operationId: "updateReview"
+      summary: "Update review title or description"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ReviewUpdate"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          description: "review_archived or stale_review_document; nothing was written"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+    delete:
+      tags:
+        - "Reviews"
+      operationId: "archiveReview"
+      summary: "Archive a review and retain its documents"
+      responses:
+        "204":
+          description: "Archived; content retained"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/reviews/{id}/restore":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Review ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      tags:
+        - "Reviews"
+      operationId: "restoreReview"
+      summary: "Restore an archived review"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/reviews/{id}/documents":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Review ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Reviews"
+      operationId: "listReviewDocuments"
+      summary: "List or search review documents"
+      parameters:
+        -
+          name: "q"
+          in: "query"
+          description: "Literal substring in title or Markdown, case insensitive"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Resource directory without Markdown bodies"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      "$ref": "#/components/schemas/ReviewDocumentSummary"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    post:
+      tags:
+        - "Reviews"
+      operationId: "createReviewDocument"
+      summary: "Directly save a review document"
+      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption, conversation or Pi is required. Content never appears in the ordinary documents API."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ReviewDocumentCreate"
+      responses:
+        "201":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDocument"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          description: "review_archived or stale_review_document; nothing was written"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+  "/reviews/{id}/documents/{document_id}":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Review ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "document_id"
+        in: "path"
+        description: "Document owned by this review"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Reviews"
+      operationId: "showReviewDocument"
+      summary: "Read current review Markdown and version"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDocument"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    patch:
+      tags:
+        - "Reviews"
+      operationId: "updateReviewDocument"
+      summary: "Directly update Markdown with a version guard"
+      description: "Only title and Markdown may change; ownership is immutable. Saves update content and append history atomically. No-op saves retain the version. To restore history, save its content against the current base_version. A stale version returns stale_review_document (409); archived reviews return review_archived (409)."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ReviewDocumentUpdate"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDocument"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          description: "review_archived or stale_review_document; nothing was written"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+  "/reviews/{id}/documents/{document_id}/revisions":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Review ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "document_id"
+        in: "path"
+        description: "Document owned by this review"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Reviews"
+      operationId: "listReviewDocumentRevisions"
+      summary: "List immutable saved versions, newest first"
+      responses:
+        "200":
+          description: "Resource directory without Markdown bodies"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      "$ref": "#/components/schemas/ReviewDocumentRevisionSummary"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Review ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "document_id"
+        in: "path"
+        description: "Document owned by this review"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "revision_id"
+        in: "path"
+        description: "Snapshot owned by this document"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Reviews"
+      operationId: "showReviewDocumentRevision"
+      summary: "Read historical Markdown"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/ReviewDocumentRevision"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   /actors:
     get:
       tags: [Actors]
@@ -4718,6 +5214,283 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
   schemas:
+    Review:
+      type: "object"
+      required:
+        - "id"
+        - "project_id"
+        - "project"
+        - "title"
+        - "description"
+        - "archived_at"
+        - "document_count"
+        - "inserted_at"
+        - "updated_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        project_id:
+          type: "string"
+          format: "uuid"
+        project:
+          type: "object"
+          required:
+            - "id"
+            - "slug"
+            - "name"
+            - "status"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            slug:
+              type: "string"
+            name:
+              type: "string"
+            status:
+              type: "string"
+              enum:
+                - "active"
+                - "archived"
+        title:
+          type: "string"
+        description:
+          type: "string"
+        archived_at:
+          type: "string"
+          format: "date-time"
+          nullable: true
+        document_count:
+          type: "integer"
+          minimum: 0
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    ReviewDetail:
+      type: "object"
+      required:
+        - "id"
+        - "project_id"
+        - "project"
+        - "title"
+        - "description"
+        - "archived_at"
+        - "document_count"
+        - "inserted_at"
+        - "updated_at"
+        - "documents"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        project_id:
+          type: "string"
+          format: "uuid"
+        project:
+          type: "object"
+          required:
+            - "id"
+            - "slug"
+            - "name"
+            - "status"
+          properties:
+            id:
+              type: "string"
+              format: "uuid"
+            slug:
+              type: "string"
+            name:
+              type: "string"
+            status:
+              type: "string"
+              enum:
+                - "active"
+                - "archived"
+        title:
+          type: "string"
+        description:
+          type: "string"
+        archived_at:
+          type: "string"
+          format: "date-time"
+          nullable: true
+        document_count:
+          type: "integer"
+          minimum: 0
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+        documents:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ReviewDocumentSummary"
+    ReviewDocumentSummary:
+      type: "object"
+      required:
+        - "id"
+        - "review_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+        - "updated_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        review_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    ReviewDocument:
+      type: "object"
+      required:
+        - "id"
+        - "review_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+        - "updated_at"
+        - "markdown"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        review_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+        markdown:
+          type: "string"
+    ReviewDocumentRevisionSummary:
+      type: "object"
+      required:
+        - "id"
+        - "document_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        document_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+    ReviewDocumentRevision:
+      type: "object"
+      required:
+        - "id"
+        - "document_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+        - "markdown"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        document_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        markdown:
+          type: "string"
+    ReviewCreate:
+      type: "object"
+      required:
+        - "project_slug"
+        - "title"
+      properties:
+        project_slug:
+          type: "string"
+          description: "Owning project; immutable after creation"
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        description:
+          type: "string"
+          default: ""
+    ReviewUpdate:
+      type: "object"
+      required: []
+      properties:
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        description:
+          type: "string"
+    ReviewDocumentCreate:
+      type: "object"
+      required:
+        - "title"
+      properties:
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        markdown:
+          type: "string"
+          default: ""
+    ReviewDocumentUpdate:
+      type: "object"
+      required:
+        - "base_version"
+      properties:
+        base_version:
+          type: "integer"
+          minimum: 1
+          description: "Version read before editing. A stale version returns 409 without writing."
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        markdown:
+          type: "string"
+          description: "Direct replacement; empty string clears content."
     PromptShortcut:
       type: object
       description: >-
@@ -8924,6 +9697,8 @@ components:
       - image_too_large
       - unsupported_image
       - stale_document
+      - stale_review_document
+      - review_archived
       - task_already_claimed
       - task_not_yours
       - task_state_conflict

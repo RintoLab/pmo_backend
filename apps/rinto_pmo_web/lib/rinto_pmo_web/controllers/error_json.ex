@@ -29,6 +29,9 @@ defmodule RintoPMOWeb.ErrorJSON do
     task_sync_conflict:
       {409, "Task synchronization conflicts with existing work. No tasks were changed."},
     stale_document: {409, "The document has changed since the provided base revision."},
+    stale_review_document:
+      {409, "The review document has changed. Read the latest version before saving again."},
+    review_archived: {409, "The review is archived. Restore it before making changes."},
     no_prioritization_ai:
       {422,
        "The requirement priority AI is not configured. Set it with PUT /ai_roles/requirement_prioritization."},

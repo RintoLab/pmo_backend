@@ -115,6 +115,15 @@ defmodule RintoPMOWeb.MCP.Guides do
     is in that topic, and its `topic_id` may only repeat it; it cannot be switched \
     to another topic. A document proposal never bypasses human review.
 
+    Review collections use the separate `review_*` tools. Their Markdown notes \
+    are saved directly with history; they are not ordinary documents and do not \
+    require proposals, adoption, a topic or Pi. Find the collection with \
+    `review_list`, read its directory with `review_show`, then read the notes you \
+    need with `review_document_show`. Pass the version you read as `base_version` \
+    to `review_document_update`; if it is stale, reread and reconcile. Review \
+    content and the decision to review, correct or verify belong to the user \
+    and their external agent; these tools never execute that work themselves.
+
     Before following any of the workflows below, call `guide` with its name and \
     follow what it says. The guides carry the rules the tool descriptions do not: \
     when to claim, how to report, why document changes are proposals that a \

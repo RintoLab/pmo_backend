@@ -2,8 +2,8 @@ defmodule RintoPMOWeb.MCP.Server do
   @moduledoc """
   Builds one of the MCP servers Rinto offers.
 
-  The same operations as the `rinto-pmo` CLI, for agents that call tools: the
-  tools call the contexts the REST controllers call, and render with the same
+  Tools for agents, including directly editable cross-session review notes.
+  They call the contexts the REST controllers call and render with the same
   JSON views, so an answer here is the answer `/api/v1` would give.
 
   There is one server per toolset -- architect, product manager, developer --
@@ -29,6 +29,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.JobTools
   alias RintoPMOWeb.MCP.ProjectTools
   alias RintoPMOWeb.MCP.RequirementTools
+  alias RintoPMOWeb.MCP.ReviewTools
   alias RintoPMOWeb.MCP.ScheduleTools
   alias RintoPMOWeb.MCP.SearchTools
   alias RintoPMOWeb.MCP.TaskTools
@@ -54,6 +55,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> ActorTools.register(toolset)
     |> ProjectTools.register(toolset)
     |> RequirementTools.register(toolset)
+    |> ReviewTools.register(toolset)
     |> TaskTools.register(toolset)
     |> DocumentTools.register(toolset)
     |> TopicTools.register(toolset)

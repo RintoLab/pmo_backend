@@ -25,6 +25,30 @@ Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 The REST API contract is maintained in [`openapi.yaml`](openapi.yaml).
 
+## Cross-session reviews
+
+Reviews belong to a project and own free-form Markdown documents in separate
+tables. They do not appear in the ordinary document library or use document
+proposals, adoption, task execution, or Pi. Saving takes effect immediately and
+retains an immutable snapshot. Updates require the `base_version` returned by
+the previous read; `409 stale_review_document` means reread and reconcile.
+Archived reviews remain readable and can be restored before further editing.
+
+The REST entry point is `/api/v1/reviews`; each review exposes `/documents`, and
+each document exposes `/revisions`. Directory responses omit Markdown bodies.
+Both review discovery and document search support a literal `q` substring.
+
+All existing MCP toolsets (`/mcp/architect`, `/mcp/pm`, `/mcp/dev`, `/mcp/all`)
+offer `review_list`, `review_show`, `review_create`, `review_update`,
+`review_archive`, `review_restore`, `review_document_list`,
+`review_document_show`, `review_document_create`, `review_document_update`,
+`review_document_revisions`, and `review_document_revision`. They use the
+existing bearer token and require no topic header. To restore historical
+content, read the snapshot and save it against the current document version.
+
+Apply database migrations and restart the backend when deploying: MCP tool
+definitions are registered at server startup. This feature adds no CLI commands.
+
 ## Install the CLI
 
 The published CLI currently supports Linux amd64 and macOS Apple Silicon. Run

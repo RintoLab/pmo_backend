@@ -21,6 +21,15 @@ defmodule RintoPMOWeb.Router do
 
     resources "/actors", ActorController, only: [:index, :show, :create, :update]
 
+    resources "/reviews", ReviewController, only: [:index, :show, :create, :update, :delete]
+    post "/reviews/:id/restore", ReviewController, :restore
+    get "/reviews/:id/documents", ReviewController, :documents
+    post "/reviews/:id/documents", ReviewController, :create_document
+    get "/reviews/:id/documents/:document_id", ReviewController, :document
+    patch "/reviews/:id/documents/:document_id", ReviewController, :update_document
+    get "/reviews/:id/documents/:document_id/revisions", ReviewController, :revisions
+    get "/reviews/:id/documents/:document_id/revisions/:revision_id", ReviewController, :revision
+
     # How the two jobs that happen outside a conversation call a model. A
     # runtime choice rather than deploy configuration: it is tuned by reading
     # what came back, and a `config.exs` entry would make each adjustment a
