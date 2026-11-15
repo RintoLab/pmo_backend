@@ -1,7 +1,6 @@
 defmodule RintoPMOWeb.V1.ReviewController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Projects
   alias RintoPMO.Reviews
   alias RintoPMOWeb.V1.ReviewFilter
   alias RintoPMOWeb.V1.ReviewJSON
@@ -15,16 +14,8 @@ defmodule RintoPMOWeb.V1.ReviewController do
   def show(conn, %{"id" => id}), do: render_review(conn, id)
 
   def create(conn, _params) do
-    case conn.body_params["project_slug"] do
-      slug when is_binary(slug) and slug != "" ->
-        project = Projects.get_project_by_slug!(slug)
-
-        with {:ok, review} <- Reviews.create_review(project, conn.body_params) do
-          conn |> put_status(:created) |> render_review(review.id)
-        end
-
-      _invalid ->
-        {:error, :bad_request, %{project_slug: ["is required"]}}
+    with {:ok, review} <- Reviews.create_review(conn.body_params) do
+      conn |> put_status(:created) |> render_review(review.id)
     end
   end
 

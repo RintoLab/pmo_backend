@@ -1,6 +1,9 @@
 defmodule RintoPMO.Reviews do
   @moduledoc """
-  Persistent review collections for user-directed work across external sessions.
+  Independent review collections for human-directed work across sessions.
+
+  Reviews start open and can be marked completed or reopened. Completion does
+  not prevent editing; archiving separately makes the collection read-only.
 
   Notes have their own tables and never enter Documents, proposals, search indexing
   jobs or Pi. A save immediately replaces the current content and records a snapshot
@@ -16,7 +19,7 @@ defmodule RintoPMO.Reviews do
   def list_reviews(filters \\ %{}) do
     review_query()
     |> where([r], is_nil(r.archived_at) == ^(!Map.get(filters, :archived, false)))
-    |> project_filter(Map.get(filters, :project_id))
+    |> status_filter(Map.get(filters, :status))
     |> review_search(Map.get(filters, :q, ""))
     |> order_by([r], desc: r.updated_at, desc: r.id)
     |> Repo.all()
@@ -24,8 +27,8 @@ defmodule RintoPMO.Reviews do
 
   def get_review!(id), do: Repo.get!(review_query(), id)
 
-  def create_review(project, attrs) do
-    %Review{project_id: project.id}
+  def create_review(attrs) do
+    %Review{}
     |> Review.changeset(attrs)
     |> Repo.insert()
   end
@@ -108,8 +111,7 @@ defmodule RintoPMO.Reviews do
       left_join: d in ReviewDocument,
       on: d.review_id == r.id,
       group_by: r.id,
-      select_merge: %{document_count: count(d.id)},
-      preload: [:project]
+      select_merge: %{document_count: count(d.id)}
   end
 
   defp lock_review!(id) do
@@ -146,8 +148,8 @@ defmodule RintoPMO.Reviews do
   defp touch!(review),
     do: review |> Changeset.change(updated_at: DateTime.utc_now()) |> Repo.update!()
 
-  defp project_filter(query, nil), do: query
-  defp project_filter(query, id), do: where(query, [r], r.project_id == ^id)
+  defp status_filter(query, nil), do: query
+  defp status_filter(query, status), do: where(query, [r], r.status == ^status)
 
   defp review_search(query, ""), do: query
 

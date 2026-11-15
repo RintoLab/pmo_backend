@@ -1,24 +1,23 @@
 defmodule RintoPMO.Reviews.Review do
-  @moduledoc "A project-scoped collection of freely editable review notes."
+  @moduledoc "An independent, human-directed review with freely editable notes."
   use RintoPMO, :schema
 
   schema "reviews" do
     field :title, :string
     field :description, :string, default: ""
+    field :status, Ecto.Enum, values: [:open, :completed], default: :open
     field :archived_at, :utc_datetime_usec
     field :document_count, :integer, virtual: true, default: 0
-    belongs_to :project, RintoPMO.Projects.Project
     timestamps()
   end
 
   def changeset(review, attrs) do
     review
-    |> cast(attrs, [:title, :description], empty_values: [])
+    |> cast(attrs, [:title, :description, :status], empty_values: [])
     |> update_change(:title, &trim_title/1)
-    |> validate_required([:title])
+    |> validate_required([:title, :status])
     |> validate_length(:title, min: 1, max: 255)
     |> validate_description()
-    |> foreign_key_constraint(:project_id)
   end
 
   defp trim_title(value) when is_binary(value), do: String.trim(value)

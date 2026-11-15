@@ -1,7 +1,6 @@
 defmodule RintoPMOWeb.MCP.ReviewTools do
-  @moduledoc "Cross-session review notes, directly editable without a topic or Pi."
+  @moduledoc "Human-directed review notes, independent of projects, topics and Pi."
 
-  alias RintoPMO.Projects
   alias RintoPMO.Reviews
   alias RintoPMOWeb.MCP.Reply
   alias RintoPMOWeb.MCP.Schema
@@ -24,9 +23,18 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
       tool(
         "review_list",
         &__MODULE__.review_list/2,
-        "Find reviews by project, title or description. Archived reviews are listed only when archived=true.",
+        "Find independent reviews by title, description or completion status. Defaults to open; use status=completed for finished reviews or status=all for both statuses. Archived reviews are listed only when archived=true.",
         %{
-          "project_slug" => Schema.string("Optional project scope"),
+          "status" =>
+            Schema.enum(
+              "Completion status filter; defaults to open; all includes both statuses",
+              [
+                "open",
+                "completed",
+                "all"
+              ]
+            )
+            |> Map.put("default", "open"),
           "q" => Schema.string("Text to find in title or description"),
           "archived" => Schema.boolean("List archived reviews instead")
         },
@@ -44,22 +52,23 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
       tool(
         "review_create",
         &__MODULE__.review_create/2,
-        "Create a project-scoped review collection. No agent is started and no document types or workflow are imposed.",
+        "Create an independent review for user-directed review work. Starts open by default; no project or agent is required.",
         %{
-          "project_slug" => Schema.string("Owning project's slug"),
           "title" => Schema.string("Review title"),
+          "status" => Schema.enum("Completion status; defaults to open", ["open", "completed"]),
           "description" =>
             Schema.string("Short description to help later sessions find the review")
         },
-        ["project_slug", "title"]
+        ["title"]
       ),
       tool(
         "review_update",
         &__MODULE__.review_update/2,
-        "Directly update the review title or description. Its project cannot change.",
+        "Update the review title, description or completion status at the user's direction. Set status to completed to finish or open to reopen. Completion permits editing; archiving is separate.",
         Map.merge(review, %{
           "title" => Schema.string("New title"),
-          "description" => Schema.string("New description; empty clears it")
+          "description" => Schema.string("New description; empty clears it"),
+          "status" => Schema.enum("New completion status", ["open", "completed"])
         }),
         ["review_id"]
       ),
@@ -132,6 +141,12 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
   end
 
   def review_list(args, _ctx) do
+    args =
+      Map.update(args, "status", "open", fn
+        "all" -> nil
+        status -> status
+      end)
+
     Reply.run(fn ->
       with {:ok, filters} <- ReviewFilter.parse(args) do
         %{reviews: Enum.map(Reviews.list_reviews(filters), &ReviewJSON.summary/1)}
@@ -209,11 +224,8 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
     end)
   end
 
-  defp create(%{"project_slug" => ""}),
-    do: {:error, :bad_request, %{project_slug: ["is required"]}}
-
-  defp create(%{"project_slug" => slug} = args) do
-    with {:ok, review} <- Reviews.create_review(Projects.get_project_by_slug!(slug), args) do
+  defp create(args) do
+    with {:ok, review} <- Reviews.create_review(args) do
       detail(review.id)
     end
   end

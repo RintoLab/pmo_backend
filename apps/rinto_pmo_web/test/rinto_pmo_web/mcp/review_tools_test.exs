@@ -5,17 +5,112 @@ defmodule RintoPMOWeb.MCP.ReviewToolsTest do
   alias RintoPMOWeb.MCP.Toolsets
 
   setup do
-    project = insert(:project)
-    %{project: project, server: Toolsets.server(:all)}
+    %{server: Toolsets.server(:all)}
   end
 
-  test "every toolset can maintain review notes without a topic", %{project: project} do
+  test "review completion and reopening need no project", %{server: server} do
+    assert {:ok, %{"id" => id, "status" => "open"} = review} =
+             call(server, "review_create", %{"title" => "Manual audit"})
+
+    refute Map.has_key?(review, "project")
+    refute Map.has_key?(review, "project_id")
+    assert RintoPMO.Repo.aggregate("projects", :count) == 0
+
+    assert {:ok, %{"status" => "completed"}} =
+             call(server, "review_update", %{"review_id" => id, "status" => "completed"})
+
+    assert {:ok, %{"reviews" => []}} = call(server, "review_list", %{"status" => "open"})
+
+    assert {:ok, %{"reviews" => [%{"id" => ^id}]}} =
+             call(server, "review_list", %{"status" => "completed"})
+
+    assert {:ok, %{"status" => "open"}} =
+             call(server, "review_update", %{"review_id" => id, "status" => "open"})
+
+    for status <- ["pending", "all"] do
+      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+               call(server, "review_update", %{"review_id" => id, "status" => status})
+    end
+  end
+
+  test "every toolset defaults to open and supports completed or all statuses" do
+    {:ok, open} = Reviews.create_review(%{title: "Open review"})
+    {:ok, completed} = Reviews.create_review(%{title: "Finished review", status: :completed})
+    {:ok, archived} = Reviews.create_review(%{title: "Archived review"})
+    {:ok, _} = Reviews.set_archived(archived.id, true)
+
     for toolset <- Toolsets.toolsets() do
       server = Toolsets.server(toolset)
 
-      assert {:ok, %{"id" => id, "documents" => []}} =
+      for args <- [%{}, %{"status" => "open"}] do
+        assert {:ok, %{"reviews" => [%{"id" => id, "status" => "open"}]}} =
+                 call(server, "review_list", args)
+
+        assert id == open.id
+      end
+
+      assert {:ok, %{"reviews" => [%{"id" => id, "status" => "completed"}]}} =
+               call(server, "review_list", %{"status" => "completed"})
+
+      assert id == completed.id
+
+      assert {:ok, %{"reviews" => reviews}} = call(server, "review_list", %{"status" => "all"})
+      assert Enum.sort(Enum.map(reviews, & &1["id"])) == Enum.sort([open.id, completed.id])
+
+      for status <- ["pending", nil] do
+        assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+                 call(server, "review_list", %{"status" => status})
+      end
+
+      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+               call(server, "review_create", %{"title" => "Invalid status", "status" => "all"})
+    end
+  end
+
+  test "status filters compose with archive and text filters", %{server: server} do
+    {:ok, open} = Reviews.create_review(%{title: "Target open"})
+    {:ok, completed} = Reviews.create_review(%{title: "Target finished", status: :completed})
+    {:ok, other} = Reviews.create_review(%{title: "Other", status: :completed})
+    {:ok, _live} = Reviews.create_review(%{title: "Target live", status: :completed})
+
+    for review <- [open, completed, other], do: Reviews.set_archived(review.id, true)
+
+    assert {:ok, %{"reviews" => [%{"id" => id}]}} =
+             call(server, "review_list", %{"archived" => true})
+
+    assert id == open.id
+
+    assert {:ok, %{"reviews" => reviews}} =
+             call(server, "review_list", %{"status" => "all", "archived" => true})
+
+    assert Enum.sort(Enum.map(reviews, & &1["id"])) ==
+             Enum.sort([open.id, completed.id, other.id])
+
+    assert {:ok, %{"reviews" => reviews}} =
+             call(server, "review_list", %{
+               "status" => "all",
+               "archived" => true,
+               "q" => "Target"
+             })
+
+    assert Enum.sort(Enum.map(reviews, & &1["id"])) == Enum.sort([open.id, completed.id])
+
+    assert {:ok, %{"reviews" => [%{"id" => id}]}} =
+             call(server, "review_list", %{
+               "status" => "completed",
+               "archived" => true,
+               "q" => "Target"
+             })
+
+    assert id == completed.id
+  end
+
+  test "every toolset can maintain review notes without a topic" do
+    for toolset <- Toolsets.toolsets() do
+      server = Toolsets.server(toolset)
+
+      assert {:ok, %{"id" => id, "documents" => [], "status" => "open"}} =
                call(server, "review_create", %{
-                 "project_slug" => project.slug,
                  "title" => "Review"
                })
 
@@ -56,10 +151,9 @@ defmodule RintoPMOWeb.MCP.ReviewToolsTest do
   end
 
   test "conflicts and archive guards survive MCP as tool errors", %{
-    server: server,
-    project: project
+    server: server
   } do
-    {:ok, review} = Reviews.create_review(project, %{title: "Review"})
+    {:ok, review} = Reviews.create_review(%{title: "Review"})
     {:ok, document} = Reviews.create_document(review.id, %{title: "Notes"})
 
     args = %{
@@ -85,7 +179,7 @@ defmodule RintoPMOWeb.MCP.ReviewToolsTest do
     assert {:ok, %{"reviews" => []}} = call(server, "review_list", %{})
 
     assert {:ok, %{"reviews" => [_]}} =
-             call(server, "review_list", %{"archived" => true, "project_slug" => project.slug})
+             call(server, "review_list", %{"archived" => true})
 
     assert {:ok, %{"archived_at" => nil}} =
              call(server, "review_restore", %{"review_id" => review.id})

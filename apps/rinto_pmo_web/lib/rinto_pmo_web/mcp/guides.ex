@@ -115,10 +115,16 @@ defmodule RintoPMOWeb.MCP.Guides do
     is in that topic, and its `topic_id` may only repeat it; it cannot be switched \
     to another topic. A document proposal never bypasses human review.
 
-    Review collections use the separate `review_*` tools. Their Markdown notes \
+    Review collections are independent of projects and use the separate `review_*` tools. \
+    They support human-directed review, starting with status `open`. At the user's \
+    direction, use `review_update` to mark `completed` or reopen with `open`; \
+    completion permits editing, while archiving separately makes notes read-only. \
+    Their Markdown notes \
     are saved directly with history; they are not ordinary documents and do not \
     require proposals, adoption, a topic or Pi. Find the collection with \
-    `review_list`, read its directory with `review_show`, then read the notes you \
+    `review_list`, which defaults to open reviews; use `status=completed` for finished \
+    reviews or `status=all` for both statuses. The `archived` filter independently \
+    selects unarchived or archived reviews. Read its directory with `review_show`, then read the notes you \
     need with `review_document_show`. Pass the version you read as `base_version` \
     to `review_document_update`; if it is stale, reread and reconcile. Review \
     content and the decision to review, correct or verify belong to the user \

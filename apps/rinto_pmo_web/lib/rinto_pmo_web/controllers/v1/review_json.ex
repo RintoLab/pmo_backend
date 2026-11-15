@@ -7,18 +7,16 @@ defmodule RintoPMOWeb.V1.ReviewJSON do
     do: %{data: Map.put(summary(review), :documents, Enum.map(documents, &document_summary/1))}
 
   def summary(review) do
-    review
-    |> Map.take([
+    Map.take(review, [
       :id,
-      :project_id,
       :title,
       :description,
+      :status,
       :archived_at,
       :document_count,
       :inserted_at,
       :updated_at
     ])
-    |> Map.put(:project, Map.take(review.project, [:id, :slug, :name, :status]))
   end
 
   def document_summary(document),

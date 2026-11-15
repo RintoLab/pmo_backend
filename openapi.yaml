@@ -40,7 +40,7 @@ servers:
     description: Production
 tags:
 - name: Reviews
-  description: Cross-session review collections with exclusive, directly editable Markdown documents and version history. Independent from ordinary documents and Pi.
+  description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or Pi execution.
 - name: Actors
   description: Global human participants and AI personas.
 - name: AI Models
@@ -129,11 +129,12 @@ paths:
       summary: "List review collections"
       parameters:
         -
-          name: "project_slug"
+          name: "status"
           in: "query"
-          description: "Filter by owning project"
+          description: "Filter by completion status; omit to include both statuses"
           schema:
             type: "string"
+            enum: ["open", "completed"]
         -
           name: "q"
           in: "query"
@@ -143,7 +144,7 @@ paths:
         -
           name: "archived"
           in: "query"
-          description: "List archived reviews instead of active reviews"
+          description: "List archived reviews instead of unarchived reviews, independently of completion status"
           schema:
             type: "boolean"
             default: false
@@ -176,7 +177,7 @@ paths:
         - "Reviews"
       operationId: "createReview"
       summary: "Create a review collection"
-      description: "Independent from ordinary documents and Pi. No execution is started."
+      description: "An independent human-directed review with no project ownership. Starts open by default. No execution is started."
       requestBody:
         required: true
         content:
@@ -248,7 +249,8 @@ paths:
       tags:
         - "Reviews"
       operationId: "updateReview"
-      summary: "Update review title or description"
+      summary: "Update review title, description or completion status"
+      description: "Set status to completed to finish, or open to reopen. Completed reviews remain editable. Archived reviews must be restored before any changes; archiving and restoring preserve completion status."
       requestBody:
         required: true
         content:
@@ -5218,8 +5220,7 @@ components:
       type: "object"
       required:
         - "id"
-        - "project_id"
-        - "project"
+        - "status"
         - "title"
         - "description"
         - "archived_at"
@@ -5230,29 +5231,10 @@ components:
         id:
           type: "string"
           format: "uuid"
-        project_id:
+        status:
           type: "string"
-          format: "uuid"
-        project:
-          type: "object"
-          required:
-            - "id"
-            - "slug"
-            - "name"
-            - "status"
-          properties:
-            id:
-              type: "string"
-              format: "uuid"
-            slug:
-              type: "string"
-            name:
-              type: "string"
-            status:
-              type: "string"
-              enum:
-                - "active"
-                - "archived"
+          enum: ["open", "completed"]
+          description: "Human review completion status, independent of archiving"
         title:
           type: "string"
         description:
@@ -5274,8 +5256,7 @@ components:
       type: "object"
       required:
         - "id"
-        - "project_id"
-        - "project"
+        - "status"
         - "title"
         - "description"
         - "archived_at"
@@ -5287,29 +5268,10 @@ components:
         id:
           type: "string"
           format: "uuid"
-        project_id:
+        status:
           type: "string"
-          format: "uuid"
-        project:
-          type: "object"
-          required:
-            - "id"
-            - "slug"
-            - "name"
-            - "status"
-          properties:
-            id:
-              type: "string"
-              format: "uuid"
-            slug:
-              type: "string"
-            name:
-              type: "string"
-            status:
-              type: "string"
-              enum:
-                - "active"
-                - "archived"
+          enum: ["open", "completed"]
+          description: "Human review completion status, independent of archiving"
         title:
           type: "string"
         description:
@@ -5440,12 +5402,12 @@ components:
     ReviewCreate:
       type: "object"
       required:
-        - "project_slug"
         - "title"
       properties:
-        project_slug:
+        status:
           type: "string"
-          description: "Owning project; immutable after creation"
+          enum: ["open", "completed"]
+          default: "open"
         title:
           type: "string"
           maxLength: 255
@@ -5457,6 +5419,9 @@ components:
       type: "object"
       required: []
       properties:
+        status:
+          type: "string"
+          enum: ["open", "completed"]
         title:
           type: "string"
           maxLength: 255

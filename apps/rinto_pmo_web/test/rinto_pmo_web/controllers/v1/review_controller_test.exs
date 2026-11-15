@@ -3,26 +3,60 @@ defmodule RintoPMOWeb.V1.ReviewControllerTest do
   alias RintoPMO.Reviews
 
   setup do
-    project = insert(:project)
-    {:ok, review} = Reviews.create_review(project, %{title: "Review"})
-    %{project: project, review: review}
+    {:ok, review} = Reviews.create_review(%{title: "Review"})
+    %{review: review}
+  end
+
+  test "completion status can be changed and filtered independently of archiving", %{
+    conn: conn,
+    review: review
+  } do
+    path = "/api/v1/reviews/#{review.id}"
+
+    assert %{"data" => %{"status" => "completed", "archived_at" => nil}} =
+             conn |> patch(path, %{status: "completed"}) |> json_response(200)
+
+    assert %{"data" => []} =
+             conn |> get("/api/v1/reviews", %{status: "open"}) |> json_response(200)
+
+    assert %{"data" => [%{"status" => "completed"}]} =
+             conn |> get("/api/v1/reviews", %{status: "completed"}) |> json_response(200)
+
+    assert response(delete(conn, path), 204) == ""
+
+    assert %{"error" => "review_archived"} =
+             conn |> patch(path, %{status: "open"}) |> json_response(409)
+
+    assert %{"data" => [%{"status" => "completed"}]} =
+             conn
+             |> get("/api/v1/reviews", %{status: "completed", archived: true})
+             |> json_response(200)
+
+    assert %{"data" => %{"status" => "completed"}} =
+             conn |> post(path <> "/restore") |> json_response(200)
+
+    assert %{"data" => %{"status" => "open"}} =
+             conn |> patch(path, %{status: "open"}) |> json_response(200)
+
+    assert %{"details" => %{"status" => [_]}} =
+             conn |> patch(path, %{status: "invalid"}) |> json_response(422)
   end
 
   test "create, list, edit, archive and restore a review", %{
     conn: conn,
-    project: project,
     review: review
   } do
-    assert %{"data" => %{"documents" => [], "project_id" => project_id}} =
+    assert %{"data" => %{"documents" => [], "status" => "open"} = created} =
              conn
-             |> post("/api/v1/reviews", %{project_slug: project.slug, title: "New"})
+             |> post("/api/v1/reviews", %{title: "New"})
              |> json_response(201)
 
-    assert project_id == project.id
+    refute Map.has_key?(created, "project_id")
+    refute Map.has_key?(created, "project")
 
     assert %{"data" => [%{"id" => id}]} =
              conn
-             |> get("/api/v1/reviews", %{project_slug: project.slug, q: "Review"})
+             |> get("/api/v1/reviews", %{status: "open", q: "Review"})
              |> json_response(200)
 
     assert id == review.id
@@ -87,9 +121,11 @@ defmodule RintoPMOWeb.V1.ReviewControllerTest do
     conn: conn,
     review: review
   } do
-    assert conn |> post("/api/v1/reviews", %{title: "Missing project"}) |> json_response(400)
+    assert conn
+           |> post("/api/v1/reviews", %{title: "Invalid", status: "pending"})
+           |> json_response(422)
 
-    for params <- [%{archived: "maybe"}, %{q: ["bad"]}, %{project_slug: ""}] do
+    for params <- [%{archived: "maybe"}, %{q: ["bad"]}, %{status: "pending"}] do
       assert conn |> get("/api/v1/reviews", params) |> json_response(400)
     end
 

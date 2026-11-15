@@ -1,12 +1,11 @@
 defmodule RintoPMOWeb.V1.ReviewFilter do
   @moduledoc "Shared REST and MCP review filters."
-  alias RintoPMO.Projects
 
   def parse(params) do
     with {:ok, q} <- query(params),
          {:ok, archived} <- archived(params["archived"]),
-         {:ok, project_id} <- project(params["project_slug"]) do
-      {:ok, %{q: q, archived: archived, project_id: project_id}}
+         {:ok, status} <- status(params["status"]) do
+      {:ok, %{q: q, archived: archived, status: status}}
     end
   end
 
@@ -21,10 +20,8 @@ defmodule RintoPMOWeb.V1.ReviewFilter do
   defp archived(value) when value in [true, "true"], do: {:ok, true}
   defp archived(_value), do: {:error, :bad_request, %{archived: ["must be a boolean"]}}
 
-  defp project(nil), do: {:ok, nil}
-
-  defp project(slug) when is_binary(slug) and slug != "",
-    do: {:ok, Projects.get_project_by_slug!(slug).id}
-
-  defp project(_value), do: {:error, :bad_request, %{project_slug: ["is invalid"]}}
+  defp status(nil), do: {:ok, nil}
+  defp status("open"), do: {:ok, :open}
+  defp status("completed"), do: {:ok, :completed}
+  defp status(_value), do: {:error, :bad_request, %{status: ["must be open or completed"]}}
 end

@@ -6,9 +6,49 @@ defmodule RintoPMO.ReviewsTest do
   alias RintoPMO.Reviews.ReviewDocument
 
   setup do
-    project = insert(:project)
-    {:ok, review} = Reviews.create_review(project, %{title: "  Cross-session review  "})
-    %{project: project, review: review}
+    {:ok, review} = Reviews.create_review(%{title: "  Cross-session review  "})
+    %{review: review}
+  end
+
+  test "independent reviews can complete and reopen without changing notes or archive state", %{
+    review: review
+  } do
+    assert Repo.aggregate("projects", :count) == 0
+    assert review.status == :open
+    {:ok, document} = Reviews.create_document(review.id, %{title: "Notes", markdown: "Findings"})
+    {:ok, completed} = Reviews.update_review(review.id, %{status: "completed"})
+    assert completed.status == :completed
+    assert is_nil(completed.archived_at)
+    assert Reviews.list_reviews(%{status: :open}) == []
+    assert [%{id: id}] = Reviews.list_reviews(%{status: :completed})
+    assert id == review.id
+    assert [%{id: ^id}] = Reviews.list_reviews()
+
+    assert {:ok, %{version: 2}} =
+             Reviews.update_document(review.id, document.id, %{base_version: 1, markdown: "Final"})
+
+    assert Reviews.get_review!(review.id).status == :completed
+    {:ok, _} = Reviews.set_archived(review.id, true)
+    assert Reviews.list_reviews(%{status: :completed}) == []
+    assert [%{status: :completed}] = Reviews.list_reviews(%{archived: true, status: :completed})
+    assert Reviews.list_reviews(%{archived: true, status: :open}) == []
+    assert {:error, :review_archived} = Reviews.update_review(review.id, %{status: :open})
+    assert {:ok, %{status: :completed}} = Reviews.set_archived(review.id, false)
+    assert {:ok, %{status: :open}} = Reviews.update_review(review.id, %{status: :open})
+    assert Reviews.get_document!(review.id, document.id).markdown == "Final"
+    assert length(Reviews.list_revisions(review.id, document.id)) == 2
+  end
+
+  test "invalid completion states are refused without changing the review", %{review: review} do
+    for status <- [nil, "", "pending", 1] do
+      assert {:error, %Ecto.Changeset{}} =
+               Reviews.create_review(%{title: "Invalid", status: status})
+
+      assert {:error, %Ecto.Changeset{}} = Reviews.update_review(review.id, %{status: status})
+    end
+
+    assert Reviews.get_review!(review.id).status == :open
+    assert length(Reviews.list_reviews()) == 1
   end
 
   test "notes save immediately, preserve arbitrary Markdown and create no ordinary documents or work",
@@ -114,10 +154,9 @@ defmodule RintoPMO.ReviewsTest do
   end
 
   test "ownership is exclusive and immutable, including historical snapshots", %{
-    project: project,
     review: review
   } do
-    {:ok, other} = Reviews.create_review(project, %{title: "Other"})
+    {:ok, other} = Reviews.create_review(%{title: "Other"})
     {:ok, document} = Reviews.create_document(review.id, %{title: "Notes", review_id: other.id})
     assert document.review_id == review.id
 
@@ -165,17 +204,16 @@ defmodule RintoPMO.ReviewsTest do
              Reviews.update_document(review.id, document.id, %{base_version: 1, markdown: "new"})
   end
 
-  test "project and literal text filters isolate results; directory reads omit bodies", %{
-    project: project,
+  test "status and literal text filters isolate results; directory reads omit bodies", %{
     review: review
   } do
-    {:ok, _other} = Reviews.create_review(insert(:project), %{title: "Elsewhere"})
+    {:ok, _other} = Reviews.create_review(%{title: "Elsewhere", status: :completed})
 
     {:ok, document} =
       Reviews.create_document(review.id, %{title: "Notes", markdown: "Progress: 50%_done"})
 
     {:ok, _another} = Reviews.create_document(review.id, %{title: "Other", markdown: "50xxdone"})
-    assert [%{id: id}] = Reviews.list_reviews(%{project_id: project.id, q: "SESSION"})
+    assert [%{id: id}] = Reviews.list_reviews(%{status: :open, q: "SESSION"})
     assert id == review.id
     assert [%{id: found}] = Reviews.list_documents(review.id, "50%_")
     assert found == document.id
