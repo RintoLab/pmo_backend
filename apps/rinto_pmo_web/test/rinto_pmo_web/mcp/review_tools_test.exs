@@ -8,6 +8,31 @@ defmodule RintoPMOWeb.MCP.ReviewToolsTest do
     %{server: Toolsets.server(:all)}
   end
 
+  test "every toolset can save and discover cross-session meta as JSON" do
+    for toolset <- Toolsets.toolsets() do
+      server = Toolsets.server(toolset)
+      title = "Meta for #{toolset}"
+      meta = %{"repository" => "rinto/pmo", "branch" => "main", "refs" => ["task-1", nil]}
+
+      assert {:ok, %{"id" => id, "meta" => ^meta}} =
+               call(server, "review_create", %{"title" => title, "meta" => meta})
+
+      assert {:ok, %{"reviews" => [%{"id" => ^id, "meta" => ^meta}]}} =
+               call(server, "review_list", %{"q" => title})
+
+      assert {:ok, %{"meta" => ^meta}} =
+               call(server, "review_update", %{"review_id" => id, "description" => "Updated"})
+
+      for replacement <- [%{"purpose" => "Follow-up"}, ["main", 1], false, 0, "", nil] do
+        assert {:ok, %{"meta" => ^replacement}} =
+                 call(server, "review_update", %{"review_id" => id, "meta" => replacement})
+
+        assert {:ok, %{"reviews" => [%{"meta" => ^replacement}]}} =
+                 call(server, "review_list", %{"q" => title})
+      end
+    end
+  end
+
   test "review completion and reopening need no project", %{server: server} do
     assert {:ok, %{"id" => id, "status" => "open"} = review} =
              call(server, "review_create", %{"title" => "Manual audit"})

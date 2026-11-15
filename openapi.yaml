@@ -5216,11 +5216,29 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
   schemas:
+    ReviewMeta:
+      description: >
+        JSON context for agents to select this review across sessions, such as
+        repository, branch, task references or purpose. No prescribed keys.
+        Stored as JSONB and returned in list and detail responses. Defaults to
+        an empty object. On update, replaces the entire value; omission preserves
+        the current value and null clears it.
+      default: {}
+      oneOf:
+        - type: object
+          additionalProperties: true
+          nullable: true
+        - type: array
+          items: {}
+        - type: string
+        - type: number
+        - type: boolean
     Review:
       type: "object"
       required:
         - "id"
         - "status"
+        - "meta"
         - "title"
         - "description"
         - "archived_at"
@@ -5235,6 +5253,8 @@ components:
           type: "string"
           enum: ["open", "completed"]
           description: "Human review completion status, independent of archiving"
+        meta:
+          "$ref": "#/components/schemas/ReviewMeta"
         title:
           type: "string"
         description:
@@ -5257,6 +5277,7 @@ components:
       required:
         - "id"
         - "status"
+        - "meta"
         - "title"
         - "description"
         - "archived_at"
@@ -5272,6 +5293,8 @@ components:
           type: "string"
           enum: ["open", "completed"]
           description: "Human review completion status, independent of archiving"
+        meta:
+          "$ref": "#/components/schemas/ReviewMeta"
         title:
           type: "string"
         description:
@@ -5404,6 +5427,8 @@ components:
       required:
         - "title"
       properties:
+        meta:
+          "$ref": "#/components/schemas/ReviewMeta"
         status:
           type: "string"
           enum: ["open", "completed"]
@@ -5419,6 +5444,8 @@ components:
       type: "object"
       required: []
       properties:
+        meta:
+          "$ref": "#/components/schemas/ReviewMeta"
         status:
           type: "string"
           enum: ["open", "completed"]

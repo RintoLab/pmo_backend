@@ -130,6 +130,15 @@ defmodule RintoPMOWeb.MCP.Guides do
     content and the decision to review, correct or verify belong to the user \
     and their external agent; these tools never execute that work themselves.
 
+    Each review has a `meta` JSON value, returned by `review_list` and `review_show`. \
+    Store stable selection context there, such as repository, branch, task references \
+    or purpose, so later sessions can match their context to an existing review. \
+    Inspect candidates' meta before choosing; if multiple reviews match, ask the user. \
+    Meta defaults to `{}` and has no prescribed keys. Set it with `review_create` or \
+    `review_update`: supplying meta replaces the whole value, omitting it preserves \
+    the current value, and null clears it. The server stores this context but does \
+    not itself select a review or start work.
+
     Before following any of the workflows below, call `guide` with its name and \
     follow what it says. The guides carry the rules the tool descriptions do not: \
     when to claim, how to report, why document changes are proposals that a \

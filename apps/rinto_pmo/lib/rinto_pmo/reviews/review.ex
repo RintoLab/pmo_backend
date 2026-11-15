@@ -6,6 +6,7 @@ defmodule RintoPMO.Reviews.Review do
     field :title, :string
     field :description, :string, default: ""
     field :status, Ecto.Enum, values: [:open, :completed], default: :open
+    field :meta, RintoPMO.Reviews.Meta, default: %{}
     field :archived_at, :utc_datetime_usec
     field :document_count, :integer, virtual: true, default: 0
     timestamps()
@@ -13,7 +14,7 @@ defmodule RintoPMO.Reviews.Review do
 
   def changeset(review, attrs) do
     review
-    |> cast(attrs, [:title, :description, :status], empty_values: [])
+    |> cast(attrs, [:title, :description, :status, :meta], empty_values: [])
     |> update_change(:title, &trim_title/1)
     |> validate_required([:title, :status])
     |> validate_length(:title, min: 1, max: 255)

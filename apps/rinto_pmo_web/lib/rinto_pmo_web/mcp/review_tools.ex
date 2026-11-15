@@ -23,7 +23,7 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
       tool(
         "review_list",
         &__MODULE__.review_list/2,
-        "Find independent reviews by title, description or completion status. Defaults to open; use status=completed for finished reviews or status=all for both statuses. Archived reviews are listed only when archived=true.",
+        "Find independent reviews by title, description or completion status. Each result includes meta for selecting the relevant review across sessions. Defaults to open; use status=completed for finished reviews or status=all for both statuses. Archived reviews are listed only when archived=true.",
         %{
           "status" =>
             Schema.enum(
@@ -56,6 +56,11 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
         %{
           "title" => Schema.string("Review title"),
           "status" => Schema.enum("Completion status; defaults to open", ["open", "completed"]),
+          "meta" => %{
+            "description" =>
+              "Any JSON value with context for selecting this review in later sessions, such as repository, branch or purpose. Defaults to an empty object.",
+            "default" => %{}
+          },
           "description" =>
             Schema.string("Short description to help later sessions find the review")
         },
@@ -64,11 +69,15 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
       tool(
         "review_update",
         &__MODULE__.review_update/2,
-        "Update the review title, description or completion status at the user's direction. Set status to completed to finish or open to reopen. Completion permits editing; archiving is separate.",
+        "Update the review title, description, completion status or meta at the user's direction. Set status to completed to finish or open to reopen. Completion permits editing; archiving is separate.",
         Map.merge(review, %{
           "title" => Schema.string("New title"),
           "description" => Schema.string("New description; empty clears it"),
-          "status" => Schema.enum("New completion status", ["open", "completed"])
+          "status" => Schema.enum("New completion status", ["open", "completed"]),
+          "meta" => %{
+            "description" =>
+              "Replace the entire meta JSON value; omitted preserves it, null clears it. Read and retain any existing keys you still need. Returned by review_list for selection across sessions."
+          }
         }),
         ["review_id"]
       ),

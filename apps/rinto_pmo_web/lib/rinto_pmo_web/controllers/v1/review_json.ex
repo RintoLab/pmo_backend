@@ -12,6 +12,7 @@ defmodule RintoPMOWeb.V1.ReviewJSON do
       :title,
       :description,
       :status,
+      :meta,
       :archived_at,
       :document_count,
       :inserted_at,

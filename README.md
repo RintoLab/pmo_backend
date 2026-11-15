@@ -39,6 +39,14 @@ Completion still permits editing. Archiving is separate: archived reviews
 retain their completion status, remain readable, and must be restored before
 further editing or status changes.
 
+Each review also has `meta`, an arbitrary JSON value stored as PostgreSQL JSONB
+and returned by both list and detail responses. It defaults to `{}` for new and
+existing reviews. Agents can save stable context such as repository, branch,
+task references or purpose to select the relevant review in later sessions.
+REST create/update and MCP `review_create`/`review_update` accept `meta`:
+supplying it replaces the entire value, omitting it preserves the current value,
+and `null` clears it. There are no prescribed keys or server-side selection rules.
+
 The REST entry point is `/api/v1/reviews`; each review exposes `/documents`, and
 each document exposes `/revisions`. Directory responses omit Markdown bodies.
 Both review discovery and document search support a literal `q` substring.

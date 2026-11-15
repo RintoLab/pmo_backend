@@ -7,6 +7,40 @@ defmodule RintoPMOWeb.V1.ReviewControllerTest do
     %{review: review}
   end
 
+  test "meta can be saved and discovered in REST lists without reading documents", %{
+    conn: conn,
+    review: review
+  } do
+    assert %{"data" => %{"meta" => %{}}} =
+             conn |> get("/api/v1/reviews/#{review.id}") |> json_response(200)
+
+    meta = %{"repository" => "rinto/pmo", "branch" => "main", "refs" => ["task-1", nil]}
+
+    assert %{"data" => %{"id" => id, "meta" => ^meta}} =
+             conn
+             |> post("/api/v1/reviews", %{title: "Selected review", meta: meta})
+             |> json_response(201)
+
+    assert %{"data" => [%{"id" => ^id, "meta" => ^meta}]} =
+             conn |> get("/api/v1/reviews", %{q: "Selected"}) |> json_response(200)
+
+    path = "/api/v1/reviews/#{id}"
+
+    assert %{"data" => %{"meta" => ^meta}} =
+             conn |> patch(path, %{description: "Updated"}) |> json_response(200)
+
+    for replacement <- [%{"purpose" => "Follow-up"}, ["main", 1], false, 0, "", nil] do
+      assert %{"data" => %{"meta" => ^replacement}} =
+               conn |> patch(path, %{meta: replacement}) |> json_response(200)
+
+      assert %{"data" => [%{"meta" => ^replacement}]} =
+               conn |> get("/api/v1/reviews", %{q: "Selected"}) |> json_response(200)
+    end
+
+    assert %{"details" => %{"meta" => [_]}} =
+             conn |> patch(path, %{meta: %{"invalid" => "nul\0"}}) |> json_response(422)
+  end
+
   test "completion status can be changed and filtered independently of archiving", %{
     conn: conn,
     review: review

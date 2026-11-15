@@ -10,6 +10,78 @@ defmodule RintoPMO.ReviewsTest do
     %{review: review}
   end
 
+  test "meta is JSONB context preserved by unrelated edits and archive operations", %{
+    review: review
+  } do
+    assert review.meta == %{}
+
+    meta = %{
+      "repository" => "rinto/pmo",
+      "branch" => "main",
+      "context" => %{"refs" => ["task-1"]}
+    }
+
+    assert {:ok, %{meta: ^meta}} = Reviews.update_review(review.id, %{meta: meta})
+    assert Reviews.get_review!(review.id).meta == meta
+    assert [%{meta: ^meta}] = Reviews.list_reviews()
+
+    assert %{rows: [["jsonb", ^meta]]} =
+             Repo.query!("SELECT pg_typeof(meta)::text, meta FROM reviews WHERE id = $1", [
+               Ecto.UUID.dump!(review.id)
+             ])
+
+    assert {:ok, %{meta: ^meta}} =
+             Reviews.update_review(review.id, %{title: "Renamed", status: :completed})
+
+    assert {:ok, %{meta: ^meta}} = Reviews.set_archived(review.id, true)
+    assert {:error, :review_archived} = Reviews.update_review(review.id, %{meta: %{}})
+    assert {:ok, %{meta: ^meta}} = Reviews.set_archived(review.id, false)
+
+    replacement = %{"context" => %{"purpose" => "Follow-up"}}
+    assert {:ok, %{meta: ^replacement}} = Reviews.update_review(review.id, %{meta: replacement})
+    assert Reviews.get_review!(review.id).meta == replacement
+    assert {:ok, %{meta: nil}} = Reviews.update_review(review.id, %{meta: nil})
+    assert Reviews.get_review!(review.id).meta == nil
+  end
+
+  test "meta round-trips JSON objects, arrays and scalars" do
+    for meta <- [
+          %{"nested" => [true, false, nil, 4.5]},
+          [],
+          [1, "main"],
+          "",
+          "main",
+          0,
+          4.5,
+          true,
+          false,
+          nil
+        ] do
+      assert {:ok, review} = Reviews.create_review(%{title: "JSON context", meta: meta})
+      assert review.meta == meta
+      assert Reviews.get_review!(review.id).meta == meta
+    end
+  end
+
+  test "invalid JSONB values fail validation without changing meta", %{review: review} do
+    for meta <- [
+          {:not, :json},
+          %{1 => "key"},
+          %{"nested" => self()},
+          [1 | 2],
+          <<255>>,
+          "nul\0",
+          %{"nul\0" => true}
+        ] do
+      assert {:error, %Ecto.Changeset{errors: errors}} =
+               Reviews.update_review(review.id, %{meta: meta})
+
+      assert Keyword.has_key?(errors, :meta)
+    end
+
+    assert Reviews.get_review!(review.id).meta == %{}
+  end
+
   test "independent reviews can complete and reopen without changing notes or archive state", %{
     review: review
   } do
