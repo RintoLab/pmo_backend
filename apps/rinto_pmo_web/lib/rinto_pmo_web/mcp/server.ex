@@ -35,6 +35,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.TaskTools
   alias RintoPMOWeb.MCP.Toolsets
   alias RintoPMOWeb.MCP.TopicTools
+  alias RintoPMOWeb.MCP.WorksetTools
 
   @doc "The definition of the server a `RintoPMOWeb.MCP.ToolsetServer` module serves."
   @spec build(module(), atom(), keyword()) :: FastestMCP.Server.t()
@@ -55,6 +56,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> ActorTools.register(toolset)
     |> ProjectTools.register(toolset)
     |> RequirementTools.register(toolset)
+    |> WorksetTools.register(toolset)
     |> ReviewTools.register(toolset)
     |> TaskTools.register(toolset)
     |> DocumentTools.register(toolset)

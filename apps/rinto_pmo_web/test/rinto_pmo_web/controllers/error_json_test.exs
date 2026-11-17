@@ -31,8 +31,8 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {409, "The document has changed since the provided base revision.",
        %{base_version: 2, current_version: 3, diff: []}},
     stale_review_document:
-      {409, "The review document has changed. Read the latest version before saving again.", %{}},
-    review_archived: {409, "The review is archived. Restore it before making changes.", %{}},
+      {409, "The workset document has changed. Read the latest version before saving again.", %{}},
+    review_archived: {409, "The workset is archived. Restore it before making changes.", %{}},
     task_state_conflict:
       {409, "The task is no longer in the expected state.", %{current_status: "in_progress"}},
     task_already_claimed:

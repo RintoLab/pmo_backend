@@ -1,6 +1,7 @@
 defmodule RintoPMO.Reviews do
   @moduledoc """
-  Independent review collections for human-directed work across sessions.
+  Worksets organize temporary documents around a purpose for human-directed work
+  across sessions. The historical Reviews module and tables retain existing data.
 
   Reviews start open and can be marked completed or reopened. Completion does
   not prevent editing; archiving separately makes the collection read-only.

@@ -1,7 +1,9 @@
 defmodule RintoPMOWeb.V1.ReferenceControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
+  alias RintoPMO.References.Resolver
   alias RintoPMO.References.ResolverMock
+  alias RintoPMO.Reviews
 
   defp resolved(fields) do
     Map.merge(
@@ -52,6 +54,33 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
     assert [data] = json_response(conn, 200)["data"]
     assert data["project_slug"] == "product"
     assert data["type"] == "requirement"
+  end
+
+  test "POST resolve reads worksets through the real resolver", %{conn: conn} do
+    {:ok, workset} = Reviews.create_review(%{title: "调查", description: "对照方案"})
+    {:ok, _} = Reviews.set_archived(workset.id, true)
+    target = "rinto://workset/#{workset.id}"
+    missing = "rinto://workset/#{UUIDv7.generate()}"
+    expect(ResolverMock, :resolve, &Resolver.resolve/1)
+
+    assert %{"data" => [active, absent, invalid]} =
+             conn
+             |> post(~p"/api/v1/references/resolve", %{
+               uris: [target, missing, "rinto://workset/not-an-id"]
+             })
+             |> json_response(200)
+
+    assert %{
+             "uri" => ^target,
+             "type" => "workset",
+             "state" => "ok",
+             "title" => "调查",
+             "excerpt" => "对照方案",
+             "archived" => true
+           } = active
+
+    assert absent["state"] == "broken"
+    assert invalid["state"] == "invalid"
   end
 
   test "POST resolve carries the document a block sits in", %{conn: conn} do

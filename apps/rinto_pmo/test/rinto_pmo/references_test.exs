@@ -18,6 +18,7 @@ defmodule RintoPMO.ReferencesTest do
         "rinto://proposal/#{@id}",
         "rinto://task/#{@id}",
         "rinto://requirement/#{@id}",
+        "rinto://workset/#{@id}",
         "rinto://conversation/#{@id}",
         "rinto://attachment/#{@id}"
       ]
@@ -66,6 +67,7 @@ defmodule RintoPMO.ReferencesTest do
     test "rejects a known type whose key is not shaped like its identifier" do
       assert References.parse("rinto://task/not-a-uuid") == :error
       assert References.parse("rinto://requirement/not-a-uuid") == :error
+      assert References.parse("rinto://workset/not-a-uuid") == :error
       assert References.parse("rinto://project/not a slug") == :error
     end
   end
@@ -100,7 +102,7 @@ defmodule RintoPMO.ReferencesTest do
 
   describe "types/0" do
     test "every linkable type is searchable, apart from types without a vector projection" do
-      unsearchable = ["proposal", "attachment", "requirement"]
+      unsearchable = ["proposal", "attachment", "requirement", "workset"]
 
       for {type, capabilities} <- References.types(),
           capabilities.linkable,
@@ -117,6 +119,14 @@ defmodule RintoPMO.ReferencesTest do
       conversation = References.types()["conversation"]
       assert conversation.linkable
       refute conversation.expandable
+    end
+
+    test "worksets are addressable without expanding their temporary documents" do
+      assert {:ok, reference} = References.parse("rinto://workset/#{@id}")
+      assert References.linkable?(reference)
+      assert References.id(reference) == @id
+      refute References.expandable?(reference)
+      refute References.searchable?(reference)
     end
   end
 

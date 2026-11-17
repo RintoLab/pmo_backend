@@ -68,6 +68,7 @@ defmodule RintoPMO.References.Resolver do
   alias RintoPMO.References
   alias RintoPMO.References.Reference
   alias RintoPMO.Requirements.Requirement
+  alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
   alias RintoPMO.Text
 
@@ -244,6 +245,22 @@ defmodule RintoPMO.References.Resolver do
   end
 
   # Loading
+
+  defp load("workset", ids) do
+    Review
+    |> where([workset], workset.id in ^ids)
+    |> select([workset], map(workset, [:id, :title, :description, :status, :archived_at]))
+    |> Repo.all()
+    |> Map.new(fn workset ->
+      {workset.id,
+       projection(%{
+         title: workset.title,
+         subtitle: to_string(workset.status),
+         excerpt: excerpt(workset.description),
+         archived: not is_nil(workset.archived_at)
+       })}
+    end)
+  end
 
   defp load("project", slugs) do
     Project

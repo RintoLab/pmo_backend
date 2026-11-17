@@ -39,6 +39,8 @@ servers:
   - url: https://pmo-api.kenton.wang/api/v1
     description: Production
 tags:
+- name: Worksets
+  description: Purpose-driven collections of temporary documents for human and agent collaboration, with completion, direct Markdown editing and version history.
 - name: Reviews
   description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or Pi execution.
 - name: Actors
@@ -121,8 +123,505 @@ tags:
 
     Deliberately runtime state rather than deploy configuration: which model does a job is tuned by reading what came back, and a config file would make each adjustment a release. The set of jobs is fixed -- a role exists because code reads it by name -- so there is no `POST`.
 paths:
+  "/worksets":
+    get:
+      tags:
+        - "Worksets"
+      operationId: "listWorksets"
+      summary: "List workset collections"
+      parameters:
+        -
+          name: "status"
+          in: "query"
+          description: "Filter by completion status; omit to include both statuses"
+          schema:
+            type: "string"
+            enum: ["open", "completed"]
+        -
+          name: "q"
+          in: "query"
+          description: "Literal substring in title or description, case insensitive"
+          schema:
+            type: "string"
+        -
+          name: "archived"
+          in: "query"
+          description: "List archived worksets instead of unarchived worksets, independently of completion status"
+          schema:
+            type: "boolean"
+            default: false
+      responses:
+        "200":
+          description: "Resource directory without Markdown bodies"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      "$ref": "#/components/schemas/Workset"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    post:
+      tags:
+        - "Worksets"
+      operationId: "createWorkset"
+      summary: "Create a workset collection"
+      description: "An independent human-directed workset with no project ownership. Starts open by default. No execution is started."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/WorksetCreate"
+      responses:
+        "201":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+  "/worksets/{id}":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Workset ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Worksets"
+      operationId: "showWorkset"
+      summary: "Read a workset and its document directory"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    patch:
+      tags:
+        - "Worksets"
+      operationId: "updateWorkset"
+      summary: "Update workset title, description or completion status"
+      description: "Set status to completed to finish, or open to reopen. Completed worksets remain editable. Archived worksets must be restored before any changes; archiving and restoring preserve completion status."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/WorksetUpdate"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          description: "review_archived or stale_review_document; nothing was written"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+    delete:
+      tags:
+        - "Worksets"
+      operationId: "archiveWorkset"
+      summary: "Archive a workset and retain its documents"
+      responses:
+        "204":
+          description: "Archived; content retained"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/worksets/{id}/restore":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Workset ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      tags:
+        - "Worksets"
+      operationId: "restoreWorkset"
+      summary: "Restore an archived workset"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDetail"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/worksets/{id}/documents":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Workset ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Worksets"
+      operationId: "listWorksetDocuments"
+      summary: "List or search workset documents"
+      parameters:
+        -
+          name: "q"
+          in: "query"
+          description: "Literal substring in title or Markdown, case insensitive"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Resource directory without Markdown bodies"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      "$ref": "#/components/schemas/WorksetDocumentSummary"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    post:
+      tags:
+        - "Worksets"
+      operationId: "createWorksetDocument"
+      summary: "Directly save a workset document"
+      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption, conversation or Pi is required. Content never appears in the ordinary documents API."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/WorksetDocumentCreate"
+      responses:
+        "201":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDocument"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          description: "review_archived or stale_review_document; nothing was written"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+  "/worksets/{id}/documents/{document_id}":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Workset ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "document_id"
+        in: "path"
+        description: "Document owned by this workset"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Worksets"
+      operationId: "showWorksetDocument"
+      summary: "Read current workset Markdown and version"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDocument"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    patch:
+      tags:
+        - "Worksets"
+      operationId: "updateWorksetDocument"
+      summary: "Directly update Markdown with a version guard"
+      description: "Only title and Markdown may change; ownership is immutable. Saves update content and append history atomically. No-op saves retain the version. To restore history, save its content against the current base_version. A stale version returns stale_review_document (409); archived worksets return review_archived (409)."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/WorksetDocumentUpdate"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDocument"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          description: "review_archived or stale_review_document; nothing was written"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+  "/worksets/{id}/documents/{document_id}/revisions":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Workset ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "document_id"
+        in: "path"
+        description: "Document owned by this workset"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Worksets"
+      operationId: "listWorksetDocumentRevisions"
+      summary: "List immutable saved versions, newest first"
+      responses:
+        "200":
+          description: "Resource directory without Markdown bodies"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    type: "array"
+                    items:
+                      "$ref": "#/components/schemas/WorksetDocumentRevisionSummary"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}":
+    parameters:
+      -
+        name: "id"
+        in: "path"
+        description: "Workset ID"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "document_id"
+        in: "path"
+        description: "Document owned by this workset"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "revision_id"
+        in: "path"
+        description: "Snapshot owned by this document"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags:
+        - "Worksets"
+      operationId: "showWorksetDocumentRevision"
+      summary: "Read historical Markdown"
+      responses:
+        "200":
+          description: "Saved resource"
+          content:
+            "application/json":
+              schema:
+                type: "object"
+                required:
+                  - "data"
+                properties:
+                  data:
+                    "$ref": "#/components/schemas/WorksetDocumentRevision"
+        "400":
+          description: "Invalid identifiers or filters"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/reviews":
     get:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "listReviews"
@@ -173,6 +672,7 @@ paths:
         "404":
           "$ref": "#/components/responses/NotFound"
     post:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "createReview"
@@ -219,6 +719,7 @@ paths:
           type: "string"
           format: "uuid"
     get:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "showReview"
@@ -246,6 +747,7 @@ paths:
         "404":
           "$ref": "#/components/responses/NotFound"
     patch:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "updateReview"
@@ -288,6 +790,7 @@ paths:
         "422":
           "$ref": "#/components/responses/ValidationError"
     delete:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "archiveReview"
@@ -316,6 +819,7 @@ paths:
           type: "string"
           format: "uuid"
     post:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "restoreReview"
@@ -353,6 +857,7 @@ paths:
           type: "string"
           format: "uuid"
     get:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "listReviewDocuments"
@@ -389,6 +894,7 @@ paths:
         "404":
           "$ref": "#/components/responses/NotFound"
     post:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "createReviewDocument"
@@ -449,6 +955,7 @@ paths:
           type: "string"
           format: "uuid"
     get:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "showReviewDocument"
@@ -476,6 +983,7 @@ paths:
         "404":
           "$ref": "#/components/responses/NotFound"
     patch:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "updateReviewDocument"
@@ -536,6 +1044,7 @@ paths:
           type: "string"
           format: "uuid"
     get:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "listReviewDocumentRevisions"
@@ -591,6 +1100,7 @@ paths:
           type: "string"
           format: "uuid"
     get:
+      deprecated: true
       tags:
         - "Reviews"
       operationId: "showReviewDocumentRevision"
@@ -5216,6 +5726,273 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
   schemas:
+    WorksetMeta:
+      description: >
+        JSON context for agents to select this workset across sessions, such as
+        repository, branch, task references or purpose. No prescribed keys.
+        Stored as JSONB and returned in list and detail responses. Defaults to
+        an empty object. On update, replaces the entire value; omission preserves
+        the current value and null clears it.
+      default: {}
+      oneOf:
+        - type: object
+          additionalProperties: true
+          nullable: true
+        - type: array
+          items: {}
+        - type: string
+        - type: number
+        - type: boolean
+    Workset:
+      type: "object"
+      required:
+        - "id"
+        - "status"
+        - "meta"
+        - "title"
+        - "description"
+        - "archived_at"
+        - "document_count"
+        - "inserted_at"
+        - "updated_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+          enum: ["open", "completed"]
+          description: "Human workset completion status, independent of archiving"
+        meta:
+          "$ref": "#/components/schemas/WorksetMeta"
+        title:
+          type: "string"
+        description:
+          type: "string"
+        archived_at:
+          type: "string"
+          format: "date-time"
+          nullable: true
+        document_count:
+          type: "integer"
+          minimum: 0
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    WorksetDetail:
+      type: "object"
+      required:
+        - "id"
+        - "status"
+        - "meta"
+        - "title"
+        - "description"
+        - "archived_at"
+        - "document_count"
+        - "inserted_at"
+        - "updated_at"
+        - "documents"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+          enum: ["open", "completed"]
+          description: "Human workset completion status, independent of archiving"
+        meta:
+          "$ref": "#/components/schemas/WorksetMeta"
+        title:
+          type: "string"
+        description:
+          type: "string"
+        archived_at:
+          type: "string"
+          format: "date-time"
+          nullable: true
+        document_count:
+          type: "integer"
+          minimum: 0
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+        documents:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/WorksetDocumentSummary"
+    WorksetDocumentSummary:
+      type: "object"
+      required:
+        - "id"
+        - "workset_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+        - "updated_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        workset_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+    WorksetDocument:
+      type: "object"
+      required:
+        - "id"
+        - "workset_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+        - "updated_at"
+        - "markdown"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        workset_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        updated_at:
+          type: "string"
+          format: "date-time"
+        markdown:
+          type: "string"
+    WorksetDocumentRevisionSummary:
+      type: "object"
+      required:
+        - "id"
+        - "document_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        document_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+    WorksetDocumentRevision:
+      type: "object"
+      required:
+        - "id"
+        - "document_id"
+        - "title"
+        - "version"
+        - "inserted_at"
+        - "markdown"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        document_id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+        version:
+          type: "integer"
+          minimum: 1
+        inserted_at:
+          type: "string"
+          format: "date-time"
+        markdown:
+          type: "string"
+    WorksetCreate:
+      type: "object"
+      required:
+        - "title"
+      properties:
+        meta:
+          "$ref": "#/components/schemas/WorksetMeta"
+        status:
+          type: "string"
+          enum: ["open", "completed"]
+          default: "open"
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        description:
+          type: "string"
+          default: ""
+    WorksetUpdate:
+      type: "object"
+      required: []
+      properties:
+        meta:
+          "$ref": "#/components/schemas/WorksetMeta"
+        status:
+          type: "string"
+          enum: ["open", "completed"]
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        description:
+          type: "string"
+    WorksetDocumentCreate:
+      type: "object"
+      required:
+        - "title"
+      properties:
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        markdown:
+          type: "string"
+          default: ""
+    WorksetDocumentUpdate:
+      type: "object"
+      required:
+        - "base_version"
+      properties:
+        base_version:
+          type: "integer"
+          minimum: 1
+          description: "Version read before editing. A stale version returns 409 without writing."
+        title:
+          type: "string"
+          maxLength: 255
+          minLength: 1
+        markdown:
+          type: "string"
+          description: "Direct replacement; empty string clears content."
     ReviewMeta:
       description: >
         JSON context for agents to select this review across sessions, such as
@@ -6634,7 +7411,7 @@ components:
           nullable: true
           description: >
             The addressed type, or `null` when the URI did not parse. One of
-            `project`, `document`, `block`, `annotation`, `proposal`, `task`, `requirement`,
+            `project`, `document`, `block`, `annotation`, `proposal`, `task`, `requirement`, `workset`,
             `conversation`, `attachment` -- or a type this build does not know,
             which is reported rather than refused.
           example: task
@@ -6666,7 +7443,8 @@ components:
           nullable: true
           description: >
             A one-line qualifier for a preview -- a status, a document title, a
-            mime type. Absent for a conversation, which gives up only its title.
+            mime type. Worksets return their `open` or `completed` status.
+            Absent for a conversation, which gives up only its title.
         excerpt:
           type: string
           nullable: true

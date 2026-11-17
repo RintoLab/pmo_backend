@@ -22,6 +22,9 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     actor_list
     project_list project_show
     requirement_list requirement_show
+    workset_list workset_show workset_create workset_update workset_archive workset_restore
+    workset_document_list workset_document_show workset_document_create workset_document_update
+    workset_document_revisions workset_document_revision
     review_list review_show review_create review_update review_archive review_restore
     review_document_list review_document_show review_document_create review_document_update
     review_document_revisions review_document_revision

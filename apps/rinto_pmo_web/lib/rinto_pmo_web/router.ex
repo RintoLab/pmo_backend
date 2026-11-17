@@ -21,6 +21,19 @@ defmodule RintoPMOWeb.Router do
 
     resources "/actors", ActorController, only: [:index, :show, :create, :update]
 
+    resources "/worksets", WorksetController, only: [:index, :show, :create, :update, :delete]
+    post "/worksets/:id/restore", WorksetController, :restore
+    get "/worksets/:id/documents", WorksetController, :documents
+    post "/worksets/:id/documents", WorksetController, :create_document
+    get "/worksets/:id/documents/:document_id", WorksetController, :document
+    patch "/worksets/:id/documents/:document_id", WorksetController, :update_document
+    get "/worksets/:id/documents/:document_id/revisions", WorksetController, :revisions
+
+    get "/worksets/:id/documents/:document_id/revisions/:revision_id",
+        WorksetController,
+        :revision
+
+    # Legacy collection API remains available for existing clients.
     resources "/reviews", ReviewController, only: [:index, :show, :create, :update, :delete]
     post "/reviews/:id/restore", ReviewController, :restore
     get "/reviews/:id/documents", ReviewController, :documents

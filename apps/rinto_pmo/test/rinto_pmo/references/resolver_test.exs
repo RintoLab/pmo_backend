@@ -3,6 +3,7 @@ defmodule RintoPMO.References.ResolverTest do
 
   alias RintoPMO.References
   alias RintoPMO.References.Resolver
+  alias RintoPMO.Reviews
 
   defp uri(type, key), do: "rinto://#{type}/#{key}"
 
@@ -20,6 +21,36 @@ defmodule RintoPMO.References.ResolverTest do
   end
 
   describe "resolve/1 states" do
+    test "worksets resolve with their title, purpose, completion and archive state" do
+      {:ok, workset} = Reviews.create_review(%{title: "排查登录问题", description: "收集证据与验证方案"})
+      target = uri("workset", workset.id)
+
+      assert %{
+               state: :ok,
+               type: "workset",
+               title: "排查登录问题",
+               subtitle: "open",
+               excerpt: "收集证据与验证方案",
+               archived: false,
+               document_id: nil,
+               project_slug: nil
+             } = resolve_one(target)
+
+      assert :ok = Resolver.validate("见 [工作集](#{target})")
+      {:ok, _} = Reviews.update_review(workset.id, %{status: :completed, title: "已确认原因"})
+      {:ok, _} = Reviews.set_archived(workset.id, true)
+
+      assert %{state: :ok, title: "已确认原因", subtitle: "completed", archived: true} =
+               resolve_one(target)
+
+      missing = uri("workset", UUIDv7.generate())
+      assert %{state: :broken, title: nil} = resolve_one(missing)
+      assert {:error, [^missing]} = Resolver.validate("见 [工作集](#{missing})")
+      assert %{state: :invalid} = resolve_one("rinto://workset/not-a-uuid")
+      assert {:ok, [first, second]} = Resolver.resolve([target, target])
+      assert first == second
+    end
+
     test "resolves a task that is there" do
       task = insert(:task, title: "接入 r-nacos", description: "先确认 systemd unit", status: :open)
 

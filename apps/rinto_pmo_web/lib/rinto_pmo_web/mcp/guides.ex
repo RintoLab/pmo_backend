@@ -115,29 +115,33 @@ defmodule RintoPMOWeb.MCP.Guides do
     is in that topic, and its `topic_id` may only repeat it; it cannot be switched \
     to another topic. A document proposal never bypasses human review.
 
-    Review collections are independent of projects and use the separate `review_*` tools. \
-    They support human-directed review, starting with status `open`. At the user's \
-    direction, use `review_update` to mark `completed` or reopen with `open`; \
+    Worksets are independent of projects and use the separate `workset_*` tools. \
+    They organize temporary documents around a purpose for people and agents, starting with status `open`. At the user's \
+    direction, use `workset_update` to mark `completed` or reopen with `open`; \
     completion permits editing, while archiving separately makes notes read-only. \
     Their Markdown notes \
     are saved directly with history; they are not ordinary documents and do not \
     require proposals, adoption, a topic or Pi. Find the collection with \
-    `review_list`, which defaults to open reviews; use `status=completed` for finished \
-    reviews or `status=all` for both statuses. The `archived` filter independently \
-    selects unarchived or archived reviews. Read its directory with `review_show`, then read the notes you \
-    need with `review_document_show`. Pass the version you read as `base_version` \
-    to `review_document_update`; if it is stale, reread and reconcile. Review \
-    content and the decision to review, correct or verify belong to the user \
+    `workset_list`, which defaults to open worksets; use `status=completed` for finished \
+    worksets or `status=all` for both statuses. The `archived` filter independently \
+    selects unarchived or archived worksets. Read its directory with `workset_show`, then read the notes you \
+    need with `workset_document_show`. Pass the version you read as `base_version` \
+    to `workset_document_update`; if it is stale, reread and reconcile. Workset \
+    content and the decision to plan, review, correct or verify belong to the user \
     and their external agent; these tools never execute that work themselves.
 
-    Each review has a `meta` JSON value, returned by `review_list` and `review_show`. \
+    Each workset has a `meta` JSON value, returned by `workset_list` and `workset_show`. \
     Store stable selection context there, such as repository, branch, task references \
-    or purpose, so later sessions can match their context to an existing review. \
-    Inspect candidates' meta before choosing; if multiple reviews match, ask the user. \
-    Meta defaults to `{}` and has no prescribed keys. Set it with `review_create` or \
-    `review_update`: supplying meta replaces the whole value, omitting it preserves \
+    or purpose, so later sessions can match their context to an existing workset. \
+    Inspect candidates' meta before choosing; if multiple worksets match, ask the user. \
+    Meta defaults to `{}` and has no prescribed keys. Set it with `workset_create` or \
+    `workset_update`: supplying meta replaces the whole value, omitting it preserves \
     the current value, and null clears it. The server stores this context but does \
-    not itself select a review or start work.
+    not itself select a workset or start work.
+
+    Cite a workset with `[title](rinto://workset/<id>)`, using the id returned by \
+    its tools. This reference opens the workset; it does not expand all its notes \
+    into a conversation. Archived worksets remain readable through their links.
 
     Before following any of the workflows below, call `guide` with its name and \
     follow what it says. The guides carry the rules the tool descriptions do not: \

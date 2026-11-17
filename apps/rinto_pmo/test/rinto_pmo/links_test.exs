@@ -5,6 +5,7 @@ defmodule RintoPMO.LinksTest do
   alias RintoPMO.Conversations
   alias RintoPMO.Documents
   alias RintoPMO.Links.Link
+  alias RintoPMO.Reviews
   alias RintoPMO.Tasks
 
   defp uri(type, key), do: "rinto://#{type}/#{key}"
@@ -19,6 +20,24 @@ defmodule RintoPMO.LinksTest do
   defp targets_of(source_type), do: Enum.map(links(source_type), & &1.target_id)
 
   describe "documents" do
+    test "document content can cite worksets without importing their temporary notes" do
+      {:ok, workset} = Reviews.create_review(%{title: "Investigation"})
+      actor = insert(:actor)
+
+      assert {:ok, document} =
+               Documents.create_document(%{
+                 title: "Decision",
+                 actor_id: actor.id,
+                 project_id: insert(:project).id,
+                 markdown: "背景见 [调查工作集](#{uri("workset", workset.id)})"
+               })
+
+      assert [link] = links("document_block")
+      assert link.target_type == "workset"
+      assert link.target_id == workset.id
+      assert link.source_document_id == document.id
+    end
+
     test "creating a document indexes the references in its body" do
       task = insert(:task)
       actor = insert(:actor)
