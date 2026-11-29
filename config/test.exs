@@ -72,6 +72,10 @@ config :rinto_pmo, RintoPMO.OSProcess, kill_timeout: 1, drain_timeout: 25
 
 config :rinto_pmo, Oban, testing: :manual, queues: false, plugins: false
 
+config :rinto_pmo,
+  publish_webhook_secret: "isolated test destination encryption secret",
+  publish_webhook_trusted_hosts: ["localhost", "127.0.0.1"]
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 # `Phoenix.ConnTest` addresses its requests to `www.example.com`.

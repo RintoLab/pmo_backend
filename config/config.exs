@@ -308,6 +308,7 @@ config :rinto_pmo, Oban,
   repo: RintoPMO.Repo,
   queues: [
     default: 10,
+    publish_webhooks: 5,
     # Width one: two passes at once would hand the same rows to the inference
     # service twice. `unique` on the worker keeps them from piling up as well.
     embeddings: 1
@@ -341,6 +342,7 @@ config :rinto_pmo, Oban,
     {Oban.Plugins.Cron,
      crontab: [
        {"* * * * *", RintoPMO.Embeddings.Worker},
+       {"12 * * * *", RintoPMO.PublishWebhooks.MaintenanceWorker},
        # Daily, because the State Council amends its announcements: a year read
        # once in January keeps whatever it happened to catch. Early morning so
        # a change lands before anybody looks at a week.
@@ -381,7 +383,7 @@ config :phoenix, :json_library, JSON
 # job's args -- would fail to encode wherever it is absent. Elixir's own JSON
 # is always present and satisfies the same two-function contract.
 config :postgrex, :json_library, JSON
-config :phoenix, :filter_parameters, ["token"]
+config :phoenix, :filter_parameters, ["token", "destination_url"]
 
 # of this file so it overrides the configuration defined above.
 if "#{config_env()}.exs" |> Path.expand(__DIR__) |> File.exists?() do

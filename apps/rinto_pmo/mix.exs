@@ -46,6 +46,7 @@ defmodule RintoPMO.MixProject do
       {:mdex, "~> 0.13"},
       {:pgvector, "~> 0.3"},
       {:req, "~> 0.5"},
+      {:finch, "~> 0.23"},
       {:oban, "~> 2.20"},
       {:erlexec, "~> 2.3"},
       {:ex_machina, "~> 2.8.1", only: :test},

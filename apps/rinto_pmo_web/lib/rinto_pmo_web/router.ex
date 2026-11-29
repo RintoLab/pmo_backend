@@ -335,6 +335,17 @@ defmodule RintoPMOWeb.Router do
     resources "/attachments", AttachmentController, only: [:show, :create, :delete]
     get "/attachments/:id/content", AttachmentController, :content
 
+    get "/publish_webhook_rules", PublishWebhookRuleController, :index
+    post "/publish_webhook_rules", PublishWebhookRuleController, :create
+    get "/publish_webhook_rules/:id", PublishWebhookRuleController, :show
+    patch "/publish_webhook_rules/:id", PublishWebhookRuleController, :update
+    delete "/publish_webhook_rules/:id", PublishWebhookRuleController, :delete
+    post "/publish_webhook_rules/:id/test", PublishWebhookRuleController, :send_test
+
+    get "/publish_webhook_deliveries", PublishWebhookDeliveryController, :index
+    get "/publish_webhook_deliveries/:id", PublishWebhookDeliveryController, :show
+    post "/publish_webhook_deliveries/:id/retry", PublishWebhookDeliveryController, :retry
+
     resources "/repo_credentials", RepoCredentialController,
       only: [:index, :show, :create, :update, :delete]
   end

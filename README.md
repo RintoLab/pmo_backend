@@ -25,6 +25,24 @@ Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 The REST API contract is maintained in [`openapi.yaml`](openapi.yaml).
 
+## Document publication webhooks
+
+Rules and delivery history use the existing API token. A new installation has
+no rules, and a new rule starts disabled unless explicitly enabled. Sending a
+test submits a real POST to the configured address, even for a disabled rule.
+
+The server encrypts destination URLs with a key derived from
+`RINTO_WEBHOOK_SECRET_KEY_BASE` or `SECRET_KEY_BASE`. Set one stable shared
+value of at least 32 bytes across backend nodes. Keep it available across
+deploys so queued attempts and saved addresses remain readable. A dedicated
+webhook secret allows the endpoint secret to rotate independently.
+
+The sender resolves each destination and connects to a checked IP. Public
+addresses are allowed by default. Set `RINTO_WEBHOOK_TRUSTED_HOSTS` to a
+comma-separated list of exact hostnames or IP literals when an intentional
+private or loopback receiver needs access. URL redirects are disabled.
+Delivery history is cleaned hourly after 30 days in a terminal state.
+
 ## Cross-session worksets
 
 Worksets organize temporary documents around a purpose for people and agents,

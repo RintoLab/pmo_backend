@@ -172,6 +172,8 @@ defmodule RintoPMOWeb.ErrorJSON do
     no_default_branch: {422, "The remote names no default branch. Ask for a branch by name."},
     unusable_repo_name:
       {422, "The repository name cannot be used as a directory. Rename the repository."},
+    webhook_delivery_not_failed: {409, "Only failed webhook deliveries can be retried."},
+    webhook_rule_unavailable: {409, "The webhook rule is no longer available for this retry."},
     internal_server_error: {500, "An internal server error occurred."},
     agent_unavailable: {503, "The agent runtime could not be started."},
     codex_auth_unavailable: {503, "The Pi OpenAI Codex authorization helper is unavailable."},
