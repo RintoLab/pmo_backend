@@ -54,6 +54,8 @@ defmodule RintoPMOWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
+  plug RintoPMOWeb.Plugs.NotifyRequest
+
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],

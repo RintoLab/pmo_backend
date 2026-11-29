@@ -10,6 +10,11 @@ defmodule RintoPMOWeb.Router do
     plug RintoPMOWeb.Plugs.ActorToken
   end
 
+  scope "/notify", RintoPMOWeb do
+    post "/", NotifyController, :create
+    get "/:id", NotifyController, :show
+  end
+
   scope "/api/v1", RintoPMOWeb.V1 do
     pipe_through :api
 
@@ -20,6 +25,15 @@ defmodule RintoPMOWeb.Router do
     get "/actors/me", ActorController, :me
 
     resources "/actors", ActorController, only: [:index, :show, :create, :update]
+
+    post "/notify/registrations", NotifyAdminController, :create_registration
+    get "/notify/registrations/:id", NotifyAdminController, :registration
+    get "/notify/bots", NotifyAdminController, :index
+    get "/notify/bots/:id", NotifyAdminController, :show
+    post "/notify/bots/:id/binding", NotifyAdminController, :challenge
+    post "/notify/bots/:id/revoke-binding", NotifyAdminController, :revoke
+    post "/notify/bots/:id/test", NotifyAdminController, :test_delivery
+    put "/notify/bots/:id/default", NotifyAdminController, :set_default
 
     resources "/worksets", WorksetController, only: [:index, :show, :create, :update, :delete]
     post "/worksets/:id/restore", WorksetController, :restore

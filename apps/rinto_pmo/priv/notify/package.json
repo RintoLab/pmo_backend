@@ -1,0 +1,7 @@
+{
+  "name": "rinto-pmo-notify-listener",
+  "private": true,
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.77.0"
+  }
+}
