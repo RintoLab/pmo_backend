@@ -25,11 +25,34 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 | `POST /bots/{id}/test` | 提交 `{binding_version}`，202 返回包含 `test_id` 的应用状态。用 `GET /notify/{test_id}` 查回执。已有进行中的测试时返回同一个 ID。扫码或成功消费绑定口令后会自动开始首次测试。 |
 | `PUT /bots/{id}/default` | Kenton 在手机核对测试私信后提交 `{binding_version}`。只有当前版本已收到飞书成功回执的 bot 才可设为默认。首次与后来切换均为明确操作。 |
 
-飞书注册应答通常提供应用内 open_id。缺少独立身份信息时，由 Kenton 在设为默认前核对手机上的测试私信。绑定状态、回执和二维码响应都不返回应用密钥。没有 `open_id` 时，直接指引操作员去申请口令。测试失败时显示 `error_code` 和重试入口。`feishu_app_unavailable` 指向应用启用或发布，`feishu_recipient_unavailable` 指向应用的使用范围，`feishu_permission_denied` 指向消息权限。
+飞书注册应答通常提供应用内 open_id。缺少独立身份信息时，由 Kenton 在设为默认前核对手机上的测试私信。绑定状态、回执和二维码响应都不返回应用密钥。没有 `open_id` 时，直接指引操作员去申请口令。默认 bot 进入 `testing` 或 `blocked` 时，新业务通知返回 503 `default_bot_not_ready`。已受理的事件仍可用原键重放。
+
+### 错误码与界面指引
+
+`error_code: null` 表示当前无诊断。前端先用 `state` 或 `status` 渲染进度，再用错误码解释原因。HTTP 失败信封的 `error.code` 与下表的状态字段各自读取。遇到新版本的未知码时，显示通用提示并保留诊断码。
+
+| 注册会话 `error_code` | 指引 |
+| --- | --- |
+| `registration_denied`、`registration_expired` | 显示拒绝或过期，提供新建扫码会话入口。 |
+| `registration_unavailable` | 提供重新开通入口。若持续失败，请部署方检查飞书注册服务。 |
+| `app_already_registered` | 提示应用已登记，引导查看已有 bot。 |
+| `credentials_unavailable` | 请部署方检查中继密钥文件，再发起新会话。 |
+
+| 投递回执和 bot 的 `error_code` | 指引 |
+| --- | --- |
+| `feishu_app_unavailable` | 检查飞书应用是否启用机器人能力并已发布。 |
+| `feishu_recipient_unavailable` | 检查应用的使用范围是否包含收件人。 |
+| `feishu_permission_denied` | 检查消息权限及租户审批，修正后重跑测试私信。 |
+| `feishu_rejected` | 查看已知请求或应用配置，核对通道后重跑测试私信。 |
+| `credentials_unavailable`、`feishu_token_invalid` | 请部署方检查中继密钥、应用凭据和应用状态。 |
+| `feishu_rate_limited`、`feishu_token_unavailable`、`feishu_transport`、`feishu_unavailable`、`feishu_unconfirmed`、`feishu_duplicate_unconfirmed` | 回执为 `retry_wait` 时显示下次重试时间。终态为 `failed` 时，在通道恢复后可重新测试。终态为 `unknown` 时先在手机核对。 |
+| `attempt_budget_exhausted`、`retry_window_expired` | 已停止自动试发。按终态处理，`unknown` 先核对手机。 |
+| `binding_revoked` | 收件人绑定已撤销，检查当前绑定后再发新的测试消息。 |
+| `test_delivery_unknown`（bot） | 测试回执未能证明投递结果。查看 `test_id` 的回执并在手机核对。 |
 
 ## 本地验收
 
-前置为仓库 `mise.toml` 中的 Elixir/OTP、可丢弃的 PostgreSQL 测试库和 pgvector 扩展。设置 `DB_HOST`、`DB_USER`、`DB_PASSWORD`，非默认端口另设 `PGPORT`。测试使用 Req 替身、可推进的投递时钟和单聊事件夹具，无需配置 Multica 或真实飞书密钥。
+前置为仓库 `mise.toml` 中的 Elixir/OTP、可丢弃的 PostgreSQL 测试库和 pgvector 扩展。设置 `DB_HOST`、`DB_USER`、`DB_PASSWORD`。测试默认连接 PostgreSQL 的 5432 端口。测试使用 Req 替身、可推进的投递时钟和单聊事件夹具，无需配置 Multica 或真实飞书密钥。
 
 ```sh
 mix deps.get

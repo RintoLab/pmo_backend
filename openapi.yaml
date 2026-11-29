@@ -6272,6 +6272,26 @@ components:
     NotificationStatus:
       type: string
       enum: [queued, sending, retry_wait, sent, failed, unknown]
+    NotificationDeliveryErrorCode:
+      type: string
+      nullable: true
+      enum:
+        - null
+        - attempt_budget_exhausted
+        - binding_revoked
+        - credentials_unavailable
+        - feishu_app_unavailable
+        - feishu_duplicate_unconfirmed
+        - feishu_permission_denied
+        - feishu_rate_limited
+        - feishu_recipient_unavailable
+        - feishu_rejected
+        - feishu_token_invalid
+        - feishu_token_unavailable
+        - feishu_transport
+        - feishu_unavailable
+        - feishu_unconfirmed
+        - retry_window_expired
     NotificationReceipt:
       type: object
       required: [id, status, attempts, next_attempt_at, sent_at, error_code]
@@ -6281,7 +6301,7 @@ components:
         attempts: {type: integer, minimum: 0}
         next_attempt_at: {type: string, format: date-time, nullable: true}
         sent_at: {type: string, format: date-time, nullable: true}
-        error_code: {type: string, nullable: true}
+        error_code: {$ref: '#/components/schemas/NotificationDeliveryErrorCode'}
     NotifyError:
       type: object
       required: [error]
@@ -6310,7 +6330,16 @@ components:
         expires_at: {type: string, format: date-time}
         poll_after: {type: string, format: date-time, nullable: true}
         bot_id: {type: string, format: uuid, nullable: true}
-        error_code: {type: string, nullable: true}
+        error_code:
+          type: string
+          nullable: true
+          enum:
+            - null
+            - app_already_registered
+            - credentials_unavailable
+            - registration_denied
+            - registration_expired
+            - registration_unavailable
     NotifyBindingAction:
       type: object
       additionalProperties: false
@@ -6340,7 +6369,10 @@ components:
         default: {type: boolean}
         binding_version: {type: integer, minimum: 0}
         test_id: {type: string, format: uuid, nullable: true}
-        error_code: {type: string, nullable: true}
+        error_code:
+          anyOf:
+            - $ref: '#/components/schemas/NotificationDeliveryErrorCode'
+            - {type: string, enum: [test_delivery_unknown]}
         challenge_expires_at: {type: string, format: date-time, nullable: true}
     WorksetMeta:
       description: >

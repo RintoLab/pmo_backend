@@ -386,6 +386,7 @@ config :phoenix, :json_library, JSON
 # job's args -- would fail to encode wherever it is absent. Elixir's own JSON
 # is always present and satisfies the same two-function contract.
 config :postgrex, :json_library, JSON
+
 config :phoenix, :filter_parameters, [
   "token",
   "destination_url",
