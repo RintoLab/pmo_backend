@@ -25,6 +25,9 @@ Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 The REST API contract is maintained in [`openapi.yaml`](openapi.yaml).
 
+For an isolated PostgreSQL-backed Compose instance that a frontend and Pi can
+pair with, see [development pairing](deploy/dev/README.md).
+
 ## Document publication webhooks
 
 Rules and delivery history use the existing API token. A new installation has

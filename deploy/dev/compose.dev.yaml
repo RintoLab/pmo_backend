@@ -1,0 +1,70 @@
+x-owner: &owner
+  io.rinto.pmo.dev-backend: ${PMO_DEV_OWNER:?run backend.py}
+
+services:
+  api:
+    image: ${PMO_DEV_IMAGE:?run backend.py}
+    labels: *owner
+    environment:
+      PORT: "4000"
+      DB_HOST: db
+      DB_USER: pilot
+      DB_PASSWORD: ${PMO_DEV_DB_PASSWORD:?run backend.py}
+      RINTO_STORAGE_ROOT: /var/lib/pmo-dev/storage
+      RINTO_WORKSPACE_ROOT: /var/lib/pmo-dev/workspace
+      RINTO_INSTANCE_ID: ${PMO_DEV_INSTANCE:?run backend.py}
+      RINTO_WORKTREE_SHA: ${PMO_DEV_SHA:?run backend.py}
+      RINTO_TOKEN: ${PMO_DEV_TOKEN:?run backend.py}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mix ecto.setup
+        mix rinto.actors.setup_human --name "sandbox-$$RINTO_INSTANCE_ID"
+        exec mix phx.server
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - target: 4000
+        host_ip: 127.0.0.1
+        protocol: tcp
+    networks:
+      private: {}
+      pairing:
+        aliases: ["api-${PMO_DEV_INSTANCE:?run backend.py}"]
+    volumes:
+      - data:/var/lib/pmo-dev
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "--max-time", "3", "http://127.0.0.1:4000/tidewave/config"]
+      interval: 2s
+      timeout: 4s
+      retries: 60
+
+  db:
+    image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    labels: *owner
+    environment:
+      POSTGRES_USER: pilot
+      POSTGRES_PASSWORD: ${PMO_DEV_DB_PASSWORD:?run backend.py}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pilot", "-d", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [private]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+networks:
+  private:
+    internal: true
+    labels: *owner
+  pairing:
+    labels: *owner
+
+volumes:
+  pgdata:
+    labels: *owner
+  data:
+    labels: *owner
