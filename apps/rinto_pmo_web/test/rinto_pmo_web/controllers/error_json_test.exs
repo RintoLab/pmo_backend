@@ -151,6 +151,9 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     unresolvable_references:
       {422, "The body points at things that do not exist. Check the rinto:// addresses.",
        %{uris: ["rinto://task/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c1d"]}},
+    webhook_delivery_not_failed: {409, "Only failed webhook deliveries can be retried.", %{}},
+    webhook_rule_unavailable:
+      {409, "The webhook rule is no longer available for this retry.", %{}},
     internal_server_error: {500, "An internal server error occurred.", %{}},
     agent_unavailable:
       {503, "The agent runtime could not be started.", %{reason: ":pi_not_found"}},

@@ -39,6 +39,8 @@ servers:
   - url: https://pmo-api.kenton.wang/api/v1
     description: Production
 tags:
+- name: Publish Webhooks
+  description: Configure destinations, send tests, inspect delivery attempts and retry failed publications.
 - name: Worksets
   description: Purpose-driven collections of temporary documents for human and agent collaboration, with completion, direct Markdown editing and version history.
 - name: Reviews
@@ -5209,6 +5211,168 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
+  /publish_webhook_rules:
+    get:
+      tags: [Publish Webhooks]
+      operationId: listPublishWebhookRules
+      summary: List document publication webhook rules
+      responses:
+        "200":
+          description: Rules in name order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PublishWebhookRule"
+    post:
+      tags: [Publish Webhooks]
+      operationId: createPublishWebhookRule
+      summary: Create a document publication webhook rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PublishWebhookRuleInput"
+                - type: object
+                  required: [name, scope, destination_url]
+      responses:
+        "201":
+          $ref: "#/components/responses/PublishWebhookRule"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /publish_webhook_rules/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PublishWebhookResourceId"
+    get:
+      tags: [Publish Webhooks]
+      operationId: getPublishWebhookRule
+      summary: Get a webhook rule
+      responses:
+        "200":
+          $ref: "#/components/responses/PublishWebhookRule"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Publish Webhooks]
+      operationId: updatePublishWebhookRule
+      summary: Update a webhook rule
+      description: Omit destination_url to retain the current address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishWebhookRuleInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/PublishWebhookRule"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Publish Webhooks]
+      operationId: deletePublishWebhookRule
+      summary: Remove a webhook rule
+      description: Existing delivery history remains available during the retention period.
+      responses:
+        "204":
+          description: Rule removed
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /publish_webhook_rules/{id}/test:
+    parameters:
+      - $ref: "#/components/parameters/PublishWebhookResourceId"
+    post:
+      tags: [Publish Webhooks]
+      operationId: testPublishWebhookRule
+      summary: Queue a real test request to this rule's address
+      description: Disabled rules can be tested. Each request creates a separate delivery with test set to true and synthetic document, revision and proposal IDs.
+      responses:
+        "202":
+          $ref: "#/components/responses/PublishWebhookDeliveryQueued"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /publish_webhook_deliveries:
+    get:
+      tags: [Publish Webhooks]
+      operationId: listPublishWebhookDeliveries
+      summary: List recent webhook deliveries
+      description: Newest deliveries first. Terminal deliveries expire 30 days after their latest completion.
+      parameters:
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
+        - name: per_page
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 25}
+        - name: rule_id
+          in: query
+          schema: {type: string, format: uuid}
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/PublishWebhookDeliveryStatus"
+        - name: test
+          in: query
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: One page of delivery summaries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishWebhookDeliveryPage"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /publish_webhook_deliveries/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PublishWebhookResourceId"
+    get:
+      tags: [Publish Webhooks]
+      operationId: getPublishWebhookDelivery
+      summary: Get a delivery and its attempts
+      responses:
+        "200":
+          description: Delivery with attempts in ascending attempt order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PublishWebhookDeliveryDetail"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /publish_webhook_deliveries/{id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/PublishWebhookResourceId"
+    post:
+      tags: [Publish Webhooks]
+      operationId: retryPublishWebhookDelivery
+      summary: Queue one additional attempt for a failed delivery
+      description: >
+        Uses the current rule address and reuses the delivery body and Idempotency-Key.
+        Business retries require an enabled rule. Test retries require a rule that still exists.
+      responses:
+        "202":
+          $ref: "#/components/responses/PublishWebhookDeliveryQueued"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The delivery is no longer failed (webhook_delivery_not_failed) or the rule is unavailable for this retry (webhook_rule_unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /repo_credentials:
     get:
       tags: [Repo Credentials]
@@ -5419,6 +5583,11 @@ components:
           schema:
             $ref: "#/components/schemas/AnnotationReplyUpdateInput"
   parameters:
+    PublishWebhookResourceId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     # The task filters are shared by `GET /tasks` and
     # `GET /projects/{project_slug}/tasks`: the two lists differ only in what
     # they read, and a filter that existed on one of them would be a trap.
@@ -5639,6 +5808,30 @@ components:
         type: string
         format: uuid
   responses:
+    PublishWebhookRule:
+      description: Rule metadata with the destination host
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                $ref: "#/components/schemas/PublishWebhookRule"
+    PublishWebhookDeliveryQueued:
+      description: Delivery queued
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                type: object
+                required: [id, status]
+                properties:
+                  id: {type: string, format: uuid}
+                  status: {type: string, enum: [queued]}
     BadRequest:
       description: The request is invalid
       content:
@@ -5726,6 +5919,122 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
   schemas:
+    PublishWebhookRuleInput:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        enabled: {type: boolean, default: false}
+        scope:
+          type: string
+          enum: [all, project]
+        project_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Required for project scope. Send null when switching from project scope to all.
+        destination_url:
+          type: string
+          format: uri
+          maxLength: 4096
+          writeOnly: true
+          description: The HTTP(S) address. Rule responses expose only its host.
+    PublishWebhookRule:
+      type: object
+      required: [id, name, enabled, scope, project_id, destination_host, inserted_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        enabled: {type: boolean}
+        scope: {type: string, enum: [all, project]}
+        project_id: {type: string, format: uuid, nullable: true}
+        destination_host: {type: string}
+        inserted_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    PublishWebhookDeliveryStatus:
+      type: string
+      enum: [queued, sending, succeeded, failed]
+    PublishWebhookDelivery:
+      type: object
+      required: [id, rule_id, rule_name, event_id, test, project_id, document_id, revision_id, status, attempt_count, inserted_at, finished_at]
+      properties:
+        id: {type: string, format: uuid}
+        rule_id: {type: string, format: uuid}
+        rule_name:
+          type: string
+          description: Rule name at enqueue time
+        event_id: {type: string, format: uuid}
+        test: {type: boolean}
+        project_id: {type: string, format: uuid, nullable: true}
+        document_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        status:
+          $ref: "#/components/schemas/PublishWebhookDeliveryStatus"
+        attempt_count:
+          type: integer
+          minimum: 1
+          description: Includes the latest attempt even while it is queued and any interrupted send that was recovered.
+        inserted_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time, nullable: true}
+    PublishWebhookDeliveryPage:
+      type: object
+      required: [data, page, per_page, has_more]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublishWebhookDelivery"
+        page: {type: integer}
+        per_page: {type: integer}
+        has_more: {type: boolean}
+    PublishWebhookDeliveryDetail:
+      allOf:
+        - $ref: "#/components/schemas/PublishWebhookDelivery"
+        - type: object
+          required: [attempts]
+          properties:
+            attempts:
+              type: array
+              items:
+                $ref: "#/components/schemas/PublishWebhookAttempt"
+    PublishWebhookAttempt:
+      type: object
+      required: [number, destination_host, destination_changed, started_at, finished_at, duration_ms, http_status, error]
+      properties:
+        number: {type: integer, minimum: 1}
+        destination_host: {type: string}
+        destination_changed:
+          type: boolean
+          description: Whether this attempt's address differs from the preceding attempt. False on the initial attempt.
+        started_at: {type: string, format: date-time, nullable: true}
+        finished_at: {type: string, format: date-time, nullable: true}
+        duration_ms: {type: integer, minimum: 0, nullable: true}
+        http_status: {type: integer, nullable: true}
+        error:
+          type: string
+          nullable: true
+          enum: [destination_unavailable, destination_blocked, dns_failed, network_error, timeout, worker_interrupted, null]
+          description: Sanitized failure code when an HTTP status was unavailable.
+    DocumentPublishedWebhook:
+      type: object
+      description: >
+        Outbound JSON body sent by HTTP POST with Content-Type application/json and
+        Idempotency-Key equal to the delivery ID. Retries reuse the original body
+        and Idempotency-Key. Rules matching the same publication share event_id.
+        Receivers can filter on test=false and deduplicate by Idempotency-Key.
+      required: [schema_version, event, event_id, occurred_at, test, project_id, document_id, revision_id, accepted_proposal_ids]
+      properties:
+        schema_version: {type: integer, enum: [1]}
+        event: {type: string, enum: [document.published]}
+        event_id: {type: string, format: uuid}
+        occurred_at: {type: string, format: date-time}
+        test: {type: boolean}
+        project_id: {type: string, format: uuid, nullable: true}
+        document_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        accepted_proposal_ids:
+          type: array
+          minItems: 1
+          items: {type: string, format: uuid}
     WorksetMeta:
       description: >
         JSON context for agents to select this workset across sessions, such as
@@ -10496,6 +10805,8 @@ components:
       - unknown_branch
       - no_default_branch
       - unusable_repo_name
+      - webhook_delivery_not_failed
+      - webhook_rule_unavailable
       - internal_server_error
       - codex_auth_unavailable
       - workspace_unwritable

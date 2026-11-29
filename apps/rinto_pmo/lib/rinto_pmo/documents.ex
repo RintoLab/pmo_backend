@@ -54,6 +54,7 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Links
+  alias RintoPMO.PublishWebhooks
   alias RintoPMO.References.Guard
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Utils
@@ -2100,6 +2101,7 @@ defmodule RintoPMO.Documents do
     # judged on. Afterwards the body has moved and a candidate that lost would
     # no longer look like one.
     beaten = beaten_by(repo, document, applying)
+    accepted_ids = Enum.map(applying, & &1.id)
 
     with {:ok, operations} <-
            ProposalPlan.operations(body, current, run_siblings(repo, document, body)),
@@ -2108,14 +2110,15 @@ defmodule RintoPMO.Documents do
          :ok <- accept_all(repo, applying, actor_id, revision.id),
          :ok <- decide_each(repo, beaten, :superseded, actor_id, DateTime.utc_now()),
          :ok <- clear_marks(repo, satisfied),
-         :ok <- confirm_annotations(document, revision, attrs) do
+         :ok <- confirm_annotations(document, revision, attrs),
+         :ok <- PublishWebhooks.enqueue_publication(repo, document, revision, accepted_ids) do
       {:ok,
        %{
          result: :published,
          revision: revision,
          current_revision_id: revision.id,
          document_id: document.id,
-         accepted: Enum.map(applying, & &1.id),
+         accepted: accepted_ids,
          superseded: Enum.map(beaten, & &1.id),
          already_applied: Enum.map(satisfied, & &1.id)
        }}

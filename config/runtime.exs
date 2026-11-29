@@ -10,6 +10,20 @@ import Config
 config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+if config_env() != :test do
+  webhook_secret =
+    System.get_env("RINTO_WEBHOOK_SECRET_KEY_BASE") || System.get_env("SECRET_KEY_BASE")
+
+  webhook_trusted_hosts =
+    System.get_env("RINTO_WEBHOOK_TRUSTED_HOSTS", "")
+    |> String.split(",", trim: true)
+    |> Enum.map(fn host -> host |> String.trim() |> String.downcase() end)
+
+  config :rinto_pmo,
+    publish_webhook_secret: webhook_secret,
+    publish_webhook_trusted_hosts: webhook_trusted_hosts
+end
+
 # erlexec's exec-port refuses to start without SHELL, which releases running
 # under systemd or Docker frequently leave unset.
 if System.get_env("SHELL") in [nil, ""] do

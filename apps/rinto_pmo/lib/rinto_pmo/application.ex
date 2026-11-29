@@ -9,6 +9,7 @@ defmodule RintoPMO.Application do
   def start(_type, _args) do
     children = [
       RintoPMO.Repo,
+      {Finch, name: RintoPMO.PublishWebhooks.Finch},
       {Oban, Application.fetch_env!(:rinto_pmo, Oban)},
       {DNSCluster, query: Application.get_env(:rinto_pmo, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: RintoPMO.PubSub},
