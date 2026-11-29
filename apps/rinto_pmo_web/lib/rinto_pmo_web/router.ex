@@ -35,6 +35,31 @@ defmodule RintoPMOWeb.Router do
     post "/notify/bots/:id/test", NotifyAdminController, :test_delivery
     put "/notify/bots/:id/default", NotifyAdminController, :set_default
 
+    post "/confirmation-session", KnowledgeController, :confirmation_session
+    get "/habits/temporary-skill", KnowledgeController, :habit_skill_read
+    post "/habits/archive", KnowledgeController, :habit_archive
+    get "/habits", KnowledgeController, :habit_list
+    post "/habits", KnowledgeController, :habit_register
+    get "/habits/:id", KnowledgeController, :habit_show
+    post "/habits/:id/confirm", KnowledgeController, :habit_confirm
+    get "/skills", KnowledgeController, :skill_list
+    post "/skills", KnowledgeController, :skill_record
+    get "/skills/:id", KnowledgeController, :skill_show
+
+    scope "/projects/:project_id/facts" do
+      get "/", KnowledgeController, :fact_list
+      post "/", KnowledgeController, :fact_register
+      get "/search", KnowledgeController, :fact_search
+      post "/archive", KnowledgeController, :fact_archive
+      get "/:id", KnowledgeController, :fact_show
+      post "/:id/corrections", KnowledgeController, :fact_propose_correction
+      post "/:id/revisions/:revision_id/confirm", KnowledgeController, :fact_confirm
+
+      post "/:id/revisions/:revision_id/retry-embedding",
+           KnowledgeController,
+           :fact_retry_embedding
+    end
+
     resources "/worksets", WorksetController, only: [:index, :show, :create, :update, :delete]
     post "/worksets/:id/restore", WorksetController, :restore
     get "/worksets/:id/documents", WorksetController, :documents
