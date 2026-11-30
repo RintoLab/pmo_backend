@@ -1,0 +1,35 @@
+defmodule RintoPMOWeb.Plugs.NotifyRequest do
+  @moduledoc false
+  @behaviour Plug
+
+  import Plug.Conn
+
+  @impl true
+  def init(_options) do
+    Plug.Parsers.init(
+      parsers: [:json],
+      pass: ["*/*"],
+      length: 16_384,
+      json_decoder: Phoenix.json_library()
+    )
+  end
+
+  @impl true
+  def call(%Plug.Conn{path_info: ["notify" | _rest]} = conn, options) do
+    Plug.Parsers.call(conn, options)
+  rescue
+    _error in Plug.Parsers.ParseError ->
+      reply(conn, 400, :invalid_json, "The JSON request is malformed.")
+
+    _error in Plug.Parsers.RequestTooLargeError ->
+      reply(conn, 422, :invalid_fields, "The notification payload is too large.")
+  end
+
+  def call(conn, _options), do: conn
+
+  defp reply(conn, status, code, message) do
+    conn
+    |> RintoPMOWeb.NotifyResponse.error(status, code, message)
+    |> halt()
+  end
+end
