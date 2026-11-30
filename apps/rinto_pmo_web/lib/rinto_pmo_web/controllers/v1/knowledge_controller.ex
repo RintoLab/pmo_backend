@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
   alias RintoPMOWeb.Plugs.ActorToken
 
   @human_actions [:habit_confirm, :fact_confirm, :fact_archive]
+  @no_store_actions [:confirmation_configuration, :confirmation_session | @human_actions]
   @create_actions [:habit_register, :fact_register, :fact_propose_correction, :skill_record]
 
   # Phoenix assigns the routed action. Each action is dispatched through the
@@ -14,13 +15,17 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
     operation = action_name(conn)
 
     conn =
-      if operation == :confirmation_session or operation in @human_actions do
+      if operation in @no_store_actions do
         put_resp_header(conn, "cache-control", "no-store")
       else
         conn
       end
 
     dispatch(operation, conn)
+  end
+
+  defp dispatch(:confirmation_configuration, conn) do
+    json(conn, %{configured: ConfirmationSession.configured?()})
   end
 
   defp dispatch(:confirmation_session, conn) do

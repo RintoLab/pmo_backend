@@ -321,6 +321,19 @@ paths:
         '401':
           description: The request does not have a valid PMO actor token
   /confirmation-session:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: "getConfirmationConfiguration"
+      summary: "Read whether human confirmation is configured"
+      description: "Requires the standard API Bearer token, not an Origin header, human session cookie or CSRF token. Reports configuration only; it does not create a session or authorize a write."
+      responses:
+        "200":
+          description: "Human confirmation configuration status"
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeConfirmationConfiguration"}}}
+          headers:
+            Cache-Control:
+              schema: {"type": "string", "enum": ["no-store"]}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
     post:
       tags: ["Knowledge Library"]
       operationId: "createConfirmationSession"
@@ -6740,6 +6753,14 @@ components:
         topic_id: {"type": "string", "nullable": true}
         source: {"type": "string", "nullable": true}
       required: ["channel", "actor_id"]
+    KnowledgeConfirmationConfiguration:
+      type: "object"
+      properties:
+        configured:
+          type: "boolean"
+          description: "True when a valid HTTPS origin, credential verifier, and enabled human actor are configured."
+      required: ["configured"]
+      additionalProperties: false
     KnowledgeConfirmationCredential:
       type: "object"
       properties:

@@ -35,6 +35,7 @@ defmodule RintoPMOWeb.Router do
     post "/notify/bots/:id/test", NotifyAdminController, :test_delivery
     put "/notify/bots/:id/default", NotifyAdminController, :set_default
 
+    get "/confirmation-session", KnowledgeController, :confirmation_configuration
     post "/confirmation-session", KnowledgeController, :confirmation_session
     get "/habits/temporary-skill", KnowledgeController, :habit_skill_read
     post "/habits/archive", KnowledgeController, :habit_archive

@@ -13,6 +13,11 @@ defmodule RintoPMOWeb.ConfirmationSession do
   @attempts 5
   @window_seconds 60
 
+  @spec configured?() :: boolean()
+  def configured? do
+    match?({:ok, _settings}, configured_settings(config()))
+  end
+
   def create(conn, credential) do
     with {:ok, settings} <- settings(conn),
          :ok <- allow_attempt(settings.actor.id),
@@ -59,14 +64,25 @@ defmodule RintoPMOWeb.ConfirmationSession do
   end
 
   defp settings(conn) do
-    settings = Application.get_env(:rinto_pmo_web, __MODULE__, [])
+    settings = config()
 
     with [origin] <- get_req_header(conn, "origin"),
-         true <- origin == settings[:origin] and valid_https_origin?(origin),
-         true <- https?(conn, settings[:trusted_proxy_ip]),
+         true <- origin == settings[:origin],
+         true <- https?(conn, settings[:trusted_proxy_ip]) do
+      configured_settings(settings)
+    else
+      _ -> {:error, :confirmation_required}
+    end
+  end
+
+  defp config, do: Application.get_env(:rinto_pmo_web, __MODULE__, [])
+
+  defp configured_settings(settings) do
+    with origin when is_binary(origin) <- settings[:origin],
+         true <- valid_https_origin?(origin),
          {:ok, id} <- Ecto.UUID.cast(settings[:actor_id]),
-         {:ok, <<_::256>> = digest} <-
-           Base.decode16(settings[:credential_sha256] || "", case: :mixed),
+         digest_hex when is_binary(digest_hex) <- settings[:credential_sha256],
+         {:ok, <<_::256>> = digest} <- Base.decode16(digest_hex, case: :mixed),
          %Actor{kind: :human, enabled: true} = actor <- Repo.get(Actor, id) do
       {:ok, %{actor: actor, origin: origin, digest: digest}}
     else
@@ -76,9 +92,10 @@ defmodule RintoPMOWeb.ConfirmationSession do
 
   defp valid_https_origin?(origin) do
     match?(
-      %URI{scheme: "https", host: host, path: nil, query: nil, fragment: nil, userinfo: nil}
-      when is_binary(host),
-      URI.parse(origin)
+      {:ok,
+       %URI{scheme: "https", host: host, path: nil, query: nil, fragment: nil, userinfo: nil}}
+      when is_binary(host) and host != "",
+      URI.new(origin)
     )
   end
 

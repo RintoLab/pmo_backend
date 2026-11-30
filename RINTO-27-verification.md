@@ -26,6 +26,8 @@ MIX_ENV=test mise exec -- mix ecto.migrate
 
 REST 请求和响应定义见 [openapi.yaml](openapi.yaml)。所有入口继续使用 `Authorization: Bearer`。确认 habit、确认事实修订和归档事实还需人工会话。界面在 HTTPS 下以 JSON POST `/api/v1/confirmation-session`，提交本人输入的 `confirmation_token`。响应设定限 `/api/v1` 的 Secure、HttpOnly、SameSite=Strict cookie，并返回 `csrf_token` 和 `expires_in: 900`。界面将 CSRF 值保存在内存并通过 `X-CSRF-Token` 发送。由浏览器携带 cookie 和 `Origin`。仅收到成功响应后更新状态。事实确认必须提交页面所见的 `expected_current_revision_id`，初次确认明确提交 `null`。409 后重读当前修订再比对。
 
+界面先用普通 Bearer 请求 `GET /api/v1/confirmation-session`。成功仅返回 `{"configured":true}` 或 `{"configured":false}`（`Cache-Control: no-store`），不签发会话。未配置时保持可读，提前禁用三个动作并说明原因；读取失败不可解释为未配置。已配置不等于已验证，原写入校验仍适用。
+
 - `RINTO_CONFIRMATION_ACTOR_ID` 是 Kenton 在**该 PMO 数据库**中的已启用 human actor UUID。`RINTO_CONFIRMATION_ORIGIN` 是浏览器地址的精确 HTTPS origin，省略末尾斜线。由本人持有 32 字节密码学随机值的 64 位十六进制表示，服务器的 `RINTO_CONFIRMATION_TOKEN_SHA256` 保存该表示的 SHA-256 十六进制值。凭据或配置缺失时，三项动作均返回 403。每位配置的本人每 60 秒最多交换 5 次，计数跨进程和节点共享；凭据轮换使已有 cookie 失效。
 - HTTPS 由反向代理终止时，可设置 `RINTO_CONFIRMATION_PROXY_IP` 为 Phoenix 看到的代理对端 IP。代理须覆盖来访请求的 `X-Forwarded-Proto` 并在 TLS 请求上设置为 `https`。让浏览器通过界面同源代理访问 REST，保留 `Origin`、cookie 及 CSRF 请求头。
 - N-3 默认允许 habit 正文 8192 字节、参考材料 32768 字节，分别由 `RINTO_HABIT_BODY_BYTES` 和 `RINTO_HABIT_REFERENCE_BYTES` 配置。序列化临时 skill 响应预算取 `RINTO_SKILL_SERVER_BYTES` 和 `RINTO_SKILL_CLIENT_BYTES` 的较小值，两者初始均为 65536 字节。MCP 把结构化结果和文本兼容结果都计入预算。客户端应验证响应完整性和 `byte_length` 与 Markdown 的 UTF-8 字节数一致，再将正文用于本次 run。

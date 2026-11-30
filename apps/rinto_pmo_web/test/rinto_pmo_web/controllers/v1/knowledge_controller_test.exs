@@ -96,6 +96,66 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
   end
 
+  test "configuration status requires API authentication, not browser or session headers" do
+    path = "/api/v1/confirmation-session"
+    wrong_token = put_req_header(build_conn(), "authorization", "Bearer wrong-token")
+
+    for conn <- [build_conn(), wrong_token] do
+      denied = get(conn, path)
+      assert %{"error" => "unauthorized"} = body = json_response(denied, 401)
+      refute Map.has_key?(body, "configured")
+    end
+
+    for _request <- 1..5 do
+      conn = get(shared(), path)
+      assert_confirmation_configuration(conn, true)
+    end
+
+    # Reading the configuration never consumes an attempt on the write gate.
+    session()
+  end
+
+  test "configuration status treats missing or invalid settings as unconfigured" do
+    path = "/api/v1/confirmation-session"
+    config = Application.fetch_env!(:rinto_pmo_web, ConfirmationSession)
+    disabled_human = insert(:actor, kind: :human, enabled: false)
+    ai = insert(:actor, kind: :ai)
+
+    for invalid <- [
+          [],
+          Keyword.put(config, :origin, "http://pmo.example.test"),
+          Keyword.put(config, :origin, "https://"),
+          Keyword.put(config, :origin, "https://pmo.example.test:invalid"),
+          Keyword.delete(config, :credential_sha256),
+          Keyword.put(config, :credential_sha256, "bad-digest"),
+          Keyword.put(config, :actor_id, "bad-id"),
+          Keyword.put(config, :actor_id, Ecto.UUID.generate()),
+          Keyword.put(config, :actor_id, disabled_human.id),
+          Keyword.put(config, :actor_id, ai.id)
+        ] do
+      Application.put_env(:rinto_pmo_web, ConfirmationSession, invalid)
+      assert_confirmation_configuration(get(shared(), path), false)
+    end
+
+    Application.delete_env(:rinto_pmo_web, ConfirmationSession)
+    %{"habit_id" => habit} = register_habit(%{body: "Still readable", request_id: "read-only"})
+    project = insert(:project).id
+    {fact, revision} = register_fact(project, "read-only")
+    fact_path = "/api/v1/projects/#{project}/facts/#{fact}"
+
+    assert %{"id" => ^habit} = get(shared(), "/api/v1/habits/#{habit}") |> json_response(200)
+    assert %{"id" => ^fact} = get(shared(), fact_path) |> json_response(200)
+
+    for {write_path, body} <- [
+          {"/api/v1/habits/#{habit}/confirm", %{}},
+          {"#{fact_path}/revisions/#{revision}/confirm", %{expected_current_revision_id: nil}},
+          {"/api/v1/projects/#{project}/facts/archive", %{ids: [fact]}}
+        ] do
+      assert %{"error" => "confirmation_required"} =
+               browser_post(browser(), write_path, body) |> json_response(403)
+    end
+  end
+
   test "the independent credential is disabled when unconfigured, expires and is rate limited" do
     {cookie, csrf} = session()
     path = "/api/v1/confirmation-session"
@@ -535,6 +595,12 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     Repo.get!(FactRevision, revision)
     |> Ecto.Changeset.change(embedding: Pgvector.new(vector))
     |> Repo.update!()
+  end
+
+  defp assert_confirmation_configuration(conn, configured) do
+    assert json_response(conn, 200) == %{"configured" => configured}
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
+    assert get_resp_header(conn, "set-cookie") == []
   end
 
   defp shared, do: authenticate(build_conn())
