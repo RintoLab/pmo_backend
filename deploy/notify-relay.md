@@ -27,6 +27,12 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 
 飞书注册应答通常提供应用内 open_id。缺少独立身份信息时，由 Kenton 在设为默认前核对手机上的测试私信。绑定状态、回执和二维码响应都不返回应用密钥。没有 `open_id` 时，直接指引操作员去申请口令。默认 bot 进入 `testing` 或 `blocked` 时，新业务通知返回 503 `default_bot_not_ready`。已受理的事件仍可用原键重放。
 
+### 投递重试
+
+每份回执关联一个 Oban 投递任务。可重试错误沿用 Oban 的退避，飞书返回 `Retry-After` 时只把它作为最短等待时间；中继不另设重试定时器。`next_attempt_at` 从当前任务的调度时间读取，Oban 尚未登记下次执行时可能暂为 `null`。恢复器只处理过期的发送租约，不提前唤醒 Oban 已安排的重试。
+
+同一通知最多尝试五次，并在首次外呼起 45 分钟后停止外呼。重试使用原 bot、绑定和飞书 UUID。明确未送达用 `failed`，无法确认是否已送达用 `unknown`；两者均停止自动发送。状态为 `unknown` 时，先核对手机，不要换一个事件键重发。
+
 ### 错误码与界面指引
 
 `error_code: null` 表示当前无诊断。前端先用 `state` 或 `status` 渲染进度，再用错误码解释原因。HTTP 失败信封的 `error.code` 与下表的状态字段各自读取。遇到新版本的未知码时，显示通用提示并保留诊断码。
@@ -45,7 +51,7 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 | `feishu_permission_denied` | 检查消息权限及租户审批，修正后重跑测试私信。 |
 | `feishu_rejected` | 查看已知请求或应用配置，核对通道后重跑测试私信。 |
 | `credentials_unavailable`、`feishu_token_invalid` | 请部署方检查中继密钥、应用凭据和应用状态。 |
-| `feishu_rate_limited`、`feishu_token_unavailable`、`feishu_transport`、`feishu_unavailable`、`feishu_unconfirmed`、`feishu_duplicate_unconfirmed` | 回执为 `retry_wait` 时显示下次重试时间。终态为 `failed` 时，在通道恢复后可重新测试。终态为 `unknown` 时先在手机核对。 |
+| `feishu_rate_limited`、`feishu_token_unavailable`、`feishu_transport`、`feishu_unavailable`、`feishu_unconfirmed`、`feishu_duplicate_unconfirmed` | 回执为 `retry_wait` 且有 `next_attempt_at` 时显示下次重试时间。终态为 `failed` 时，在通道恢复后可重新测试。终态为 `unknown` 时先在手机核对。 |
 | `attempt_budget_exhausted`、`retry_window_expired` | 已停止自动试发。按终态处理，`unknown` 先核对手机。 |
 | `binding_revoked` | 收件人绑定已撤销，检查当前绑定后再发新的测试消息。 |
 | `test_delivery_unknown`（bot） | 测试回执未能证明投递结果。查看 `test_id` 的回执并在手机核对。 |

@@ -6299,7 +6299,11 @@ components:
         id: {type: string, format: uuid}
         status: {$ref: '#/components/schemas/NotificationStatus'}
         attempts: {type: integer, minimum: 0}
-        next_attempt_at: {type: string, format: date-time, nullable: true}
+        next_attempt_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Scheduled time from Oban, or null when no next run has been recorded.
         sent_at: {type: string, format: date-time, nullable: true}
         error_code: {$ref: '#/components/schemas/NotificationDeliveryErrorCode'}
     NotifyError:

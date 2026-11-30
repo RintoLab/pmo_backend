@@ -15,10 +15,12 @@ defmodule RintoPMO.Notify.Delivery do
     field :status, :string
     field :attempts, :integer, default: 0
     field :first_attempt_at, :utc_datetime_usec
-    field :next_attempt_at, :utc_datetime_usec
+    field :next_attempt_at, :utc_datetime_usec, virtual: true
     field :sent_at, :utc_datetime_usec
+    field :dispatch_job_id, :integer
     field :lease_id, :binary_id
     field :lease_until, :utc_datetime_usec
+    field :lease_attempt, :integer
     field :in_flight, :boolean, default: false
     field :ambiguous, :boolean, default: false
     field :message_id, :string

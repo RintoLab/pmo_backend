@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.NotifyControllerTest do
   use RintoPMOWeb.ConnCase, async: false
 
   alias RintoPMO.{Notify, Repo}
-  alias RintoPMO.Notify.{Bot, DispatchWorker, Vault}
+  alias RintoPMO.Notify.{Bot, Vault}
 
   @moduletag :notify
 
@@ -42,6 +42,8 @@ defmodule RintoPMOWeb.NotifyControllerTest do
       default: true
     })
 
+    calls = start_supervised!({Agent, fn -> 0 end})
+
     Req.Test.stub(__MODULE__, fn conn ->
       case conn.request_path do
         "/open-apis/auth/v3/tenant_access_token/internal" ->
@@ -49,8 +51,13 @@ defmodule RintoPMOWeb.NotifyControllerTest do
 
         "/open-apis/im/v1/messages" ->
           {:ok, body, conn} = Plug.Conn.read_body(conn)
-          assert %{"receive_id" => "ou-backup"} = Jason.decode!(body)
-          Req.Test.json(conn, %{code: 0, data: %{message_id: "om-http-fixture"}})
+          assert %{"receive_id" => "ou-backup", "uuid" => uuid} = Jason.decode!(body)
+          send(self(), {:feishu_attempt, uuid})
+
+          case Agent.get_and_update(calls, fn count -> {count, count + 1} end) do
+            0 -> conn |> Plug.Conn.put_status(429) |> Req.Test.json(%{})
+            1 -> Req.Test.json(conn, %{code: 0, data: %{message_id: "om-http-fixture"}})
+          end
       end
     end)
 
@@ -70,13 +77,28 @@ defmodule RintoPMOWeb.NotifyControllerTest do
 
     assert [location] = get_resp_header(accepted, "location")
     assert location == "/notify/#{id}"
-    assert :ok = Oban.Testing.perform_job(DispatchWorker, %{id: id}, repo: Repo)
+    assert %{failure: 1} = Oban.drain_queue(queue: :notify)
 
-    assert %{"id" => ^id, "status" => "sent", "attempts" => 1, "sent_at" => sent_at} =
+    assert %{
+             "id" => ^id,
+             "status" => "retry_wait",
+             "attempts" => 1,
+             "next_attempt_at" => next,
+             "error_code" => "feishu_rate_limited"
+           } = build_conn() |> get(location) |> json_response(200)
+
+    assert {:ok, cutoff, 0} = DateTime.from_iso8601(next)
+    assert %{success: 1} = Oban.drain_queue(queue: :notify, with_scheduled: cutoff)
+    assert_received {:feishu_attempt, ^id}
+    assert_received {:feishu_attempt, ^id}
+
+    assert %{"id" => ^id, "status" => "sent", "attempts" => 2, "sent_at" => sent_at} =
              build_conn() |> get(location) |> json_response(200)
 
     assert is_binary(sent_at)
     assert %{"id" => ^id, "duplicate" => true} = post_json("/notify", body) |> json_response(200)
+    assert %{success: 0} = Oban.drain_queue(queue: :notify, with_scheduled: true)
+    assert Agent.get(calls, & &1) == 2
 
     assert %{"error" => %{"code" => "idempotency_conflict", "request_id" => request_id}} =
              post_json("/notify", %{body | body: "内容变更"}) |> json_response(409)

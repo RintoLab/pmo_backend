@@ -24,7 +24,6 @@ defmodule RintoPMO.NotifyTest do
 
     Application.put_env(:rinto_pmo, Notify,
       clock: fn -> Agent.get(clock, & &1) end,
-      retry_jitter: fn _maximum -> 0 end,
       key_file: key_file,
       tenant_key: "tenant-fixture",
       link_origins: [{"business.example", 443}],
@@ -120,7 +119,7 @@ defmodule RintoPMO.NotifyTest do
 
     refute ciphertext == "encrypted-fixture-secret"
     assert {:error, :bot_not_ready} = Notify.set_default(bot_id, 1)
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
 
     assert_received {:message, "app-scan-fixture",
                      %{"receive_id" => "ou-scanner", "uuid" => ^test_id}}
@@ -170,7 +169,7 @@ defmodule RintoPMO.NotifyTest do
 
     assert {:ok, %{state: "testing", test_id: blocked_id}} = Onboarding.test_delivery(bot.id, 1)
     assert {:ok, %{test_id: ^blocked_id}} = Onboarding.test_delivery(bot.id, 1)
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
 
     assert {:ok, %{state: "blocked", error_code: "feishu_recipient_unavailable"}} =
              Notify.bot(bot.id)
@@ -179,7 +178,7 @@ defmodule RintoPMO.NotifyTest do
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
     assert {:ok, %{state: "testing", test_id: new_id}} = Onboarding.test_delivery(bot.id, 1)
     refute blocked_id == new_id
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
     assert {:ok, %{state: "ready", error_code: nil}} = Notify.bot(bot.id)
   end
 
@@ -211,7 +210,7 @@ defmodule RintoPMO.NotifyTest do
     advance(clock, 1)
     assert {:ok, {third, false}} = Notify.submit(event("third"))
 
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
 
     assert_received {:message, "app-first",
                      %{"uuid" => uuid, "receive_id" => "ou-first", "content" => card}}
@@ -223,63 +222,179 @@ defmodule RintoPMO.NotifyTest do
     assert div["text"] == %{"tag" => "plain_text", "content" => "[文字](https://outside.example)"}
     assert [%{"url" => "https://business.example/backup#today"}] = action["actions"]
 
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
     assert_received {:message, "app-first", %{"uuid" => uuid, "content" => card}}
     assert uuid == normal.id
     assert [_div] = Jason.decode!(card)["elements"]
 
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
     assert_received {:message, "app-second", %{"uuid" => uuid, "receive_id" => "ou-second"}}
     assert uuid == third.id
   end
 
-  test "honors retry-after and records unknown after an elapsed deduplication window", %{
-    clock: clock
-  } do
-    first = insert_bot("app-retry", "ou-retry", true)
+  test "Oban retries the same job after Retry-After and sends using the original UUID" do
+    insert_bot("app-retry", "ou-retry", true)
     test_pid = self()
 
     Req.Test.stub(__MODULE__, fn conn ->
       feishu(conn, test_pid, fn conn ->
         conn
         |> Plug.Conn.put_status(429)
-        |> Plug.Conn.put_resp_header("retry-after", "9")
+        |> Plug.Conn.put_resp_header("retry-after", "120")
         |> Req.Test.json(%{})
       end)
     end)
 
-    assert {:ok, {delivery, false}} = Notify.submit(event("retry"))
-    assert :ok = Dispatch.send_next()
-    assert_received {:message, "app-retry", %{"uuid" => uuid}}
-    assert uuid == delivery.id
+    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} = Notify.submit(event("retry"))
+    before = DateTime.utc_now()
+    assert %{failure: 1} = drain()
+    assert_received {:message, "app-retry", %{"uuid" => ^id, "receive_id" => "ou-retry"}}
 
-    assert {:ok, %{status: "retry_wait", attempts: 1, next_attempt_at: next}} =
-             Notify.receipt(uuid)
+    assert %Oban.Job{state: "retryable", attempt: 1, scheduled_at: next} = job = job_for(id)
+    assert job.id == job_id
+    assert DateTime.compare(next, DateTime.add(before, 120)) in [:eq, :gt]
 
-    assert DateTime.diff(next, Notify.now()) == 9
+    assert {:ok,
+            %{
+              status: "retry_wait",
+              attempts: 1,
+              next_attempt_at: ^next,
+              sent_at: nil,
+              error_code: "feishu_rate_limited"
+            }} = Notify.receipt(id)
 
-    advance(clock, 8)
-    assert :ok = Dispatch.send_next()
+    assert :ok = Dispatch.recover()
+    assert {:ok, {%{id: ^id, next_attempt_at: ^next}, true}} = Notify.submit(event("retry"))
+    assert %{success: 0, failure: 0} = drain(DateTime.add(next, -1, :microsecond))
+    assert job_for(id) == job
     refute_received {:message, _, _}
+
+    Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
+    assert %{success: 1} = drain(next)
+    assert_received {:message, "app-retry", %{"uuid" => ^id, "receive_id" => "ou-retry"}}
+
+    assert {:ok,
+            %{
+              status: "sent",
+              error_code: nil,
+              sent_at: %DateTime{},
+              message_id: "om-fixture",
+              attempts: 2,
+              next_attempt_at: nil
+            }} = Notify.receipt(id)
+
+    assert %Oban.Job{id: ^job_id, state: "completed", attempt: 2} = job_for(id)
+    assert_no_resend("retry", id)
+  end
+
+  test "five definite refusals exhaust the Oban job and settle the original receipt as failed" do
+    insert_bot("app-exhausted", "ou-exhausted", true)
+    test_pid = self()
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      feishu(conn, test_pid, fn conn ->
+        conn |> Plug.Conn.put_status(429) |> Req.Test.json(%{})
+      end)
+    end)
+
+    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} = Notify.submit(event("exhausted"))
+
+    for attempt <- 1..4 do
+      assert %{failure: 1} = drain(job_for(id).scheduled_at)
+
+      assert_received {:message, "app-exhausted",
+                       %{"uuid" => ^id, "receive_id" => "ou-exhausted"}}
+
+      assert %Oban.Job{id: ^job_id, state: "retryable", attempt: ^attempt} = job_for(id)
+      assert {:ok, %{status: "retry_wait", attempts: ^attempt}} = Notify.receipt(id)
+    end
+
+    assert %{discard: 1} = drain(job_for(id).scheduled_at)
+    assert_received {:message, "app-exhausted", %{"uuid" => ^id, "receive_id" => "ou-exhausted"}}
+    assert %Oban.Job{id: ^job_id, state: "discarded", attempt: 5} = job_for(id)
+
+    assert {:ok,
+            %{
+              status: "failed",
+              attempts: 5,
+              error_code: "feishu_rate_limited",
+              sent_at: nil,
+              next_attempt_at: nil
+            }} = Notify.receipt(id)
+
+    assert_no_resend("exhausted", id)
+  end
+
+  test "does not resend an ambiguous delivery after the Feishu deduplication window", %{
+    clock: clock
+  } do
+    insert_bot("app-unknown", "ou-unknown", true)
+    test_pid = self()
 
     Req.Test.stub(
       __MODULE__,
       &feishu(&1, test_pid, fn conn -> Req.Test.transport_error(conn, :closed) end)
     )
 
-    advance(clock, 1)
-    assert :ok = Dispatch.send_next()
-    assert_received {:message, "app-retry", %{"uuid" => ^uuid, "receive_id" => "ou-retry"}}
-    assert {:ok, %{status: "retry_wait", attempts: 2, ambiguous: true}} = Notify.receipt(uuid)
+    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} = Notify.submit(event("unknown"))
+    assert %{failure: 1} = drain()
+    assert_received {:message, "app-unknown", %{"uuid" => ^id, "receive_id" => "ou-unknown"}}
+    assert {:ok, %{status: "retry_wait", ambiguous: true}} = Notify.receipt(id)
 
     advance(clock, 45 * 60)
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain(job_for(id).scheduled_at)
+    assert %Oban.Job{id: ^job_id, state: "completed", attempt: 2} = job_for(id)
 
-    assert {:ok, %{status: "unknown", bot_id: bot_id, error_code: "retry_window_expired"}} =
-             Notify.receipt(uuid)
+    assert {:ok,
+            %{
+              status: "unknown",
+              attempts: 1,
+              error_code: "retry_window_expired",
+              sent_at: nil,
+              next_attempt_at: nil
+            }} = Notify.receipt(id)
 
-    assert bot_id == first.id
-    refute_received {:message, _, _}
+    assert_no_resend("unknown", id)
+  end
+
+  test "still reports unknown when the last attempt is a definite rejection after an ambiguous send" do
+    insert_bot("app-ambiguous-limit", "ou-ambiguous-limit", true)
+    test_pid = self()
+
+    Req.Test.stub(
+      __MODULE__,
+      &feishu(&1, test_pid, fn conn -> Req.Test.transport_error(conn, :closed) end)
+    )
+
+    assert {:ok, {%{id: id}, false}} = Notify.submit(event("ambiguous-limit"))
+    assert %{failure: 1} = drain()
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      feishu(conn, test_pid, fn conn ->
+        conn |> Plug.Conn.put_status(429) |> Req.Test.json(%{})
+      end)
+    end)
+
+    for _attempt <- 2..4 do
+      assert %{failure: 1} = drain(job_for(id).scheduled_at)
+    end
+
+    assert %{discard: 1} = drain(job_for(id).scheduled_at)
+
+    for _attempt <- 1..5 do
+      assert_received {:message, "app-ambiguous-limit", %{"uuid" => ^id}}
+    end
+
+    assert {:ok,
+            %{
+              status: "unknown",
+              attempts: 5,
+              error_code: "feishu_rate_limited",
+              ambiguous: true,
+              next_attempt_at: nil
+            }} = Notify.receipt(id)
+
+    assert_no_resend("ambiguous-limit", id)
   end
 
   test "recovers an expired in-flight lease and keeps the original UUID and recipient", %{
@@ -290,31 +405,59 @@ defmodule RintoPMO.NotifyTest do
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
 
     assert {:ok, {delivery, false}} = Notify.submit(event("restart"))
+    job = executing_job(delivery.id)
 
-    assert {:ok, _abandoned} =
-             Notify.update(delivery,
-               status: "sending",
-               attempts: 1,
-               first_attempt_at: Notify.now(),
-               next_attempt_at: nil,
-               in_flight: true,
-               lease_id: Ecto.UUID.generate(),
-               lease_until: DateTime.add(Notify.now(), 60)
-             )
+    abandon_lease(delivery, job)
 
-    assert :ok = Dispatch.send_next()
+    assert :ok = Dispatch.recover()
+    assert job_for(delivery.id) == job
     refute_received {:message, _, _}
+
     advance(clock, 61)
     assert :ok = Dispatch.recover()
+    assert :ok = Dispatch.recover()
+    assert Repo.reload!(job).state == "cancelled"
 
-    assert Repo.exists?(
-             from j in Oban.Job, where: j.worker == ^Oban.Worker.to_string(DispatchWorker)
-           )
+    assert {:ok, %{status: "retry_wait", dispatch_job_id: replacement_id}} =
+             Notify.receipt(delivery.id)
 
-    assert :ok = Dispatch.send_next()
+    assert replacement_id != job.id
+    assert %{max_attempts: 4, state: "available"} = Repo.get!(Oban.Job, replacement_id)
+    assert :ok = DispatchWorker.perform(job)
+    refute_received {:message, _, _}
+
+    assert %{success: 1} = drain()
     assert_received {:message, "app-recovery", %{"uuid" => uuid, "receive_id" => "ou-recovery"}}
     assert uuid == delivery.id
     assert {:ok, %{status: "sent", attempts: 2}} = Notify.receipt(uuid)
+  end
+
+  test "lease recovery does not replace a job already rescheduled by Oban", %{clock: clock} do
+    insert_bot("app-timed-out", "ou-timed-out", true)
+    test_pid = self()
+    Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
+
+    assert {:ok, {%{id: id} = delivery, false}} = Notify.submit(event("timed-out"))
+    job = executing_job(id)
+    abandon_lease(delivery, job)
+
+    # Model Oban acknowledging a timeout before the recovery sweep sees the lease.
+    next = DateTime.add(DateTime.utc_now(), 180)
+
+    job =
+      job
+      |> Ecto.Changeset.change(state: "retryable", scheduled_at: next)
+      |> Repo.update!()
+
+    advance(clock, 61)
+    assert :ok = Dispatch.recover()
+    assert %{success: 0} = drain(DateTime.add(next, -1, :microsecond))
+    assert job_for(id) == job
+    refute_received {:message, _, _}
+
+    assert %{success: 1} = drain(next)
+    assert_received {:message, "app-timed-out", %{"uuid" => ^id}}
+    assert {:ok, %{status: "sent", attempts: 2, ambiguous: true}} = Notify.receipt(id)
   end
 
   test "refreshes a rejected tenant token once without changing the message UUID" do
@@ -339,7 +482,7 @@ defmodule RintoPMO.NotifyTest do
     end)
 
     assert {:ok, {delivery, false}} = Notify.submit(event("invalid-token"))
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
     assert_received {:message, "app-refresh-1", %{"uuid" => uuid}}
     assert uuid == delivery.id
     assert_received {:message, "app-refresh-2", %{"uuid" => ^uuid}}
@@ -374,13 +517,15 @@ defmodule RintoPMO.NotifyTest do
       end)
     end)
 
-    old_worker = Task.async(&Dispatch.send_next/0)
+    job = executing_job(delivery.id)
+    old_worker = Task.async(fn -> DispatchWorker.perform(job) end)
     assert_receive {:first_sending, old_pid}, 1_000
-    assert :ok = Dispatch.send_next()
+    assert {:snooze, 1} = DispatchWorker.perform(job)
     assert Agent.get(calls, & &1) == 1
 
     advance(clock, 61)
-    assert :ok = Dispatch.send_next()
+    assert :ok = Dispatch.recover()
+    assert %{success: 1} = drain()
     send(old_pid, :finish_old_send)
     assert :ok = Task.await(old_worker)
 
@@ -463,8 +608,8 @@ defmodule RintoPMO.NotifyTest do
 
     test_pid = self()
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
-    assert :ok = Dispatch.send_next()
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
+    assert %{success: 1} = drain()
     assert {:ok, %{status: "failed", error_code: "binding_revoked"}} = Notify.receipt(old.id)
     assert_received {:message, "app-bind", %{"receive_id" => "ou-rebound"}}
     refute_received {:message, _, %{"receive_id" => "ou-old"}}
@@ -492,7 +637,7 @@ defmodule RintoPMO.NotifyTest do
     test_pid = self()
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
     assert {:ok, {delivery, false}} = Notify.submit(event("old"))
-    assert :ok = Dispatch.send_next()
+    assert %{success: 1} = drain()
     advance(clock, 31 * 86_400)
     assert :ok = Dispatch.prune()
 
@@ -545,6 +690,43 @@ defmodule RintoPMO.NotifyTest do
       "title" => "夜间备份失败",
       "body" => "归档未完成，请检查备份任务。"
     }
+  end
+
+  defp drain(scheduled \\ false) do
+    Oban.drain_queue(queue: :notify, with_limit: 1, with_scheduled: scheduled)
+  end
+
+  defp job_for(id) do
+    worker = Oban.Worker.to_string(DispatchWorker)
+    Repo.one!(from j in Oban.Job, where: j.worker == ^worker and j.args["id"] == ^id)
+  end
+
+  defp executing_job(id) do
+    id
+    |> job_for()
+    |> Ecto.Changeset.change(state: "executing", attempt: 1, attempted_at: DateTime.utc_now())
+    |> Repo.update!()
+  end
+
+  defp abandon_lease(delivery, job) do
+    assert {:ok, _abandoned} =
+             Notify.update(delivery,
+               status: "sending",
+               attempts: 1,
+               first_attempt_at: Notify.now(),
+               in_flight: true,
+               lease_id: Ecto.UUID.generate(),
+               lease_attempt: job.attempt,
+               lease_until: DateTime.add(Notify.now(), 60)
+             )
+  end
+
+  defp assert_no_resend(event_id, id) do
+    assert {:ok, {%{id: ^id}, true}} = Notify.submit(event(event_id))
+    assert :ok = Dispatch.recover()
+    assert %{success: 0, failure: 0, discard: 0} = drain(true)
+    assert :ok = DispatchWorker.perform(job_for(id))
+    refute_received {:message, _, _}
   end
 
   defp advance(clock, seconds), do: Agent.update(clock, &DateTime.add(&1, seconds))

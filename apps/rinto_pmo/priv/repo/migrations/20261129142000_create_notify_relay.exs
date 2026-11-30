@@ -60,10 +60,11 @@ defmodule RintoPMO.Repo.Migrations.CreateNotifyRelay do
       add :status, :text, null: false
       add :attempts, :integer, null: false, default: 0
       add :first_attempt_at, :utc_datetime_usec
-      add :next_attempt_at, :utc_datetime_usec
       add :sent_at, :utc_datetime_usec
+      add :dispatch_job_id, :bigint, null: false
       add :lease_id, :uuid
       add :lease_until, :utc_datetime_usec
+      add :lease_attempt, :integer
       add :in_flight, :boolean, null: false, default: false
       add :ambiguous, :boolean, null: false, default: false
       add :message_id, :text
@@ -73,7 +74,6 @@ defmodule RintoPMO.Repo.Migrations.CreateNotifyRelay do
 
     create unique_index(:notify_deliveries, [:source, :event_id])
     create index(:notify_deliveries, [:inserted_at], where: "kind = 'business'")
-    create index(:notify_deliveries, [:status, :next_attempt_at, :priority])
     create index(:notify_deliveries, [:lease_until], where: "status = 'sending'")
     create index(:notify_deliveries, [:updated_at], where: "payload IS NOT NULL")
 

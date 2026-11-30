@@ -11,46 +11,39 @@ defmodule RintoPMO.Notify.Dispatch do
   @attempt_limit 5
   @retry_window 45 * 60
   @lease_seconds 60
-  @backoff [2, 10, 30, 120]
-  @pending ~w(queued retry_wait)
   @terminal ~w(sent failed unknown)
+  @pending_jobs ~w(available scheduled retryable)
 
-  # Jobs wake the dispatcher. The receipt table, shared across all nodes, chooses
-  # the next eligible row and owns the external send lease.
-  def send_next do
-    case Repo.transact(&claim/0) do
-      {:ok, :idle} ->
-        :ok
-
-      {:ok, :skipped} ->
-        send_next()
-
-      {:ok, {delivery, bot}} ->
-        with :ok <- deliver(delivery, bot), do: recover()
-
-      {:error, _reason} ->
-        {:error, :dispatch_unavailable}
+  def run(%Oban.Job{args: %{"id" => id}} = job) do
+    case Repo.transact(fn -> claim(id, job) end) do
+      {:ok, :idle} -> :ok
+      # Oban's queue limit is per node. Defer contention without using a retry attempt.
+      {:ok, :busy} -> {:snooze, 1}
+      {:ok, {delivery, bot}} -> deliver(delivery, bot, job)
+      {:error, _reason} -> {:error, :dispatch_unavailable}
     end
   end
 
-  defp claim do
+  defp claim(id, job) do
     Notify.lock!(@dispatch_lock)
-    now = Notify.now()
 
-    active_lease =
-      Repo.exists?(from d in Delivery, where: d.status == "sending" and d.lease_until > ^now)
+    case Repo.one(from d in Delivery, where: d.id == ^id, lock: "FOR UPDATE") do
+      %Delivery{dispatch_job_id: job_id, status: status} = delivery
+      when job_id == job.id and status not in @terminal ->
+        now = Notify.now()
 
-    if active_lease do
-      {:ok, :idle}
-    else
-      case Repo.one(from d in next_due(now), lock: "FOR UPDATE") do
-        nil -> {:ok, :idle}
-        delivery -> claim(delivery, now)
-      end
+        if Repo.exists?(from d in Delivery, where: d.status == "sending" and d.lease_until > ^now) do
+          {:ok, :busy}
+        else
+          claim(delivery, now, job.attempt)
+        end
+
+      _stale_or_terminal ->
+        {:ok, :idle}
     end
   end
 
-  defp claim(delivery, now) do
+  defp claim(delivery, now, attempt) do
     ambiguous = delivery.ambiguous or delivery.in_flight
 
     with {:ok, bot} <- Notify.lock_bot(delivery.bot_id),
@@ -62,7 +55,7 @@ defmodule RintoPMO.Notify.Dispatch do
                attempts: delivery.attempts + 1,
                lease_id: Ecto.UUID.generate(),
                lease_until: DateTime.add(now, @lease_seconds),
-               next_attempt_at: nil,
+               lease_attempt: attempt,
                ambiguous: ambiguous,
                in_flight: false
              ) do
@@ -71,7 +64,7 @@ defmodule RintoPMO.Notify.Dispatch do
     else
       {:stop, code} ->
         with {:ok, _terminal} <- finish(delivery, final_fields(ambiguous, code), now, ambiguous) do
-          {:ok, :skipped}
+          {:ok, :idle}
         end
 
       {:error, _reason} = error ->
@@ -79,7 +72,7 @@ defmodule RintoPMO.Notify.Dispatch do
     end
   end
 
-  defp deliver(delivery, bot) do
+  defp deliver(delivery, bot, job) do
     result =
       case Tokens.get(bot.id) do
         {:ok, token} -> send_message(delivery, bot, token)
@@ -88,7 +81,7 @@ defmodule RintoPMO.Notify.Dispatch do
 
     case result do
       :lease_lost -> :ok
-      _completed -> record_result(delivery, result)
+      _completed -> record_result(delivery, result, job)
     end
   end
 
@@ -174,67 +167,63 @@ defmodule RintoPMO.Notify.Dispatch do
     end
   end
 
-  defp record_result(delivery, result) do
-    case with_lease(delivery, fn stored, now -> complete(stored, result, now) end) do
-      {:ok, _updated} -> :ok
+  defp record_result(delivery, result, job) do
+    last? = job.attempt >= job.max_attempts
+
+    case with_lease(delivery, fn stored, now -> complete(stored, result, now, last?) end) do
+      {:ok, %{status: "retry_wait"}} -> retry_job(result)
+      {:ok, _terminal} when last? and elem(result, 0) == :retry -> retry_job(result)
+      {:ok, _terminal} -> :ok
       :lease_lost -> :ok
       {:error, _reason} -> {:error, :dispatch_unavailable}
     end
   end
 
-  defp complete(delivery, {:sent, message_id}, now) do
+  defp retry_job({:retry, code, wait, _ambiguous}), do: {:error, {code, wait}}
+
+  defp complete(delivery, {:sent, message_id}, now, _last?) do
     finish(delivery, [status: "sent", message_id: message_id, sent_at: now, error_code: nil], now)
   end
 
-  defp complete(delivery, {:failed, code}, now),
+  defp complete(delivery, {:failed, code}, now, _last?),
     do: finish(delivery, final_fields(delivery.ambiguous, code), now)
 
-  defp complete(delivery, {:retry, code, wait, ambiguous}, now) do
+  defp complete(delivery, {:retry, code, wait, ambiguous}, now, last?) do
     ambiguous = delivery.ambiguous or ambiguous
-    next = DateTime.add(now, retry_delay(delivery.attempts, wait))
+    # Do not wait for a provider-specified delay that already exceeds our send window.
+    earliest = DateTime.add(now, min(wait, @retry_window))
 
-    case budget(delivery, next) do
-      :ok ->
-        with {:ok, updated} <-
-               Notify.update(delivery,
-                 status: "retry_wait",
-                 next_attempt_at: next,
-                 error_code: code,
-                 lease_id: nil,
-                 lease_until: nil,
-                 in_flight: false,
-                 ambiguous: ambiguous,
-                 updated_at: now
-               ),
-             {:ok, _job} <- Notify.enqueue(delivery.id, now, next) do
-          {:ok, updated}
-        end
-
-      {:stop, _budget} ->
-        finish(delivery, final_fields(ambiguous, code), now, ambiguous)
+    if not last? and budget(delivery, earliest) == :ok do
+      release(delivery, [status: "retry_wait", error_code: code], now, ambiguous)
+    else
+      finish(delivery, final_fields(ambiguous, code), now, ambiguous)
     end
   end
 
-  defp complete(_delivery, {:error, _reason}, _now), do: {:error, :dispatch_unavailable}
+  defp complete(_delivery, {:error, _reason}, _now, _last?), do: {:error, :dispatch_unavailable}
 
   defp finish(delivery, fields, now), do: finish(delivery, fields, now, delivery.ambiguous)
 
   defp finish(delivery, fields, now, ambiguous) do
-    attrs =
+    with {:ok, updated} <- release(delivery, fields, now, ambiguous),
+         :ok <- update_test_bot(updated) do
+      {:ok, updated}
+    end
+  end
+
+  defp release(delivery, fields, now, ambiguous) do
+    Notify.update(
+      delivery,
       fields ++
         [
-          next_attempt_at: nil,
           lease_id: nil,
           lease_until: nil,
+          lease_attempt: nil,
           in_flight: false,
           ambiguous: ambiguous,
           updated_at: now
         ]
-
-    with {:ok, updated} <- Notify.update(delivery, attrs),
-         :ok <- update_test_bot(updated) do
-      {:ok, updated}
-    end
+    )
   end
 
   defp update_test_bot(%Delivery{kind: "business"}), do: :ok
@@ -285,24 +274,67 @@ defmodule RintoPMO.Notify.Dispatch do
   defp final_fields(true, code), do: [status: "unknown", error_code: code]
   defp final_fields(false, code), do: [status: "failed", error_code: code]
 
-  defp retry_delay(attempt, wait) do
-    backoff = Enum.at(@backoff, attempt - 1, List.last(@backoff))
-    jitter = Notify.config(:retry_jitter, &:rand.uniform/1)
-    max(backoff + jitter.(max(1, div(backoff, 4))), wait)
-  end
-
+  # This sweep only repairs lost send leases, never deliveries awaiting Oban's backoff.
   def recover do
     now = Notify.now()
+    ids = Repo.all(from d in expired_leases(now), select: d.id, limit: 50)
 
-    case Repo.one(from d in next_due(now), select: d.id) do
+    Enum.reduce_while(ids, :ok, fn id, :ok -> recover_one(id, now) end)
+  end
+
+  defp recover_one(id, now) do
+    case Repo.transact(fn -> recover_lease(id, now) end) do
+      {:ok, _result} -> {:cont, :ok}
+      {:error, _reason} -> {:halt, {:error, :dispatch_unavailable}}
+    end
+  end
+
+  defp recover_lease(id, now) do
+    case Repo.one(from d in expired_leases(now), where: d.id == ^id, lock: "FOR UPDATE") do
       nil ->
-        :ok
+        {:ok, :idle}
 
-      id ->
-        case Notify.enqueue(id, now, now) do
-          {:ok, _job} -> :ok
-          {:error, _reason} -> {:error, :dispatch_unavailable}
-        end
+      delivery ->
+        job =
+          Repo.one(
+            from j in Oban.Job, where: j.id == ^delivery.dispatch_job_id, lock: "FOR UPDATE"
+          )
+
+        recover_job(delivery, job, now)
+    end
+  end
+
+  defp recover_job(_delivery, %Oban.Job{state: state}, _now) when state in @pending_jobs,
+    do: {:ok, :pending}
+
+  defp recover_job(delivery, %Oban.Job{state: "executing", attempt: attempt}, _now)
+       when attempt > delivery.lease_attempt,
+       do: {:ok, :pending}
+
+  defp recover_job(delivery, job, now) do
+    ambiguous = delivery.ambiguous or delivery.in_flight
+    remaining = remaining_attempts(job)
+
+    with :ok <- Oban.cancel_job(delivery.dispatch_job_id) do
+      case budget(delivery, now) do
+        :ok -> replace_or_finish(delivery, remaining, now, ambiguous)
+        {:stop, code} -> finish(delivery, final_fields(ambiguous, code), now, ambiguous)
+      end
+    end
+  end
+
+  defp remaining_attempts(%Oban.Job{state: state} = job) when state in ["executing", "completed"],
+    do: max(0, job.max_attempts - job.attempt)
+
+  defp remaining_attempts(_job), do: 0
+
+  defp replace_or_finish(delivery, 0, now, ambiguous),
+    do: finish(delivery, final_fields(ambiguous, "attempt_budget_exhausted"), now, ambiguous)
+
+  defp replace_or_finish(delivery, remaining, now, ambiguous) do
+    # A new job ID fences off late acknowledgements from the orphan attempt.
+    with {:ok, replacement} <- Notify.enqueue(delivery, max_attempts: remaining) do
+      release(delivery, [status: "retry_wait", dispatch_job_id: replacement.id], now, ambiguous)
     end
   end
 
@@ -319,12 +351,9 @@ defmodule RintoPMO.Notify.Dispatch do
     :ok
   end
 
-  defp next_due(now) do
+  defp expired_leases(now) do
     from d in Delivery,
-      where:
-        (d.status in @pending and d.next_attempt_at <= ^now) or
-          (d.status == "sending" and d.lease_until <= ^now),
-      order_by: [desc: d.priority, asc: d.inserted_at, asc: d.id],
-      limit: 1
+      where: d.status == "sending" and d.lease_until <= ^now,
+      order_by: [asc: d.lease_until]
   end
 end
