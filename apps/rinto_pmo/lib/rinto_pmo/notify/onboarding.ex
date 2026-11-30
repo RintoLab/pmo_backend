@@ -44,7 +44,8 @@ defmodule RintoPMO.Notify.Onboarding do
     }
 
     Repo.transact(fn ->
-      with {:ok, session} <- Repo.insert(session),
+      # The verification URL contains a user code; do not log the insert parameters.
+      with {:ok, session} <- Repo.insert(session, log: false),
            {:ok, _job} <- enqueue(session) do
         {:ok, session}
       end

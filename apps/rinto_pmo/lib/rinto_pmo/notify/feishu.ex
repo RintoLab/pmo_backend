@@ -2,9 +2,10 @@ defmodule RintoPMO.Notify.Feishu do
   @moduledoc false
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.Payload
 
   @registration_path "/oauth/v1/app/registration"
+  @verification_hosts ~w(accounts.feishu.cn accounts.larksuite.com open.feishu.cn)
+  @verification_path "/page/launcher"
   @token_invalid [99_991_663, 99_991_665, 99_991_668]
   @rate_codes [230_020, 99_991_400]
   @permission_codes [230_002, 230_027, 230_035, 99_991_672]
@@ -22,7 +23,8 @@ defmodule RintoPMO.Notify.Feishu do
          %{"device_code" => code, "verification_uri_complete" => url}
          when is_binary(code) and code != "" and is_binary(url) <- body,
          {:ok, url} <- verification_url(url, name) do
-      {:ok, code, url, positive(body["interval"], 5), positive(body["expire_in"], 600)}
+      ttl = positive(body["expires_in"], positive(body["expire_in"], 600))
+      {:ok, code, url, positive(body["interval"], 5), ttl}
     else
       _failure -> {:error, :registration_unavailable}
     end
@@ -200,9 +202,17 @@ defmodule RintoPMO.Notify.Feishu do
   end
 
   defp verification_url(url, name) do
-    allowed = [{"accounts.feishu.cn", 443}, {"accounts.larksuite.com", 443}]
-
-    if Payload.origin(url) in allowed do
+    with {:ok,
+          %URI{
+            scheme: "https",
+            host: host,
+            port: 443,
+            path: @verification_path,
+            userinfo: nil,
+            fragment: nil
+          } = uri}
+         when host in @verification_hosts <- URI.new(url),
+         %{"user_code" => code} when code != "" <- URI.decode_query(uri.query || "") do
       additions =
         %{preset: false, scopes: %{tenant: ["im:message:send_as_bot"]}}
         |> Jason.encode!()
@@ -210,6 +220,7 @@ defmodule RintoPMO.Notify.Feishu do
         |> Base.url_encode64(padding: false)
 
       query = %{
+        "user_code" => code,
         "from" => "sdk",
         "tp" => "sdk",
         "source" => "go-sdk/rinto-pmo",
@@ -218,11 +229,9 @@ defmodule RintoPMO.Notify.Feishu do
         "addons" => additions
       }
 
-      uri = URI.parse(url)
-      query = Map.merge(URI.decode_query(uri.query || ""), query)
       {:ok, URI.to_string(%{uri | query: URI.encode_query(query)})}
     else
-      {:error, :invalid_verification_url}
+      _invalid -> {:error, :invalid_verification_url}
     end
   end
 

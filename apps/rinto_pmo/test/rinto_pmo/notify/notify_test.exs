@@ -55,7 +55,8 @@ defmodule RintoPMO.NotifyTest do
             %{"action" => "begin", "request_user_info" => "open_id tenant_brand"} ->
               Req.Test.json(conn, %{
                 device_code: "opaque-device",
-                verification_uri_complete: "https://accounts.feishu.cn/register?user_code=abc",
+                verification_uri_complete:
+                  "https://accounts.feishu.cn/page/launcher?user_code=abc&redirect_uri=unused",
                 interval: 5,
                 expire_in: 30
               })
@@ -75,6 +76,7 @@ defmodule RintoPMO.NotifyTest do
     url = URI.parse(session.verification_url)
     query = URI.decode_query(url.query)
     assert %{"createOnly" => "true", "name" => "PMO 通知", "user_code" => "abc"} = query
+    refute Map.has_key?(query, "redirect_uri")
 
     addons =
       query["addons"] |> Base.url_decode64!(padding: false) |> :zlib.gunzip() |> Jason.decode!()
@@ -136,7 +138,8 @@ defmodule RintoPMO.NotifyTest do
         %{"action" => "begin"} ->
           Req.Test.json(conn, %{
             device_code: "opaque-device",
-            verification_uri_complete: "https://accounts.feishu.cn/register?user_code=abc",
+            verification_uri_complete:
+              "https://accounts.larksuite.com/page/launcher?user_code=abc",
             interval: 5,
             expire_in: 15
           })
