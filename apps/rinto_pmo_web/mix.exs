@@ -39,7 +39,7 @@ defmodule RintoPMOWeb.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      {:tidewave, "~> 0.8", only: [:dev]},
+      {:tidewave, "~> 0.9", only: [:dev]},
       {:phoenix, "~> 1.8.8"},
       {:phoenix_ecto, "~> 4.5"},
       {:telemetry_metrics, "~> 1.0"},
