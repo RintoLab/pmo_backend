@@ -40,7 +40,7 @@ defmodule RintoPMO.Umbrella.MixProject do
     [
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
-      {:tidewave, "~> 0.8", only: [:dev]}
+      {:tidewave, "0.9.2", only: [:dev]}
     ]
   end
 

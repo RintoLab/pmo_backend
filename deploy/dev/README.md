@@ -10,7 +10,7 @@ task_dir=$(mktemp -d)
 export RINTO_DEV_BINDINGS="$task_dir/bindings.json"
 
 # ROLE          PROJECT       INSTANCE  BACKEND_REF
-python3 deploy/dev/backend.py up pmo-main pmo-be-task17-main task17-main origin/main
+python3 deploy/dev/backend.py up pmo-main pmo-be-task17-main task17-main HEAD
 # Optional second backend (the feature ref must already exist locally):
 python3 deploy/dev/backend.py up pmo-feature pmo-be-task17-feature task17-feature my-backend-feature
 ```
@@ -19,7 +19,7 @@ Run the command from a checkout containing this template. It builds the requeste
 
 Each Compose project has a private DB network and independent volumes. The unprivileged API initializes its database with `mix ecto.setup` and creates the sandbox actor using the existing idempotent `mix rinto.actors.setup_human` task. The launcher generates per-role sandbox credentials and stores them in its private state next to the binding file. For an operator running an authenticated sandbox smoke test, `python3 deploy/dev/backend.py token pmo-main` returns only that role's sandbox API token; do not log or give it to a source-only agent.
 
-The API listens on container port 4000. The launcher waits for health, discovers the unique Docker-assigned `127.0.0.1:<port>` using the actual project's `compose port api 4000`, and checks the running Tidewave `0.8.0` instance ID, SHA and container identity before publishing. The binding is an atomically replaced 0600 JSON file in a 0700 task directory. It contains no credentials and preserves other roles.
+The API listens on container port 4000. The launcher waits for health, discovers the unique Docker-assigned `127.0.0.1:<port>` using the actual project's `compose port api 4000`, and checks the instance ID, SHA, container identity and running Tidewave version against the selected snapshot's `mix.lock` before publishing. The binding is an atomically replaced 0600 JSON file in a 0700 task directory. It contains no credentials and preserves other roles.
 
 ## Use the same binding from frontend and Pi
 
@@ -32,20 +32,34 @@ node scripts/dev-pair.mjs up pmo-main pmo-fe-task17 my-frontend-feature
 
 The binding has `.roles[ROLE]` with `instance_id`, `sha`, `container_id`, `host` (loopback), integer `port`, `api_proxy_target`, and `pairing_network`. The frontend joins the selected `<project>_pairing` network and uses `API_PROXY_TARGET=http://api-<instance>:4000`. It does **not** use the host MCP port or proxy `/tidewave`.
 
-For task Pi, use the separate host Mix project (not the backend umbrella or the frontend worktree). This keeps server Tidewave `0.8.0` and host proxy `0.9.2` independent. Use your development Elixir/Mix environment (tested with Elixir 1.20 / OTP 29) on the same host as Docker:
+Run the official proxy from the upgraded **backend checkout root** on the same host as Docker (Elixir 1.20 / OTP 29). The root `mix.lock` pins dev Tidewave `0.9.2`; there is no separate Mix project. The checkout that supplies the command need not match the backend instance's ref: an older snapshot still runs its own locked version. The dummy database values below only satisfy dev config while loading Mix; the proxy does not start Phoenix or use a database.
 
 ```sh
-# Set this while in the backend checkout.
-export PROXY_DIR="$PWD/deploy/dev/proxy"
-export MIX_HOME="$PROXY_DIR/.mix" HEX_HOME="$PROXY_DIR/.hex"
-(cd "$PROXY_DIR" && mix local.hex --force && mix local.rebar --force \
-  && mix deps.get --check-locked && mix deps.compile)
+# From the upgraded backend checkout, with Elixir, Hex and Rebar available:
+export BACKEND_DIR="$PWD"
+MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix deps.get --check-locked
+MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix deps.compile
 
-# In the trusted Pi task workspace. Keep RINTO_DEV_BINDINGS, MIX_HOME and HEX_HOME exported.
-pi mcp add -l tw_phoenix --cwd "$PROXY_DIR" -- mix tidewave.proxy --no-browser-tools
+# From the trusted Pi task workspace; keep RINTO_DEV_BINDINGS exported.
+pi mcp add -l tw_phoenix --cwd "$BACKEND_DIR" \
+  --env MIX_ENV=dev --env DB_HOST=127.0.0.1 --env DB_USER=unused --env DB_PASSWORD=unused \
+  -- mix tidewave.proxy --no-browser-tools
 ```
 
 Inspect the project-local configuration and trust it in Pi before use. Before each backend operation, read the current role (e.g. with the frontend checkout's `node scripts/dev-pair.mjs binding pmo-main`). Pass its integer `port` to the one `tw_phoenix` proxy. Use `project_eval` to verify `RINTO_INSTANCE_ID`, `RINTO_WORKTREE_SHA` and `HOSTNAME` match the record (hostname is the first 12 characters of the container ID). Then use that port for `get_source_location` and for `project_eval` to read the function; recheck identity inside the eval that reads it. Missing role, failed call, or mismatch: stop, do not reuse old ports, scan, or fall back to main. The agent need not have Docker access.
+
+### One fixed target: pass the assigned port at Pi startup
+
+If the backend will not change for this Pi session, an operator can query the running Compose project directly and start Pi from the same shell. The command below is a read-only lookup by project/service; the null files avoid reading a local Compose or dotenv file and do not supply configuration for `up`.
+
+```bash
+addr=$(docker compose -p pmo-be-task17-main -f /dev/null --env-file /dev/null port api 4000) &&
+  [[ $addr =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] &&
+  export PMO_BACKEND_PORT="${BASH_REMATCH[1]}" || exit 1
+# Start Pi from this shell.
+```
+
+For example, if Docker returns `127.0.0.1:32769`, the caller parses `PMO_BACKEND_PORT` as an integer (1–65535) and calls `get_source_location` with `{"reference":"RintoPMO.Embeddings.Worker.perform/1","port":32769}` after checking the target identity. The official proxy does not read this env variable. An existing Pi process does not see another shell's exports: use the role binding for multiple targets or for rebuilds without restarting Pi.
 
 ## Rebuild, revoke and clean up
 

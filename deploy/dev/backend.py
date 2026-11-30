@@ -116,7 +116,15 @@ def mapped_port(address):
     return int(match[1])
 
 
-def verify_identity(record):
+def locked_tidewave_version(lock):
+    # The target snapshot may be older than the checkout providing the proxy.
+    versions = re.findall(r'^\s*"tidewave": \{:hex, :tidewave, "([^"]+)"', lock, flags=re.MULTILINE)
+    if len(versions) != 1:
+        raise ValueError("Expected one Hex Tidewave version in the selected snapshot's mix.lock")
+    return versions[0]
+
+
+def verify_identity(record, expected_version):
     # Test the actual mapped runtime, not merely a Docker label or open socket.
     code = '''%{"instance_id" => System.fetch_env!("RINTO_INSTANCE_ID"),
                 "sha" => System.fetch_env!("RINTO_WORKTREE_SHA"),
@@ -130,12 +138,12 @@ def verify_identity(record):
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"Tidewave identity check returned HTTP {response.status}")
-        validate_identity(json.loads(response.read(65536)), record)
+        validate_identity(json.loads(response.read(65536)), record, expected_version)
     finally:
         conn.close()
 
 
-def validate_identity(reply, record):
+def validate_identity(reply, record, expected_version):
     try:
         result = reply["result"]
         content, = result["content"]
@@ -143,14 +151,20 @@ def validate_identity(reply, record):
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("Unexpected Tidewave identity response") from exc
     expected = {"instance_id": record["instance_id"], "sha": record["sha"],
-                "hostname": record["container_id"][:12], "tidewave": "0.8.0"}
+                "hostname": record["container_id"][:12], "tidewave": expected_version}
     if (reply.get("jsonrpc") != "2.0" or reply.get("id") != 1 or result.get("isError")
-            or content.get("type") != "text" or not isinstance(identity, dict) or identity.get("success") is not True
-            or identity.get("result") != expected):
-        raise ValueError("Tidewave runtime does not match the selected instance, SHA, container and version")
+            or content.get("type") != "text" or not isinstance(identity, dict) or identity.get("success") is not True):
+        raise ValueError("Unexpected Tidewave identity response")
+    found = identity.get("result")
+    if not isinstance(found, dict):
+        raise ValueError("Unexpected Tidewave identity result")
+    if found != expected:
+        fields = sorted(key for key in expected.keys() | found.keys()
+                        if key not in expected or expected[key] != found.get(key))
+        raise ValueError(f"Tidewave runtime does not match the selected snapshot: {', '.join(fields)}")
 
 
-def discover(state, sha):
+def discover(state, sha, expected_version):
     container_id = compose(state, "ps", "-q", "api", sha=sha, capture=True)
     if not CONTAINER_ID.fullmatch(container_id):
         raise ValueError("Expected one running api container")
@@ -166,7 +180,7 @@ def discover(state, sha):
                 {"HostIp": record["host"], "HostPort": str(port)}]
             or f"api-{instance}" not in (network.get("Aliases") or [])):
         raise ValueError("Backend container does not have the expected health, port or pairing alias")
-    verify_identity(record)
+    verify_identity(record, expected_version)
     return record
 
 
@@ -201,6 +215,7 @@ def up(args, bindings, state_path, state):
 
     check_ownership(state)
     sha = output("git", "-C", str(ROOT), "rev-parse", "--verify", "--end-of-options", f"{args.ref}^{{commit}}")
+    expected_version = locked_tidewave_version(output("git", "-C", str(ROOT), "show", f"{sha}:mix.lock"))
     build(state, sha)
     check_ownership(state)
     write_json(state_path, state)
@@ -208,7 +223,7 @@ def up(args, bindings, state_path, state):
     # Do not recreate the database when replacing the API container.
     compose(state, "up", "-d", "--wait", "--wait-timeout", "120", "db", sha=sha)
     compose(state, "up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "120", "api", sha=sha)
-    record = discover(state, sha)
+    record = discover(state, sha, expected_version)
     update_binding(bindings, args.role, record)
     print(json.dumps(record))
 

@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from backend import mapped_port, read_json, update_binding, validate_identity
+from backend import locked_tidewave_version, mapped_port, read_json, update_binding, validate_identity
 
 
 class PortTest(unittest.TestCase):
@@ -45,6 +45,15 @@ class BindingTest(unittest.TestCase):
 
 
 class IdentityTest(unittest.TestCase):
+    def test_reads_version_from_the_selected_lock(self):
+        for version in ("0.8.0", "0.9.2"):
+            line = f'  "tidewave": {{:hex, :tidewave, "{version}", "hash"}},'
+            with self.subTest(version=version):
+                self.assertEqual(locked_tidewave_version("%{\n" + line + "\n}"), version)
+        for invalid in ("", line + "\n" + line):
+            with self.assertRaisesRegex(ValueError, "Expected one Hex Tidewave"):
+                locked_tidewave_version(invalid)
+
     def test_requires_matching_instance_sha_container_and_version(self):
         record = {"sha": "9" * 40, "container_id": "e" * 64, "instance_id": "a"}
         identity = {"sha": "9" * 40, "hostname": "e" * 12, "instance_id": "a", "tidewave": "0.8.0"}
@@ -54,15 +63,17 @@ class IdentityTest(unittest.TestCase):
                 {"type": "text", "text": json.dumps({"result": value, "success": success})}
             ]}}
 
-        validate_identity(reply(identity), record)
+        validate_identity(reply(identity), record, "0.8.0")
+        upgraded = identity | {"tidewave": "0.9.2"}
+        validate_identity(reply(upgraded), record, "0.9.2")
         for key, wrong in (("instance_id", "b"), ("sha", "a" * 40), ("hostname", "a" * 12),
-                           ("tidewave", "0.9.2")):
-            with self.subTest(field=key), self.assertRaisesRegex(ValueError, "does not match"):
-                validate_identity(reply(identity | {key: wrong}), record)
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            validate_identity(reply(identity, success=False), record)
+                           ("tidewave", "0.8.0")):
+            with self.subTest(field=key), self.assertRaisesRegex(ValueError, f"snapshot: {key}"):
+                validate_identity(reply(upgraded | {key: wrong}), record, "0.9.2")
         with self.assertRaisesRegex(ValueError, "Unexpected Tidewave"):
-            validate_identity({"error": "tool missing"}, record)
+            validate_identity(reply(upgraded, success=False), record, "0.9.2")
+        with self.assertRaisesRegex(ValueError, "Unexpected Tidewave"):
+            validate_identity({"error": "tool missing"}, record, "0.9.2")
 
 
 if __name__ == "__main__":
