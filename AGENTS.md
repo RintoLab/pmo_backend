@@ -8,6 +8,7 @@ This is a web application written using the Phoenix web framework.
 
 ### Local development and the CLI
 
+- For cross-worktree frontend/backend pairing, see the [isolated development guide](deploy/dev/README.md) for Compose, private Tidewave MCP registration, identity checks and cleanup.
 - The production Rinto system manages this project's real tasks and documents.
   Use the installed `rinto-pmo` for that work, including while editing this repository.
 - Run `mise run cli:build` before first using the development CLI and after changing
