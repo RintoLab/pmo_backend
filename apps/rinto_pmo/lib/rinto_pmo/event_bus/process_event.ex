@@ -1,0 +1,74 @@
+defmodule RintoPMO.EventBus.ProcessEvent do
+  @moduledoc "Materializes one immutable routing decision and its ID-only delivery jobs."
+  use Oban.Worker, queue: :default, max_attempts: 5
+  import Ecto.Query
+  alias RintoPMO.EventBus.{Deliver, Delivery, Instance, Receipt, Rule, Target}
+  alias RintoPMO.Repo
+
+  @impl true
+  def perform(job), do: process(job, &Oban.insert/1)
+
+  @doc false
+  def process(%Oban.Job{args: %{"receipt_id" => id}} = job, insert_job) do
+    case route(id, insert_job) do
+      {:ok, :ok} ->
+        :ok
+
+      {:error, reason} ->
+        Repo.update_all(from(r in Receipt, where: r.id == ^id),
+          set: [routing_error: Atom.to_string(reason), failed: job.attempt >= job.max_attempts]
+        )
+
+        {:error, reason}
+    end
+  end
+
+  defp route(id, insert_job) do
+    Repo.transact(fn ->
+      receipt = Repo.one!(from r in Receipt, where: r.id == ^id, lock: "FOR UPDATE")
+
+      unless receipt.failed or Repo.exists?(from i in Instance, where: i.receipt_id == ^id) do
+        targets = targets(receipt)
+
+        instance =
+          Repo.insert!(%Instance{
+            receipt_id: id,
+            result: if(targets == [], do: "no_match", else: "matched")
+          })
+
+        Enum.each(targets, &enqueue(instance.id, &1, insert_job))
+      end
+
+      {:ok, :ok}
+    end)
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :routing_unavailable}
+  end
+
+  # One statement: the rules and registered targets share an MVCC snapshot.
+  defp targets(receipt) do
+    Repo.all(
+      from r in Rule,
+        join: t in Target,
+        on: t.id == r.target_id,
+        where:
+          r.source == ^receipt.source and r.type == ^receipt.type and r.enabled and t.enabled,
+        distinct: true,
+        select: t
+    )
+  end
+
+  defp enqueue(instance_id, target, insert_job) do
+    delivery =
+      Repo.insert!(%Delivery{
+        instance_id: instance_id,
+        target_id: target.id,
+        channel: target.channel
+      })
+
+    case insert_job.(Deliver.new(%{delivery_id: delivery.id})) do
+      {:ok, job} -> Repo.update!(Ecto.Changeset.change(delivery, job_id: job.id))
+      {:error, _} -> Repo.rollback(:enqueue_failed)
+    end
+  end
+end

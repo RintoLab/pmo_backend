@@ -40,20 +40,22 @@ defmodule RintoPMOWeb.V1.ProjectControllerTest do
   end
 
   test "POST /api/v1/projects creates a project", %{conn: conn} do
-    project = insert(:project)
-    project_slug = project.slug
+    project_slug = "bus-acceptance"
+    params = %{"name" => "PMO", "slug" => project_slug, "description" => "Bus acceptance"}
 
-    params = %{
-      "name" => project.name,
-      "slug" => project_slug,
-      "description" => project.description
-    }
-
-    expect(ProjectsMock, :create_project, fn ^params -> {:ok, project} end)
+    expect(ProjectsMock, :create_project, fn ^params ->
+      {:ok, project} = RintoPMO.Projects.create_project(params)
+      assert {:error, :not_found} = RintoPMO.EventBus.lookup({"pmo", project.id})
+      {:ok, project}
+    end)
 
     conn = post(conn, ~p"/api/v1/projects", params)
 
-    assert %{"slug" => ^project_slug, "repos" => []} = json_response(conn, 201)["data"]
+    assert %{"id" => project_id, "slug" => ^project_slug, "repos" => []} =
+             json_response(conn, 201)["data"]
+
+    assert {:ok, %{processing: %{state: "pending"}, deliveries: []}} =
+             RintoPMO.EventBus.lookup({"pmo", project_id})
   end
 
   test "PATCH /api/v1/projects/:slug updates project metadata", %{conn: conn} do
@@ -128,6 +130,8 @@ defmodule RintoPMOWeb.V1.ProjectControllerTest do
                "slug" => ["can't be blank"]
              }
            } = json_response(conn, 422)
+
+    refute RintoPMO.Repo.exists?(RintoPMO.EventBus.Receipt)
   end
 
   test "GET /api/v1/projects/:slug returns 404", %{conn: conn} do

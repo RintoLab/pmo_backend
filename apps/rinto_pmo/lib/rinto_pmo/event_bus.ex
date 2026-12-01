@@ -1,0 +1,120 @@
+defmodule RintoPMO.EventBus do
+  @moduledoc """
+  Internal, trusted event admission. A receipt acknowledges storage, not routing
+  or delivery. No HTTP ingress or request-controlled source/adapter selection.
+
+  An authenticated external adapter supplies its verified source separately.
+  Configure `:external_events` under this module as a map from {source, type}
+  to a module implementing valid_payload?/1. No external types are enabled by
+  default. Validators receive JSON objects (binary keys).
+  """
+  import Ecto.Query
+  alias RintoPMO.EventBus.{ProcessEvent, Receipt, Status}
+  alias RintoPMO.Repo
+
+  @type admission :: {:ok, %{receipt_id: Ecto.UUID.t(), duplicate: boolean()}} | {:error, atom()}
+
+  @spec project_created(Ecto.UUID.t()) :: admission()
+  def project_created(project_id) do
+    admit("pmo", project_id, "project.created", %{"project_id" => project_id})
+  end
+
+  @spec submit_verified(String.t(), map()) :: admission()
+  def submit_verified(source, %{"type" => type, "event_id" => id, "payload" => payload}) do
+    validators =
+      Keyword.get(Application.get_env(:rinto_pmo, __MODULE__, []), :external_events, %{})
+
+    with {:ok, validator} <- Map.fetch(validators, {source, type}),
+         true <- is_map(payload) and json?(payload) and validator.valid_payload?(payload) do
+      admit("external/" <> source, id, type, payload)
+    else
+      :error -> {:error, :unknown_event}
+      false -> {:error, :invalid_payload}
+    end
+  end
+
+  def submit_verified(_, _), do: {:error, :invalid_envelope}
+
+  defdelegate lookup(key), to: Status
+
+  defp admit(source, id, type, payload) when is_binary(id) and byte_size(id) in 1..512 do
+    cond do
+      not valid_text?(id) -> {:error, :invalid_event_id}
+      # A nested transaction could return a receipt that the outer caller rolls back.
+      Repo.in_transaction?() -> {:error, :admission_unavailable}
+      true -> persist(source, id, type, payload)
+    end
+  end
+
+  defp admit(_, _, _, _), do: {:error, :invalid_event_id}
+
+  defp persist(source, id, type, payload) do
+    attrs = %{
+      id: Ecto.UUID.generate(),
+      source: source,
+      event_id: id,
+      type: type,
+      payload: payload,
+      digest: digest(type, payload),
+      accepted_at: DateTime.utc_now()
+    }
+
+    Repo.transact(fn ->
+      case Repo.insert_all(Receipt, [attrs],
+             on_conflict: :nothing,
+             conflict_target: [:source, :event_id]
+           ) do
+        {1, _} -> enqueue(attrs.id)
+        {0, _} -> replay(attrs)
+      end
+    end)
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :admission_unavailable}
+  end
+
+  defp enqueue(id) do
+    case Oban.insert(ProcessEvent.new(%{receipt_id: id})) do
+      {:ok, job} ->
+        {1, _} = Repo.update_all(from(r in Receipt, where: r.id == ^id), set: [job_id: job.id])
+        {:ok, %{receipt_id: id, duplicate: false}}
+
+      {:error, _} ->
+        {:error, :admission_unavailable}
+    end
+  end
+
+  defp replay(attrs) do
+    original = Repo.get_by!(Receipt, source: attrs.source, event_id: attrs.event_id)
+
+    if original.digest == attrs.digest do
+      {:ok, %{receipt_id: original.id, duplicate: true}}
+    else
+      {:error, :idempotency_conflict}
+    end
+  end
+
+  # V1: deterministic map ordering, list order preserved; no transport metadata.
+  defp digest(type, payload) do
+    :crypto.hash(:sha256, Jason.encode_to_iodata!([1, type, canonical(payload)]))
+  end
+
+  defp canonical(map) when is_map(map) do
+    map
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {key, value} -> {key, canonical(value)} end)
+    |> Jason.OrderedObject.new()
+  end
+
+  defp canonical(list) when is_list(list), do: Enum.map(list, &canonical/1)
+  defp canonical(value), do: value
+
+  defp json?(map) when is_map(map) and not is_struct(map),
+    do: Enum.all?(map, fn {k, v} -> is_binary(k) and valid_text?(k) and json?(v) end)
+
+  defp json?(list) when is_list(list), do: Enum.all?(list, &json?/1)
+
+  defp json?(value) when is_binary(value), do: valid_text?(value)
+  defp json?(value), do: is_number(value) or value in [nil, true, false]
+
+  defp valid_text?(value), do: String.valid?(value) and not String.contains?(value, <<0>>)
+end
