@@ -29,7 +29,6 @@ use scope::{Scope, ScopeArgs};
 /// is the Agent Skills location Codex scans for every repository.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 enum SkillAgent {
-    Pi,
     Codex,
     Opencode,
 }
@@ -37,7 +36,6 @@ enum SkillAgent {
 impl SkillAgent {
     fn directory(self) -> &'static str {
         match self {
-            Self::Pi => "~/.pi/agent/skills",
             Self::Codex => "~/.agents/skills",
             Self::Opencode => "~/.config/opencode/skills",
         }
@@ -45,7 +43,6 @@ impl SkillAgent {
 
     fn project_directory(self) -> &'static str {
         match self {
-            Self::Pi => ".pi/skills",
             Self::Codex => ".agents/skills",
             Self::Opencode => ".opencode/skills",
         }
@@ -60,16 +57,15 @@ impl SkillAgent {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Pi => "pi",
             Self::Codex => "codex",
             Self::Opencode => "opencode",
         }
     }
 }
 
-const SKILL_AGENTS: &[SkillAgent] = &[SkillAgent::Pi, SkillAgent::Codex, SkillAgent::Opencode];
+const SKILL_AGENTS: &[SkillAgent] = &[SkillAgent::Codex, SkillAgent::Opencode];
 // Adding a supported agent must not change the destinations of existing commands.
-const DEFAULT_AGENTS: &[SkillAgent] = &[SkillAgent::Pi, SkillAgent::Codex];
+const DEFAULT_AGENTS: &[SkillAgent] = &[SkillAgent::Codex];
 
 /// What was installed, and what it looked like when this CLI wrote it.
 ///
@@ -110,7 +106,7 @@ include!(concat!(env!("OUT_DIR"), "/skills_registry.rs"));
 pub enum SkillCommand {
     /// Show the skills this binary carries
     List(ScopeArgs),
-    /// Write one or all bundled skills for Pi, Codex, or OpenCode
+    /// Write one or all bundled skills for Codex or OpenCode
     Install(InstallArgs),
     /// Re-install recorded skill copies in the selected scope
     Sync(SyncArgs),
@@ -129,7 +125,7 @@ pub struct InstallArgs {
     #[arg(long)]
     all: bool,
 
-    /// Agent to install for; repeat or comma-separate, and omit for Pi and Codex
+    /// Agent to install for; repeat or comma-separate, and omit for Codex
     #[arg(long, value_enum, value_delimiter = ',', value_name = "AGENT")]
     agent: Vec<SkillAgent>,
 
@@ -218,8 +214,8 @@ fn list(args: ScopeArgs) -> Result<()> {
     }
 
     let suffix = scope.command_suffix();
-    println!("install for Pi and Codex with: rinto-pmo skill install <name>{suffix}");
-    println!("select agents with: --agent <pi|codex|opencode>");
+    println!("install for Codex with: rinto-pmo skill install <name>{suffix}");
+    println!("select agents with: --agent <codex|opencode>");
     println!(
         "use --project [DIR] for project installations or --global for user-wide installations"
     );
@@ -398,7 +394,7 @@ fn install(args: InstallArgs) -> Result<()> {
 
         // Finding an already-current file is also an install: it adopts an
         // unrecorded copy after a lost state file. A skill can have one record
-        // per destination, so Pi and Codex remain independently syncable.
+        // per destination, so destinations remain independently syncable.
         state.record(skill, &path);
     }
 
@@ -434,9 +430,7 @@ fn install_directories(
 /// Re-apply this binary's skills wherever previous installs put them.
 ///
 /// Runs after a self-update, and by hand. Nothing is installed at an agent
-/// destination that was not installed before -- every recorded Pi, Codex, or
-/// custom copy is an independent input for writing, so `skill sync` updates all
-/// installed copies without turning a Pi-only install into a Pi-and-Codex one.
+/// destination that was not installed before -- each recorded installation is updated independently.
 ///
 /// Reporting is wider than writing, and has to be. A skill file with no record
 /// -- written before records were kept, or orphaned by a lost `skills.json` --
@@ -659,6 +653,18 @@ impl State {
         for record in &mut records {
             record.path = scope.resolve_record(&record.path)?;
         }
+        // Older manifests also recorded a retired default destination. Do not
+        // inspect or refresh those files, even during a forced sync.
+        let retired_root = match scope {
+            Scope::Global => Path::new(".pi/agent/skills"),
+            Scope::Project(_) => Path::new(".pi/skills"),
+        };
+        records.retain(|record| {
+            !record
+                .path
+                .ancestors()
+                .any(|dir| dir.ends_with(retired_root))
+        });
         Ok(Self { records })
     }
 
@@ -701,7 +707,7 @@ impl State {
             .find(|record| record.name == name && record.path == path)
     }
 
-    /// One record per installed copy. The same skill can be installed for Pi,
+    /// One record per installed copy. The same skill can be installed for OpenCode,
     /// Codex, and custom directories at once; re-installing one copy refreshes
     /// only that exact destination.
     fn record(&mut self, skill: &Skill, path: &Path) {
@@ -819,7 +825,7 @@ mod tests {
         }
     }
 
-    /// Pi and Codex key a skill by its frontmatter `name`, while the install
+    /// Clients key a skill by its frontmatter `name`, while the install
     /// path comes from the registry, so a mismatch would install to a directory
     /// the agent then reports under a different name.
     #[test]
@@ -844,18 +850,18 @@ mod tests {
         assert!(args.agent.is_empty());
 
         let parsed =
-            TestCli::try_parse_from(["test", "install", "x", "--agent", "codex,pi"]).unwrap();
+            TestCli::try_parse_from(["test", "install", "x", "--agent", "codex,opencode"]).unwrap();
         let SkillCommand::Install(args) = parsed.command else {
             panic!("install command was not parsed")
         };
-        assert_eq!(args.agent, vec![SkillAgent::Codex, SkillAgent::Pi]);
+        assert_eq!(args.agent, vec![SkillAgent::Codex, SkillAgent::Opencode]);
 
         assert!(TestCli::try_parse_from([
             "test",
             "install",
             "x",
             "--agent",
-            "pi",
+            "codex",
             "--dir",
             "/tmp/skills",
         ])
@@ -863,11 +869,10 @@ mod tests {
     }
 
     #[test]
-    fn default_install_directories_cover_pi_and_codex() {
+    fn default_install_directory_is_codex() {
         let directories = install_directories(&[], None, &Scope::Global).unwrap();
-        assert_eq!(directories.len(), 2);
-        assert!(directories[0].ends_with(".pi/agent/skills"));
-        assert!(directories[1].ends_with(".agents/skills"));
+        assert_eq!(directories.len(), 1);
+        assert!(directories[0].ends_with(".agents/skills"));
 
         let codex = install_directories(&[SkillAgent::Codex], None, &Scope::Global).unwrap();
         assert_eq!(codex.len(), 1);

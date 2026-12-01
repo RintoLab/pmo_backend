@@ -29,7 +29,7 @@ Repeat with another project/env file to run a feature backend alongside main. Ea
 ### One project, two addresses
 
 - **Frontend Vite container**: select the external network `<backend-project>_pairing` and set `API_PROXY_TARGET=http://api-<instance>:4000`. This is the same backend's container address, not its host port. See the frontend checkout's development guide.
-- **Pi on the Docker host**: a trusted operator queries that same backend project for the currently assigned loopback mapping. Docker allocates it at container start; do not preselect a host port.
+- **MCP client on the Docker host**: a trusted operator queries that same backend project for the currently assigned loopback mapping. Docker allocates it at container start; do not preselect a host port.
 
 ```sh
 docker compose -p pmo-be-task17-main -f deploy/dev/compose.dev.yaml \
@@ -40,16 +40,11 @@ docker compose -p pmo-be-task17-main -f deploy/dev/compose.dev.yaml \
 
 Confirm exactly one running, healthy API container and one `127.0.0.1:<port>` mapping (port in 1–65535). With the same `-p`, `-f` and `--env-file`, get the generation from `docker compose … ps -q api` (first 12 characters of its container ID). If any result is absent, ambiguous or unhealthy, stop. The provider records the Compose project, instance ID, source SHA, generation, private MCP URL, one distinguishing result from a real tool call, and the cleanup owner in the consuming task's handoff. Do not give a source-only caller Docker access or business credentials. When the service must outlive the provider's run, record how it is supervised, where to find its logs (`docker compose … logs api`), and how to stop only that project. Detached Compose survives the shell exit; do not promise survival across a host or Docker restart.
 
-## Register Tidewave in Pi (private HTTP)
+## Register Tidewave in your MCP client (private HTTP)
 
-In the consumer's **trusted task directory**, register the URL provided by the operator. Use the verified Docker loopback mapping on the same host, or an authorized private forward to that exact mapping if Pi runs elsewhere. The pairing network is for trusted workloads; the Vite address above is not a host-side MCP URL. Do not register a public preview hostname.
+In the consumer's **trusted task directory**, register the URL provided by the operator. Use the verified Docker loopback mapping on the same host, or an authorized private forward to that exact mapping if the client runs elsewhere. The pairing network is for trusted workloads; the Vite address above is not a host-side MCP URL. Do not register a public preview hostname.
 
-```sh
-# Set ADDR to the verified private host:port from the handoff.
-pi mcp add -l tw_backend --url "http://${ADDR:?set the verified host:port}/tidewave/mcp?include_browser_tools=false"
-```
-
-Use `tw_frontend` for the separately handed-off frontend tool server and, when comparing backends in one task, use `tw_backend_base` and `tw_backend_candidate` instead of sharing one entry. The repository's `.pi/mcp.json` entry at `localhost:4000` is only the single-checkout default (`localhost:5173` is its frontend counterpart). Leave those defaults and the existing `apifox-pmo` API documentation MCP intact. `-l` writes `.pi/mcp.json` in the current directory; keep the added task registrations local and never commit their dynamic addresses or credentials. In an already-open Pi session, use `/reload` after an external add, update or removal.
+Configure a task-local HTTP MCP server named `tw_backend` with URL `http://<verified-host:port>/tidewave/mcp?include_browser_tools=false`. Use `tw_frontend` for the frontend server, or `tw_backend_base` and `tw_backend_candidate` for comparisons. Do not overwrite unrelated registrations or commit private addresses or credentials.
 
 Call `project_eval` on **the selected task server** before reading source:
 
@@ -73,13 +68,11 @@ export BACKEND_DIR="$PWD"
 MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix deps.get --check-locked
 MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix deps.compile
 
-# From the trusted Pi task workspace:
-pi mcp add -l tw_phoenix --cwd "$BACKEND_DIR" \
-  --env MIX_ENV=dev --env DB_HOST=127.0.0.1 --env DB_USER=unused --env DB_PASSWORD=unused \
-  -- mix tidewave.proxy --no-browser-tools
+# Configure the client to launch this stdio command from BACKEND_DIR:
+MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix tidewave.proxy --no-browser-tools
 ```
 
-Review and trust the local config in Pi. Pass the operator-verified loopback port as an explicit integer `port` with every proxy call, including identity and source calls. For HTTP registrations the URL already selects the port. Apply the same identity and source checks in both cases.
+Review the task-local configuration. Pass the operator-verified loopback port as an explicit integer `port` with every proxy call, including identity and source calls. For HTTP registrations the URL already selects the port. Apply the same identity and source checks in both cases.
 
 ## Rebuild or stop
 
@@ -90,9 +83,9 @@ docker compose -p pmo-be-task17-main -f deploy/dev/compose.dev.yaml \
   --env-file .env.compose.task17-main up --build --wait --no-deps --force-recreate api
 ```
 
-Re-query its mapping and generation and send the replacement handoff. The consumer reruns `pi mcp add -l` with **the same entry name** and the new URL, uses `/reload` in any open session, and repeats the identity and source checks before resuming. Docker may reuse the port; it is not identity. Do not update other targets. The Vite target need not change if the pairing network and API alias stay the same.
+Re-query its mapping and generation and send the replacement handoff. The consumer updates the same client entry to the new URL, reloads its configuration, and repeats the identity and source checks before resuming. Docker may reuse the port; it is not identity. Do not update other targets. The Vite target need not change if the pairing network and API alias stay the same.
 
-When the consumer is finished, they stop any frontend attached to this pairing network, remove the affected task entry (`pi mcp remove -l tw_backend`, or its exact comparison name) and `/reload`, then confirm to the cleanup owner. The owner verifies the project, matching containers and frontend detachment before stopping the selected backend with its original file and env:
+When the consumer is finished, they stop any frontend attached to this pairing network, remove the affected task entry and reload the client, then confirm to the cleanup owner. The owner verifies the project, matching containers and frontend detachment before stopping the selected backend with its original file and env:
 
 ```sh
 docker compose -p pmo-be-task17-main -f deploy/dev/compose.dev.yaml \

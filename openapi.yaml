@@ -45,7 +45,7 @@ tags:
 - name: Worksets
   description: Purpose-driven collections of temporary documents for human and agent collaboration, with completion, direct Markdown editing and version history.
 - name: Reviews
-  description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or Pi execution.
+  description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or automated execution.
 - name: Actors
   description: Global human participants and AI personas.
 - name: Multica Chat
@@ -872,7 +872,7 @@ paths:
         - "Worksets"
       operationId: "createWorksetDocument"
       summary: "Directly save a workset document"
-      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption, conversation or Pi is required. Content never appears in the ordinary documents API."
+      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption or conversation is required. Content never appears in the ordinary documents API."
       requestBody:
         required: true
         content:
@@ -1376,7 +1376,7 @@ paths:
         - "Reviews"
       operationId: "createReviewDocument"
       summary: "Directly save a review document"
-      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption, conversation or Pi is required. Content never appears in the ordinary documents API."
+      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption or conversation is required. Content never appears in the ordinary documents API."
       requestBody:
         required: true
         content:
@@ -5413,8 +5413,7 @@ paths:
       operationId: deleteAttachment
       summary: Delete an attachment
       description: >
-        Removes the metadata and the stored bytes. Chat messages that already
-        referenced it keep the copy pi received; only future references break.
+        Removes the metadata and the stored bytes. Future reads of the attachment fail.
       responses:
         "204":
           description: Attachment deleted

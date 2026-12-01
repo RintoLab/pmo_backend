@@ -207,19 +207,15 @@ fn install_all_checks_the_whole_batch_before_writing_and_supports_force() {
 fn install_all_supports_default_agents_global_and_project_scopes() {
     let skills = bundled_skills();
     for (flags, roots, project_scope) in [
-        (
-            vec![],
-            vec!["home/.pi/agent/skills", "home/.agents/skills"],
-            false,
-        ),
+        (vec![], vec!["home/.agents/skills"], false),
         (
             vec!["--global", "--agent", "opencode"],
             vec!["home/.config/opencode/skills"],
             false,
         ),
         (
-            vec!["--project", "--agent", "pi,codex", "--agent", "pi"],
-            vec!["project/.pi/skills", "project/.agents/skills"],
+            vec!["--project", "--agent", "opencode,codex", "--agent", "codex"],
+            vec!["project/.opencode/skills", "project/.agents/skills"],
             true,
         ),
         (
@@ -270,7 +266,7 @@ fn install_requires_exactly_one_of_name_and_all() {
         vec!["install", NAME, "--all"],
         vec!["install", "unknown-skill"],
         vec!["install", "--all", "--dir", "skills", "--project"],
-        vec!["install", "--all", "--dir", "skills", "--agent", "pi"],
+        vec!["install", "--all", "--dir", "skills", "--agent", "codex"],
         vec!["install", "--all", "--dir", "skills", "--global"],
     ] {
         assert!(!sandbox.run(&project, &args).status.success(), "{args:?}");
@@ -285,10 +281,7 @@ fn default_install_and_custom_directory_remain_compatible() {
     let project = sandbox.dir("project");
     let home = sandbox.dir("home");
     sandbox.ok(&project, &["install", NAME]);
-    assert_eq!(
-        fs::read_to_string(skill(&home, ".pi/agent/skills")).unwrap(),
-        BODY
-    );
+    assert!(!home.join(".pi").exists());
     assert_eq!(
         fs::read_to_string(skill(&home, ".agents/skills")).unwrap(),
         BODY
@@ -300,7 +293,7 @@ fn default_install_and_custom_directory_remain_compatible() {
             .as_array()
             .unwrap()
             .len(),
-        2
+        1
     );
 
     let custom = sandbox.dir("custom skills");
@@ -313,13 +306,31 @@ fn default_install_and_custom_directory_remain_compatible() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        2
     );
     assert_eq!(
         fs::read_to_string(custom.join(NAME).join("SKILL.md")).unwrap(),
         BODY
     );
     sandbox.ok(&project, &["sync"]);
+}
+
+#[test]
+fn forced_sync_leaves_retired_installations_untouched() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.dir("project");
+    let file = skill(&sandbox.dir("home"), ".pi/agent/skills");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "old").unwrap();
+    write_json(
+        &sandbox.config(),
+        &json!({
+            "installed": [{"name": NAME, "path": file, "sha256": OLD_HASH}]
+        }),
+    );
+
+    sandbox.ok(&project, &["sync", "--force"]);
+    assert_eq!(fs::read_to_string(file).unwrap(), "old");
 }
 
 #[test]
@@ -408,10 +419,7 @@ fn project_agent_selection_defaults_and_preflight() {
     assert!(!project.join(".pi").exists());
     assert!(!project.join(".rinto").exists());
     sandbox.ok(&project, &["install", NAME, "--project", "--force"]);
-    assert_eq!(
-        fs::read_to_string(skill(&project, ".pi/skills")).unwrap(),
-        BODY
-    );
+    assert!(!project.join(".pi").exists());
     assert_eq!(fs::read_to_string(&codex).unwrap(), BODY);
     assert!(!project.join(".opencode").exists());
     sandbox.ok(
@@ -421,15 +429,15 @@ fn project_agent_selection_defaults_and_preflight() {
             NAME,
             "--project",
             "--agent",
-            "pi,opencode",
+            "codex,opencode",
             "--agent",
             "opencode",
         ],
     );
     let state = read_json(&project.join(".rinto/skills.json"));
-    assert_eq!(state["installed"].as_array().unwrap().len(), 3);
+    assert_eq!(state["installed"].as_array().unwrap().len(), 2);
     let listing = sandbox.ok(&project, &["list", "--project"]);
-    for directory in [".pi/skills", ".agents/skills", ".opencode/skills"] {
+    for directory in [".agents/skills", ".opencode/skills"] {
         assert!(listing.contains(skill(&project, directory).to_str().unwrap()));
     }
 }

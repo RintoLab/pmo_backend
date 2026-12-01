@@ -121,7 +121,7 @@ defmodule RintoPMOWeb.MCP.Guides do
     completion permits editing, while archiving separately makes notes read-only. \
     Their Markdown notes \
     are saved directly with history; they are not ordinary documents and do not \
-    require proposals, adoption, a topic or Pi. Find the collection with \
+    require proposals, adoption or a topic. Find the collection with \
     `workset_list`, which defaults to open worksets; use `status=completed` for finished \
     worksets or `status=all` for both statuses. The `archived` filter independently \
     selects unarchived or archived worksets. Read its directory with `workset_show`, then read the notes you \

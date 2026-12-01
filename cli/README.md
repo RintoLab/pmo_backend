@@ -58,11 +58,7 @@ Run `mise run cli:build` from the repository to compile the current sources to
 `cli/target/debug/rinto-pmo`. Run it again after CLI changes, or when checking
 the embedded copy of edited skills.
 
-`mise run dev` starts Phoenix with that directory first on its PATH,
-`RINTO_CONFIG` pointing at the repository's `config/cli.json`, and
-`RINTO_PI_SKILLS_DIR` pointing at the repository's `skills/server/` bundle. It only starts
-the server: it does not build the CLI. These variables apply to the server and
-its children, leaving the normal terminal on the installed production CLI.
+`mise run dev` starts Phoenix. The server does not build or launch the CLI.
 
 With the local server running, initialize its CLI configuration once:
 
@@ -191,9 +187,8 @@ this either -- it finds text by meaning, not the ones that wrote this document's
 address down. There is no outbound counterpart, deliberately: what a document
 points at is in its own text, which `doc show` already prints.
 
-**Skills install for Pi, Codex, and OpenCode, and use this binary's version.** `skill
-install <name>` writes the named skill to both Pi (`~/.pi/agent/skills`) and
-Codex (`~/.agents/skills`) by default. Pass `--agent pi` or `--agent codex` to
+**Skills install for Codex and OpenCode, and use this binary's version.** `skill
+install <name>` writes the named skill to Codex (`~/.agents/skills`) by default. Pass `--agent opencode` or `--agent codex` to
 select one; the option can be repeated or comma-separated. `--dir` installs one
 custom copy and cannot be combined with `--agent`. `skill sync` updates every
 recorded copy, including multiple copies of the same skill, but never adds an
@@ -212,7 +207,7 @@ differs, installation stops unless `--force` is supplied.
 ```sh
 rinto-pmo skill install --all
 rinto-pmo skill install --all --dir ./my-skills
-rinto-pmo skill install --all --agent pi,opencode --project ./my-project
+rinto-pmo skill install --all --agent codex,opencode --project ./my-project
 rinto-pmo skill install --all --agent codex --global --force
 ```
 
@@ -225,13 +220,13 @@ prints the resolved project path.
 
 ```sh
 rinto-pmo skill install rinto-requirements --agent opencode --project
-rinto-pmo skill install rinto-requirements --agent pi,opencode --project ./my-project
+rinto-pmo skill install rinto-requirements --agent codex,opencode --project ./my-project
 rinto-pmo skill list --project
 rinto-pmo skill sync --project
 rinto-pmo skill install rinto-requirements --agent opencode --global
 ```
 
-Project roots are `.pi/skills` for Pi, `.agents/skills` for Codex, and
+Project roots are `.agents/skills` for Codex, and
 `.opencode/skills` for OpenCode. Each copy lives at `<root>/<name>/SKILL.md`.
 An agent selection chooses an installation path, not exclusive visibility:
 OpenCode also discovers `.agents/skills`. `skill list --project` displays

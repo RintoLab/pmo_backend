@@ -141,7 +141,7 @@ defmodule RintoPMO.DocumentsTest do
 
   # A write made inside a topic is by that topic's assistant; one made outside
   # any topic is by whoever says so. The CLI is configured with the server's
-  # human actor, so without this the pi running inside a topic would have
+  # human actor, so without this a topic-bound client would have
   # credited its documents to a person.
   describe "who a new document is by" do
     test "signs as the stand-in AI, ignoring both the caller and the topic's persona" do
