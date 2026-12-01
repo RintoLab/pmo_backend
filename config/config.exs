@@ -9,6 +9,9 @@
 # move said applications out of the umbrella.
 import Config
 
+config :rinto_pmo, RintoPMO.EventBus,
+  channels: %{"webhook" => RintoPMO.EventBus.Webhook, "feishu" => RintoPMO.EventBus.BotChannel}
+
 # Configure Mix tasks and generators
 config :rinto_pmo,
   namespace: RintoPMO,

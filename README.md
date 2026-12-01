@@ -23,6 +23,10 @@ The REST API contract is maintained in [`openapi.yaml`](openapi.yaml). See
 For an isolated PostgreSQL-backed Compose instance that a frontend and a private MCP client can
 pair with, see [development pairing](deploy/dev/README.md).
 
+## Unified notifications
+
+See [event contracts, rule configuration, and local verification](apps/rinto_pmo/EVENT_BUS.md). The internal event intake is `POST /webhook`; it never chooses a default bot.
+
 ## Document publication webhooks
 
 Rules and delivery history use the existing API token. A new installation has

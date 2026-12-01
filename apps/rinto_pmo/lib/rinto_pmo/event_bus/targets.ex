@@ -1,0 +1,173 @@
+defmodule RintoPMO.EventBus.Targets do
+  @moduledoc "A webhook's logical ID survives edits; queued sends reference an immutable version."
+  import Ecto.Query
+  alias RintoPMO.EventBus.{Routing, Rule, Target}
+  alias RintoPMO.Notify
+  alias RintoPMO.Notify.Bot
+  alias RintoPMO.PublishWebhooks.{Destination, Transport}
+  alias RintoPMO.Repo
+
+  def list do
+    refs =
+      Repo.all(
+        from r in Rule,
+          where: not is_nil(r.rule_id),
+          group_by: r.target_id,
+          select: {r.target_id, count(r.rule_id, :distinct)}
+      )
+      |> Map.new()
+
+    Repo.all(
+      from t in Target,
+        left_join: b in Bot,
+        on: b.id == t.bot_id,
+        where: t.current and t.channel in ["feishu", "webhook"],
+        order_by: t.id,
+        select: {t, b}
+    )
+    |> Enum.map(fn {t, b} ->
+      Map.put(view(t, b), :rule_count, Map.get(refs, t.logical_id || t.id, 0))
+    end)
+  end
+
+  def selectable?(ids) do
+    query =
+      from t in available(),
+        where: type(fragment("coalesce(?, ?)", t.logical_id, t.id), :binary_id) in ^ids
+
+    Repo.aggregate(query, :count) == length(ids)
+  end
+
+  defp available do
+    bots_enabled = Notify.config(:enabled, false)
+
+    from t in Target,
+      left_join: b in Bot,
+      on: b.id == t.bot_id,
+      where: t.current and t.enabled,
+      where:
+        (t.channel == "webhook" and not is_nil(t.destination)) or
+          (t.channel == "feishu" and ^bots_enabled and b.state == "ready" and
+             b.binding_version == t.binding_version)
+  end
+
+  def register(%{"channel" => "webhook", "name" => name, "destination_url" => url} = p)
+      when map_size(p) == 3 do
+    with {:ok, name} <- Routing.name(name), {:ok, dest, host} <- Destination.protect(url) do
+      insert_webhook(name, dest, host, nil)
+    end
+  end
+
+  def register(%{"channel" => "feishu", "bot_id" => id} = p) when map_size(p) == 2 do
+    Repo.transact(fn ->
+      with true <- Notify.config(:enabled, false),
+           {:ok, bot} <- Notify.lock_bot(id),
+           true <- bot.state == "ready" do
+        register_binding(bot)
+      else
+        false -> {:error, :bot_not_ready}
+        error -> error
+      end
+    end)
+  end
+
+  def register(_), do: {:error, :invalid_fields}
+
+  defp insert_webhook(name, dest, host, logical_id) do
+    target =
+      Repo.insert!(%Target{
+        name: name,
+        channel: "webhook",
+        destination: dest,
+        host: host,
+        logical_id: logical_id
+      })
+
+    {:ok, view(target, nil)}
+  end
+
+  defp register_binding(bot) do
+    fields = [channel: "feishu", bot_id: bot.id, binding_version: bot.binding_version]
+    t = Repo.get_by(Target, fields) || Repo.insert!(struct!(Target, fields))
+    {:ok, view(t, bot)}
+  end
+
+  def update(id, %{"name" => name} = p) do
+    with {:ok, id} <- Routing.cast_id(id),
+         {:ok, name} <- Routing.name(name),
+         true <- Map.keys(p) -- ~w(name destination_url) == [] do
+      Repo.transact(fn -> update_locked(id, name, p) end)
+    else
+      false -> {:error, :invalid_fields}
+      error -> error
+    end
+  end
+
+  def update(_, _), do: {:error, :invalid_fields}
+
+  defp update_locked(id, name, p) do
+    # Serialize concurrent address edits on the stable logical identity.
+    Repo.one(from t in Target, where: t.id == ^id, lock: "FOR UPDATE")
+
+    case Repo.one(current_webhook(id)) do
+      nil -> {:error, :not_found}
+      target -> replace_address(target, name, Map.fetch(p, "destination_url"))
+    end
+  end
+
+  defp replace_address(t, name, :error),
+    do: {:ok, view(Repo.update!(Ecto.Changeset.change(t, name: name)), nil)}
+
+  defp replace_address(t, name, {:ok, url}) do
+    with {:ok, dest, host} <- Destination.protect(url) do
+      Repo.update!(Ecto.Changeset.change(t, current: false))
+      insert_webhook(name, dest, host, t.logical_id || t.id)
+    end
+  end
+
+  def test(id) do
+    with {:ok, id} <- Routing.cast_id(id), %Target{} = t <- Repo.one(current_webhook(id)) do
+      key = Ecto.UUID.generate()
+      result = Transport.post_json(t.destination, key, Jason.encode!(%{test: true, test_id: key}))
+      evidence = Map.put(test_result(result), "at", DateTime.to_iso8601(DateTime.utc_now()))
+      Repo.update!(Ecto.Changeset.change(t, last_test: evidence))
+      {:ok, evidence}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp test_result({:ok, %{status: code}}),
+    do: %{"succeeded" => code in 200..299, "http_status" => code}
+
+  defp test_result({:error, _}), do: %{"succeeded" => false, "reason" => "transport_failed"}
+
+  defp current_webhook(id),
+    do:
+      from(t in Target,
+        where:
+          (t.logical_id == ^id or (is_nil(t.logical_id) and t.id == ^id)) and t.current and
+            t.enabled and
+            t.channel == "webhook"
+      )
+
+  defp view(t, bot) do
+    ready =
+      t.enabled and
+        if(bot,
+          do:
+            Notify.config(:enabled, false) and bot.state == "ready" and
+              bot.binding_version == t.binding_version,
+          else: is_binary(t.destination)
+        )
+
+    t
+    |> Map.take([:channel, :enabled, :host, :bot_id, :binding_version, :last_test])
+    |> Map.merge(%{
+      id: t.logical_id || t.id,
+      version_id: t.id,
+      ready: ready,
+      name: if(bot, do: bot.name, else: t.name)
+    })
+  end
+end

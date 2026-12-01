@@ -4,6 +4,11 @@ defmodule RintoPMOWeb.NotifyResponse do
   import Plug.Conn
 
   @errors %{
+    not_retryable: {409, "Only a definite terminal failure can be retried."},
+    unknown_event: {422, "The event type is not registered."},
+    invalid_event_id: {422, "The event ID is invalid."},
+    destination_blocked: {422, "The webhook destination is not allowed."},
+    key_unavailable: {503, "The destination encryption key is unavailable."},
     invalid_fields: {422, "The request fields are invalid."},
     invalid_link: {422, "The link must use an allowed HTTPS origin."},
     not_found: {404, "The requested record does not exist."},

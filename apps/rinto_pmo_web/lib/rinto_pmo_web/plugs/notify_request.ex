@@ -15,7 +15,7 @@ defmodule RintoPMOWeb.Plugs.NotifyRequest do
   end
 
   @impl true
-  def call(%Plug.Conn{path_info: ["notify" | _rest]} = conn, options) do
+  def call(%Plug.Conn{path_info: ["webhook"]} = conn, options) do
     Plug.Parsers.call(conn, options)
   rescue
     _error in Plug.Parsers.ParseError ->

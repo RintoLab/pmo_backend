@@ -29,6 +29,7 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.ProposalPlan
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
+  alias RintoPMO.EventBus
   alias RintoPMO.Links
   alias RintoPMO.PublishWebhooks
   alias RintoPMO.References.Guard
@@ -131,7 +132,10 @@ defmodule RintoPMO.Documents do
     |> case do
       {:ok, %Document{revisions: [revision]} = document} ->
         Links.sync_document(repo, revision)
-        {:ok, %{document | latest_revision: revision}}
+
+        with :ok <- EventBus.record_document("document.created", %{"document_id" => document.id}) do
+          {:ok, %{document | latest_revision: revision}}
+        end
 
       {:error, %Changeset{} = changeset} ->
         {:error, changeset}
@@ -1659,7 +1663,8 @@ defmodule RintoPMO.Documents do
   # is that the ticks come off: they are waiting for something that has already
   # happened.
   defp publish(repo, document, parent, _current, _attrs, [], satisfied) do
-    with :ok <- clear_marks(repo, satisfied) do
+    with :ok <- clear_marks(repo, satisfied),
+         :ok <- record_publication(document, parent, "already_applied") do
       {:ok,
        %{
          result: :already_applied,
@@ -1690,7 +1695,8 @@ defmodule RintoPMO.Documents do
          :ok <- decide_each(repo, beaten, :superseded, actor_id, DateTime.utc_now()),
          :ok <- clear_marks(repo, satisfied),
          :ok <- confirm_annotations(document, revision, attrs),
-         :ok <- PublishWebhooks.enqueue_publication(repo, document, revision, accepted_ids) do
+         :ok <- PublishWebhooks.enqueue_publication(repo, document, revision, accepted_ids),
+         :ok <- record_publication(document, revision, "published") do
       {:ok,
        %{
          result: :published,
@@ -1702,6 +1708,14 @@ defmodule RintoPMO.Documents do
          already_applied: Enum.map(satisfied, & &1.id)
        }}
     end
+  end
+
+  defp record_publication(document, revision, result) do
+    EventBus.record_document("document.published", %{
+      "document_id" => document.id,
+      "revision_id" => revision.id,
+      "result" => result
+    })
   end
 
   # Only what the published changes actually beat: the other answers to the

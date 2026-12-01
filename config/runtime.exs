@@ -1,5 +1,11 @@
 import Config
 
+config :rinto_pmo, :event_links, %{
+  "document" => System.get_env("RINTO_BUS_DOCUMENT_LINK_PREFIX"),
+  "issue" => System.get_env("RINTO_BUS_ISSUE_LINK_PREFIX"),
+  "chat" => System.get_env("RINTO_BUS_CHAT_LINK_PREFIX")
+}
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration

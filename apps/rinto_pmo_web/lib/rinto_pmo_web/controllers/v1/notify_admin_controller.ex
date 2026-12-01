@@ -38,10 +38,6 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
     binding_action(conn, id, &Onboarding.test_delivery/2, 202, &bot_view/1)
   end
 
-  def set_default(conn, %{"id" => id}) do
-    binding_action(conn, id, &Notify.set_default/2, 200, &bot_view/1)
-  end
-
   defp binding_action(conn, id, action, status, presenter) do
     case conn.body_params do
       %{"binding_version" => version} = fields
@@ -60,7 +56,7 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
 
   defp bot_view(bot) do
     fields =
-      Map.take(bot, [:id, :name, :state, :default, :binding_version, :test_id, :error_code])
+      Map.take(bot, [:id, :name, :state, :binding_version, :test_id, :error_code])
 
     challenge_expires_at =
       if bot.challenge_digest && DateTime.after?(bot.challenge_expires_at, Notify.now()),

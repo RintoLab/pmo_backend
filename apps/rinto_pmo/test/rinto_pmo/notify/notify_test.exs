@@ -1,6 +1,8 @@
 defmodule RintoPMO.NotifyTest do
   use RintoPMO.DataCase, async: false
 
+  alias RintoPMO.EventBus.{Routing, Targets}
+  alias RintoPMO.LegacyRelay
   alias RintoPMO.Notify
 
   alias RintoPMO.Notify.{
@@ -24,6 +26,7 @@ defmodule RintoPMO.NotifyTest do
 
     Application.put_env(:rinto_pmo, Notify,
       clock: fn -> Agent.get(clock, & &1) end,
+      enabled: true,
       key_file: key_file,
       tenant_key: "tenant-fixture",
       link_origins: [{"business.example", 443}],
@@ -43,6 +46,18 @@ defmodule RintoPMO.NotifyTest do
   test "scans a CreateOnly session once, persists polling backoff and tests the application", %{
     clock: clock
   } do
+    first = insert_bot("first-ready", "ou-first")
+    {:ok, %{id: target}} = Targets.register(%{"channel" => "feishu", "bot_id" => first.id})
+
+    {:ok, _} =
+      Routing.create(%{
+        "enabled" => true,
+        "name" => "document rule",
+        "events" => ["document.created"],
+        "target_ids" => [target]
+      })
+
+    before = Routing.rules()
     test_pid = self()
 
     Req.Test.stub(__MODULE__, fn conn ->
@@ -120,14 +135,23 @@ defmodule RintoPMO.NotifyTest do
              Notify.bot(bot_id)
 
     refute ciphertext == "encrypted-fixture-secret"
-    assert {:error, :bot_not_ready} = Notify.set_default(bot_id, 1)
+
+    assert {:error, :bot_not_ready} =
+             Targets.register(%{"channel" => "feishu", "bot_id" => bot_id})
+
     assert %{success: 1} = drain()
 
     assert_received {:message, "app-scan-fixture",
                      %{"receive_id" => "ou-scanner", "uuid" => ^test_id}}
 
     assert {:ok, %{status: "sent"}} = Notify.receipt(test_id)
-    assert {:ok, %{state: "ready", default: true}} = Notify.set_default(bot_id, 1)
+
+    assert {:ok, %{bot_id: ^bot_id, id: second}} =
+             Targets.register(%{"channel" => "feishu", "bot_id" => bot_id})
+
+    refute target == second
+    assert Notify.bot(first.id) == {:ok, first}
+    assert Routing.rules() == before
   end
 
   test "registration denial and expiry are visible without creating bot records", %{clock: clock} do
@@ -177,7 +201,9 @@ defmodule RintoPMO.NotifyTest do
     assert {:ok, %{state: "blocked", error_code: "feishu_recipient_unavailable"}} =
              Notify.bot(bot.id)
 
-    assert {:error, :bot_not_ready} = Notify.set_default(bot.id, 1)
+    assert {:error, :bot_not_ready} =
+             Targets.register(%{"channel" => "feishu", "bot_id" => bot.id})
+
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
     assert {:ok, %{state: "testing", test_id: new_id}} = Onboarding.test_delivery(bot.id, 1)
     refute blocked_id == new_id
@@ -189,14 +215,14 @@ defmodule RintoPMO.NotifyTest do
        %{clock: clock} do
     first = insert_bot("app-first", "ou-first")
     second = insert_bot("app-second", "ou-second")
-    assert {:ok, _bot} = Notify.set_default(first.id, 1)
+    assert {:ok, _bot} = LegacyRelay.set_default(first.id, 1)
     test_pid = self()
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
 
-    assert {:ok, {normal, false}} = Notify.submit(event("normal"))
+    assert {:ok, {normal, false}} = LegacyRelay.submit(event("normal"))
 
     assert {:ok, {urgent, false}} =
-             Notify.submit(
+             LegacyRelay.submit(
                Map.merge(event("urgent"), %{
                  "urgency" => "urgent",
                  "body" => "[文字](https://outside.example)",
@@ -207,11 +233,11 @@ defmodule RintoPMO.NotifyTest do
                })
              )
 
-    assert {:ok, _bot} = Notify.set_default(second.id, 1)
-    assert {:ok, {%{id: id}, true}} = Notify.submit(event("normal"))
+    assert {:ok, _bot} = LegacyRelay.set_default(second.id, 1)
+    assert {:ok, {%{id: id}, true}} = LegacyRelay.submit(event("normal"))
     assert id == normal.id
     advance(clock, 1)
-    assert {:ok, {third, false}} = Notify.submit(event("third"))
+    assert {:ok, {third, false}} = LegacyRelay.submit(event("third"))
 
     assert %{success: 1} = drain()
 
@@ -248,7 +274,7 @@ defmodule RintoPMO.NotifyTest do
       end)
     end)
 
-    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} = Notify.submit(event("retry"))
+    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} = LegacyRelay.submit(event("retry"))
     before = DateTime.utc_now()
     assert %{failure: 1} = drain()
     assert_received {:message, "app-retry", %{"uuid" => ^id, "receive_id" => "ou-retry"}}
@@ -267,7 +293,7 @@ defmodule RintoPMO.NotifyTest do
             }} = Notify.receipt(id)
 
     assert :ok = Dispatch.recover()
-    assert {:ok, {%{id: ^id, next_attempt_at: ^next}, true}} = Notify.submit(event("retry"))
+    assert {:ok, {%{id: ^id, next_attempt_at: ^next}, true}} = LegacyRelay.submit(event("retry"))
     assert %{success: 0, failure: 0} = drain(DateTime.add(next, -1, :microsecond))
     assert job_for(id) == job
     refute_received {:message, _, _}
@@ -300,7 +326,8 @@ defmodule RintoPMO.NotifyTest do
       end)
     end)
 
-    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} = Notify.submit(event("exhausted"))
+    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} =
+             LegacyRelay.submit(event("exhausted"))
 
     for attempt <- 1..4 do
       assert %{failure: 1} = drain(job_for(id).scheduled_at)
@@ -339,7 +366,9 @@ defmodule RintoPMO.NotifyTest do
       &feishu(&1, test_pid, fn conn -> Req.Test.transport_error(conn, :closed) end)
     )
 
-    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} = Notify.submit(event("unknown"))
+    assert {:ok, {%{id: id, dispatch_job_id: job_id}, false}} =
+             LegacyRelay.submit(event("unknown"))
+
     assert %{failure: 1} = drain()
     assert_received {:message, "app-unknown", %{"uuid" => ^id, "receive_id" => "ou-unknown"}}
     assert {:ok, %{status: "retry_wait", ambiguous: true}} = Notify.receipt(id)
@@ -369,7 +398,7 @@ defmodule RintoPMO.NotifyTest do
       &feishu(&1, test_pid, fn conn -> Req.Test.transport_error(conn, :closed) end)
     )
 
-    assert {:ok, {%{id: id}, false}} = Notify.submit(event("ambiguous-limit"))
+    assert {:ok, {%{id: id}, false}} = LegacyRelay.submit(event("ambiguous-limit"))
     assert %{failure: 1} = drain()
 
     Req.Test.stub(__MODULE__, fn conn ->
@@ -407,7 +436,7 @@ defmodule RintoPMO.NotifyTest do
     test_pid = self()
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
 
-    assert {:ok, {delivery, false}} = Notify.submit(event("restart"))
+    assert {:ok, {delivery, false}} = LegacyRelay.submit(event("restart"))
     job = executing_job(delivery.id)
 
     abandon_lease(delivery, job)
@@ -440,7 +469,7 @@ defmodule RintoPMO.NotifyTest do
     test_pid = self()
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
 
-    assert {:ok, {%{id: id} = delivery, false}} = Notify.submit(event("timed-out"))
+    assert {:ok, {%{id: id} = delivery, false}} = LegacyRelay.submit(event("timed-out"))
     job = executing_job(id)
     abandon_lease(delivery, job)
 
@@ -484,7 +513,7 @@ defmodule RintoPMO.NotifyTest do
         end)
     end)
 
-    assert {:ok, {delivery, false}} = Notify.submit(event("invalid-token"))
+    assert {:ok, {delivery, false}} = LegacyRelay.submit(event("invalid-token"))
     assert %{success: 1} = drain()
     assert_received {:message, "app-refresh-1", %{"uuid" => uuid}}
     assert uuid == delivery.id
@@ -499,7 +528,7 @@ defmodule RintoPMO.NotifyTest do
   test "keeps the new worker result when an old worker returns after its lease", %{clock: clock} do
     insert_bot("app-stale-worker", "ou-owner", true)
     test_pid = self()
-    assert {:ok, {delivery, false}} = Notify.submit(event("late-worker"))
+    assert {:ok, {delivery, false}} = LegacyRelay.submit(event("late-worker"))
     calls = start_supervised!({Agent, fn -> 0 end}, id: :calls)
 
     Req.Test.stub(__MODULE__, fn conn ->
@@ -550,7 +579,7 @@ defmodule RintoPMO.NotifyTest do
           "https://evil.example/#https://business.example"
         ] do
       attrs = Map.put(event("invalid"), "link", %{"label" => "原文", "url" => url})
-      assert {:error, :invalid_link} = Notify.submit(attrs)
+      assert {:error, :invalid_link} = LegacyRelay.submit(attrs)
     end
 
     attrs =
@@ -559,20 +588,20 @@ defmodule RintoPMO.NotifyTest do
         "url" => "https://BUSINESS.example:443/task"
       })
 
-    assert {:ok, {accepted, false}} = Notify.submit(attrs)
+    assert {:ok, {accepted, false}} = LegacyRelay.submit(attrs)
 
     configuration = Application.get_env(:rinto_pmo, Notify)
     Application.put_env(:rinto_pmo, Notify, Keyword.put(configuration, :link_origins, []))
 
     attrs = Map.put(attrs, "link", %{"label" => "原文", "url" => "https://business.example/task"})
-    assert {:ok, {%{id: id}, true}} = Notify.submit(attrs)
+    assert {:ok, {%{id: id}, true}} = LegacyRelay.submit(attrs)
     assert id == accepted.id
-    assert {:error, :invalid_link} = Notify.submit(%{attrs | "event_id" => "new"})
+    assert {:error, :invalid_link} = LegacyRelay.submit(%{attrs | "event_id" => "new"})
   end
 
   test "rebind consumes only a matching human single chat once, and settles revoked deliveries" do
     bot = insert_bot("app-bind", "ou-old", true)
-    assert {:ok, {old, false}} = Notify.submit(event("old-binding"))
+    assert {:ok, {old, false}} = LegacyRelay.submit(event("old-binding"))
     assert {:ok, bot} = Onboarding.revoke_binding(bot.id, 1)
     challenge_id = Ecto.UUID.generate()
 
@@ -639,7 +668,7 @@ defmodule RintoPMO.NotifyTest do
     insert_bot("app-retention", "ou-retention", true)
     test_pid = self()
     Req.Test.stub(__MODULE__, &feishu(&1, test_pid))
-    assert {:ok, {delivery, false}} = Notify.submit(event("old"))
+    assert {:ok, {delivery, false}} = LegacyRelay.submit(event("old"))
     assert %{success: 1} = drain()
     advance(clock, 31 * 86_400)
     assert :ok = Dispatch.prune()
@@ -647,7 +676,7 @@ defmodule RintoPMO.NotifyTest do
     assert %Delivery{payload: nil, message_id: nil, status: "sent"} =
              Repo.get!(Delivery, delivery.id)
 
-    assert {:ok, {%{id: id}, true}} = Notify.submit(event("old"))
+    assert {:ok, {%{id: id}, true}} = LegacyRelay.submit(event("old"))
     assert id == delivery.id
   end
 
@@ -725,7 +754,7 @@ defmodule RintoPMO.NotifyTest do
   end
 
   defp assert_no_resend(event_id, id) do
-    assert {:ok, {%{id: ^id}, true}} = Notify.submit(event(event_id))
+    assert {:ok, {%{id: ^id}, true}} = LegacyRelay.submit(event(event_id))
     assert :ok = Dispatch.recover()
     assert %{success: 0, failure: 0, discard: 0} = drain(true)
     assert :ok = DispatchWorker.perform(job_for(id))

@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus do
   @moduledoc """
-  Internal, trusted event admission. A receipt acknowledges storage, not routing
-  or delivery. No HTTP ingress or request-controlled source/adapter selection.
+  Event admission. A receipt acknowledges storage, not routing or delivery.
+  The intranet webhook uses a declared (not authenticated) external namespace.
 
   An authenticated external adapter supplies its verified source separately.
   Configure `:external_events` under this module as a map from {source, type}
@@ -9,7 +9,7 @@ defmodule RintoPMO.EventBus do
   default. Validators receive JSON objects (binary keys).
   """
   import Ecto.Query
-  alias RintoPMO.EventBus.{ProcessEvent, Receipt, Status}
+  alias RintoPMO.EventBus.{Conversation, ProcessEvent, Receipt, Status}
   alias RintoPMO.Repo
 
   @type admission :: {:ok, %{receipt_id: Ecto.UUID.t(), duplicate: boolean()}} | {:error, atom()}
@@ -34,6 +34,28 @@ defmodule RintoPMO.EventBus do
   end
 
   def submit_verified(_, _), do: {:error, :invalid_envelope}
+
+  # Called inside the document transaction. Neither the fact nor its routing job
+  # can become visible if the document operation (including a batch) rolls back.
+  def record_document(type, payload) when type in ["document.created", "document.published"] do
+    true = Repo.in_transaction?()
+    with {:ok, _receipt} <- persist("pmo", Ecto.UUID.generate(), type, payload), do: :ok
+  end
+
+  def submit_declared(
+        %{"source" => source, "event_id" => id, "type" => type, "payload" => payload} = envelope
+      )
+      when map_size(envelope) == 4 do
+    cond do
+      not Conversation.identifier?(source) -> {:error, :invalid_fields}
+      type != "conversation.stage_completed" -> {:error, :unknown_event}
+      not Conversation.valid_payload?(payload) -> {:error, :invalid_fields}
+      not is_binary(id) or String.trim(id) == "" -> {:error, :invalid_fields}
+      true -> admit("external/" <> source, id, type, payload)
+    end
+  end
+
+  def submit_declared(_), do: {:error, :invalid_fields}
 
   defdelegate lookup(key), to: Status
 

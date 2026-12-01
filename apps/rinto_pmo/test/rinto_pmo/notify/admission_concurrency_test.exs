@@ -3,6 +3,7 @@ defmodule RintoPMO.Notify.AdmissionConcurrencyTest do
 
   import Ecto.Query
   alias Ecto.Adapters.SQL.Sandbox
+  alias RintoPMO.LegacyRelay
   alias RintoPMO.{Notify, Repo}
   alias RintoPMO.Notify.{Bot, Delivery, DispatchWorker}
 
@@ -54,7 +55,7 @@ defmodule RintoPMO.Notify.AdmissionConcurrencyTest do
       "body" => "归档未完成"
     }
 
-    results = concurrently(1..10, fn _ -> Notify.submit(payload) end)
+    results = concurrently(1..10, fn _ -> LegacyRelay.submit(payload) end)
     assert [{:ok, {accepted, false}}] = Enum.filter(results, &match?({:ok, {_, false}}, &1))
 
     assert length(
@@ -62,14 +63,14 @@ defmodule RintoPMO.Notify.AdmissionConcurrencyTest do
            ) == 9
 
     assert {:error, :idempotency_conflict} =
-             db(fn -> Notify.submit(%{payload | "body" => "变更"}) end)
+             db(fn -> LegacyRelay.submit(%{payload | "body" => "变更"}) end)
 
     Agent.update(clock, &DateTime.add(&1, 60))
 
     results =
       concurrently(1..10, fn index ->
         attrs = %{payload | "event_id" => "different-#{index}"}
-        {attrs, Notify.submit(attrs)}
+        {attrs, LegacyRelay.submit(attrs)}
       end)
 
     assert length(Enum.filter(results, &match?({_, {:ok, {_, false}}}, &1))) == 5
@@ -89,7 +90,7 @@ defmodule RintoPMO.Notify.AdmissionConcurrencyTest do
     end)
 
     Agent.update(clock, &DateTime.add(&1, 60))
-    assert {:ok, {_, false}} = db(fn -> Notify.submit(refused) end)
+    assert {:ok, {_, false}} = db(fn -> LegacyRelay.submit(refused) end)
   end
 
   defp concurrently(inputs, operation) do

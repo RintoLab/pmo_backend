@@ -1,12 +1,11 @@
 defmodule RintoPMO.Notify do
-  @moduledoc "Admission, receipts and default-bot selection for the internal notification relay."
+  @moduledoc "Feishu bot management, binding test deliveries and historical relay receipts."
 
   import Ecto.Query, except: [update: 2, update: 3]
 
-  alias RintoPMO.Notify.{Bot, Delivery, DispatchWorker, Payload}
+  alias RintoPMO.Notify.{Bot, Delivery, DispatchWorker}
   alias RintoPMO.Repo
 
-  @window_seconds 60
   @admission_lock 1_958_117_210
 
   def config(key, default \\ nil),
@@ -15,17 +14,6 @@ defmodule RintoPMO.Notify do
   def now do
     clock = config(:clock, &DateTime.utc_now/0)
     DateTime.truncate(clock.(), :microsecond)
-  end
-
-  def submit(params) do
-    with {:ok, payload} <- Payload.normalize(params) do
-      digest = Payload.digest(payload)
-
-      Repo.transact(fn -> admit_or_replay(payload, digest) end)
-    end
-  rescue
-    _exception in [DBConnection.ConnectionError, Postgrex.Error, Ecto.ConstraintError] ->
-      {:error, :admission_unavailable}
   end
 
   def receipt(id) do
@@ -39,24 +27,6 @@ defmodule RintoPMO.Notify do
 
   def bot(id), do: fetch(Bot, id)
   def bots, do: Repo.all(from bot in Bot, order_by: [asc: bot.inserted_at, asc: bot.id])
-
-  def set_default(id, version) do
-    Repo.transact(fn ->
-      admission_lock!()
-
-      with {:ok, bot} <- lock_bot(id),
-           :ok <- check_default_candidate(bot, version) do
-        Repo.update_all(from(other in Bot, where: other.default and other.id != ^bot.id),
-          set: [default: false, updated_at: now()]
-        )
-
-        update(bot, default: true)
-      end
-    end)
-  end
-
-  defp check_default_candidate(%Bot{state: "ready", binding_version: version}, version), do: :ok
-  defp check_default_candidate(_bot, _version), do: {:error, :bot_not_ready}
 
   def lock_bot(id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
@@ -119,64 +89,5 @@ defmodule RintoPMO.Notify do
             :utc_datetime_usec
           )
       }
-  end
-
-  defp admit_or_replay(payload, digest) do
-    admission_lock!()
-
-    case Repo.get_by(receipts(), source: payload["source"], event_id: payload["event_id"]) do
-      %Delivery{digest: ^digest} = previous -> {:ok, {previous, true}}
-      %Delivery{} -> {:error, :idempotency_conflict}
-      nil -> admit(payload, digest, now())
-    end
-  end
-
-  defp admit(payload, digest, now) do
-    with true <- Payload.allowed_link?(payload, config(:link_origins, [])),
-         %Bot{} = bot <- Repo.one(from bot in Bot, where: bot.default and bot.state == "ready"),
-         :ok <- check_rate(now),
-         {:ok, delivery} <- insert_delivery(bot, delivery_fields(payload, digest), now) do
-      {:ok, {delivery, false}}
-    else
-      false -> {:error, :invalid_link}
-      nil -> {:error, :default_bot_not_ready}
-      {:error, {:rate_limited, _seconds}} = error -> error
-      {:error, _reason} -> {:error, :admission_unavailable}
-    end
-  end
-
-  defp delivery_fields(payload, digest) do
-    %{
-      kind: "business",
-      source: payload["source"],
-      event_id: payload["event_id"],
-      payload: payload,
-      digest: digest,
-      priority: if(payload["urgency"] == "urgent", do: 1, else: 0)
-    }
-  end
-
-  defp check_rate(now) do
-    cutoff = DateTime.add(now, -@window_seconds)
-    max = config(:rate_limit, 5)
-    offset = max - 1
-
-    blocking =
-      Repo.one(
-        from delivery in Delivery,
-          where: delivery.kind == "business" and delivery.inserted_at > ^cutoff,
-          order_by: [desc: delivery.inserted_at],
-          offset: ^offset,
-          limit: 1,
-          select: delivery.inserted_at
-      )
-
-    if blocking do
-      release_at = DateTime.add(blocking, @window_seconds)
-      remaining_us = DateTime.diff(release_at, now, :microsecond)
-      {:error, {:rate_limited, max(1, div(remaining_us + 999_999, 1_000_000))}}
-    else
-      :ok
-    end
   end
 end

@@ -3,6 +3,7 @@ defmodule RintoPMO.EventBus.Rule do
   use Ecto.Schema
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "bus_rules" do
+    field :rule_id, :binary_id
     field :source, :string
     field :type, :string
     field :target_id, :binary_id

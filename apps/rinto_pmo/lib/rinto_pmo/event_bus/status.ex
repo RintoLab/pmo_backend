@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus.Status do
   @moduledoc "Read-only receipt and target evidence for trusted in-process callers."
   import Ecto.Query
-  alias RintoPMO.EventBus.{Delivery, Instance, Receipt}
+  alias RintoPMO.EventBus.{Delivery, Instance, Receipt, Target}
   alias RintoPMO.Repo
 
   def lookup({source, event_id}),
@@ -20,26 +20,29 @@ defmodule RintoPMO.EventBus.Status do
           on: i.receipt_id == r.id,
           left_join: d in Delivery,
           on: d.instance_id == i.id,
+          left_join: t in Target,
+          on: t.id == d.target_id,
           left_join: j in Oban.Job,
           on: j.id == d.job_id,
           order_by: d.id,
           select:
             {struct(r, [:id, :accepted_at, :routing_error, :failed]),
              struct(p, [:state, :scheduled_at]), struct(i, [:result]), d,
-             struct(j, [:state, :scheduled_at])}
+             struct(j, [:state, :scheduled_at]), t.logical_id}
       )
 
     case rows do
       [] ->
         {:error, :not_found}
 
-      [{r, job, instance, _, _} | _] ->
+      [{r, job, instance, _, _, _} | _] ->
         {:ok,
          %{
            receipt_id: r.id,
            accepted_at: r.accepted_at,
            processing: processing(r, instance, job),
-           deliveries: for({_, _, _, %Delivery{} = d, j} <- rows, do: delivery(d, j))
+           deliveries:
+             for({_, _, _, %Delivery{} = d, j, logical} <- rows, do: delivery(d, j, logical))
          }}
     end
   end
@@ -59,13 +62,15 @@ defmodule RintoPMO.EventBus.Status do
     }
   end
 
-  defp delivery(d, job) do
+  def delivery(d, job, logical_id) do
     state =
       if d.outcome in ["succeeded", "failed", "unconfirmed"], do: d.outcome, else: schedule(job)
 
     %{
       delivery_id: d.id,
-      target_id: d.target_id,
+      rule_id: d.rule_id,
+      target_id: logical_id || d.target_id,
+      version_id: d.target_id,
       channel: d.channel,
       attempts: d.attempts,
       state: state,

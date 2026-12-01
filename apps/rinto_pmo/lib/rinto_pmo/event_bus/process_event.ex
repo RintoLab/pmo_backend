@@ -2,7 +2,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
   @moduledoc "Materializes one immutable routing decision and its ID-only delivery jobs."
   use Oban.Worker, queue: :default, max_attempts: 5
   import Ecto.Query
-  alias RintoPMO.EventBus.{Deliver, Delivery, Instance, Receipt, Rule, Target}
+  alias RintoPMO.EventBus.{Deliver, Delivery, Instance, NotificationRule, Receipt, Rule, Target}
   alias RintoPMO.Repo
 
   @impl true
@@ -33,6 +33,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
         instance =
           Repo.insert!(%Instance{
             receipt_id: id,
+            triggered_at: DateTime.utc_now(),
             result: if(targets == [], do: "no_match", else: "matched")
           })
 
@@ -50,18 +51,22 @@ defmodule RintoPMO.EventBus.ProcessEvent do
     Repo.all(
       from r in Rule,
         join: t in Target,
-        on: t.id == r.target_id,
+        on: fragment("coalesce(?, ?)", t.logical_id, t.id) == r.target_id and t.current,
+        left_join: g in NotificationRule,
+        on: g.id == r.rule_id,
         where:
-          r.source == ^receipt.source and r.type == ^receipt.type and r.enabled and t.enabled,
+          r.source == ^receipt.source and r.type == ^receipt.type and r.enabled and t.enabled and
+            (is_nil(r.rule_id) or g.enabled),
         distinct: true,
-        select: t
+        select: {r.rule_id, t}
     )
   end
 
-  defp enqueue(instance_id, target, insert_job) do
+  defp enqueue(instance_id, {rule_id, target}, insert_job) do
     delivery =
       Repo.insert!(%Delivery{
         instance_id: instance_id,
+        rule_id: rule_id,
         target_id: target.id,
         channel: target.channel
       })
