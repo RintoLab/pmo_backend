@@ -1,0 +1,100 @@
+defmodule RintoPMO.EventBus.Deliver do
+  @moduledoc "Executes just one target, using the scheduling budget of its original job."
+  use Oban.Worker, queue: :default, max_attempts: 5
+  import Ecto.Query
+  alias RintoPMO.EventBus.{Delivery, Instance, Receipt, Target}
+  alias RintoPMO.Repo
+
+  @impl true
+  def perform(%Oban.Job{args: %{"delivery_id" => id}} = job) do
+    case Repo.transact(fn -> prepare(id, job.attempt) end) do
+      {:ok, :skip} ->
+        :ok
+
+      {:ok, {delivery, adapter, envelope, uncertain}} ->
+        result = adapter.send_event(delivery.target_id, id, envelope)
+        finish(delivery, job, result, uncertain)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp prepare(id, attempt) do
+    delivery = Repo.one!(from d in Delivery, where: d.id == ^id, lock: "FOR UPDATE")
+
+    if delivery.outcome in ["succeeded", "failed", "unconfirmed"] or delivery.attempts >= attempt do
+      {:ok, :skip}
+    else
+      authorize(delivery, attempt)
+    end
+  end
+
+  defp authorize(d, attempt) do
+    channels = Keyword.get(Application.get_env(:rinto_pmo, RintoPMO.EventBus, []), :channels, %{})
+    target = Repo.get!(Target, d.target_id)
+
+    with true <- target.enabled and target.channel == d.channel,
+         {:ok, adapter} <- Map.fetch(channels, d.channel) do
+      envelope =
+        Repo.one!(
+          from i in Instance,
+            join: r in Receipt,
+            on: r.id == i.receipt_id,
+            where: i.id == ^d.instance_id,
+            select: map(r, [:source, :event_id, :type, :payload])
+        )
+
+      # Commit before I/O. A crash before recording the reply is not evidence of refusal.
+      Repo.update!(
+        Ecto.Changeset.change(d,
+          attempts: attempt,
+          outcome: "sending",
+          uncertain: true,
+          reason: "result_unknown"
+        )
+      )
+
+      {:ok, {d, adapter, envelope, d.uncertain}}
+    else
+      false -> stop(d, attempt, "target_revoked")
+      :error -> stop(d, attempt, "channel_unconfigured")
+    end
+  end
+
+  defp stop(d, attempt, reason) do
+    Repo.update!(
+      Ecto.Changeset.change(d, attempts: attempt, outcome: terminal(d.uncertain), reason: reason)
+    )
+
+    {:ok, :skip}
+  end
+
+  defp finish(d, job, result, previously_uncertain) do
+    {attrs, reply} = outcome(result, job, previously_uncertain)
+    # A stale attempt cannot overwrite a newer result.
+    Repo.update_all(
+      from(row in Delivery, where: row.id == ^d.id and row.attempts == ^job.attempt),
+      set: attrs
+    )
+
+    reply
+  end
+
+  defp outcome(:ok, _, _), do: {[outcome: "succeeded", uncertain: false, reason: nil], :ok}
+
+  defp outcome({:error, reason}, job, prior) when reason in [:temporary, :rejected, :unknown] do
+    uncertain = prior or reason == :unknown
+
+    state =
+      if reason == :rejected or job.attempt >= job.max_attempts,
+        do: terminal(uncertain),
+        else: "retry"
+
+    reply = if reason == :rejected, do: {:cancel, :rejected}, else: {:error, reason}
+    {[outcome: state, uncertain: uncertain, reason: Atom.to_string(reason)], reply}
+  end
+
+  defp terminal(true), do: "unconfirmed"
+  defp terminal(false), do: "failed"
+end
