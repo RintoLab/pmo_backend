@@ -218,14 +218,32 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   end
 
   describe "doc_propose" do
-    test "needs a topic" do
-      assert refusal!(
+    test "submits a proposal without a topic or Agent binding" do
+      document = insert(:document)
+      proposal = insert(:block_proposal, document: document, conversation: nil)
+      expect(DocumentsMock, :get_document!, fn _ -> document end)
+
+      expect(DocumentsMock, :propose_title, fn ^document, attrs ->
+        assert is_nil(attrs["conversation_id"])
+        assert attrs["content"] == "Independent title"
+
+        {:ok,
+         %{
+           proposals: [proposal],
+           summary: %{changed: 1, added: 0, removed: 0, moved: 0},
+           superseded: [],
+           contended: []
+         }}
+      end)
+
+      assert {:ok, report} =
                call(@server, "doc_propose", %{
-                 "document_id" => UUIDv7.generate(),
+                 "document_id" => document.id,
                  "base_revision_id" => UUIDv7.generate(),
-                 "body" => "x"
+                 "title" => "Independent title"
                })
-             ) =~ "a proposal belongs to a topic"
+
+      assert report =~ proposal.id
     end
 
     test "needs exactly one of the three inputs" do

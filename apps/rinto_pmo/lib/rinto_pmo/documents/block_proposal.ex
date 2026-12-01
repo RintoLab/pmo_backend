@@ -245,11 +245,6 @@ defmodule RintoPMO.Documents.BlockProposal do
       :document_id,
       :scope,
       :operation,
-      # Required on the way in even though the column is nullable: a proposal's
-      # identity is (block, operation, conversation) or (document, conversation,
-      # scope), so one cannot be made without a topic. The column allows null
-      # only so that losing a topic does not take the proposal with it.
-      :conversation_id,
       :actor_id,
       :base_revision_id
     ])

@@ -10274,14 +10274,14 @@ components:
       additionalProperties: false
     BlockProposalCreateInput:
       type: object
-      required: [conversation_id, input]
+      required: [input]
       properties:
         conversation_id:
           type: string
           format: uuid
           description: >
-            The topic proposing, and the whole of who the proposal is by: the
-            stand-in AI actor. Proposing is how an AI writes.
+            Optional legacy topic. Without it the proposal stands independently;
+            submitting another candidate does not withdraw an existing one.
         change_summary:
           type: string
           nullable: true

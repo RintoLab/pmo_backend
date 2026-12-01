@@ -28,7 +28,7 @@
 
 ## 提出修改
 
-`doc_propose` 必须有话题，并携带刚才实际阅读的 `base_revision_id`。不能临提交时仅查新 revision 来替换旧值。
+`doc_propose` 可以不传话题，直接携带刚才实际阅读的 `base_revision_id` 提交独立候选。未绑定的提案不会因下一次提交被自动替换；按文档和提案 ID 进行人工审阅。不能临提交时仅查新 revision 来替换旧值。
 
 每次只选一种输入：
 

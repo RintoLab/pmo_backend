@@ -10,8 +10,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   `base_revision_id`, which a proposal has to name. Everything that is data
   rather than prose -- lists, proposals, annotations, backlinks -- is JSON.
 
-  Proposals belong to a topic, so `doc_propose` and the working view need the
-  caller to name one (`RintoPMOWeb.MCP.Caller`). A document, a note and a reply
+  Submitting a proposal requires a base revision, not a topic. The legacy
+  topic-specific working view still requires a topic (`RintoPMOWeb.MCP.Caller`). A document, a note and a reply
   may be written outside one; there the token's actor is the author, and inside
   one the work is signed as the topic's.
   """
@@ -135,8 +135,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
           "Puts a change up for a person to review; it changes nothing until they publish " <>
             "it. Pass exactly one of: `body` alone to rewrite the whole document, `body` with " <>
             "`block_id` to change one block, or `title` to rename it. `base_revision_id` is " <>
-            "the one `doc_show` printed for the text you read. A proposal belongs to a topic, " <>
-            "so `topic_id` is required unless the connection is already in one.",
+            "the one `doc_show` printed for the text you read. No topic is required. " <>
+            "Without a topic, each submission creates independent review candidates.",
         input_schema:
           Schema.object(
             %{
@@ -362,13 +362,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
   @doc false
   def doc_propose(%{"document_id" => id} = args, ctx) do
-    with {:ok, topic_id} <- Caller.topic(ctx, args),
-         {:ok, conversation_id} <-
-           require_topic(
-             topic_id,
-             "a proposal belongs to a topic, and this is not running inside one; " <>
-               "a change made outside a topic is a revision, not a proposal"
-           ),
+    with {:ok, conversation_id} <- Caller.topic(ctx, args),
          {:ok, kind} <- kind(args) do
       Reply.run(fn -> submit(id, kind, proposal_attrs(conversation_id, args)) end)
     end

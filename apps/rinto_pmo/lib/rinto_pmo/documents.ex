@@ -1771,6 +1771,10 @@ defmodule RintoPMO.Documents do
     |> repo.insert()
   end
 
+  # Absence of ownership must not give one submission a claim on every
+  # unbound pending proposal (including legacy proposals whose topic is gone).
+  defp replaceable_proposals(_repo, _document, nil, _replacement), do: []
+
   defp replaceable_proposals(repo, document, conversation_id, {:scope, scope}) do
     document
     |> Ecto.assoc(:proposals)
@@ -1852,15 +1856,15 @@ defmodule RintoPMO.Documents do
         topic_author(conversation_id)
 
       _absent ->
-        # A proposal without a topic has nobody to be by, and the changeset says
-        # so in the caller's own vocabulary.
-        {:ok, nil}
+        # The existing generic AI actor labels machine-written content, not
+        # an identified Agent. Anonymous submissions have no shared draft.
+        default_proposal_actor(%{})
     end
   end
 
   defp topic_author(conversation_id) do
     with {:ok, conversation} <- fetch_conversation(conversation_id) do
-      author_of(conversation)
+      default_proposal_actor(%{conversation_id: conversation.id})
     end
   end
 
@@ -1881,9 +1885,9 @@ defmodule RintoPMO.Documents do
   # conversation itself, and resolving it here bought a branch per topic mode
   # plus a refusal for a topic still choosing its assistant -- a write path
   # failing on a decision nobody had made yet.
-  defp author_of(%{id: conversation_id}) do
+  defp default_proposal_actor(error_details) do
     case actors().get_default_assistant() do
-      nil -> {:error, {:default_assistant_missing, %{conversation_id: conversation_id}}}
+      nil -> {:error, {:default_assistant_missing, error_details}}
       actor -> {:ok, actor.id}
     end
   end

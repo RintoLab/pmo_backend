@@ -38,6 +38,27 @@ defmodule RintoPMO.Documents.ProposalsTest do
     :ok
   end
 
+  test "unbound proposals remain separate candidates on their document" do
+    %{document: document} = document_with_blocks(["One"])
+    attrs = %{content: "First title", base_revision_id: latest_revision_id(document)}
+
+    assert {:ok, %{proposals: [first]}} = Documents.propose_title(document, attrs)
+
+    assert {:ok, %{proposals: [second], superseded: []}} =
+             Documents.propose_title(document, %{attrs | content: "Second title"})
+
+    refute first.id == second.id
+    assert is_nil(first.conversation_id) and is_nil(second.conversation_id)
+    assert reload(first).status == :live
+    assert second.actor_id == Actors.get_default_assistant().id
+    assert {:ok, review} = Documents.review_proposals(document, %{})
+
+    assert Enum.sort(Enum.map(review.proposals, & &1.proposal.id)) ==
+             Enum.sort([first.id, second.id])
+
+    assert Documents.get_document!(document.id).latest_revision.id == attrs.base_revision_id
+  end
+
   describe "propose_document/2" do
     test "a whole-body rewrite becomes the separate changes it is made of" do
       %{document: document} = document_with_blocks(["One", "Two", "Three"])
