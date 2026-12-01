@@ -45,7 +45,6 @@ defmodule Mix.Tasks.Rinto.Index.Rebuild do
     documents:   #{tally["document"]}
     annotations: #{tally["annotation"]}
     tasks:       #{tally["task"]}
-    messages:    #{tally["message"]}
     """)
   end
 end

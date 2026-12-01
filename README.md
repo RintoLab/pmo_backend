@@ -26,7 +26,7 @@ Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 The REST API contract is maintained in [`openapi.yaml`](openapi.yaml). See
 [the Multica chat contract and cutover checklist](deploy/multica-chat.md) for chat.
 
-For an isolated PostgreSQL-backed Compose instance that a frontend and Pi can
+For an isolated PostgreSQL-backed Compose instance that a frontend and a private MCP client can
 pair with, see [development pairing](deploy/dev/README.md).
 
 ## Document publication webhooks
@@ -53,7 +53,7 @@ Worksets organize temporary documents around a purpose for people and agents,
 such as planning, investigation, review or execution preparation. They have no
 project ownership. They own free-form Markdown documents in separate tables. They do
 not appear in the ordinary document library or use document
-proposals, adoption, task execution, or Pi. Saving takes effect immediately and
+proposals, adoption, or task execution. Saving takes effect immediately and
 retains an immutable snapshot. Updates require the `base_version` returned by
 the previous read; `409 stale_review_document` means reread and reconcile.
 Worksets start with `status: open`. Set `status` to `completed` to finish or

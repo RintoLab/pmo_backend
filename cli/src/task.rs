@@ -780,7 +780,7 @@ mod tests {
         #[test]
         fn mine_filters_by_the_configured_actor() {
             let server = StubServer::start(vec![Reply::json(200, json!({"data": []}))]);
-            let config = Config::for_test(server.base_url(), Some("human-id"), None);
+            let config = Config::for_test(server.base_url(), Some("human-id"));
             let args = ListArgs {
                 mine: true,
                 live: Some(true),
@@ -800,7 +800,7 @@ mod tests {
         #[test]
         fn no_project_asks_the_cross_project_endpoint() {
             let server = StubServer::start(vec![Reply::json(200, json!({"data": []}))]);
-            let config = Config::for_test(server.base_url(), None, None);
+            let config = Config::for_test(server.base_url(), None);
             let args = ListArgs {
                 assignee_id: Some("none".to_string()),
                 live: Some(true),
@@ -819,7 +819,7 @@ mod tests {
         #[test]
         fn the_backlog_is_a_filter_rather_than_a_status() {
             let server = StubServer::start(vec![Reply::json(200, json!({"data": []}))]);
-            let config = Config::for_test(server.base_url(), None, None);
+            let config = Config::for_test(server.base_url(), None);
             let args = ListArgs {
                 scheduled: Some(false),
                 priority: Some(1),
@@ -839,7 +839,7 @@ mod tests {
         #[test]
         fn a_plain_list_works_without_a_configured_actor() {
             let server = StubServer::start(vec![Reply::json(200, json!({"data": []}))]);
-            let config = Config::for_test(server.base_url(), None, Some("conversation-id"));
+            let config = Config::for_test(server.base_url(), None);
 
             list(&client(&server), &config, empty_list_args(Some("demo"))).unwrap();
 

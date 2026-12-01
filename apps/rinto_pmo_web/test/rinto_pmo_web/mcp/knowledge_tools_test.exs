@@ -25,7 +25,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     end
   end
 
-  test "MCP registration preserves channel, topic and source and refuses governance fields" do
+  test "MCP registration preserves channel and source and refuses governance fields" do
     server = Toolsets.server(:dev)
     topic = UUIDv7.generate()
 
@@ -42,7 +42,6 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
             %{
               registered_via: %{
                 "channel" => "mcp",
-                "topic_id" => ^topic,
                 "source" => "RINTO-27"
               },
               confirmed: false,

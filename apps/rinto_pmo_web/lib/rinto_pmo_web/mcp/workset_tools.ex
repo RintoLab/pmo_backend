@@ -114,7 +114,7 @@ defmodule RintoPMOWeb.MCP.WorksetTools do
       tool(
         "workset_document_create",
         &__MODULE__.workset_document_create/2,
-        "Save a Markdown document directly inside one workset. It is immediately readable, never enters the ordinary document library, and requires no proposal, adoption, topic or Pi.",
+        "Save a Markdown document directly inside one workset. It is immediately readable, never enters the ordinary document library, and requires no proposal, adoption or topic.",
         Map.merge(workset, content),
         ["workset_id", "title"]
       ),

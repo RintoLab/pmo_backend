@@ -23,9 +23,7 @@ defmodule RintoPMOWeb.V1.AnnotationController do
   @doc """
   Writes a note on a document.
 
-  Credited to whoever is calling, unless the request names a topic --
-  `conversation_id` makes it a model's note, signed by the stand-in AI. The
-  same fork replies make.
+  Credited to the authenticated caller.
 
   `actor_id` is never read from the body either way. Naming an author is the
   one thing about a note nobody outside the server gets to say, and it is
@@ -92,25 +90,6 @@ defmodule RintoPMOWeb.V1.AnnotationController do
     with {:ok, annotation} <- context.unconfirm_annotation(annotation) do
       render(conn, :show, annotation: annotation)
     end
-  end
-
-  @doc """
-  Lists the topics that ever discussed this annotation.
-
-  Derived from message refs rather than a join table, which is why an
-  annotation can be under discussion in several topics at once without
-  anything having to record that fact.
-  """
-  def conversations(conn, %{"document_id" => document_id, "id" => id}) do
-    document = get_document!(document_id)
-    annotation = annotations_context().get_annotation!(document, id)
-
-    conversations =
-      Utils.module(:conversations).list_conversations_for_ref("annotation", annotation.id)
-
-    conn
-    |> put_view(json: RintoPMOWeb.V1.ConversationJSON)
-    |> render(:index, conversations: conversations)
   end
 
   defp get_document!(document_id), do: Utils.module(:documents).get_document!(document_id)

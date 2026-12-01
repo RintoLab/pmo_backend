@@ -263,6 +263,6 @@ Upgrade: compare those paths between this baseline and the chosen upstream commi
 port semantic improvements into the corresponding sections here, retaining Rinto's
 central documents, human adoption, multi-Repo scope and leaf task ownership.
 Update the baseline only after review. Rebuild the CLI (mise run cli:build), seed
-Quick Prompts through the existing release command, and start a new Pi topic.
+Quick Prompts through the existing release command.
 No upstream scripts/hooks are executed and prompts never follow main automatically.
 -->

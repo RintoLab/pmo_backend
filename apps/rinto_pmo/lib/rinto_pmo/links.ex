@@ -32,8 +32,6 @@ defmodule RintoPMO.Links do
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Conversations.Conversation
-  alias RintoPMO.Conversations.Message
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
@@ -212,8 +210,7 @@ defmodule RintoPMO.Links do
       tally = %{
         "document" => rebuild_documents(repo),
         "annotation" => rebuild_annotations(repo),
-        "task" => rebuild_tasks(repo),
-        "message" => rebuild_messages(repo)
+        "task" => rebuild_tasks(repo)
       }
 
       {:ok, tally}
@@ -256,12 +253,6 @@ defmodule RintoPMO.Links do
     tasks = repo.all(Task)
     Enum.each(tasks, &sync(repo, "task", &1.id, &1.description))
     length(tasks)
-  end
-
-  defp rebuild_messages(repo) do
-    messages = repo.all(Message)
-    Enum.each(messages, &sync(repo, "message", &1.id, &1.content))
-    length(messages)
   end
 
   # Describing sources
@@ -369,20 +360,6 @@ defmodule RintoPMO.Links do
     |> where([task], task.id in ^ids)
     |> Repo.all()
     |> Map.new(&{{"task", &1.id}, %{title: &1.title, excerpt: excerpt(&1.description)}})
-  end
-
-  # A topic's title, and the message's own position in it. Not the message
-  # text: a transcript quoted out of context reads as a conclusion, which is
-  # the same reason a conversation is linkable but never expandable.
-  defp load_source("message", ids) do
-    Message
-    |> join(:inner, [message], conversation in Conversation,
-      on: conversation.id == message.conversation_id
-    )
-    |> where([message], message.id in ^ids)
-    |> select([message, conversation], {message.id, conversation.title})
-    |> Repo.all()
-    |> Map.new(fn {id, title} -> {{"message", id}, %{title: title}} end)
   end
 
   defp load_source(_unknown, _ids), do: %{}

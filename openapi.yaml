@@ -25,7 +25,7 @@ info:
 
 
     The token also supplies human attribution. `POST /attachments`,
-    `POST /conversations`, `POST /tasks/{id}/claim` and
+    `POST /tasks/{id}/claim` and
     `POST /documents/{id}/proposals/{id}/adopt` credit the token holder and
     ignore any `actor_id` in the body. Endpoints naming *another* actor --
     `POST /tasks/{id}/assign`, an assistant switch, and anything an AI can
@@ -45,7 +45,7 @@ tags:
 - name: Worksets
   description: Purpose-driven collections of temporary documents for human and agent collaboration, with completion, direct Markdown editing and version history.
 - name: Reviews
-  description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or Pi execution.
+  description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or automated execution.
 - name: Actors
   description: Global human participants and AI personas.
 - name: Multica Chat
@@ -81,12 +81,6 @@ tags:
   description: |
     Which days are not what the weekend rule says, and how many minutes each one is left holding. Statutory holidays and the weekends worked to make up for them are fetched daily from published State Council announcements and are read-only here; leave is the half a person writes, and it is measured in minutes rather than in whole days.
     The two are independent, and the order matters: the announcement sets what a day starts with, and leave subtracts from it. Neither can overwrite the other, so an amended holiday finds the leave still there and a deleted leave gives the day its minutes back.
-- name: Conversations
-  description: 'Topics: the process layer of collaborative review, as opposed to the
-    conclusions annotations carry. A conversation belongs to no document -- a topic
-    can span several -- and what it touches is derived from the refs on its messages.
-
-'
 - name: Tasks
   description: Executable tasks owned by leaf requirements and repositories. Tasks
     have assignment, status, estimates, schedules and dependencies. Requirement ancestry
@@ -101,7 +95,6 @@ tags:
 
     Two things are **not** refused. A type this build has never heard of is stored and ignored, so that adding a resource type later does not invalidate text already written. A malformed URI is not a reference at all -- refusing over one would make this a validator of link syntax.
 
-    Messages are never refused. A conversation is somebody thinking out loud, and losing a message over a mistyped link would trade the thing that matters for the index.
 - name: Attachments
   description: 'Uploaded images, referenced from AI chat messages. Validated once
     at upload so that expanding a reference later is a plain read.
@@ -872,7 +865,7 @@ paths:
         - "Worksets"
       operationId: "createWorksetDocument"
       summary: "Directly save a workset document"
-      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption, conversation or Pi is required. Content never appears in the ordinary documents API."
+      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption or conversation is required. Content never appears in the ordinary documents API."
       requestBody:
         required: true
         content:
@@ -1376,7 +1369,7 @@ paths:
         - "Reviews"
       operationId: "createReviewDocument"
       summary: "Directly save a review document"
-      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption, conversation or Pi is required. Content never appears in the ordinary documents API."
+      description: "Content is immediately saved with version 1 and an immutable history snapshot. No document type, proposal, adoption or conversation is required. Content never appears in the ordinary documents API."
       requestBody:
         required: true
         content:
@@ -2736,7 +2729,7 @@ paths:
             proposal is reached through the document it is proposed against.
           schema:
             type: string
-            enum: [block, document, annotation, task, project, conversation]
+            enum: [block, document, annotation, task, project]
         - name: project_id
           in: query
           required: false
@@ -2845,15 +2838,8 @@ paths:
         **This is not a cross-document commit record.** Nothing new is stored
         and there is no batch id: `document_revisions` gains one row per
         document exactly as `POST /documents/{document_id}/commit` would, each
-        carrying its own `source_conversation_id`, and "what did that
-        discussion change?" stays a query. What this adds is atomicity, which
-        is a property of the write rather than an entity.
-
-
-        What to publish comes from `GET /conversations/{id}/proposals`, which is
-        the same set grouped by document. Each entry names its own
-        `proposal_ids`, for the same reason the single-document call does:
-        nothing about a publish is inferred.
+        belonging to its target document. Read candidates from each document’s
+        proposal list and explicitly name the IDs to publish.
 
 
         Revisions come back in the order they were asked for. Documents are
@@ -3572,28 +3558,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
-  /documents/{document_id}/annotations/{id}/conversations:
-    parameters:
-      - $ref: "#/components/parameters/DocumentId"
-      - $ref: "#/components/parameters/AnnotationId"
-    get:
-      tags: [Annotations]
-      operationId: listAnnotationConversations
-      summary: List the topics that discussed this annotation
-      description: >
-        Derived from message references, not from a join table. That is why an
-        annotation can be under discussion in several topics at once without
-        anything having to record the fact, and why the moment each topic
-        pulled it into context is recoverable.
-      responses:
-        "200":
-          description: Conversations that referenced this annotation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConversationListResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
   /documents/{document_id}/annotations/{annotation_id}/replies:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -3706,9 +3670,7 @@ paths:
 
 
         A publish spanning several documents is several revisions, one per
-        document. There is no cross-document commit record;
-        `source_conversation_id` makes "what did that discussion change?" a
-        query instead.
+        document. There is no cross-document commit record.
       requestBody:
         required: true
         content:
@@ -3796,12 +3758,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: conversation_id
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
       responses:
         "200":
           description: Proposals
@@ -3832,15 +3788,8 @@ paths:
         rewrite into a silent revert of everything that landed in between.
 
 
-        A topic re-proposing exactly what it already has standing keeps that
-        proposal, id and all. Anything else is a different modification: a new
-        row, and the one it replaces becomes `superseded`. Ids are never
-        rewritten, because a message citing one has to keep saying what it said.
-
-
-        `status`, `staged`, `actor_id` and the decision fields are ignored if
-        sent. Who a proposal is by comes from the topic, and its state comes
-        from what people do to it.
+        Each submission creates independent candidates on this document. It does
+        not replace earlier candidates. Human review determines their state.
       requestBody:
         required: true
         content:
@@ -4109,164 +4058,6 @@ paths:
                 $ref: "#/components/schemas/ContentionListResponse"
         "404":
           $ref: "#/components/responses/NotFound"
-  /documents/{document_id}/conversations/{conversation_id}/blocks:
-    parameters:
-      - $ref: "#/components/parameters/DocumentId"
-      - $ref: "#/components/parameters/ConversationNestedId"
-    get:
-      tags: [Proposals]
-      operationId: listConversationBlocks
-      summary: Read the document as one topic sees it
-      description: >
-        The latest revision, with this topic's own proposals standing in, plus
-        a count of anybody else's. The rival text is deliberately withheld:
-        reconciling versions is the human's decision, and the count exists only
-        so a topic knows it is not alone in the block.
-      responses:
-        "200":
-          description: Blocks as this topic sees them
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConversationBlockListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /conversations:
-    get:
-      tags: [Conversations]
-      operationId: listConversations
-      summary: List non-archived topics
-      description: >
-        Newest first. Filters combine as AND. Archived topics and legacy chat
-        rows are omitted. For current chat use /chat/sessions.
-      parameters:
-        - name: actor_id
-          in: query
-          required: false
-          description: Filter to the topics a given actor started.
-          schema:
-            type: string
-            format: uuid
-        - name: document_id
-          in: query
-          required: false
-          description: >
-            Filter to the topics that touched a given document. A conversation
-            still belongs to no document -- one topic routinely spans several
-            -- so this is derived from the refs its messages carried, not from
-            a column, and there is no `/documents/{id}/conversations`. A topic
-            matches if any of its message refs is either a direct document ref
-            (`{"type":"document","id":"<document_id>"}`, which is what a topic
-            opened from the document panel sends on its first turn) or a
-            document-internal resource carrying that document in
-            `document_id` -- an annotation, a block proposal, and whatever
-            comes after them. `project` and `attachment` refs do not belong to
-            a document and never match on their own; they are picked up through
-            the direct document ref sent in the same message. A topic is
-            returned once however often it cited the document. A well-formed id
-            that matches nothing returns an empty list rather than a `404`.
-          schema:
-            type: string
-            format: uuid
-      responses:
-        "200":
-          description: Conversation list
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConversationListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      tags: [Conversations]
-      operationId: createConversation
-      summary: Start a topic
-      description: >
-        Stores a topic for document and proposal work. This does not open a chat.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ConversationCreateInput"
-      responses:
-        "201":
-          description: Conversation created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConversationResponse"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  /conversations/{id}:
-    parameters:
-      - $ref: "#/components/parameters/ConversationId"
-    get:
-      tags: [Conversations]
-      operationId: getConversation
-      summary: Get an active or archived topic
-      description: Messages are not included; read them from the messages collection.
-      responses:
-        "200":
-          description: Conversation details
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConversationResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    patch:
-      tags: [Conversations]
-      operationId: updateConversation
-      summary: Rename a topic
-      description: >
-        Update the title or assistant attribution. A title supplied here is marked manual.
-      requestBody:
-        $ref: "#/components/requestBodies/ConversationUpdate"
-      responses:
-        "200":
-          description: Conversation updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConversationResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    put:
-      tags: [Conversations]
-      operationId: replaceConversation
-      summary: Rename a topic
-      description: Alias of PATCH.
-      requestBody:
-        $ref: "#/components/requestBodies/ConversationUpdate"
-      responses:
-        "200":
-          description: Conversation updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConversationResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    delete:
-      tags: [Conversations]
-      operationId: archiveConversation
-      summary: Archive a topic
-      description: >
-        Idempotently archives the topic. The row is not physically deleted and
-        cannot be restored: `GET /conversations/{id}` still finds it, and it
-        leaves the list. A further message is refused with `conversation_archived`.
-      responses:
-        "204":
-          description: Conversation archived
-        "404":
-          $ref: "#/components/responses/NotFound"
   /chat/agents:
     get:
       tags: [Multica Chat]
@@ -4322,7 +4113,7 @@ paths:
         default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions/{id}:
     parameters:
-      - $ref: "#/components/parameters/ConversationId"
+      - $ref: "#/components/parameters/ChatSessionId"
     get:
       tags: [Multica Chat]
       operationId: showChatSession
@@ -4331,7 +4122,7 @@ paths:
         default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions/{id}/messages:
     parameters:
-      - $ref: "#/components/parameters/ConversationId"
+      - $ref: "#/components/parameters/ChatSessionId"
     get:
       tags: [Multica Chat]
       operationId: listChatMessages
@@ -4393,134 +4184,6 @@ paths:
                       queued: {type: boolean}
         default: {$ref: "#/components/responses/ChatError"}
 
-  /conversations/{conversation_id}/proposals:
-    parameters:
-      - $ref: "#/components/parameters/ConversationNestedId"
-    get:
-      tags: [Conversations]
-      operationId: listConversationProposals
-      summary: Everything one topic has standing, across every document
-      description: >-
-        The read behind a review screen for a discussion that changed several
-        documents. `GET /documents/{id}/proposals?conversation_id=` answers the
-        same question one document at a time, which leaves a client to discover
-        which documents to ask about -- and nothing else could tell it.
-
-
-        Grouped by document, each carrying that document's current title so the
-        screen is not asking anybody to approve a change to an id. Documents
-        come back in the order the topic first touched them, which is the order
-        the discussion went in; proposals keep their own order within a
-        document.
-
-
-        Each proposal carries `contended`: something else claims the same
-        change, so this one cannot be published until a person adopts one of
-        them. The other version's text is deliberately not here -- that is
-        `GET /documents/{id}/contentions`, and comparing two bodies is a
-        different screen.
-
-
-        Only what is still live. A rejected proposal is the record of why
-        something was not chosen; it is kept, and it is not waiting for
-        anything.
-
-
-        An empty answer means nothing is standing. A topic that does not exist
-        is a `404`, which is a different fact.
-      responses:
-        "200":
-          description: What this topic has standing, grouped by document
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/WorkingSetResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /conversations/{conversation_id}/messages:
-    parameters:
-      - $ref: "#/components/parameters/ConversationNestedId"
-    get:
-      tags: [Conversations]
-      operationId: listMessages
-      summary: List a topic's turns, oldest first
-      parameters:
-        - name: after_position
-          in: query
-          required: false
-          description: Return only turns after this position, for forward paging.
-          schema:
-            type: integer
-            minimum: 0
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 200
-      responses:
-        "200":
-          description: Messages with their references
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MessageListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    post:
-      tags: [Conversations]
-      operationId: createMessage
-      summary: Append a turn
-      description: >
-        Stores the raw text and references at the next monotonic position in
-        a local topic. Archived topics and historical chat rows cannot be appended to.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/MessageCreateInput"
-      responses:
-        "201":
-          description: Message appended
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MessageResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "`conversation_archived` -- the topic has been put away."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "410": {$ref: "#/components/responses/LegacyChatRetired"}
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  /conversations/{conversation_id}/messages/{id}:
-    parameters:
-      - $ref: "#/components/parameters/ConversationNestedId"
-      - $ref: "#/components/parameters/MessageId"
-    get:
-      tags: [Conversations]
-      operationId: getMessage
-      summary: Get one turn
-      description: >
-        There is no update and no delete for a message. A conversation is a
-        record of what happened.
-      responses:
-        "200":
-          description: Message details
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MessageResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
   "/tasks":
     get:
       tags:
@@ -5413,8 +5076,7 @@ paths:
       operationId: deleteAttachment
       summary: Delete an attachment
       description: >
-        Removes the metadata and the stored bytes. Chat messages that already
-        referenced it keep the copy pi received; only future references break.
+        Removes the metadata and the stored bytes. Future reads of the attachment fail.
       responses:
         "204":
           description: Attachment deleted
@@ -5808,12 +5470,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AnnotationUpdateInput"
-    ConversationUpdate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ConversationUpdateInput"
     AnnotationReplyCreate:
       required: true
       content:
@@ -6081,27 +5737,11 @@ components:
       schema:
         type: string
         format: uuid
-    ConversationId:
+    ChatSessionId:
       name: id
       in: path
       required: true
-      description: Conversation UUIDv7 identifier.
-      schema:
-        type: string
-        format: uuid
-    ConversationNestedId:
-      name: conversation_id
-      in: path
-      required: true
-      description: Parent conversation UUIDv7 identifier.
-      schema:
-        type: string
-        format: uuid
-    MessageId:
-      name: id
-      in: path
-      required: true
-      description: Message UUIDv7 identifier.
+      description: Multica chat session identifier.
       schema:
         type: string
         format: uuid
@@ -7360,7 +7000,6 @@ components:
               project,
               attachment,
               proposal,
-              conversation,
               null,
             ]
         label:
@@ -7404,7 +7043,7 @@ components:
         resource_type:
           type: string
           nullable: true
-          enum: [document, block, annotation, task, requirement, project, attachment, proposal, conversation, null]
+          enum: [document, block, annotation, task, requirement, project, attachment, proposal, null]
         label:
           type: string
         icon:
@@ -8008,32 +7647,11 @@ components:
         change_summary:
           type: string
           nullable: true
-        conversation_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            The topic this was written in, recorded on the first revision as
-            `source_conversation_id` and used to derive the author. Omit it for
-            a document a person is writing directly.
         actor_id:
           type: string
           format: uuid
           description: >
-            Ignored. Every block of a new document is credited to the token's
-            actor when the document is written outside a topic, and to the
-            `default` actor -- the stand-in for "a model wrote this" -- when
-            `conversation_id` is sent. Sent anyway it is overwritten rather
-            than refused.
-
-
-            The topic's own assistant is deliberately not used, whichever mode
-            it is in: a signature answers model-or-person, and which persona
-            was configured is a question the conversation itself answers.
-
-
-            `422 default_assistant_missing` when setup never created that
-            actor.
+            Ignored. Document creation credits the authenticated actor.
         markdown:
           type: string
           description: >-
@@ -8070,7 +7688,7 @@ components:
       properties:
         source_type:
           type: string
-          enum: [document_block, annotation, annotation_reply, task, message]
+          enum: [document_block, annotation, annotation_reply, task]
           description: The kind of place the referring text lives.
         count:
           type: integer
@@ -8103,15 +7721,12 @@ components:
           nullable: true
           description: >
             What to name the source in a list: the document's title for a block,
-            an annotation or a reply; the task's title for a task; the topic's
-            title for a message.
+            an annotation or a reply; the task's title for a task.
         excerpt:
           type: string
           nullable: true
           description: >
-            The referring text, truncated. Always absent for a message: a
-            transcript quoted out of context reads as a conclusion, which is the
-            same reason a conversation is linkable but never expandable.
+            The referring text, truncated.
         label:
           type: string
           description: >
@@ -8214,7 +7829,7 @@ components:
           description: >
             The addressed type, or `null` when the URI did not parse. One of
             `project`, `document`, `block`, `annotation`, `proposal`, `task`, `requirement`, `workset`,
-            `conversation`, `attachment` -- or a type this build does not know,
+            `attachment` -- or a type this build does not know,
             which is reported rather than refused.
           example: task
         state:
@@ -8246,15 +7861,12 @@ components:
           description: >
             A one-line qualifier for a preview -- a status, a document title, a
             mime type. Worksets return their `open` or `completed` status.
-            Absent for a conversation, which gives up only its title.
         excerpt:
           type: string
           nullable: true
           description: >
             The opening of the target's body, truncated. Enough to tell two similar
             things apart in a hover card, never a substitute for opening the thing.
-            Always absent for a conversation: a topic is a transcript, and half of
-            one shown as a preview reads as a conclusion.
         document_id:
           type: string
           format: uuid
@@ -8349,7 +7961,7 @@ components:
     DocumentRevisionSummary:
       type: object
       required:
-        [id, document_id, parent_id, title, change_summary, source_conversation_id, inserted_at]
+        [id, document_id, parent_id, title, change_summary, inserted_at]
       properties:
         id:
           type: string
@@ -8367,13 +7979,6 @@ components:
         change_summary:
           type: string
           nullable: true
-        source_conversation_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            Which discussion produced this revision. Makes "what did that
-            discussion change?" a query rather than a stored entity.
         inserted_at:
           type: string
           format: date-time
@@ -9854,21 +9459,7 @@ components:
           type: string
           format: uuid
           description: >
-            Ignored. Who a note is by follows from the token and from
-            `conversation_id`; a body naming an author is what a model would
-            need in order to leave an opinion under somebody else's name. Sent
-            anyway it is overwritten rather than refused, so a client that has
-            always sent it keeps working.
-        conversation_id:
-          type: string
-          format: uuid
-          description: >
-            Present, the note is a model's and is signed by the `default`
-            actor. Absent, it is the caller's own and is credited to the
-            token's actor.
-
-
-            `422 default_assistant_missing` when setup never created that actor.
+            Ignored. The token identifies the author.
         block_id:
           type: string
           format: uuid
@@ -9935,7 +9526,6 @@ components:
           after_block_id,
           run_id,
           run_ordinal,
-          conversation_id,
           actor_id,
           content,
           base_revision_id,
@@ -10009,14 +9599,6 @@ components:
           type: integer
           minimum: 0
           nullable: true
-        conversation_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            The topic that made it. A proposal's slot is (block, operation,
-            conversation); this is nullable only so that losing a topic does not
-            take the proposal with it.
         actor_id:
           type: string
           format: uuid
@@ -10166,55 +9748,6 @@ components:
                 revision's id and a publish goes against the wrong thing.
           additionalProperties: false
       additionalProperties: false
-    WorkingSetResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/WorkingSet"
-      additionalProperties: false
-    WorkingSet:
-      type: object
-      required: [document_count, proposal_count, documents]
-      properties:
-        document_count:
-          type: integer
-          description: >-
-            How many documents this topic has standing work against. Here so
-            that "3 documents, 7 changes" is not arithmetic two clients each do
-            differently.
-        proposal_count:
-          type: integer
-        documents:
-          type: array
-          description: >-
-            In the order the topic first touched each document, which is the
-            order the discussion went in.
-          items:
-            $ref: "#/components/schemas/WorkingSetDocument"
-      additionalProperties: false
-    WorkingSetDocument:
-      type: object
-      required: [document, proposals]
-      properties:
-        document:
-          $ref: "#/components/schemas/DocumentSummary"
-        proposals:
-          type: array
-          items:
-            $ref: "#/components/schemas/StandingProposal"
-      additionalProperties: false
-    StandingProposal:
-      allOf:
-        - $ref: "#/components/schemas/BlockProposal"
-        - type: object
-          required: [contended]
-          properties:
-            contended:
-              type: boolean
-              description: >-
-                Something else claims this change too. The rival text is not
-                here; that is `GET /documents/{document_id}/contentions`.
     ProposedResponse:
       type: object
       required: [data, summary, superseded, contended]
@@ -10231,8 +9764,7 @@ components:
         superseded:
           type: array
           description: >
-            Proposals this request replaced -- this topic's own earlier intent
-            in the range it rewrote, and nothing of anybody else's.
+            Reserved for replaced proposals; independent submissions return an empty list.
           items:
             type: string
             format: uuid
@@ -10275,14 +9807,8 @@ components:
       additionalProperties: false
     BlockProposalCreateInput:
       type: object
-      required: [conversation_id, input]
+      required: [input]
       properties:
-        conversation_id:
-          type: string
-          format: uuid
-          description: >
-            The topic proposing, and the whole of who the proposal is by: the
-            stand-in AI actor. Proposing is how an AI writes.
         change_summary:
           type: string
           nullable: true
@@ -10391,66 +9917,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Contention"
-      additionalProperties: false
-    ConversationBlock:
-      type: object
-      required: [block_id, position, content, proposal_id, proposed, other_proposals]
-      properties:
-        block_id:
-          type: string
-          format: uuid
-        position:
-          type: integer
-          minimum: 0
-        content:
-          type: string
-          description: This topic's proposed text where it has one, otherwise the published text.
-        proposal_id:
-          type: string
-          format: uuid
-          nullable: true
-        proposed:
-          type: boolean
-        other_proposals:
-          type: integer
-          minimum: 0
-          description: >
-            How many other topics have proposed on this block. A count, never
-            their text.
-      additionalProperties: false
-    ConversationBlockListResponse:
-      type: object
-      required: [revision_id, title, data, unapplicable]
-      description: >
-        A derived view: the latest revision with this topic's own applicable
-        proposals laid over it. Not a branch, not a draft, not stored anywhere.
-      properties:
-        revision_id:
-          type: string
-          format: uuid
-          description: The revision `data` was derived from, from the same snapshot.
-        title:
-          type: string
-          nullable: true
-          description: This topic's proposed title where it has one, otherwise the current one.
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/ConversationBlock"
-        unapplicable:
-          type: array
-          description: >
-            This topic's own proposals that could not be laid over the document,
-            and what stopped each of them. Dropped silently, they would be
-            written again from scratch on the next turn.
-          items:
-            type: object
-            properties:
-              proposal_id:
-                type: string
-                format: uuid
-              reason:
-                type: string
       additionalProperties: false
     PublicationResponse:
       type: object
@@ -10579,10 +10045,6 @@ components:
           items:
             type: string
             format: uuid
-        source_conversation_id:
-          type: string
-          format: uuid
-          nullable: true
         change_summary:
           type: string
           nullable: true
@@ -10597,10 +10059,7 @@ components:
           description: >
             One entry per document, each exactly what
             `POST /documents/{document_id}/commit` takes plus the
-            `document_id` naming what it is against. `actor_id` and
-            `source_conversation_id` are per entry rather than shared: they are
-            already per entry there, and a second way of saying them would be a
-            second thing to keep in step. The same document twice is refused.
+            `document_id` naming what it is against. The same document twice is refused.
           items:
             $ref: "#/components/schemas/BatchCommitEntry"
       additionalProperties: false
@@ -10659,229 +10118,6 @@ components:
           properties:
             created_at: {type: string, format: date-time}
             id: {type: string, format: uuid}
-    Conversation:
-      type: object
-      required: [id, title, title_source, actor_id, mode, assistant_actor_id, archived_at, inserted_at, updated_at]
-      properties:
-        id: {type: string, format: uuid}
-        title: {type: string, nullable: true}
-        title_source: {type: string, enum: [auto, manual], nullable: true}
-        actor_id: {type: string, format: uuid, nullable: true}
-        mode:
-          type: string
-          enum: [actor, chat]
-          description: The historical chat mode is retained for provenance only; new chats use /chat/sessions.
-        assistant_actor_id: {type: string, format: uuid, nullable: true}
-        archived_at: {type: string, format: date-time, nullable: true}
-        inserted_at: {type: string, format: date-time}
-        updated_at: {type: string, format: date-time}
-      additionalProperties: false
-    ConversationResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/Conversation"
-      additionalProperties: false
-    ConversationListResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/Conversation"
-      additionalProperties: false
-    ConversationCreateInput:
-      type: object
-      properties:
-        title: {type: string, maxLength: 255, nullable: true}
-        mode: {type: string, enum: [actor], default: actor}
-        assistant_actor_id: {type: string, format: uuid, nullable: true}
-      additionalProperties: false
-    ConversationUpdateInput:
-      type: object
-      properties:
-        title: {type: string, maxLength: 255, nullable: true}
-        assistant_actor_id: {type: string, format: uuid, nullable: true}
-      additionalProperties: false
-    MessageRef:
-      type: object
-      required: [id, ref_type, position, ref_id, ref_document_id, payload]
-      properties:
-        id:
-          type: string
-          format: uuid
-        position:
-          type: integer
-          minimum: 0
-          description: >
-            The order the references were given in, which is the order they
-            expand into the prelude, and so part of what a replay reproduces.
-        ref_type:
-          type: string
-          description: >
-            `document`, `annotation`, `project`, `task`, `requirement`, `attachment` or `proposal`.
-            Not a closed enum: the set grows, and an unknown type is stored and
-            ignored rather than rejecting the turn.
-
-
-            `conversation` is deliberately absent. Expanding a reference
-            renders the thing itself and never follows its pointers, and a
-            conversation is the one shape that cannot obey that -- its messages
-            carry references of their own. Handing a topic's recent turns back
-            to a revived agent is done by the server at send time and is never
-            recorded here; see `POST /conversations/{id}/open`.
-        ref_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            The normalised, indexed identity, which answers "which topics
-            discussed this?". Null when it could not be resolved -- a project
-            slug whose project is gone, say -- which costs this reference its
-            reverse lookup and nothing else.
-        ref_document_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: Annotations only, which are reachable solely through their document.
-        payload:
-          type: object
-          additionalProperties: true
-          description: >
-            The reference map exactly as the client sent it, and what a replay
-            re-expands. Kept alongside the normalised columns because neither
-            can be derived from the other: a project reference is keyed by
-            `slug` rather than `id`.
-      additionalProperties: false
-    Message:
-      type: object
-      required:
-        [
-          id,
-          conversation_id,
-          actor_id,
-          provider,
-          model,
-          thinking_level,
-          role,
-          content,
-          position,
-          refs,
-          inserted_at,
-          updated_at
-        ]
-      properties:
-        id:
-          type: string
-          format: uuid
-        conversation_id:
-          type: string
-          format: uuid
-        actor_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            Required for a user turn. For an assistant turn, the fixed actor in
-            `actor` mode or null in ordinary `chat` mode.
-        provider:
-          type: string
-          nullable: true
-          description: Provider actually used for an assistant turn, snapshotted at reply time.
-        model:
-          type: string
-          nullable: true
-          description: Model actually used for an assistant turn, snapshotted at reply time.
-        thinking_level:
-          type: string
-          nullable: true
-          description: Thinking level actually used, snapshotted at reply time.
-        role:
-          type: string
-          enum: [user, assistant]
-          description: >
-            Kept even though the actor's kind implies it: a replay needs what
-            the agent was given, not our attribution of who gave it.
-        content:
-          type: string
-          description: >
-            The raw text, never the prelude expanded from the references.
-        position:
-          type: integer
-          minimum: 0
-          description: Monotonic order within the conversation.
-        refs:
-          type: array
-          items:
-            $ref: "#/components/schemas/MessageRef"
-        inserted_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-      additionalProperties: false
-    MessageResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/Message"
-      additionalProperties: false
-    MessageListResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/Message"
-      additionalProperties: false
-    MessageCreateInput:
-      type: object
-      required: [role, content]
-      properties:
-        actor_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            Ignored when `role` is `user`: a person's turn is credited to the
-            token's actor. Read when `role` is `assistant`, because only
-            whatever ran the model can say which actor spoke -- and it is left
-            null for a plain chat, where `provider` and `model` are the record
-            of who answered.
-        provider:
-          type: string
-          nullable: true
-        model:
-          type: string
-          nullable: true
-        thinking_level:
-          type: string
-          nullable: true
-        role:
-          type: string
-          enum: [user, assistant]
-        content:
-          type: string
-          minLength: 1
-        refs:
-          type: array
-          description: >
-            What this turn put in front of the model. One of
-            `{type: document, id}`, `{type: annotation, id, document_id}`,
-            `{type: proposal, id, document_id}`, `{type: project, slug}`,
-            `{type: attachment, id}`, `{type: task, id}` or `{type: requirement, id}`.
-            Requirement references expand the current title, description, priority, status,
-            archive state, owning project and optional parent id. Related documents and
-            child requirements are not automatically expanded.
-          items:
-            type: object
-            additionalProperties: true
-      additionalProperties: false
     AnnotationReply:
       type: object
       required:
@@ -10925,25 +10161,7 @@ components:
           type: string
           format: uuid
           description: >
-            Ignored, the same way `AnnotationCreateInput.actor_id` is. Who a
-            reply is by follows from the token and from `conversation_id`, and
-            a body naming an author is what a model would need in order to sign
-            somebody else's name to its own opinion.
-        conversation_id:
-          type: string
-          format: uuid
-          description: >
-            Present, the reply is a model's and is signed by the `default`
-            actor -- the stand-in for "a model wrote this". Absent, it is the
-            caller's own and is credited to the token's actor.
-
-
-            The topic is not looked up. Nothing here records it, and signing
-            does not depend on which assistant the topic is configured with, so
-            this field says only "a model is writing this".
-
-
-            `422 default_assistant_missing` when setup never created that actor.
+            Ignored. The token identifies the author.
         content:
           type: string
           minLength: 1
@@ -11067,8 +10285,6 @@ components:
       - task_not_yours
       - task_state_conflict
       - task_sync_conflict
-      - conversation_archived
-      - legacy_chat_retired
       - dependency_cycle
       - validation_error
       - task_blocked

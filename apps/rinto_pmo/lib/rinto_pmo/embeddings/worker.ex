@@ -62,7 +62,6 @@ defmodule RintoPMO.Embeddings.Worker do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Conversations.Conversation
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Knowledge.FactIndex
@@ -79,8 +78,7 @@ defmodule RintoPMO.Embeddings.Worker do
     {Task, [:title, :description]},
     {Project, [:name, :description]},
     {Annotation, [:content]},
-    {AnnotationReply, [:content]},
-    {Conversation, [:title]}
+    {AnnotationReply, [:content]}
   ]
 
   @impl Oban.Worker

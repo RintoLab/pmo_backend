@@ -3,9 +3,7 @@ defmodule RintoPMOWeb.V1.ProposalFilter do
   Reads a proposal list's filters out of request parameters.
 
   Shared by `RintoPMOWeb.V1.BlockProposalController` and the MCP document
-  tools. `conversation_id` is the caller's topic; the controller passes it as a
-  query parameter, and the MCP tool adds it after resolving the topic it is
-  running in.
+  tools. Both support status and block filters on a single document.
   """
 
   alias RintoPMO.Documents.BlockProposal
@@ -14,9 +12,8 @@ defmodule RintoPMOWeb.V1.ProposalFilter do
 
   @spec parse(map()) :: {:ok, map()} | {:error, :bad_request, map()}
   def parse(params) do
-    with {:ok, filter} <- status_filter(params, %{}),
-         {:ok, filter} <- id_filter(params, filter, "block_id", :block_id) do
-      id_filter(params, filter, "conversation_id", :conversation_id)
+    with {:ok, filter} <- status_filter(params, %{}) do
+      id_filter(params, filter, "block_id", :block_id)
     end
   end
 

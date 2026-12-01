@@ -3,7 +3,6 @@ defmodule RintoPMOWeb.V1.AnnotationControllerTest do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.AnnotationsMock
-  alias RintoPMO.ConversationsMock
   alias RintoPMO.DocumentsMock
 
   test "GET annotations lists summaries without replies", %{conn: conn} do
@@ -279,28 +278,6 @@ defmodule RintoPMOWeb.V1.AnnotationControllerTest do
     conn = delete(conn, ~p"/api/v1/documents/#{document.id}/annotations/#{annotation.id}/confirm")
 
     assert %{"confirmed_at" => nil, "confirmed_by_revision_id" => nil} =
-             json_response(conn, 200)["data"]
-  end
-
-  test "GET annotations/:id/conversations lists the topics that discussed it", %{conn: conn} do
-    document = expect_document()
-    annotation = insert(:annotation, document: document)
-    conversation = insert(:conversation, title: "Tighten §3")
-    conversation_id = conversation.id
-    annotation_id = annotation.id
-
-    expect(AnnotationsMock, :get_annotation!, fn ^document, _id ->
-      %{annotation | replies: []}
-    end)
-
-    expect(ConversationsMock, :list_conversations_for_ref, fn "annotation", ^annotation_id ->
-      [conversation]
-    end)
-
-    conn =
-      get(conn, ~p"/api/v1/documents/#{document.id}/annotations/#{annotation.id}/conversations")
-
-    assert [%{"id" => ^conversation_id, "title" => "Tighten §3"}] =
              json_response(conn, 200)["data"]
   end
 

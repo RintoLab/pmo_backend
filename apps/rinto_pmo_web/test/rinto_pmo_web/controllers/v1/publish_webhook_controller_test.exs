@@ -5,12 +5,11 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
   import ExUnit.CaptureLog
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias RintoPMO.{Actors, Annotations, Conversations, Documents, PublishWebhooks, Repo}
+  alias RintoPMO.{Actors, Annotations, Documents, PublishWebhooks, Repo}
   alias RintoPMO.PublishWebhooks.{Attempt, Delivery, Worker}
 
   setup do
     stub_with(RintoPMO.AnnotationsMock, Annotations)
-    stub_with(RintoPMO.ConversationsMock, Conversations)
     stub_with(RintoPMO.ActorsMock, Actors)
     test_pid = self()
     seen = start_supervised!({Agent, fn -> MapSet.new() end})
@@ -552,8 +551,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
   defp propose(document, target, content) do
     attrs = %{
       content: content,
-      base_revision_id: document.latest_revision.id,
-      conversation_id: insert(:conversation).id
+      base_revision_id: document.latest_revision.id
     }
 
     {:ok, %{proposals: [proposal]}} =

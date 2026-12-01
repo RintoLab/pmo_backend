@@ -1,0 +1,9 @@
+# Local chat retirement (RINTO-55)
+
+This directory is outside the normal boot/deploy migration path. Do **not** run its migration on a serving database: old readers include the local topic REST/MCP endpoints, document schemas, backlinks, search and embedding jobs. Remove those readers and stop all old application instances/workers before a separately approved cutover. This migration concerns PMO's PostgreSQL database only; Multica is not a migration target.
+
+The transaction removes structured links to/from local messages and topics, the two obsolete provenance columns, then `message_refs`, `messages` and `conversations` in dependency order. It does not rewrite document text, infer an Agent, merge candidates or delete a proposal. The proposal's document, base revision, payload and human decision remain intact. The drops deliberately do not cascade over unknown foreign keys.
+
+Before a cutover, take and verify a restorable database backup. Exercise the upgrade on an isolated copy with a pending proposal, a document revision attributed to a local topic, message references and an unrelated link. Compare the business rows before and after (excluding only the retired columns); check that the three tables disappeared and the unrelated link survived. Verify document review, Multica chat and the surviving PMO MCP tools against the upgraded database. An application rollback cannot reconstruct the dropped data.
+
+From the umbrella root, run `mise exec -- bash test_support/retire_local_chat/rehearse.sh` to exercise the cutover on a fresh disposable Docker PostgreSQL. It seeds historical data, restores a dump into a second database, compares business rows, publishes the surviving candidate, and checks the PMO chat adapter and MCP before and after. It does not connect to a live Multica service.

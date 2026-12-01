@@ -58,11 +58,7 @@ Run `mise run cli:build` from the repository to compile the current sources to
 `cli/target/debug/rinto-pmo`. Run it again after CLI changes, or when checking
 the embedded copy of edited skills.
 
-`mise run dev` starts Phoenix with that directory first on its PATH,
-`RINTO_CONFIG` pointing at the repository's `config/cli.json`, and
-`RINTO_PI_SKILLS_DIR` pointing at the repository's `skills/server/` bundle. It only starts
-the server: it does not build the CLI. These variables apply to the server and
-its children, leaving the normal terminal on the installed production CLI.
+`mise run dev` starts Phoenix. The server does not build or launch the CLI.
 
 With the local server running, initialize its CLI configuration once:
 
@@ -101,15 +97,7 @@ variables cleared by `rinto-pmo:dev` still take precedence.
 ## What it can do
 
 `rinto-pmo <group> --help` lists a group's commands and every flag; this is the
-map, not the reference. Two environments run this binary and they can do
-different things:
-
-* **Outside a topic** -- a coding agent on a developer's machine, configured by
-  `config init`. Writes are credited to the configured human.
-* **Inside a topic** -- an explicitly scoped tool connection with `RINTO_CONVERSATION_ID` set. Writes are credited to that topic's assistant,
-  and changes to documents can only be *proposed*, never committed.
-
-`repo checkout` belongs to the second one only. The path it prints is the
+map, not the reference. Document proposals are independent candidates on a document. Review and publication are human decisions. `repo checkout` is useful only on the server. The path it prints is the
 server's own, and the directory behind it is **read-only**: the agent reading a
 project's code is not the developer changing it, and the next checkout throws
 away anything written there. On a developer's machine the repository to be in is
@@ -155,20 +143,10 @@ shape does not list is *ignored* rather than refused -- a PATCH carrying
 `status` answers 200 and changes nothing.
 
 
-**Documents are read two ways.** `doc show` prints what has been committed.
-`doc show --working` prints the document as the current topic sees it, with that
-topic's own standing proposals in place of the text they would replace. A topic
-that changed a document and then reads it back with plain `doc show` sees the
-text it replaced -- and proposing again from that overwrites its earlier
-proposal, because a topic holds one live proposal per block. Read `--working`
-before changing the same document twice. A competing topic's wording is not in
-that view -- only a count that somebody else is there. `doc contentions <id>`
-lists the pairs that cannot both stand; `doc proposal <id> <proposal-id>` reads
-one, including the text it wants.
+**Read the committed revision before proposing.** `doc show` prints the base revision ID. Use `doc proposals`, `doc proposal` and `doc contentions` to inspect pending candidates and competing changes.
 
 **What people wrote about a document is not in the document.** An annotation is
-somebody pointing at a paragraph and saying it is wrong, and neither `doc show`
-nor `--working` carries one. `doc annotations <id> --unconfirmed` lists the ones
+somebody pointing at a paragraph and saying it is wrong, and `doc show` does not include it. `doc annotations <id> --unconfirmed` lists the ones
 nobody has marked as settled, with the block each is anchored to; `doc
 annotation <id> <annotation-id>` reads one thread in full. The thread is where
 it matters -- what a discussion landed on is at the bottom of it, and is often
@@ -191,9 +169,8 @@ this either -- it finds text by meaning, not the ones that wrote this document's
 address down. There is no outbound counterpart, deliberately: what a document
 points at is in its own text, which `doc show` already prints.
 
-**Skills install for Pi, Codex, and OpenCode, and use this binary's version.** `skill
-install <name>` writes the named skill to both Pi (`~/.pi/agent/skills`) and
-Codex (`~/.agents/skills`) by default. Pass `--agent pi` or `--agent codex` to
+**Skills install for Codex and OpenCode, and use this binary's version.** `skill
+install <name>` writes the named skill to Codex (`~/.agents/skills`) by default. Pass `--agent opencode` or `--agent codex` to
 select one; the option can be repeated or comma-separated. `--dir` installs one
 custom copy and cannot be combined with `--agent`. `skill sync` updates every
 recorded copy, including multiple copies of the same skill, but never adds an
@@ -212,7 +189,7 @@ differs, installation stops unless `--force` is supplied.
 ```sh
 rinto-pmo skill install --all
 rinto-pmo skill install --all --dir ./my-skills
-rinto-pmo skill install --all --agent pi,opencode --project ./my-project
+rinto-pmo skill install --all --agent codex,opencode --project ./my-project
 rinto-pmo skill install --all --agent codex --global --force
 ```
 
@@ -225,13 +202,13 @@ prints the resolved project path.
 
 ```sh
 rinto-pmo skill install rinto-requirements --agent opencode --project
-rinto-pmo skill install rinto-requirements --agent pi,opencode --project ./my-project
+rinto-pmo skill install rinto-requirements --agent codex,opencode --project ./my-project
 rinto-pmo skill list --project
 rinto-pmo skill sync --project
 rinto-pmo skill install rinto-requirements --agent opencode --global
 ```
 
-Project roots are `.pi/skills` for Pi, `.agents/skills` for Codex, and
+Project roots are `.agents/skills` for Codex, and
 `.opencode/skills` for OpenCode. Each copy lives at `<root>/<name>/SKILL.md`.
 An agent selection chooses an installation path, not exclusive visibility:
 OpenCode also discovers `.agents/skills`. `skill list --project` displays

@@ -74,7 +74,6 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
   # this endpoint does not write, and an id is not something a caller chooses.
   defp proposal_input(%{"input" => input} = params) when is_map(input) do
     attrs = %{
-      "conversation_id" => Map.get(params, "conversation_id"),
       "change_summary" => Map.get(params, "change_summary"),
       "content" => Map.get(input, "content"),
       "base_revision_id" => Map.get(input, "base_revision_id"),
@@ -199,19 +198,6 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
     document = get_document!(document_id)
 
     render(conn, :contentions, contentions: documents_context().contentions(document))
-  end
-
-  @doc """
-  Reads the document as one topic sees it.
-  """
-  def blocks(conn, %{"document_id" => document_id, "conversation_id" => conversation_id}) do
-    context = documents_context()
-    document = get_document!(document_id)
-
-    with {:ok, conversation_id} <- cast_id(conversation_id, "conversation_id"),
-         {:ok, view} <- context.conversation_document_view(document, conversation_id) do
-      render(conn, :blocks, view)
-    end
   end
 
   defp cast_id(value, key) do

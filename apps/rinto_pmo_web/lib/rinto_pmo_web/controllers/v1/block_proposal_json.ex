@@ -109,7 +109,6 @@ defmodule RintoPMOWeb.V1.BlockProposalJSON do
       # Taking the first and the third of three still leaves them in order.
       run_id: proposal.run_id,
       run_ordinal: proposal.run_ordinal,
-      conversation_id: proposal.conversation_id,
       actor_id: proposal.actor_id,
       content: proposal.content,
       change_summary: proposal.change_summary,

@@ -4,34 +4,10 @@ defmodule RintoPMO.Documents do
 
   ## Proposals
 
-  Between two revisions sits a working copy, and it is not a second set of
-  blocks: it is the latest revision plus the `RintoPMO.Documents.BlockProposal`
-  rows standing against it. One working copy per document, shared by every
-  topic, so the document never forks -- disagreement is pushed down to the
-  block, where it is resolved by a person choosing rather than by merging text.
-
-  ## Who wrote a proposal is not a caller's to say
-
-  Proposing is how an AI writes; a person writes by creating a revision. So the
-  author of a proposal is the AI that wrote it, derived here rather than
-  accepted as a parameter -- the only version of this that cannot be got wrong.
-  A caller able to name an author can name the wrong one, and attributing a
-  model's work to a person erases the distinction the whole review flow rests
-  on, silently, since nothing downstream could tell.
-
-  Which AI depends on how the topic is configured:
-
-    * an actor topic answers for itself -- the assistant it is talking to
-    * a plain chat has no assistant, only the provider and model the person
-      picked, and a model configuration is not something a block can be
-      credited to. Those writes are signed with the default actor, which exists
-      from setup and is configured by nobody: see `RintoPMO.Actors.Actor`
-
-  What is derived therefore differs; that it is derived, and never supplied,
-  does not.
-
-  The mirror of the rule is that deciding and committing *do* take an actor.
-  Those are a person's actions, and there is no topic to derive them from.
+  Each proposal belongs to one document and records the revision it was written
+  against. Submitting never replaces another candidate. A generic assistant
+  actor marks proposed content, not a chat or a verified Agent identity.
+  Review, adoption and publication remain explicit human decisions.
 
   Revisions are produced only by `commit_proposals/2`. That is the one place
   where a new revision, the annotations it settles, and the proposals it
@@ -138,8 +114,7 @@ defmodule RintoPMO.Documents do
   defp create_document_record(repo, attrs) do
     with {:ok, attrs} <- put_requirement_project(attrs),
          {:ok, attrs} <- put_default_project(attrs),
-         {:ok, author_id} <- document_author(attrs),
-         {:ok, attrs} <- split_markdown(attrs, author_id) do
+         {:ok, attrs} <- split_markdown(attrs, attr(attrs, :actor_id, nil)) do
       insert_document(repo, attrs)
     end
   end
@@ -385,7 +360,7 @@ defmodule RintoPMO.Documents do
   @doc """
   Lists a document's proposals, newest first.
 
-  `filter` accepts `:status`, `:block_id` and `:conversation_id`.
+  `filter` accepts `:status` and `:block_id`.
   """
   @impl true
   def list_proposals(%Document{} = document, filter) when is_map(filter) do
@@ -438,116 +413,6 @@ defmodule RintoPMO.Documents do
   end
 
   @doc """
-  Lists a topic's live proposals, across every document it has touched.
-
-  Not scoped to a document, unlike `list_proposals/2`, because the caller is a
-  topic wanting to know what it currently has standing -- and a topic is not
-  about one document. The working set is independent of the chat runtime.
-  """
-  @impl true
-  def live_conversation_proposals(conversation_id) when is_binary(conversation_id) do
-    BlockProposal
-    |> where([proposal], proposal.conversation_id == ^conversation_id)
-    |> where([proposal], proposal.status == :live)
-    |> order_by([proposal], asc: proposal.id)
-    |> Repo.all()
-  end
-
-  @doc """
-  Everything one topic has standing, grouped by the document it is against.
-
-  The read behind a review screen for a discussion that changed several
-  documents. `live_conversation_proposals/1` answers the same question as a flat
-  list for a prompt; this one adds the two things a person needs before deciding
-  and a client cannot work out for itself:
-
-    * the document each group is against, with its current title -- an id is not
-      something to review against
-    * whether each proposal is **contended**: somebody else's live proposal
-      claims the same thing this one does
-
-  `contended` is computed here rather than left to a caller because the
-  alternative is a request to `/contentions` per document, which is a query per
-  group to answer a boolean the same query already knows.
-
-  Documents come back in the order this topic first touched them, which is the
-  order the discussion went in. Proposals within a document keep their own
-  ascending order, for the same reason.
-
-  Only what is still live. A rejected proposal is a record of why something was
-  not chosen -- valuable, and not part of what is waiting to be published.
-  """
-  @impl true
-  def conversation_working_set(conversation_id) when is_binary(conversation_id) do
-    mine = live_conversation_proposals(conversation_id)
-
-    case Enum.map(mine, & &1.document_id) |> Enum.uniq() do
-      [] -> []
-      document_ids -> group_working_set(mine, document_ids)
-    end
-  end
-
-  defp group_working_set(mine, document_ids) do
-    documents = Map.new(working_set_documents(document_ids), &{&1.id, &1})
-    contended = contended_proposals(document_ids)
-
-    mine
-    |> Enum.group_by(& &1.document_id)
-    |> Enum.map(fn {document_id, proposals} ->
-      document = Map.fetch!(documents, document_id)
-      details = describe_proposals(Repo, document, proposals, document.latest_revision)
-
-      %{
-        document: document,
-        proposals:
-          Enum.map(details, fn detail ->
-            %{proposal: detail, contended: MapSet.member?(contended, detail.proposal.id)}
-          end)
-      }
-    end)
-    # The order the topic reached each document, which is the order somebody
-    # reviewing the discussion read it happen.
-    |> Enum.sort_by(fn %{proposals: [%{proposal: first} | _rest]} -> first.proposal.id end)
-  end
-
-  defp working_set_documents(document_ids) do
-    pairs =
-      Document
-      |> from(as: :document)
-      |> where([document], document.id in ^document_ids)
-      |> join(:inner, [document: document], revision in subquery(Revisions.latest()),
-        on: revision.document_id == document.id
-      )
-      |> select([document, revision], {document, revision})
-      |> Repo.all()
-
-    revisions =
-      pairs
-      |> Enum.map(&elem(&1, 1))
-      |> Repo.preload(:blocks)
-      |> Map.new(&{&1.id, &1})
-
-    Enum.map(pairs, fn {document, revision} ->
-      %{document | latest_revision: Map.fetch!(revisions, revision.id)}
-    end)
-  end
-
-  # Every proposal in these documents that something else is competing with. One
-  # query for the whole set rather than one per document: the answer is a
-  # membership test, and the set is small.
-  defp contended_proposals(document_ids) do
-    BlockProposal
-    |> where([proposal], proposal.document_id in ^document_ids)
-    |> where([proposal], proposal.status == :live)
-    |> Repo.all()
-    |> Enum.group_by(& &1.document_id)
-    |> Enum.flat_map(fn {_document_id, proposals} ->
-      for {id, [_first | _rest]} <- conflict_map(proposals), do: id
-    end)
-    |> MapSet.new()
-  end
-
-  @doc """
   Fetches one proposal scoped to its document.
   """
   @impl true
@@ -568,10 +433,7 @@ defmodule RintoPMO.Documents do
   up at request time to fill the field in -- is the one thing that would make
   every comparison downstream lie.
 
-  A topic re-proposing exactly what it already has standing keeps that proposal,
-  id and all. Anything else is a different modification: a new row, and the one
-  it replaces becomes `superseded`. Ids are never rewritten, because a message
-  citing one has to keep saying what it said.
+  Each submission creates a separate review candidate.
   """
   @impl true
   def propose_block(%Document{} = document, attrs) do
@@ -610,13 +472,8 @@ defmodule RintoPMO.Documents do
   drops a stale note is four things a person will have four opinions about, and
   a single object holding all four offers them no way to say so.
 
-  Re-proposing replaces only what this topic had standing in this document's
-  body. Its title proposal is untouched -- a title is a different question --
-  and so is every other topic's work.
-
-  Refused when the Markdown produces the document that already exists: nothing
-  to propose is not a way of withdrawing what was proposed before, and a topic
-  meaning that says so with `reject`.
+  Submitting a new body does not replace any pending candidate. An unchanged
+  body has no proposed changes and is refused.
   """
   @impl true
   def propose_document(%Document{} = document, attrs) do
@@ -633,20 +490,16 @@ defmodule RintoPMO.Documents do
         |> lock("FOR UPDATE")
         |> repo.one!()
 
-      with {:ok, author_id} <- proposal_author(attrs),
+      with {:ok, author_id} <- default_proposal_actor(),
            {:ok, base} <- fetch_base_revision(repo, locked_document, attrs),
-           {:ok, wanted, replaces} <- intent.(base, author_id, attrs),
-           {:ok, proposals, superseded} <-
-             reconcile_proposals(repo, locked_document, base, author_id, attrs, wanted, replaces) do
-        {:ok, proposed_result(repo, locked_document, proposals, superseded)}
+           {:ok, wanted} <- intent.(base, author_id, attrs),
+           {:ok, proposals} <- insert_intents(repo, locked_document, base, attrs, wanted) do
+        {:ok, proposed_result(repo, locked_document, proposals, [])}
       end
     end)
     |> unwrap_error()
   end
 
-  # One block's new text. What it replaces is this topic's standing rewrite of
-  # that same block -- not its move of it, and not its deletion of it, which are
-  # different intents about the same paragraph and compose with this one.
   defp block_intent(%DocumentRevision{} = base, actor_id, attrs) do
     block_id = attr(attrs, :block_id, nil)
     content = attr(attrs, :content, nil)
@@ -669,7 +522,7 @@ defmodule RintoPMO.Documents do
              content: content,
              actor_id: actor_id
            }
-         ], {:slots, [{block_id, :update}]}}
+         ]}
     end
   end
 
@@ -679,15 +532,14 @@ defmodule RintoPMO.Documents do
     if base.title == content do
       {:error, {:no_change_proposed, %{scope: :title}}}
     else
-      {:ok, [%{scope: :title, operation: :update, content: content, actor_id: actor_id}],
-       {:scope, :title}}
+      {:ok, [%{scope: :title, operation: :update, content: content, actor_id: actor_id}]}
     end
   end
 
   defp document_intent(%DocumentRevision{} = base, actor_id, attrs) do
     with {:ok, contents} <- split_proposed_markdown(attrs),
          {:ok, operations} <- compile_operations(base, contents, actor_id) do
-      {:ok, Enum.map(operations, &intent_of(&1, actor_id)), {:scope, :block}}
+      {:ok, Enum.map(operations, &intent_of(&1, actor_id))}
     end
   end
 
@@ -944,135 +796,6 @@ defmodule RintoPMO.Documents do
   end
 
   @doc """
-  Reads a document as one topic sees it: the latest revision with that topic's
-  own applicable proposals standing in.
-
-  A derived view and nothing else. It is not a branch, not a draft and not
-  stored anywhere -- ask again a second later and it is computed again from
-  whatever is current. Proposals of this topic's that cannot be applied are not
-  quietly dropped: they come back named, with what stops them, because a topic
-  that cannot see its own blocked work will write the same thing again.
-
-  Other topics' proposals are counted, never shown. The point is not to let a
-  topic reconcile the versions itself -- that is the person's decision -- but to
-  stop it building on the assumption that it is alone in the block.
-  """
-  @impl true
-  def blocks_for_conversation(%Document{} = document, conversation_id) do
-    {:ok, view} = conversation_document_view(document, conversation_id)
-    view.blocks
-  end
-
-  @doc """
-  Reads the topic's derived blocks and the revision id they were computed from,
-  atomically.
-
-  Proposal writers and revision writers lock the document row before changing
-  any of this. A shared lock therefore keeps both parts on one snapshot until
-  the read completes, so a client cannot pair one revision's text with another
-  revision's id.
-  """
-  @impl true
-  def conversation_document_view(%Document{} = document, conversation_id) do
-    Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR SHARE")
-        |> repo.one!()
-
-      revision = latest_revision!(repo, locked_document, preload_blocks?: true)
-      live = live_proposals(repo, locked_document)
-      {mine, others} = Enum.split_with(live, &(&1.conversation_id == conversation_id))
-
-      {:ok, working_view(repo, locked_document, revision, mine, others)}
-    end)
-    |> unwrap_error()
-  end
-
-  defp working_view(repo, document, revision, mine, others) do
-    current = ProposalPlan.snapshot(revision)
-    bases = base_snapshots(repo, document, mine)
-
-    {applicable, blocked} =
-      Enum.split_with(mine, fn proposal ->
-        ProposalPlan.state(proposal, bases[proposal.base_revision_id], current) == :applicable
-      end)
-
-    {entries, unapplicable} = apply_working(repo, document, revision, applicable, current)
-
-    %{
-      revision_id: revision.id,
-      blocks: overlay_blocks(entries, applicable, others),
-      title: working_title(revision, applicable),
-      unapplicable:
-        Enum.map(blocked, fn proposal ->
-          %{
-            proposal_id: proposal.id,
-            reason:
-              state_reason(
-                ProposalPlan.state(proposal, bases[proposal.base_revision_id], current)
-              )
-          }
-        end) ++ unapplicable
-    }
-  end
-
-  defp apply_working(repo, document, revision, applicable, current) do
-    body = Enum.filter(applicable, &(&1.scope == :block))
-
-    with {:ok, operations} <-
-           ProposalPlan.operations(body, current, run_siblings(repo, document, body)),
-         {:ok, entries} <-
-           BlockOps.apply(revision.blocks |> Enum.sort_by(& &1.position), operations) do
-      {entries, []}
-    else
-      # A set that cannot be applied as a whole is still a document the topic
-      # has to be shown, so the revision stands and the reason is named.
-      {:error, {code, details}} ->
-        {plain_entries(revision), [Map.put(details, :reason, code)]}
-
-      {:error, code, details} ->
-        {plain_entries(revision), [Map.put(details, :reason, code)]}
-    end
-  end
-
-  defp plain_entries(revision) do
-    revision.blocks
-    |> Enum.sort_by(& &1.position)
-    |> Enum.map(&%{block_id: &1.block_id, actor_id: &1.actor_id, content: &1.content})
-  end
-
-  defp overlay_blocks(entries, mine, others) do
-    authored = Map.new(mine, &{&1.block_id, &1})
-    counted = Enum.frequencies_by(Enum.filter(others, &(&1.scope == :block)), & &1.block_id)
-
-    entries
-    |> Enum.with_index()
-    |> Enum.map(fn {entry, position} ->
-      proposal = Map.get(authored, entry.block_id)
-
-      %{
-        block_id: entry.block_id,
-        position: position,
-        content: entry.content,
-        proposal_id: proposal && proposal.id,
-        proposed?: proposal != nil,
-        # A count, never the text. Reconciling versions is the human's decision;
-        # this exists only so a topic knows it is not alone in the block.
-        other_proposals: Map.get(counted, entry.block_id, 0)
-      }
-    end)
-  end
-
-  defp working_title(revision, applicable) do
-    case Enum.find(applicable, &(&1.scope == :title)) do
-      nil -> revision.title
-      proposal -> proposal.content
-    end
-  end
-
-  @doc """
   Turns the named proposals into a revision.
 
   Three things happen here and they happen together, in one transaction: the
@@ -1128,18 +851,8 @@ defmodule RintoPMO.Documents do
 
   `commits` is a list of `{document, attrs}`, each `attrs` exactly what
   `commit_proposals/2` takes -- including its own `proposal_ids`, which are
-  named there for the same reason they are named here. `actor_id` and
-  `source_conversation_id` are per entry rather than shared, because they are
-  already per entry there and a second way of saying them would be a second
-  thing to keep in step.
-
-  ## This is not a cross-document commit *record*
-
-  Nothing new is stored and there is no batch id. `document_revisions` gains
-  one row per document exactly as it would have, each carrying its own
-  `source_conversation_id`, and "what did that discussion change?" stays a
-  query. What this adds is atomicity, which is a property of the write rather
-  than an entity.
+  named explicitly. Each document gets its own revision; the batch is atomic
+  but does not create a cross-document commit record.
 
   ## Order
 
@@ -1294,16 +1007,6 @@ defmodule RintoPMO.Documents do
 
       _named ->
         {:ok, attrs}
-    end
-  end
-
-  # Who a new document's blocks are credited to. The same rule proposals follow,
-  # with the one difference that a document can be created outside any topic: a
-  # person writing one directly is its author, and says so.
-  defp document_author(attrs) do
-    case attr(attrs, :conversation_id, nil) do
-      conversation_id when is_binary(conversation_id) -> topic_author(conversation_id)
-      _absent -> {:ok, attr(attrs, :actor_id, nil)}
     end
   end
 
@@ -1489,9 +1192,6 @@ defmodule RintoPMO.Documents do
 
       {:block_id, block_id}, query ->
         where(query, [proposal], proposal.block_id == ^block_id)
-
-      {:conversation_id, conversation_id}, query ->
-        where(query, [proposal], proposal.conversation_id == ^conversation_id)
 
       {_other, _value}, query ->
         query
@@ -1710,109 +1410,28 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  # What a propose call leaves behind, and what it writes.
-  #
-  # An intent this topic already has standing keeps the row it has, id and all,
-  # so re-running a generation that reached the same answer does not orphan
-  # every message that cited the first one. Anything the call replaces is
-  # superseded before the new rows go in, both because the slot is unique and
-  # because the old one really has been overtaken.
-  defp reconcile_proposals(repo, document, base, actor_id, attrs, wanted, replaces) do
-    decided_at = DateTime.utc_now()
-    conversation_id = attr(attrs, :conversation_id, nil)
-    existing = replaceable_proposals(repo, document, conversation_id, replaces)
-    by_intent = Map.new(existing, &{intent_key(&1), &1})
+  # Each submitted operation stands independently until explicitly reviewed.
+  defp insert_intents(repo, document, base, attrs, intents) do
+    Enum.reduce_while(intents, {:ok, []}, fn intent, {:ok, acc} ->
+      changeset =
+        intent
+        |> Map.merge(%{
+          document_id: document.id,
+          base_revision_id: base.id,
+          change_summary: attr(attrs, :change_summary, nil)
+        })
+        |> BlockProposal.changeset()
 
-    reused = for intent <- wanted, proposal = by_intent[intent_key(intent)], do: proposal
-    obsolete = existing -- reused
-
-    with :ok <- decide_each(repo, obsolete, :superseded, actor_id, decided_at) do
-      case write_intents(repo, document, base, actor_id, attrs, wanted, by_intent, obsolete) do
-        {:ok, proposals} -> {:ok, proposals, Enum.map(obsolete, & &1.id)}
-        {:error, reason} -> {:error, reason}
-      end
-    end
-  end
-
-  defp write_intents(repo, document, base, actor_id, attrs, wanted, by_intent, obsolete) do
-    replaced = Map.new(obsolete, &{slot_key(&1), &1})
-
-    wanted
-    |> Enum.reduce_while({:ok, []}, fn intent, {:ok, written} ->
-      case reuse_or_write(repo, document, base, actor_id, attrs, intent, by_intent, replaced) do
-        {:ok, proposal} -> {:cont, {:ok, [proposal | written]}}
-        {:error, changeset} -> {:halt, {:error, changeset}}
+      case repo.insert(changeset) do
+        {:ok, proposal} -> {:cont, {:ok, [proposal | acc]}}
+        {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
     |> case do
-      {:ok, written} -> {:ok, Enum.reverse(written)}
+      {:ok, proposals} -> {:ok, Enum.reverse(proposals)}
       error -> error
     end
   end
-
-  defp reuse_or_write(repo, document, base, actor_id, attrs, intent, by_intent, replaced) do
-    case Map.fetch(by_intent, intent_key(intent)) do
-      {:ok, proposal} -> {:ok, proposal}
-      :error -> insert_intent(repo, document, base, actor_id, attrs, intent, replaced)
-    end
-  end
-
-  defp insert_intent(repo, document, base, actor_id, attrs, intent, replaced) do
-    intent
-    |> Map.merge(%{
-      document_id: document.id,
-      conversation_id: attr(attrs, :conversation_id, nil),
-      actor_id: actor_id,
-      base_revision_id: base.id,
-      change_summary: attr(attrs, :change_summary, nil),
-      supersedes_id: replaced |> Map.get(slot_key(intent)) |> then(&(&1 && &1.id))
-    })
-    |> BlockProposal.changeset()
-    |> repo.insert()
-  end
-
-  defp replaceable_proposals(repo, document, conversation_id, {:scope, scope}) do
-    document
-    |> Ecto.assoc(:proposals)
-    |> where([proposal], proposal.status == :live)
-    |> where([proposal], proposal.conversation_id == ^conversation_id)
-    |> where([proposal], proposal.scope == ^scope)
-    |> lock("FOR UPDATE")
-    |> repo.all()
-  end
-
-  defp replaceable_proposals(repo, document, conversation_id, {:slots, slots}) do
-    block_ids = Enum.map(slots, &elem(&1, 0))
-
-    document
-    |> Ecto.assoc(:proposals)
-    |> where([proposal], proposal.status == :live)
-    |> where([proposal], proposal.conversation_id == ^conversation_id)
-    |> where([proposal], proposal.scope == :block and proposal.block_id in ^block_ids)
-    |> lock("FOR UPDATE")
-    |> repo.all()
-    |> Enum.filter(&({&1.block_id, &1.operation} in slots))
-  end
-
-  # What makes two proposals the same modification. Position metadata is not in
-  # it: a run is how insertions were written down, not what they say.
-  defp intent_key(%BlockProposal{} = proposal) do
-    {proposal.scope, proposal.operation, proposal.block_id, proposal.after_block_id,
-     proposal.content}
-  end
-
-  defp intent_key(intent) when is_map(intent) do
-    {intent.scope, intent.operation, Map.get(intent, :block_id), Map.get(intent, :after_block_id),
-     Map.get(intent, :content)}
-  end
-
-  # The unique slot a topic holds: one rewrite of a block, one move of it, one
-  # title. What a new row in that slot replaces is the row that was in it.
-  defp slot_key(%BlockProposal{scope: :title}), do: {:title, :update}
-  defp slot_key(%BlockProposal{} = proposal), do: {proposal.block_id, proposal.operation}
-
-  defp slot_key(%{scope: :title}), do: {:title, :update}
-  defp slot_key(intent) when is_map(intent), do: {Map.get(intent, :block_id), intent.operation}
 
   defp proposed_result(repo, document, proposals, superseded) do
     conflicts = repo |> live_proposals(document) |> conflict_map()
@@ -1844,46 +1463,9 @@ defmodule RintoPMO.Documents do
     end)
   end
 
-  # Who a proposal is by. Not a parameter: see "Who wrote a proposal is not a
-  # caller's to say" above.
-  defp proposal_author(attrs) do
-    case attr(attrs, :conversation_id, nil) do
-      conversation_id when is_binary(conversation_id) ->
-        topic_author(conversation_id)
-
-      _absent ->
-        # A proposal without a topic has nobody to be by, and the changeset says
-        # so in the caller's own vocabulary.
-        {:ok, nil}
-    end
-  end
-
-  defp topic_author(conversation_id) do
-    with {:ok, conversation} <- fetch_conversation(conversation_id) do
-      author_of(conversation)
-    end
-  end
-
-  defp fetch_conversation(conversation_id) do
-    {:ok, conversations().get_conversation!(conversation_id)}
-  rescue
-    Ecto.NoResultsError ->
-      {:error, {:conversation_not_found, %{conversation_id: conversation_id}}}
-  end
-
-  # Everything an AI writes is signed by the one actor that stands in for "a
-  # model wrote this" -- see `RintoPMO.Actors.Actor`. Not by the topic's
-  # persona, even where there is one.
-  #
-  # The distinction anything downstream actually reads is model-or-person, and
-  # that is the whole of what this row says. Which persona was configured on
-  # the topic at the time is a different question, it is answered by the
-  # conversation itself, and resolving it here bought a branch per topic mode
-  # plus a refusal for a topic still choosing its assistant -- a write path
-  # failing on a decision nobody had made yet.
-  defp author_of(%{id: conversation_id}) do
+  defp default_proposal_actor do
     case actors().get_default_assistant() do
-      nil -> {:error, {:default_assistant_missing, %{conversation_id: conversation_id}}}
+      nil -> {:error, {:default_assistant_missing, %{}}}
       actor -> {:ok, actor.id}
     end
   end
@@ -2142,8 +1724,7 @@ defmodule RintoPMO.Documents do
   defp publication_attrs(attrs, applying, operations) do
     %{
       block_ops: operations,
-      base_revision_id: attr(attrs, :base_revision_id, nil),
-      source_conversation_id: attr(attrs, :source_conversation_id, nil)
+      base_revision_id: attr(attrs, :base_revision_id, nil)
     }
     |> maybe_put(:title, published_title(applying))
     |> maybe_put(:change_summary, proposal_change_summary(attrs, applying))
@@ -2250,13 +1831,7 @@ defmodule RintoPMO.Documents do
 
   defp annotations, do: Utils.module(:annotations)
 
-  # Only ever asked one thing: the stand-in a plain chat's writing is signed
-  # with, because that topic has no assistant of its own to name.
   defp actors, do: Utils.module(:actors)
-
-  # The one thing this context asks of another: how a topic's assistant is
-  # configured, so a proposal can be attributed without a caller saying.
-  defp conversations, do: Utils.module(:conversations)
 
   # And which project a document with none of its own belongs to.
   defp projects, do: Utils.module(:projects)

@@ -7,7 +7,7 @@ defmodule RintoPMO.Reviews do
   not prevent editing; archiving separately makes the collection read-only.
 
   Notes have their own tables and never enter Documents, proposals, search indexing
-  jobs or Pi. A save immediately replaces the current content and records a snapshot
+  jobs. A save immediately replaces the current content and records a snapshot
   in the same transaction. The caller must name the version it read.
   """
   use RintoPMO, :context

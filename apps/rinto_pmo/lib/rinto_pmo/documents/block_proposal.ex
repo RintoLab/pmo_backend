@@ -37,9 +37,8 @@ defmodule RintoPMO.Documents.BlockProposal do
 
   A proposal id names one modification forever. `scope`, `operation`,
   `block_id`, `after_block_id`, `content` and `base_revision_id` are written
-  once and never rewritten, because a message citing this id has to keep saying
-  what it said. A topic changing its mind writes a **new** row and the old one
-  becomes `superseded` -- iteration is a new id, not a mutated one.
+  once and never rewritten. A new submission creates an independent candidate;
+  it does not supersede an earlier submission.
 
   What does move is the state around it:
 
@@ -53,32 +52,21 @@ defmodule RintoPMO.Documents.BlockProposal do
     * `accepted_revision_id` -- the revision that actually applied it.
     * `status`, `decided_at`, `decided_by_actor_id`, `decided_reason`.
 
-  ## One live slot per topic, per operation
-
-  A topic told to tighten the same paragraph five times is one intent iterating,
-  so only the fifth stands. But rewriting a paragraph and moving it are two
-  intents about one block that compose, so both may stand at once. The slot is
-  therefore `(block_id, conversation_id, operation)`, enforced by a partial
-  unique index; the title's is `(document_id, conversation_id, scope)`.
+  Submissions are independent candidates; one submission cannot replace another's pending work.
 
   ## Nothing is ever deleted
 
-  Decisions move `status`, they do not remove rows. A proposal cited by a topic
-  would leave a dangling reference behind, breaking that topic's replay; and
-  "why was A chosen over B" is the single most valuable thing this system
-  records, which discarding the loser would halve. What is wanted is that it
-  leaves the pending set, not the database.
+  Decisions move `status`, they do not remove rows. Keeping alternatives and
+  their decisions preserves the review history.
 
   `:rejected` is somebody saying no. `:superseded` is the proposal being
-  overtaken -- by a newer version of the same intent, or by a competing change
-  that published first. They are not interchangeable, and neither is undone by
+  overtaken by a competing change that published first. They are not interchangeable, and neither is undone by
   un-adopting anything.
   """
 
   use RintoPMO, :schema
 
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Conversations.Conversation
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentRevision
 
@@ -108,14 +96,12 @@ defmodule RintoPMO.Documents.BlockProposal do
     field :decided_reason, :string
 
     belongs_to :document, Document
-    belongs_to :conversation, Conversation
     belongs_to :actor, Actor
     belongs_to :base_revision, DocumentRevision
     belongs_to :adopted_revision, DocumentRevision
     belongs_to :accepted_revision, DocumentRevision
     belongs_to :supersedes, __MODULE__
     belongs_to :decided_by_actor, Actor
-
     timestamps()
   end
 
@@ -232,7 +218,6 @@ defmodule RintoPMO.Documents.BlockProposal do
       :operation,
       :block_id,
       :after_block_id,
-      :conversation_id,
       :actor_id,
       :content,
       :run_id,
@@ -245,26 +230,14 @@ defmodule RintoPMO.Documents.BlockProposal do
       :document_id,
       :scope,
       :operation,
-      # Required on the way in even though the column is nullable: a proposal's
-      # identity is (block, operation, conversation) or (document, conversation,
-      # scope), so one cannot be made without a topic. The column allows null
-      # only so that losing a topic does not take the proposal with it.
-      :conversation_id,
       :actor_id,
       :base_revision_id
     ])
     |> validate_shape()
     |> foreign_key_constraint(:document_id)
-    |> foreign_key_constraint(:conversation_id)
     |> foreign_key_constraint(:actor_id)
     |> foreign_key_constraint(:base_revision_id)
     |> foreign_key_constraint(:supersedes_id)
-    |> unique_constraint([:block_id, :conversation_id, :operation],
-      name: :block_proposals_one_live_per_block_operation_and_conversation
-    )
-    |> unique_constraint([:document_id, :conversation_id, :scope],
-      name: :block_proposals_one_live_document_scope_per_conversation
-    )
   end
 
   # Each operation names exactly what it needs and nothing it does not. The

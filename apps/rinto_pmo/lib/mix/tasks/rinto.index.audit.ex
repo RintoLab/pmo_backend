@@ -43,7 +43,7 @@ defmodule Mix.Tasks.Rinto.Index.Audit do
   needs relevance judgements a machine cannot supply.
 
   It covers `document_blocks` only -- the largest searchable projection, and the
-  one the failure was seen in. Tasks, annotations, projects and conversations
+  one the failure was seen in. Tasks, annotations and projects
   are reranked by the same model and are not audited here.
 
   ## Cost

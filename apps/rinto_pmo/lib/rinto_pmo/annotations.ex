@@ -38,7 +38,6 @@ defmodule RintoPMO.Annotations do
   alias RintoPMO.Documents.Document
   alias RintoPMO.Links
   alias RintoPMO.References.Guard
-  alias RintoPMO.Utils
 
   defmodule Behaviour do
     @moduledoc false
@@ -108,9 +107,7 @@ defmodule RintoPMO.Annotations do
 
   ## Who it is by
 
-  `conversation_id` decides, the same fork `create_reply/2` makes: sent, the
-  note is a model's and is signed by the stand-in AI; absent, it is the
-  caller's own.
+  The authenticated caller supplies the signature.
 
   ## Where it lands
 
@@ -127,8 +124,7 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def create_annotation(%Document{} = document, attrs) do
-    with :ok <- Guard.check(content_of(attrs)),
-         {:ok, attrs} <- put_author(attrs) do
+    with :ok <- Guard.check(content_of(attrs)) do
       attrs = anchor(attrs, document, attr(attrs, :block_id, nil))
 
       Repo.transact(fn repo ->
@@ -210,23 +206,11 @@ defmodule RintoPMO.Annotations do
 
   ## Who it is by
 
-  `conversation_id` decides. Sent, the reply is a model's and is signed by the
-  stand-in AI; absent, it is the caller's own and keeps the `actor_id` the
-  token put there. The same fork `RintoPMO.Documents.create_document/1` makes,
-  and for the same reason: what a signature answers is model-or-person, and
-  only the caller knows which it is about to be.
-
-  **The topic is not looked up.** Creating a document reads it, because a
-  document *records* which topic produced it and a wrong id would be written
-  down. Nothing here is stored -- since signing stopped depending on which
-  assistant a topic was configured with, `conversation_id` says only "a model
-  is writing this", and checking that the topic exists would not make that
-  claim any truer.
+  Replies keep the authenticated actor supplied by the entry point.
   """
   @impl true
   def create_reply(%Annotation{} = annotation, attrs) do
-    with :ok <- Guard.check(content_of(attrs)),
-         {:ok, attrs} <- put_author(attrs) do
+    with :ok <- Guard.check(content_of(attrs)) do
       Repo.transact(fn repo ->
         locked =
           Annotation
@@ -241,22 +225,6 @@ defmodule RintoPMO.Annotations do
         |> repo.insert()
         |> index_reply(repo)
       end)
-    end
-  end
-
-  defp put_author(attrs) do
-    case attr(attrs, :conversation_id, nil) do
-      conversation_id when is_binary(conversation_id) ->
-        case Utils.module(:actors).get_default_assistant() do
-          # Flat, unlike `RintoPMO.Documents`: that context wraps and unwraps on
-          # the way out, and this one hands the fallback controller its errors
-          # as they are.
-          nil -> {:error, :default_assistant_missing, %{conversation_id: conversation_id}}
-          actor -> {:ok, put_attr(attrs, :actor_id, actor.id)}
-        end
-
-      _absent ->
-        {:ok, attrs}
     end
   end
 

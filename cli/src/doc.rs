@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 pub enum DocCommand {
     /// Create a document from a Markdown file
     Create(CreateArgs),
-    /// Print a document's latest content, or this topic's working copy
+    /// Print a document's latest committed content
     Show(ShowArgs),
     /// List documents that have not been archived
     List(ListArgs),
@@ -96,8 +96,7 @@ pub struct ProposeArgs {
     #[arg(long, value_name = "TEXT")]
     title: Option<String>,
 
-    /// The revision this was written against, as printed by `doc show` or
-    /// `doc show --working`. Read the document first and pass what that read
+    /// The revision this was written against, as printed by `doc show`. Read the document first and pass what that read
     /// reported: a revision id looked up now would claim this was written
     /// against text nobody saw.
     #[arg(long, value_name = "UUID")]
@@ -116,21 +115,12 @@ pub struct ShowArgs {
     /// Prefix each block with its id
     #[arg(long)]
     with_block_ids: bool,
-
-    /// Read the document as this topic sees it, with its own standing proposals
-    /// in place of the text they would replace
-    #[arg(long)]
-    working: bool,
 }
 
 #[derive(Args)]
 pub struct ProposalsArgs {
     /// Document id
     document_id: String,
-
-    /// Only this topic's proposals
-    #[arg(long)]
-    mine: bool,
 
     /// Only proposals in this state; omit for every state
     #[arg(long, value_name = "live|accepted|rejected|superseded")]
@@ -144,12 +134,7 @@ pub struct ProposalsArgs {
 /// One proposed change, including the text it wants.
 ///
 /// `doc proposals` is a list and omits content on purpose: a document's worth
-/// of candidates would bury the ids. Reading one is the other half -- what a
-/// competing topic wants this paragraph to say, which `doc show --working`
-/// will not tell you. That command stands in this topic's own candidates and
-/// only counts anybody else's; the rival wording is withheld because reconciling
-/// versions is a person's decision. This command exists for the moment they ask
-/// a topic to merge them anyway.
+/// of candidates would bury the ids. Read the proposal by ID for its wording.
 #[derive(Args)]
 pub struct ProposalArgs {
     /// Document id
@@ -224,11 +209,6 @@ pub struct AnnotateArgs {
 }
 
 /// An answer written under one note.
-///
-/// Inside a topic this is how a model answers: the server signs it as the AI
-/// because the request carries a topic, which is the whole of what that field
-/// says. Run by a person outside a topic it is their own reply, signed with
-/// their name.
 ///
 /// The text comes from a file rather than an argument for the reason document
 /// bodies do: a reply is prose, prose contains newlines and quotes, and a
@@ -332,39 +312,23 @@ pub fn run(command: DocCommand) -> Result<()> {
     let client = &Client::new(config.api(), config.token()?)?;
 
     match command {
-        DocCommand::Create(args) => create(client, &config, args),
-        DocCommand::Show(args) if args.working => working(client, &config, args),
+        DocCommand::Create(args) => create(client, args),
         DocCommand::Show(args) => show(client, args),
         DocCommand::List(args) => list(client, args),
         DocCommand::Classify(args) => classify(client, args),
-        DocCommand::Propose(args) => propose(client, &config, args),
-        DocCommand::Proposals(args) => proposals(client, &config, args),
+        DocCommand::Propose(args) => propose(client, args),
+        DocCommand::Proposals(args) => proposals(client, args),
         DocCommand::Proposal(args) => proposal(client, args),
         DocCommand::Annotations(args) => annotations(client, args),
         DocCommand::Annotation(args) => annotation(client, args),
-        DocCommand::AnnotationReply(args) => annotation_reply(client, &config, args),
-        DocCommand::Annotate(args) => annotate(client, &config, args),
+        DocCommand::AnnotationReply(args) => annotation_reply(client, args),
+        DocCommand::Annotate(args) => annotate(client, args),
         DocCommand::Backlinks(args) => backlinks(client, args),
         DocCommand::Contentions(args) => contentions(client, args),
     }
 }
 
-/// The topic this run is happening inside, or a refusal that says why it matters.
-///
-/// Shared by everything scoped to a topic. The wording matters more than usual:
-/// the caller is a model, and "no conversation id" would send it looking for a
-/// flag to pass rather than telling it that this question only has an answer
-/// inside a topic.
-fn topic(config: &Config, doing: &str) -> Result<String> {
-    config.conversation_id().map(str::to_string).ok_or_else(|| {
-        Error::Input(format!(
-            "{doing} belongs to a topic, and this is not running inside one; \
-                 outside a topic there are no proposals, only revisions"
-        ))
-    })
-}
-
-fn create(client: &Client, config: &Config, args: CreateArgs) -> Result<()> {
+fn create(client: &Client, args: CreateArgs) -> Result<()> {
     let markdown = read(&args.body)?;
 
     if args.dry_run {
@@ -374,7 +338,6 @@ fn create(client: &Client, config: &Config, args: CreateArgs) -> Result<()> {
     let mut payload = Map::new();
     payload.insert("title".to_string(), json!(args.title));
     payload.insert("markdown".to_string(), json!(markdown));
-    attribute(&mut payload, config)?;
     if let Some(project_id) = args.project_id {
         payload.insert("project_id".to_string(), json!(project_id));
     }
@@ -495,135 +458,10 @@ fn show(client: &Client, args: ShowArgs) -> Result<()> {
     Ok(())
 }
 
-/// Reads the document as this topic currently intends it.
 ///
-/// The reason this exists: `show` prints the latest revision, and a proposal is
-/// not in a revision until a person publishes it. So a topic that changed a
-/// block yesterday and reads the document today sees the text it replaced
-/// rather than its own version, and rewrites from the wrong starting point.
-/// Reading through here before changing a document again is what stops that.
-///
-/// A derived view and nothing else -- not a branch, not a draft, not stored
-/// anywhere. Proposals of this topic's that cannot be laid over the document
-/// are named rather than dropped: a topic that cannot see its own blocked work
-/// writes the same thing again on the next turn.
-fn working(client: &Client, config: &Config, args: ShowArgs) -> Result<()> {
-    let conversation_id = topic(config, "a working copy")?;
-    let path = format!(
-        "/documents/{}/conversations/{}/blocks",
-        args.document_id, conversation_id
-    );
-    let answer = client.get(&path, &[])?;
-
-    if let Some(title) = answer.get("title").and_then(Value::as_str) {
-        println!("# {title}\n");
-    }
-
-    // The revision this view was derived from, which is what a proposal written
-    // from it has to name. Printed as a comment for the same reason `show`
-    // prints one: everything else here is the document's text.
-    if let Some(revision_id) = answer.get("revision_id").and_then(Value::as_str) {
-        println!("<!-- base_revision_id: {revision_id} -->\n");
-    }
-
-    for (index, chunk) in working_chunks(&answer, args.with_block_ids)
-        .iter()
-        .enumerate()
-    {
-        if index > 0 {
-            println!();
-        }
-        println!("{chunk}");
-    }
-
-    for warning in unapplicable(&answer) {
-        println!("\n{warning}");
-    }
-
-    Ok(())
-}
-
-fn working_chunks(answer: &Value, with_block_ids: bool) -> Vec<String> {
-    answer
-        .get("data")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .map(|block| format!("{}{}", marks(block, with_block_ids), content_of(block)))
-        .collect()
-}
-
-/// This topic's own standing changes that could not be laid over the document,
-/// and what stopped each of them.
-///
-/// Named rather than left out. A change whose block somebody deleted is not the
-/// same as a change that was never made, and a topic told nothing about the
-/// difference proposes it again.
-fn unapplicable(answer: &Value) -> Vec<String> {
-    answer
-        .get("unapplicable")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .map(|entry| {
-            format!(
-                "! your proposal {} cannot be applied to the document as it stands ({})",
-                string(entry, "proposal_id", "?"),
-                string(entry, "reason", "unknown reason")
-            )
-        })
-        .collect()
-}
-
-/// The block id, and what is standing on this block, as leading lines.
-///
-/// `proposed` says the text above is this topic's own change rather than the
-/// committed text -- without it a working copy reads exactly like `show` and the
-/// distinction that matters is invisible. `other_proposals` is a count and never
-/// the text: reconciling versions is a person's decision, and this is only here
-/// so a topic knows it is not alone in the block.
-fn marks(block: &Value, with_block_ids: bool) -> String {
-    let mut marks = String::new();
-
-    if with_block_ids {
-        let block_id = block
-            .get("block_id")
-            .and_then(Value::as_str)
-            .unwrap_or("(no id)");
-        marks.push_str(&format!("[{block_id}]\n"));
-    }
-
-    if block.get("proposed").and_then(Value::as_bool) == Some(true) {
-        marks.push_str("* your topic's proposal, not the committed text\n");
-    }
-
-    match block.get("other_proposals").and_then(Value::as_u64) {
-        Some(0) | None => {}
-        Some(other) => marks.push_str(&format!(
-            "! {other} other topic(s) also want this block changed\n"
-        )),
-    }
-
-    marks
-}
-
 /// Puts a change up for review.
 ///
-/// A proposal belongs to a topic -- that is what makes it one topic's opinion
-/// rather than an edit -- so this only works inside one. Outside a topic there
-/// is nothing to attach it to and no assistant to attribute it to, and saying so
-/// is more use than a validation error from the server.
-fn propose(client: &Client, config: &Config, args: ProposeArgs) -> Result<()> {
-    let conversation_id = config.conversation_id().ok_or_else(|| {
-        Error::Input(
-            "a proposal belongs to a topic, and this is not running inside one; \
-             a change made outside a topic is a revision, not a proposal"
-                .to_string(),
-        )
-    })?;
-
+fn propose(client: &Client, args: ProposeArgs) -> Result<()> {
     let mut input = Map::new();
     input.insert("kind".to_string(), json!(kind(&args)?));
     input.insert("content".to_string(), json!(content(&args)?));
@@ -637,7 +475,6 @@ fn propose(client: &Client, config: &Config, args: ProposeArgs) -> Result<()> {
     }
 
     let mut payload = Map::new();
-    payload.insert("conversation_id".to_string(), json!(conversation_id));
     payload.insert("input".to_string(), Value::Object(input));
 
     if let Some(change_summary) = &args.change_summary {
@@ -752,15 +589,8 @@ fn count(summary: &Value, field: &str) -> u64 {
 /// No hidden default, the same rule `list_query` follows: absent means every
 /// state, and a caller after the ones still awaiting review says `--status live`
 /// rather than relying on this to guess.
-fn proposals_query<'a>(
-    args: &'a ProposalsArgs,
-    conversation_id: Option<&'a str>,
-) -> Vec<(&'a str, &'a str)> {
+fn proposals_query(args: &ProposalsArgs) -> Vec<(&str, &str)> {
     let mut query = Vec::new();
-
-    if let Some(conversation_id) = conversation_id {
-        query.push(("conversation_id", conversation_id));
-    }
 
     // Passed through as written, like `doc list --status`: which states exist is
     // the server's to say, and a copy of the list kept here would drift.
@@ -775,15 +605,9 @@ fn proposals_query<'a>(
     query
 }
 
-fn proposals(client: &Client, config: &Config, args: ProposalsArgs) -> Result<()> {
-    let conversation_id = if args.mine {
-        Some(topic(config, "`--mine`")?)
-    } else {
-        None
-    };
-
+fn proposals(client: &Client, args: ProposalsArgs) -> Result<()> {
     let path = format!("/documents/{}/proposals", args.document_id);
-    let query = proposals_query(&args, conversation_id.as_deref());
+    let query = proposals_query(&args);
     let proposals = client::data(client.get(&path, &query)?)?;
     let proposals = proposals.as_array().map(Vec::as_slice).unwrap_or_default();
 
@@ -801,8 +625,7 @@ fn proposals(client: &Client, config: &Config, args: ProposalsArgs) -> Result<()
 
 /// One line per proposal: what it claims, whose it is, and whether it is still
 /// standing. The content is deliberately not printed -- a document's worth of
-/// proposals would bury the list, and `doc show --working` is where a topic
-/// reads its own text back.
+/// proposals would bury the list. Read one proposal by ID for its text.
 fn proposal_summary(proposal: &Value) -> String {
     let id = string(proposal, "id", "?");
     let scope = string(proposal, "scope", "?");
@@ -820,9 +643,6 @@ fn proposal_summary(proposal: &Value) -> String {
     format!("{id}  {status}  {slot}  {summary}")
 }
 
-/// Needs no topic of its own: what a standing change wants is a fact about
-/// the document, and a topic reading this is finding out what it would have
-/// to merge with, not asserting anything of its own.
 fn proposal(client: &Client, args: ProposalArgs) -> Result<()> {
     let path = format!(
         "/documents/{}/proposals/{}",
@@ -1136,12 +956,7 @@ fn reply_heading(reply: &Value) -> String {
     format!("reply {position}:")
 }
 
-/// Where two topics want the same text to say different things.
-///
-/// Needs no topic of its own: an argument is a fact about the document, and a
-/// topic reading this is finding out that its version may not be the one that
-/// lands. Unlike `doc show --working`, the competing text *is* printed -- the
-/// count alone says there is a disagreement without saying what about.
+/// Reports the proposals that cannot be applied together.
 fn contentions(client: &Client, args: ContentionsArgs) -> Result<()> {
     let path = format!("/documents/{}/contentions", args.document_id);
     let pairs = client::data(client.get(&path, &[])?)?;
@@ -1182,37 +997,13 @@ fn string<'a>(value: &'a Value, field: &str, fallback: &'a str) -> &'a str {
     value.get(field).and_then(Value::as_str).unwrap_or(fallback)
 }
 
-/// Says who is writing, in the only way this program is allowed to.
-///
-/// Inside a topic it names the topic and nothing else: the server derives the
-/// author from it -- the topic's assistant, or the actor holding the authoring
-/// role when the topic is a plain chat -- so a caller that also named an actor
-/// could name the wrong one.
-///
-/// Outside a topic the configured human is the author. The server now reads
-/// that off the token and overrides whatever arrives, so this field is
-/// redundant rather than load-bearing; it is still sent because an older
-/// server on the other end still reads it.
-fn attribute(payload: &mut Map<String, Value>, config: &Config) -> Result<()> {
-    match config.conversation_id() {
-        Some(conversation_id) => {
-            payload.insert("conversation_id".to_string(), json!(conversation_id));
-        }
-        None => {
-            payload.insert("actor_id".to_string(), json!(config.actor_id()?));
-        }
-    }
-
-    Ok(())
-}
-
 /// Opens one note and says where it landed.
 ///
 /// The anchor is reported back rather than assumed, because the server is
 /// allowed to drop it: a `--block` naming a block that is not in the document
 /// leaves an unanchored note, and a caller that never heard about it would go
 /// on believing its ids were good.
-fn annotate(client: &Client, config: &Config, args: AnnotateArgs) -> Result<()> {
+fn annotate(client: &Client, args: AnnotateArgs) -> Result<()> {
     let content = read(&args.body)?;
 
     let mut payload = Map::new();
@@ -1220,7 +1011,6 @@ fn annotate(client: &Client, config: &Config, args: AnnotateArgs) -> Result<()> 
     if let Some(block_id) = args.block.as_deref() {
         payload.insert("block_id".to_string(), json!(block_id));
     }
-    attribute(&mut payload, config)?;
 
     let path = format!("/documents/{}/annotations", args.document_id);
     let annotation = client::data(client.post(&path, Value::Object(payload))?)?;
@@ -1249,12 +1039,11 @@ fn annotate(client: &Client, config: &Config, args: AnnotateArgs) -> Result<()> 
 /// and is told each time whether that one landed -- which is what lets it
 /// report "28 of 30, and here is why the other two did not" instead of
 /// guessing. Batching them would collapse thirty answers into one exit code.
-fn annotation_reply(client: &Client, config: &Config, args: AnnotationReplyArgs) -> Result<()> {
+fn annotation_reply(client: &Client, args: AnnotationReplyArgs) -> Result<()> {
     let content = read(&args.body)?;
 
     let mut payload = Map::new();
     payload.insert("content".to_string(), json!(content));
-    attribute(&mut payload, config)?;
 
     let path = format!(
         "/documents/{}/annotations/{}/replies",
@@ -1361,9 +1150,9 @@ fn read(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        annotation_summary, annotations_query, backlink_lines, kind, list_query, marks, opening_of,
-        proposal_summary, proposals_query, reply_heading, unapplicable, working_chunks,
-        AnnotationsArgs, ListArgs, ProposalsArgs, ProposeArgs,
+        annotation_summary, annotations_query, backlink_lines, kind, list_query, opening_of,
+        proposal_summary, proposals_query, reply_heading, AnnotationsArgs, ListArgs, ProposalsArgs,
+        ProposeArgs,
     };
     use serde_json::json;
     use std::path::PathBuf;
@@ -1540,33 +1329,14 @@ mod tests {
     mod api {
         use super::super::{
             annotate, annotation, annotation_reply, annotations, backlinks, contentions, create,
-            proposal, proposals, propose, working, AnnotateArgs, AnnotationArgs,
-            AnnotationReplyArgs, AnnotationsArgs, BacklinksArgs, ContentionsArgs, CreateArgs,
-            ProposalArgs, ProposalsArgs, ProposeArgs, ShowArgs,
+            proposal, proposals, propose, AnnotateArgs, AnnotationArgs, AnnotationReplyArgs,
+            AnnotationsArgs, BacklinksArgs, ContentionsArgs, CreateArgs, ProposalArgs,
+            ProposalsArgs, ProposeArgs,
         };
-        use crate::config::Config;
         use crate::testing::{client, Reply, StubServer};
         use serde_json::json;
 
-        const TOPIC: &str = "conversation-id";
-
-        fn inside_a_topic(server: &StubServer) -> Config {
-            Config::for_test(server.base_url(), Some("human-id"), Some(TOPIC))
-        }
-
-        fn outside_a_topic(server: &StubServer) -> Config {
-            Config::for_test(server.base_url(), Some("human-id"), None)
-        }
-
         use crate::testing::text_file as markdown_file;
-
-        fn show_args(working: bool) -> ShowArgs {
-            ShowArgs {
-                document_id: "doc-1".to_string(),
-                with_block_ids: false,
-                working,
-            }
-        }
 
         /// The address form is what the index is keyed by, so the id has to
         /// become one on the way out -- a client asking by type and id would be
@@ -1593,37 +1363,7 @@ mod tests {
         }
 
         #[test]
-        fn the_working_copy_is_read_through_the_topics_own_endpoint() {
-            let server = StubServer::start(vec![Reply::json(
-                200,
-                json!({"data": [{"block_id": "b1", "content": "text", "proposed": false}]}),
-            )]);
-
-            working(&client(&server), &inside_a_topic(&server), show_args(true)).unwrap();
-
-            assert_eq!(
-                server.only_request()[0].target,
-                "/api/v1/documents/doc-1/conversations/conversation-id/blocks"
-            );
-        }
-
-        /// Outside a topic there is no working copy to read, and the refusal
-        /// has to happen here rather than as a URL with an empty segment.
-        #[test]
-        fn a_working_copy_outside_a_topic_never_reaches_the_server() {
-            let server = StubServer::start(vec![Reply::json(200, json!({"data": []}))]);
-
-            let error =
-                working(&client(&server), &outside_a_topic(&server), show_args(true)).unwrap_err();
-
-            assert!(error.to_string().contains("belongs to a topic"));
-            assert!(server.requests().is_empty());
-        }
-
-        /// A whole body is an *input*: it names the revision it was written
-        /// against, and comes back as the separate changes it is made of.
-        #[test]
-        fn a_whole_document_input_names_its_topic_and_the_revision_it_read() {
+        fn a_whole_document_input_names_the_revision_it_read() {
             let server = StubServer::start(vec![Reply::json(
                 200,
                 json!({
@@ -1639,7 +1379,6 @@ mod tests {
 
             propose(
                 &client(&server),
-                &inside_a_topic(&server),
                 ProposeArgs {
                     document_id: "doc-1".to_string(),
                     body: Some(markdown_file("# New\n\nBody.")),
@@ -1656,7 +1395,6 @@ mod tests {
             assert_eq!(
                 requests[0].json(),
                 json!({
-                    "conversation_id": TOPIC,
                     "change_summary": "tighten the intro",
                     "input": {
                         "kind": "document",
@@ -1681,7 +1419,6 @@ mod tests {
 
             propose(
                 &client(&server),
-                &inside_a_topic(&server),
                 ProposeArgs {
                     document_id: "doc-1".to_string(),
                     body: Some(markdown_file("Rewritten block.")),
@@ -1714,7 +1451,6 @@ mod tests {
 
             propose(
                 &client(&server),
-                &inside_a_topic(&server),
                 ProposeArgs {
                     document_id: "doc-1".to_string(),
                     body: None,
@@ -1730,7 +1466,6 @@ mod tests {
             assert_eq!(
                 requests[0].json(),
                 json!({
-                    "conversation_id": TOPIC,
                     "input": {
                         "kind": "title",
                         "content": "A better name",
@@ -1752,19 +1487,14 @@ mod tests {
         /// how the server knows. No actor is sent: choosing one is what would
         /// let a model sign a person's name to its own opinion.
         #[test]
-        fn a_reply_from_a_topic_names_the_topic_and_no_actor() {
+        fn a_reply_leaves_authorship_to_the_server() {
             let server = StubServer::start(vec![Reply::json(
                 201,
                 json!({"data": {"id": "reply-1", "position": 0}}),
             )]);
             let body = markdown_file("The section above already says the opposite.");
 
-            annotation_reply(
-                &client(&server),
-                &inside_a_topic(&server),
-                reply_args(&body),
-            )
-            .unwrap();
+            annotation_reply(&client(&server), reply_args(&body)).unwrap();
 
             let requests = server.only_request();
             assert_eq!(requests[0].method, "POST");
@@ -1775,7 +1505,6 @@ mod tests {
             assert_eq!(
                 requests[0].json(),
                 json!({
-                    "conversation_id": TOPIC,
                     "content": "The section above already says the opposite."
                 })
             );
@@ -1785,7 +1514,7 @@ mod tests {
         /// topic so the server signs it as the AI rather than as the person
         /// whose token the agent is holding.
         #[test]
-        fn a_note_from_a_topic_carries_its_block_and_the_topic() {
+        fn a_note_carries_its_block() {
             let server = StubServer::start(vec![Reply::json(
                 201,
                 json!({"data": {"id": "note-1", "block_id": "block-9"}}),
@@ -1794,7 +1523,6 @@ mod tests {
 
             annotate(
                 &client(&server),
-                &inside_a_topic(&server),
                 AnnotateArgs {
                     document_id: "doc-1".to_string(),
                     body: body.to_path_buf(),
@@ -1808,7 +1536,6 @@ mod tests {
             assert_eq!(
                 requests[0].json(),
                 json!({
-                    "conversation_id": TOPIC,
                     "block_id": "block-9",
                     "content": "Section 2 and section 4 cannot both be true."
                 })
@@ -1827,7 +1554,6 @@ mod tests {
 
             annotate(
                 &client(&server),
-                &inside_a_topic(&server),
                 AnnotateArgs {
                     document_id: "doc-1".to_string(),
                     body: body.to_path_buf(),
@@ -1840,7 +1566,6 @@ mod tests {
             assert_eq!(
                 requests[0].json(),
                 json!({
-                    "conversation_id": TOPIC,
                     "content": "This document never says who decides."
                 })
             );
@@ -1855,35 +1580,24 @@ mod tests {
             )]);
             let body = markdown_file("I disagree.");
 
-            annotation_reply(
-                &client(&server),
-                &outside_a_topic(&server),
-                reply_args(&body),
-            )
-            .unwrap();
+            annotation_reply(&client(&server), reply_args(&body)).unwrap();
 
             let requests = server.only_request();
-            assert_eq!(
-                requests[0].json(),
-                json!({"actor_id": "human-id", "content": "I disagree."})
-            );
+            assert_eq!(requests[0].json(), json!({"content": "I disagree."}));
         }
 
         #[test]
-        fn mine_filters_proposals_by_the_topic_and_status_is_never_defaulted() {
+        fn proposals_filter_by_status_only_when_requested() {
             let server = StubServer::start(vec![
                 Reply::json(200, json!({"data": []})),
                 Reply::json(200, json!({"data": []})),
             ]);
             let client = client(&server);
-            let config = inside_a_topic(&server);
 
             proposals(
                 &client,
-                &config,
                 ProposalsArgs {
                     document_id: "doc-1".to_string(),
-                    mine: true,
                     status: Some("live".to_string()),
                     block: None,
                 },
@@ -1892,10 +1606,8 @@ mod tests {
 
             proposals(
                 &client,
-                &config,
                 ProposalsArgs {
                     document_id: "doc-1".to_string(),
-                    mine: false,
                     status: None,
                     block: None,
                 },
@@ -1905,7 +1617,7 @@ mod tests {
             let requests = server.requests();
             assert_eq!(
                 requests[0].target,
-                "/api/v1/documents/doc-1/proposals?conversation_id=conversation-id&status=live"
+                "/api/v1/documents/doc-1/proposals?status=live"
             );
             assert_eq!(requests[1].target, "/api/v1/documents/doc-1/proposals");
         }
@@ -2039,16 +1751,16 @@ mod tests {
                 dry_run: false,
             };
 
-            create(&client, &inside_a_topic(&server), args("From a topic")).unwrap();
-            create(&client, &outside_a_topic(&server), args("From a person")).unwrap();
+            create(&client, args("From a topic")).unwrap();
+            create(&client, args("From a person")).unwrap();
 
             let requests = server.requests();
             assert_eq!(requests[0].target, "/api/v1/documents");
             assert_eq!(requests[0].json()["kind"], json!("spec"));
             assert_eq!(requests[0].json()["requirement_id"], json!("requirement-1"));
-            assert_eq!(requests[0].json()["conversation_id"], json!(TOPIC));
+            assert!(requests[0].json().get("conversation_id").is_none());
             assert_eq!(requests[0].json()["actor_id"], json!(null));
-            assert_eq!(requests[1].json()["actor_id"], json!("human-id"));
+            assert_eq!(requests[1].json()["actor_id"], json!(null));
             assert_eq!(requests[1].json()["conversation_id"], json!(null));
         }
 
@@ -2063,7 +1775,6 @@ mod tests {
 
             create(
                 &client(&server),
-                &inside_a_topic(&server),
                 CreateArgs {
                     title: "Preview".to_string(),
                     body: markdown_file("# Heading\n\nBody."),
@@ -2200,90 +1911,27 @@ mod tests {
         assert!(error.contains("--title"), "{error}");
     }
 
-    fn proposals_args(mine: bool, status: Option<&str>, block: Option<&str>) -> ProposalsArgs {
+    fn proposals_args(status: Option<&str>, block: Option<&str>) -> ProposalsArgs {
         ProposalsArgs {
             document_id: "doc-1".to_string(),
-            mine,
             status: status.map(str::to_string),
             block: block.map(str::to_string),
         }
-    }
-
-    // `--mine` is the only filter that needs to know which topic this is, and
-    // the resolved id arrives separately so that asking for it stays the
-    // caller's decision -- the same shape `task list --mine` uses.
-    #[test]
-    fn mine_filters_by_the_topic_this_runs_inside() {
-        assert_eq!(
-            proposals_query(&proposals_args(true, Some("live"), None), Some("topic-1")),
-            vec![("conversation_id", "topic-1"), ("status", "live")]
-        );
     }
 
     // No hidden default: without `--status` the server is asked for every state,
     // so a superseded proposal somebody is looking for is still findable.
     #[test]
     fn proposals_without_filters_asks_for_everything() {
-        assert_eq!(
-            proposals_query(&proposals_args(false, None, None), None),
-            vec![]
-        );
+        assert_eq!(proposals_query(&proposals_args(None, None)), vec![]);
     }
 
     #[test]
     fn proposals_passes_the_block_filter_using_the_api_name() {
         assert_eq!(
-            proposals_query(&proposals_args(false, None, Some("block-1")), None),
+            proposals_query(&proposals_args(None, Some("block-1"))),
             vec![("block_id", "block-1")]
         );
-    }
-
-    // The distinction the whole working copy exists for: without the mark, a
-    // block carrying this topic's uncommitted proposal reads exactly like the
-    // committed text, and the next rewrite is made from the wrong baseline.
-    #[test]
-    fn a_proposed_block_says_it_is_not_the_committed_text() {
-        let block = json!({
-            "block_id": "block-1",
-            "content": "New wording",
-            "proposed": true,
-            "other_proposals": 0
-        });
-
-        let marks = marks(&block, false);
-
-        assert!(marks.contains("your topic's proposal"), "{marks}");
-        assert!(!marks.contains("other topic"), "{marks}");
-    }
-
-    #[test]
-    fn a_contended_block_says_how_many_others_want_it_changed() {
-        let block = json!({
-            "block_id": "block-1",
-            "content": "Committed wording",
-            "proposed": false,
-            "other_proposals": 2
-        });
-
-        let marks = marks(&block, true);
-
-        assert!(marks.contains("[block-1]"), "{marks}");
-        assert!(marks.contains("2 other topic(s)"), "{marks}");
-        assert!(!marks.contains("your topic's proposal"), "{marks}");
-    }
-
-    // An untouched block carries nothing at all, so a working copy of a document
-    // this topic has not changed reads exactly like `doc show`.
-    #[test]
-    fn an_untouched_block_is_unmarked() {
-        let block = json!({
-            "block_id": "block-1",
-            "content": "Committed wording",
-            "proposed": false,
-            "other_proposals": 0
-        });
-
-        assert_eq!(marks(&block, false), "");
     }
 
     #[test]
@@ -2319,43 +1967,5 @@ mod tests {
             proposal_summary(&proposal),
             "proposal-2  live  update title  (no summary)"
         );
-    }
-
-    // A working copy is the document with this topic's own applicable changes
-    // laid over it, and the marks are what say which is which.
-    #[test]
-    fn a_working_copy_marks_this_topics_own_text() {
-        let chunks = working_chunks(
-            &json!({
-                "revision_id": "revision-1",
-                "title": "Doc",
-                "data": [
-                    {"block_id": "b1", "content": "One", "proposed": false, "other_proposals": 0},
-                    {"block_id": "b2", "content": "My version", "proposed": true, "other_proposals": 2}
-                ],
-                "unapplicable": []
-            }),
-            false,
-        );
-
-        let rendered = chunks.join("\n\n");
-        assert!(rendered.contains("One"), "{rendered}");
-        assert!(rendered.contains("My version"), "{rendered}");
-        assert!(rendered.contains("your topic's proposal"), "{rendered}");
-        assert!(rendered.contains("2 other topic(s)"), "{rendered}");
-    }
-
-    // Blocked work is named rather than left out: a change whose block somebody
-    // deleted is not the same as a change that was never made, and a topic told
-    // nothing about the difference proposes it again.
-    #[test]
-    fn work_that_cannot_be_laid_over_the_document_is_named() {
-        let warnings = unapplicable(&json!({
-            "unapplicable": [{"proposal_id": "proposal-1", "reason": "target_deleted"}]
-        }));
-
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("proposal-1"), "{}", warnings[0]);
-        assert!(warnings[0].contains("target_deleted"), "{}", warnings[0]);
     }
 }

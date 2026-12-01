@@ -11,7 +11,6 @@ defmodule RintoPMO.Embeddings.WorkerTest do
   alias RintoPMO.AIMock
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Conversations.Conversation
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Embeddings.Worker
   alias RintoPMO.Projects.Project
@@ -46,8 +45,7 @@ defmodule RintoPMO.Embeddings.WorkerTest do
           {Task, nil},
           {Project, nil},
           {Annotation, nil},
-          {AnnotationReply, nil},
-          {Conversation, nil}
+          {AnnotationReply, nil}
         ],
         other != schema do
       settle(other)
@@ -79,10 +77,10 @@ defmodule RintoPMO.Embeddings.WorkerTest do
     # The rule the pass would otherwise spin on forever: an unnamed topic has
     # nothing to embed, so it must not keep presenting itself as outstanding.
     test "a row with nothing to embed is not picked up" do
-      insert(:conversation, title: nil)
-
+      insert(:document_block, content: "")
+      settle_all_but(DocumentBlock)
       assert :ok = run()
-      assert Repo.one!(from row in Conversation, select: count()) == 1
+      refute Repo.one!(DocumentBlock).embedding
     end
 
     test "blanks are dropped rather than joined into the text" do
@@ -195,7 +193,6 @@ defmodule RintoPMO.Embeddings.WorkerTest do
   describe "across sources" do
     test "every kind of thing with text is covered in one pass" do
       insert(:task, title: "任务")
-      insert(:conversation, title: "话题")
 
       insert(:document_block,
         revision: insert(:document_revision),
@@ -204,7 +201,7 @@ defmodule RintoPMO.Embeddings.WorkerTest do
 
       # One call per source that had rows, not one per row: block, task, the
       # project the task brought with it, and the conversation.
-      expect(AIMock, :embed_documents, 4, fn texts ->
+      expect(AIMock, :embed_documents, 3, fn texts ->
         {:ok, Enum.map(texts, fn _ -> vector() end)}
       end)
 
@@ -212,7 +209,6 @@ defmodule RintoPMO.Embeddings.WorkerTest do
 
       assert Repo.one!(from row in DocumentBlock, select: count(row.embedding)) == 1
       assert Repo.one!(from row in Task, select: count(row.embedding)) == 1
-      assert Repo.one!(from row in Conversation, select: count(row.embedding)) == 1
     end
   end
 end

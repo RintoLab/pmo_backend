@@ -18,8 +18,7 @@ defmodule RintoPMO.Documents.Behaviour do
   @type proposal_filter :: %{
           optional(:id) => UUIDv7.t(),
           optional(:status) => BlockProposal.status(),
-          optional(:block_id) => UUIDv7.t(),
-          optional(:conversation_id) => UUIDv7.t()
+          optional(:block_id) => UUIDv7.t()
         }
 
   @typedoc """
@@ -88,38 +87,6 @@ defmodule RintoPMO.Documents.Behaviour do
           already_applied: [UUIDv7.t()]
         }
 
-  @typedoc """
-  One of a topic's proposals, and whether anybody else is proposing into the
-  same slot.
-  """
-  @type standing_proposal :: %{proposal: proposal_detail(), contended: boolean()}
-
-  @typedoc """
-  What one topic has standing against one document. The document carries its
-  latest revision, so a review screen has a title without a second read.
-  """
-  @type working_set_entry :: %{document: Document.t(), proposals: [standing_proposal()]}
-
-  @typedoc """
-  One block as a single topic sees it: its own proposal standing in where it
-  has one, and only the count of anybody else's.
-  """
-  @type conversation_block :: %{
-          block_id: UUIDv7.t(),
-          position: non_neg_integer(),
-          content: String.t(),
-          proposal_id: UUIDv7.t() | nil,
-          proposed?: boolean(),
-          other_proposals: non_neg_integer()
-        }
-
-  @type conversation_document_view :: %{
-          revision_id: UUIDv7.t(),
-          blocks: [conversation_block()],
-          title: String.t() | nil,
-          unapplicable: [map()]
-        }
-
   @callback list_documents(filter()) :: [Document.t()]
   @callback get_document!(UUIDv7.t()) :: Document.t()
   @callback create_document(map()) ::
@@ -147,8 +114,6 @@ defmodule RintoPMO.Documents.Behaviour do
   @callback review_proposals(Document.t(), proposal_filter()) ::
               {:ok, proposal_review()} | {:error, atom(), map()}
   @callback get_proposal!(Document.t(), UUIDv7.t()) :: BlockProposal.t()
-  @callback live_conversation_proposals(UUIDv7.t()) :: [BlockProposal.t()]
-  @callback conversation_working_set(UUIDv7.t()) :: [working_set_entry()]
   @callback propose_block(Document.t(), map()) ::
               {:ok, proposed()}
               | {:error, Ecto.Changeset.t()}
@@ -178,9 +143,6 @@ defmodule RintoPMO.Documents.Behaviour do
               | {:error, Ecto.Changeset.t()}
               | {:error, atom(), map()}
   @callback contentions(Document.t()) :: [contention()]
-  @callback blocks_for_conversation(Document.t(), UUIDv7.t()) :: [conversation_block()]
-  @callback conversation_document_view(Document.t(), UUIDv7.t()) ::
-              {:ok, conversation_document_view()}
   @callback commit_proposals(Document.t(), map()) ::
               {:ok, publication()}
               | {:error, Ecto.Changeset.t()}

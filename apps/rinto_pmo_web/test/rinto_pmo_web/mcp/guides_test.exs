@@ -217,20 +217,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
         refute instructions =~ "choosing an AI actor"
         refute instructions =~ "discovered AI actor"
 
-        if Toolsets.includes?(toolset, "topic_create") do
-          assert instructions =~ "Use `topic_create`"
-          assert instructions =~ "with a title"
-          assert instructions =~ "cold topic attributed to the caller"
-
-          assert instructions =~
-                   "without starting a model, sending a message or binding the connection"
-
-          assert instructions =~ "returned `topic.id` explicitly as `topic_id`"
-          assert instructions =~ "must reuse that existing topic, not create another"
-        else
-          refute instructions =~ "`topic_create`"
-          assert instructions =~ "cannot create topics"
-        end
+        refute instructions =~ "`topic_create`"
       end
     end
 
@@ -238,11 +225,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
       for toolset <- Toolsets.toolsets() do
         instructions = Guides.instructions(toolset)
         assert instructions =~ "as the actor the caller's token names"
-        assert instructions =~ "sign the work as the topic's rather than the caller's"
-        assert instructions =~ "a proposal must"
-        assert instructions =~ "already carries a topic header"
-        assert instructions =~ "cannot be switched to another topic"
-        assert instructions =~ "never bypasses human review"
+        assert instructions =~ "independent candidates until human review"
         assert instructions =~ "call `guide` with its name"
       end
     end

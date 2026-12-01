@@ -6,12 +6,11 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
   test "POST commits writes one revision per document", %{conn: conn} do
     first = insert(:document)
     second = insert(:document)
-    conversation = insert(:conversation)
     actor = insert(:actor)
 
     revisions = [
-      insert(:document_revision, document: first, source_conversation: conversation),
-      insert(:document_revision, document: second, source_conversation: conversation)
+      insert(:document_revision, document: first),
+      insert(:document_revision, document: second)
     ]
 
     [first_revision, second_revision] = Enum.map(revisions, & &1.id)
@@ -39,14 +38,12 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
           %{
             "document_id" => first.id,
             "actor_id" => actor.id,
-            "proposal_ids" => [UUIDv7.generate()],
-            "source_conversation_id" => conversation.id
+            "proposal_ids" => [UUIDv7.generate()]
           },
           %{
             "document_id" => second.id,
             "actor_id" => actor.id,
-            "proposal_ids" => [UUIDv7.generate()],
-            "source_conversation_id" => conversation.id
+            "proposal_ids" => [UUIDv7.generate()]
           }
         ]
       })

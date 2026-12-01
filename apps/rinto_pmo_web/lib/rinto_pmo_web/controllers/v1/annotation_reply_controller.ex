@@ -7,10 +7,7 @@ defmodule RintoPMOWeb.V1.AnnotationReplyController do
   @doc """
   Writes a follow-up under a note.
 
-  Credited to whoever is calling, unless the request names a topic --
-  `conversation_id` makes it a model's reply, signed by the stand-in AI. The
-  token still says who the caller is; the topic says the caller is writing on a
-  model's behalf rather than their own.
+  Credited to the authenticated caller.
 
   `actor_id` is never read from the body either way. Naming an author is the
   one thing about a reply nobody outside the server gets to say, because it is

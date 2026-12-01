@@ -106,14 +106,7 @@ defmodule RintoPMOWeb.MCP.Guides do
     Use `actor_list` to discover actors before assigning tasks. Actor discovery \
     does not change the caller's identity.
 
-    #{topic_instructions(toolset)}
-
-    Some tools write to a document: a new document, a note, or a change put up \
-    for review. Name the topic with `topic_id` when the work belongs to one -- \
-    a proposal must, and the others use it to sign the work as the topic's \
-    rather than the caller's. A connection that already carries a topic header \
-    is in that topic, and its `topic_id` may only repeat it; it cannot be switched \
-    to another topic. A document proposal never bypasses human review.
+    Proposals belong to a document and name the base revision that was read. They are independent candidates until human review.
 
     Worksets are independent of projects and use the separate `workset_*` tools. \
     They organize temporary documents around a purpose for people and agents, starting with status `open`. At the user's \
@@ -121,7 +114,7 @@ defmodule RintoPMOWeb.MCP.Guides do
     completion permits editing, while archiving separately makes notes read-only. \
     Their Markdown notes \
     are saved directly with history; they are not ordinary documents and do not \
-    require proposals, adoption, a topic or Pi. Find the collection with \
+    require proposals, adoption or a topic. Find the collection with \
     `workset_list`, which defaults to open worksets; use `status=completed` for finished \
     worksets or `status=all` for both statuses. The `archived` filter independently \
     selects unarchived or archived worksets. Read its directory with `workset_show`, then read the notes you \
@@ -195,17 +188,6 @@ defmodule RintoPMOWeb.MCP.Guides do
 
   defp offered(:all), do: "every tool from every toolset"
   defp offered(toolset), do: "the #{Toolsets.label(toolset)} tools"
-
-  defp topic_instructions(toolset) do
-    if Toolsets.includes?(toolset, "topic_create") do
-      "Use `topic_create` with a title to create a cold topic attributed to the caller, " <>
-        "without starting a model, sending a message or binding the connection. " <>
-        "Pass the returned `topic.id` explicitly as `topic_id` for subsequent writes. " <>
-        "A connection already bound to a topic must reuse that existing topic, not create another."
-    else
-      "This toolset cannot create topics; use an existing topic or a toolset that offers topic creation."
-    end
-  end
 
   defp scope_notice(body, toolset) do
     unavailable =

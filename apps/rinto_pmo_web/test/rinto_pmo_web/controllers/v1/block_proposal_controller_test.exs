@@ -47,14 +47,10 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
       assert response["meta"]["current_revision_id"] == revision_id
     end
 
-    test "filters by status and conversation", %{conn: conn, document: document} do
-      conversation = insert(:conversation)
-      conversation_id = conversation.id
-
+    test "filters by status", %{conn: conn, document: document} do
       expect(DocumentsMock, :review_proposals, fn ^document,
                                                   %{
-                                                    status: :rejected,
-                                                    conversation_id: ^conversation_id
+                                                    status: :rejected
                                                   } ->
         {:ok, %{current_revision_id: UUIDv7.generate(), proposals: []}}
       end)
@@ -62,7 +58,7 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
       conn =
         get(
           conn,
-          ~p"/api/v1/documents/#{document.id}/proposals?status=rejected&conversation_id=#{conversation.id}"
+          ~p"/api/v1/documents/#{document.id}/proposals?status=rejected"
         )
 
       assert json_response(conn, 200)["data"] == []
@@ -102,7 +98,6 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
 
       conn =
         post(conn, ~p"/api/v1/documents/#{document.id}/proposals", %{
-          "conversation_id" => UUIDv7.generate(),
           "input" => %{
             "kind" => "document",
             "content" => "## One, tighter\n\n## Two",
@@ -131,7 +126,6 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
 
       conn =
         post(conn, ~p"/api/v1/documents/#{document.id}/proposals", %{
-          "conversation_id" => UUIDv7.generate(),
           "input" => %{
             "kind" => "block",
             "block_id" => block_id,
@@ -155,7 +149,6 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
 
       conn =
         post(conn, ~p"/api/v1/documents/#{document.id}/proposals", %{
-          "conversation_id" => UUIDv7.generate(),
           "input" => %{
             "kind" => "title",
             "content" => "Name",
@@ -184,7 +177,6 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
 
       conn =
         post(conn, ~p"/api/v1/documents/#{document.id}/proposals", %{
-          "conversation_id" => UUIDv7.generate(),
           "input" => %{
             "kind" => "block",
             "block_id" => proposal.block_id,
@@ -200,7 +192,6 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
     test "refuses an input kind it does not serve", %{conn: conn, document: document} do
       conn =
         post(conn, ~p"/api/v1/documents/#{document.id}/proposals", %{
-          "conversation_id" => UUIDv7.generate(),
           "input" => %{
             "kind" => "wormhole",
             "content" => "x",
@@ -234,7 +225,6 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
 
       conn =
         post(conn, ~p"/api/v1/documents/#{document.id}/proposals", %{
-          "conversation_id" => UUIDv7.generate(),
           "status" => "accepted",
           "staged" => true,
           "actor_id" => UUIDv7.generate(),
@@ -423,49 +413,6 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
   end
 
   describe "GET a topic's blocks" do
-    test "withholds the other text and names what could not be laid over", %{
-      conn: conn,
-      document: document
-    } do
-      conversation = insert(:conversation)
-      conversation_id = conversation.id
-      block_id = UUIDv7.generate()
-      proposal_id = UUIDv7.generate()
-      revision_id = UUIDv7.generate()
-
-      expect(DocumentsMock, :conversation_document_view, fn ^document, ^conversation_id ->
-        {:ok,
-         %{
-           revision_id: revision_id,
-           title: "A better name",
-           blocks: [
-             %{
-               block_id: block_id,
-               position: 0,
-               content: "Mine",
-               proposal_id: proposal_id,
-               proposed?: true,
-               other_proposals: 2
-             }
-           ],
-           unapplicable: [%{proposal_id: UUIDv7.generate(), reason: :target_deleted}]
-         }}
-      end)
-
-      conn =
-        get(conn, ~p"/api/v1/documents/#{document.id}/conversations/#{conversation.id}/blocks")
-
-      response = json_response(conn, 200)
-
-      assert response["revision_id"] == revision_id
-      assert response["title"] == "A better name"
-
-      assert [%{"content" => "Mine", "proposed" => true, "other_proposals" => 2}] =
-               response["data"]
-
-      refute response |> Jason.encode!() |> String.contains?("Theirs")
-      assert [%{"reason" => "target_deleted"}] = response["unapplicable"]
-    end
   end
 
   test "there is no route to delete a proposal", %{conn: conn, document: document} do

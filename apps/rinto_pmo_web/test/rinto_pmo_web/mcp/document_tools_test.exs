@@ -67,59 +67,6 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert text =~ "<!-- base_revision_id: #{document.latest_revision.id} -->"
       assert text =~ "[#{first.block_id}]\n## One\n\nFirst\n\n["
     end
-
-    test "the working view needs a topic" do
-      assert refusal!(
-               call(@server, "doc_show", %{"document_id" => UUIDv7.generate(), "working" => true})
-             ) =~
-               "a working copy belongs to a topic"
-    end
-
-    test "the working view takes the topic from the arguments when the connection has none", %{
-      document: document
-    } do
-      conversation_id = insert(:conversation).id
-      revision_id = UUIDv7.generate()
-
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :conversation_document_view, fn ^document, ^conversation_id ->
-        {:ok,
-         %{
-           revision_id: revision_id,
-           title: "Rollout",
-           blocks: [
-             %{
-               block_id: UUIDv7.generate(),
-               position: 0,
-               content: "Mine",
-               proposal_id: UUIDv7.generate(),
-               proposed?: true,
-               other_proposals: 2
-             }
-           ],
-           unapplicable: []
-         }}
-      end)
-
-      assert {:ok, text} =
-               call(@server, "doc_show", %{
-                 "document_id" => document.id,
-                 "working" => true,
-                 "topic_id" => conversation_id
-               })
-
-      assert text ==
-               """
-               # Rollout
-
-               <!-- base_revision_id: #{revision_id} -->
-
-               * your topic's proposal, not the committed text
-               ! 2 other topic(s) also want this block changed
-               Mine\
-               """
-    end
   end
 
   describe "doc_create" do
@@ -147,24 +94,6 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
                })
 
       assert message == "created draft document #{document.id}"
-    end
-
-    test "inside a topic the document is signed as the topic's" do
-      conversation_id = UUIDv7.generate()
-      document = insert(:document)
-
-      expect(DocumentsMock, :create_document, fn attrs ->
-        assert attrs["conversation_id"] == conversation_id
-        {:ok, document}
-      end)
-
-      assert {:ok, _message} =
-               call(
-                 @server,
-                 "doc_create",
-                 %{"title" => "Rollout", "body" => "x"},
-                 caller(conversation_id)
-               )
     end
 
     test "a dry run reports the split and creates nothing" do
@@ -218,14 +147,32 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   end
 
   describe "doc_propose" do
-    test "needs a topic" do
-      assert refusal!(
+    test "submits a proposal without a topic or Agent binding" do
+      document = insert(:document)
+      proposal = insert(:block_proposal, document: document)
+      expect(DocumentsMock, :get_document!, fn _ -> document end)
+
+      expect(DocumentsMock, :propose_title, fn ^document, attrs ->
+        assert is_nil(attrs["conversation_id"])
+        assert attrs["content"] == "Independent title"
+
+        {:ok,
+         %{
+           proposals: [proposal],
+           summary: %{changed: 1, added: 0, removed: 0, moved: 0},
+           superseded: [],
+           contended: []
+         }}
+      end)
+
+      assert {:ok, report} =
                call(@server, "doc_propose", %{
-                 "document_id" => UUIDv7.generate(),
+                 "document_id" => document.id,
                  "base_revision_id" => UUIDv7.generate(),
-                 "body" => "x"
+                 "title" => "Independent title"
                })
-             ) =~ "a proposal belongs to a topic"
+
+      assert report =~ proposal.id
     end
 
     test "needs exactly one of the three inputs" do
@@ -250,7 +197,6 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
 
       expect(DocumentsMock, :propose_block, fn ^document, attrs ->
         assert attrs == %{
-                 "conversation_id" => conversation_id,
                  "change_summary" => "Tighten",
                  "content" => "## Two, tighter",
                  "base_revision_id" => base_revision_id,
@@ -319,32 +265,6 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert row["id"] == proposal.id
       assert row["state"] == "applicable"
       refute Map.has_key?(row, "content")
-    end
-
-    test "mine is the topic's own proposals, and needs a topic" do
-      document = insert(:document)
-      conversation_id = UUIDv7.generate()
-      revision_id = UUIDv7.generate()
-
-      assert refusal!(
-               call(@server, "doc_proposals", %{"document_id" => document.id, "mine" => true})
-             ) =~
-               "mine belongs to a topic"
-
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :review_proposals, fn ^document, filter ->
-        assert filter == %{conversation_id: conversation_id}
-        {:ok, %{proposals: [], current_revision_id: revision_id}}
-      end)
-
-      assert {:ok, _answer} =
-               call(
-                 @server,
-                 "doc_proposals",
-                 %{"document_id" => document.id, "mine" => true},
-                 caller(conversation_id)
-               )
     end
   end
 
@@ -524,7 +444,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
 
       expect(AnnotationsMock, :create_reply, fn ^annotation, attrs ->
         assert attrs["content"] == "Fixed."
-        assert attrs["conversation_id"] == conversation_id
+        refute Map.has_key?(attrs, "conversation_id")
         {:ok, reply}
       end)
 

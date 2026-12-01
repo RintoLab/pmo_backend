@@ -171,18 +171,8 @@ defmodule RintoPMO.References.ResolverTest do
                resolve_one(uri("proposal", proposal.id))
     end
 
-    # A topic is a transcript. Surfacing any of it in a preview would put half a
-    # conversation in front of a reader as though it were a conclusion.
-    test "conversation gives up its title and nothing else" do
-      conversation = insert(:conversation, title: "关于部署的讨论")
-      insert(:message, conversation: conversation, content: "这条不该出现在预览里")
-
-      resolved = resolve_one(uri("conversation", conversation.id))
-
-      assert resolved.state == :ok
-      assert resolved.title == "关于部署的讨论"
-      assert resolved.excerpt == nil
-      assert resolved.subtitle == nil
+    test "retired conversation addresses are unknown" do
+      assert %{state: :unknown_type} = resolve_one(uri("conversation", UUIDv7.generate()))
     end
 
     test "attachment gives up its filename" do
@@ -242,9 +232,9 @@ defmodule RintoPMO.References.ResolverTest do
   describe "resolve/1 batching" do
     test "answers in the order asked" do
       task = insert(:task, title: "甲")
-      conversation = insert(:conversation, title: "乙")
+      other = insert(:task, title: "乙")
 
-      uris = [uri("conversation", conversation.id), "rinto://intel/x", uri("task", task.id)]
+      uris = [uri("task", other.id), "rinto://intel/x", uri("task", task.id)]
 
       assert {:ok, [first, second, third]} = Resolver.resolve(uris)
       assert first.title == "乙"

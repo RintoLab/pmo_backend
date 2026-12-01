@@ -32,12 +32,7 @@ defmodule RintoPMOWeb.V1.DocumentController do
   @doc """
   Writes a document, credited to whoever is calling.
 
-  `actor_id` comes from the token rather than the body, the rule every write a
-  person makes follows. A body naming somebody else would be a caller deciding
-  authorship, which is the one thing about a document nobody outside the server
-  gets to say -- and a document written inside a topic is not credited here at
-  all: `conversation_id` is the whole of it, and `RintoPMO.Documents` derives
-  the AI that wrote it.
+  Credits the authenticated actor, ignoring any actor supplied in the body.
   """
   def create(conn, params) do
     attrs = Map.put(params, "actor_id", ActorToken.current_actor!(conn).id)

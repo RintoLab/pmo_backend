@@ -10,7 +10,7 @@
 4. `doc_show` 读相关文档全文和 revision。同类文档可互补；同范围有冲突候选时请用户选择，不按更新时间猜。
 5. 下游生成及同步必须依据已采纳文档。有影响本次范围的待决问题或新提案时先处理，不能用旧正式正文冒充刚讨论的新决定。`doc_proposals` 和 `doc_proposal` 用来核对待处理修改。
 6. 新输出用 `doc_create`，传 title、body、kind、requirement_id，先 dry_run；不需要本地 Markdown 文件。不在代码仓库生成 specs 目录、分支或提交。同范围文档已存在则按 rinto-document-authoring 用 `doc_propose`，同话题已有修改先读 working 视图。
-7. 新外部讨论需要提案归属时，按文档指南用 `topic_create` 创建话题并沿用返回 ID；创建话题不代表文档已采纳。plan/task 记录实际采用的上游文档与 revision，不声称系统自动使旧下游失效。
+7. 提案须指向实际阅读的文档修订，提交不代表采纳。plan/task 记录实际采用的上游文档与 revision，不声称系统自动使旧下游失效。
 
 ## 范围与共享契约
 

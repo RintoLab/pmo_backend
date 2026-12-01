@@ -8,7 +8,6 @@ use crate::error::{Error, Result};
 
 const API_ENV: &str = "RINTO_API";
 const TOKEN_ENV: &str = "RINTO_TOKEN";
-const CONVERSATION_ENV: &str = "RINTO_CONVERSATION_ID";
 const CONFIG_ENV: &str = "RINTO_CONFIG";
 const CONFIG_DIR: &str = "rinto-pmo";
 const CONFIG_FILE: &str = "config.json";
@@ -49,7 +48,6 @@ pub struct Config {
     api: String,
     token: Option<String>,
     actor_id: Option<String>,
-    conversation_id: Option<String>,
 }
 
 impl Config {
@@ -82,9 +80,6 @@ impl Config {
             actor_id: file
                 .as_ref()
                 .and_then(|(value, _path)| string(value, "actor_id")),
-            conversation_id: std::env::var(CONVERSATION_ENV)
-                .ok()
-                .filter(|id| !id.trim().is_empty()),
         })
     }
 
@@ -92,12 +87,11 @@ impl Config {
     /// against a stub server. `load/0` reads an environment and a file, and a
     /// test that had to arrange both would be testing those instead.
     #[cfg(test)]
-    pub fn for_test(api: &str, actor_id: Option<&str>, conversation_id: Option<&str>) -> Self {
+    pub fn for_test(api: &str, actor_id: Option<&str>) -> Self {
         Self {
             api: api.to_string(),
             token: Some("test-actor-token".to_string()),
             actor_id: actor_id.map(str::to_string),
-            conversation_id: conversation_id.map(str::to_string),
         }
     }
 
@@ -115,11 +109,6 @@ impl Config {
         })
     }
 
-    /// The topic this run is happening inside, if it is happening inside one.
-    pub fn conversation_id(&self) -> Option<&str> {
-        self.conversation_id.as_deref()
-    }
-
     /// The human this CLI is configured as, as recorded by `config init`.
     ///
     /// Nothing this sends is load-bearing any more -- the server reads the
@@ -128,10 +117,7 @@ impl Config {
     /// rather than acting as one.
     pub fn actor_id(&self) -> Result<&str> {
         self.actor_id.as_deref().ok_or_else(|| {
-            Error::Config(format!(
-                "no actor recorded; run `rinto-pmo config init`, \
-                 or set {CONVERSATION_ENV} to work inside a topic"
-            ))
+            Error::Config(format!("no actor recorded; run `rinto-pmo config init`"))
         })
     }
 }
@@ -394,11 +380,6 @@ fn show() -> Result<()> {
         Err(_no_actor) => {
             println!("actor_id: (none; the server derives the author from the topic)")
         }
-    }
-
-    match config.conversation_id() {
-        Some(conversation_id) => println!("conversation_id: {conversation_id}"),
-        None => println!("conversation_id: (none; not running inside a topic)"),
     }
 
     Ok(())
