@@ -1,0 +1,23 @@
+# Only for smoke.sh. No DB port published; no access to external services.
+networks:
+  default:
+    internal: true
+
+services:
+  api:
+    ports: !reset []
+  web:
+    ports: !reset []
+  db:
+    image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_DB: smoke
+      POSTGRES_PASSWORD: ${SMOKE_DB_PASSWORD:?}
+    volumes: [smoke-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "smoke"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  smoke-db: {}

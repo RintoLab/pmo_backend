@@ -92,7 +92,7 @@ The legacy `/api/v1/reviews` endpoints and `review_*` MCP tools remain compatibl
 including their `review_id` field and error codes. New clients use `/api/v1/worksets`,
 `workset_*` tools and `workset_id`.
 
-Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).
+For production images, Compose, the isolated persistence smoke test, and the native cutover/rollback procedure, see the [PMO deployment runbook](deploy/compose/README.md).
 
 ## Umbrella project
 
