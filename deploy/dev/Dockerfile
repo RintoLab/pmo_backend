@@ -17,7 +17,7 @@ COPY skills/ skills/
 RUN DB_HOST=db DB_USER=pilot DB_PASSWORD=build-only mix compile \
     && useradd --create-home --shell /bin/sh pilot \
     && chown -R pilot:pilot /app /opt/mix \
-    && install -d -o pilot -g pilot /var/lib/pmo-dev/storage /var/lib/pmo-dev/workspace
+    && install -d -o pilot -g pilot /var/lib/pmo-dev/storage
 
 ENV HOME=/home/pilot
 USER pilot

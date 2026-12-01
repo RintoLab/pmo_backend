@@ -52,11 +52,8 @@ tags:
   description: The configured member's workspace chat. The backend keeps the Multica credential private.
 - name: Projects
   description: Projects and their archive lifecycle.
-- name: Project Repositories
-  description: Read-only Git repositories scoped to a project.
 - name: Requirements
-  description: Project-scoped development requirements. Repository scope is derived
-    from tasks.
+  description: Project-scoped development requirements.
 - name: Documents
   description: Top-level, block-based documents and their immutable revision history.
 - name: Annotations
@@ -82,11 +79,9 @@ tags:
     Which days are not what the weekend rule says, and how many minutes each one is left holding. Statutory holidays and the weekends worked to make up for them are fetched daily from published State Council announcements and are read-only here; leave is the half a person writes, and it is measured in minutes rather than in whole days.
     The two are independent, and the order matters: the announcement sets what a day starts with, and leave subtracts from it. Neither can overwrite the other, so an amended holiday finds the leave still there and a deleted leave gives the day its minutes back.
 - name: Tasks
-  description: Executable tasks owned by leaf requirements and repositories. Tasks
+  description: Executable tasks owned by leaf requirements. Tasks
     have assignment, status, estimates, schedules and dependencies. Requirement ancestry
     provides grouping; tasks have no WBS hierarchy.
-- name: Repo Credentials
-  description: Reusable HTTPS username and token credentials.
 - name: References
   description: |
     The `rinto://` addressing scheme: how a body of text points at anything else in this system. A reference is written into the text as an ordinary Markdown link whose destination is `rinto://{type}/{key}`, so it survives a model rewriting the block that carries it -- there is no sidecar array the way a chat message has one.
@@ -1743,7 +1738,7 @@ paths:
       summary: Get an active or archived project
       responses:
         "200":
-          description: Project details including repositories
+          description: Project details
           content:
             application/json:
               schema:
@@ -1796,243 +1791,6 @@ paths:
           description: Project archived
         "404":
           $ref: "#/components/responses/NotFound"
-  /projects/{slug}/repos:
-    parameters:
-      - $ref: "#/components/parameters/ProjectSlug"
-    get:
-      tags: [Project Repositories]
-      operationId: listProjectRepos
-      summary: List repositories for an active project
-      responses:
-        "200":
-          description: Project repository list
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectRepoListResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    post:
-      tags: [Project Repositories]
-      operationId: createProjectRepo
-      summary: Add a repository to an active project
-      requestBody:
-        $ref: "#/components/requestBodies/ProjectRepoCreate"
-      responses:
-        "201":
-          description: Project repository created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectRepoResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  /projects/{slug}/repos/{id}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectSlug"
-      - $ref: "#/components/parameters/ProjectRepoId"
-    get:
-      tags: [Project Repositories]
-      operationId: getProjectRepo
-      summary: Get a repository scoped to an active project
-      responses:
-        "200":
-          description: Project repository details
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectRepoResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    patch:
-      tags: [Project Repositories]
-      operationId: updateProjectRepo
-      summary: Update a repository configuration
-      requestBody:
-        $ref: "#/components/requestBodies/ProjectRepoUpdate"
-      responses:
-        "200":
-          description: Project repository updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectRepoResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    put:
-      tags: [Project Repositories]
-      operationId: replaceProjectRepo
-      summary: Update a repository configuration
-      description: Alias of PATCH.
-      requestBody:
-        $ref: "#/components/requestBodies/ProjectRepoUpdate"
-      responses:
-        "200":
-          description: Project repository updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectRepoResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    delete:
-      tags: [Project Repositories]
-      operationId: deleteProjectRepo
-      summary: Delete a repository configuration
-      responses:
-        "204":
-          description: Project repository deleted
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /projects/{slug}/repos/{id}/checkout:
-    parameters:
-      - $ref: "#/components/parameters/ProjectSlug"
-      - $ref: "#/components/parameters/ProjectRepoId"
-    post:
-      tags: [Project Repositories]
-      operationId: checkoutProjectRepo
-      summary: Where a branch of this repository is on the server
-      description: >
-        Makes a branch available in the server's workspace and answers with its
-        path, the commit it is at, and when the mirror was last known to match
-        the remote. Clones the repository if it has never been cloned, and
-        fetches if the last fetch was longer ago than the server's interval, so
-        freshness is a postcondition of being told a path rather than something
-        a caller arranges separately.
-
-
-        This is the only endpoint that reports a path. The directory is
-        read-only: nothing writes in it, and a caller that does will have its
-        changes thrown away by the next checkout.
-
-
-        A `sync_error` alongside a `200` means the copy could be served but not
-        refreshed -- the path is real and the code in it is older than the
-        remote. Say so rather than describing it as current.
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                branch:
-                  type: string
-                  description: >
-                    Which branch is being asked about. A repository has no
-                    branch of its own -- that is a property of the question, not
-                    of the registration, and nothing else holds one either --
-                    so leaving this out means whatever the remote currently
-                    calls its default, read fresh each time. It applies to this
-                    call only: nothing carries a branch between requests, which
-                    is what makes the same arguments always mean the same code.
-                    Validated against what git accepts as a ref, so a name that
-                    could be read as a flag is refused rather than passed on.
-                force:
-                  type: boolean
-                  default: false
-                  description: >
-                    Fetch even if the last one was recent. For a person who has
-                    just pushed, or has just fixed a credential -- not for a
-                    caller reading code, which should let the interval do its
-                    work.
-              additionalProperties: false
-      responses:
-        "200":
-          description: Where the branch is, and how current
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectRepoCheckoutResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          description: >
-            `invalid_branch` -- the name is not one git accepts, with the name in
-            `details.branch`; `unknown_branch` -- the repository has no branch by
-            that name; `no_default_branch` -- no `branch` was given and the
-            remote names no default to fall back on, which is fixed by naming
-            one; or `unusable_repo_name` -- the repository's own name cannot be
-            a directory, which is fixed by renaming the repository.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "500":
-          description: >
-            `workspace_unwritable` -- the workspace directory could not be
-            written. An operator's problem: the root is missing, or not writable
-            by the user the release runs as.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "503":
-          description: >
-            `workspace_not_configured` -- this server was started without
-            `RINTO_WORKSPACE_ROOT`, so it keeps no working copies and never will
-            until somebody configures one; or `repo_unavailable` -- the
-            repository has never been cloned and could not be.
-
-
-            git's own words are not in the response. They are on the repository
-            as `last_sync_error`, which survives the request.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  /projects/{slug}/repos/{id}/sync:
-    parameters:
-      - $ref: "#/components/parameters/ProjectSlug"
-      - $ref: "#/components/parameters/ProjectRepoId"
-    post:
-      tags: [Project Repositories]
-      operationId: syncProjectRepo
-      summary: Ask for this repository's working copy to be brought up to date
-      description: >
-        Queues the work and answers `202` with the *job*, not the result. A first
-        clone of a repository on the public internet is tens of seconds, and
-        nothing should hold a browser open for it.
-
-
-        This is the one a person presses -- after fixing a credential, or after
-        registering a repository on a server that could not reach it the first
-        time. Watch `last_synced_at` and `last_sync_error` on the repository for
-        the outcome, or `GET /jobs/{job_id}` for the attempt.
-
-
-        `POST .../checkout` is the agent's version: it waits, because it needs
-        the path. A caller that does not need a path should use this one.
-
-
-        Answered the same whether this call queued the job or found one already
-        queued: a second press is one clone, and a caller handed the same id
-        twice needs no branch for it.
-      responses:
-        "202":
-          description: The sync was queued
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/JobResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "503":
-          description: >
-            `workspace_not_configured` -- this server was started without
-            `RINTO_WORKSPACE_ROOT`, so it keeps no working copies. Refused rather
-            than queued: a job that exists only to fail says an installation is
-            broken when it is merely not using this.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
   /requirements/{id}/schedule:
     parameters:
       - name: id
@@ -2046,7 +1804,7 @@ paths:
       operationId: scheduleRequirement
       summary: Atomically schedule a requirement's live backlog tasks
       description: >-
-        Expands the requirement and its open descendants across repositories. The selected
+        Expands the requirement and its open descendants within the project. The selected
         requirement and all ancestors must be open (draft, analyzed or active) and unarchived
         in an active project. Closed or archived descendant branches are excluded entirely.
         Only open/in_progress tasks with a null planned_start_on are changed. Existing plans,
@@ -2298,8 +2056,7 @@ paths:
       operationId: createRequirement
       summary: Create a requirement draft
       description: >-
-        The project comes from the path and must be active. No repository
-        association is created. Status always starts as draft. Supplying
+        The project comes from the path and must be active. Status always starts as draft. Supplying
         project_id, status or archived_at in the body returns 422. An optional
         parent_id creates a child under a draft, analyzed or active, unarchived requirement
         in the same project. Unknown, closed or cross-project parents return 422.
@@ -2409,7 +2166,7 @@ paths:
       summary: Archive a requirement
       description: >-
         Idempotent soft archive. Does not change business status or delete
-        content, the project or its repositories. Direct GET remains available.
+        content, the project. Direct GET remains available.
         Returns 422 with a children error while any direct child is unarchived;
         descendants are never implicitly archived or detached.
       responses:
@@ -2430,13 +2187,12 @@ paths:
       operationId: listTasks
       summary: List a project's tasks
       description: List executable tasks oldest first by default. Supports status, owner,
-        document, repository, live, overdue, priority, scheduled and sort filters. kind
+        document, live, overdue, priority, scheduled and sort filters. kind
         and parent_id filters are rejected with 400.
       parameters:
       - "$ref": "#/components/parameters/TaskStatusFilter"
       - "$ref": "#/components/parameters/TaskAssigneeFilter"
       - "$ref": "#/components/parameters/TaskDocumentFilter"
-      - "$ref": "#/components/parameters/TaskRepoFilter"
       - "$ref": "#/components/parameters/TaskLiveFilter"
       - "$ref": "#/components/parameters/TaskOverdueFilter"
       - "$ref": "#/components/parameters/TaskPriorityFilter"
@@ -2458,7 +2214,7 @@ paths:
       - Tasks
       operationId: createTask
       summary: File a task under a project
-      description: Create an open executable task in an open leaf requirement and repository
+      description: Create an open executable task in an open leaf requirement
         belonging to this project. kind and parent_id are rejected with 422.
       requestBody:
         "$ref": "#/components/requestBodies/TaskCreate"
@@ -3256,7 +3012,7 @@ paths:
         revision read and structured tasks; Markdown is not parsed. Project and
         requirement are inherited from the document. Stable keys are scoped to
         this document and must not be renumbered. New keys create work tasks;
-        unchanged keys reuse task IDs. Changed title, description and repo_id
+        unchanged keys reuse task IDs. Changed title and description
         update open work only when they do not conflict with manual edits.
         The same revision cannot change an existing key's source content.
         Execution status, assignment, estimates, scheduling, dependencies and
@@ -3298,8 +3054,7 @@ paths:
       description: File a formal task document as executable tasks and mark it applied
         atomically. A section with child headings contributes those tasks; a section
         without children contributes one task. No container tasks are created. Task
-        ownership comes from the document requirement and the project must have exactly
-        one repository. Prefer task sync for revision-aware imports.
+        ownership comes from the document requirement. Prefer task sync for revision-aware imports.
       responses:
         '201':
           description: Executable tasks in request/document order.
@@ -4194,7 +3949,6 @@ paths:
       - "$ref": "#/components/parameters/TaskStatusFilter"
       - "$ref": "#/components/parameters/TaskAssigneeFilter"
       - "$ref": "#/components/parameters/TaskDocumentFilter"
-      - "$ref": "#/components/parameters/TaskRepoFilter"
       - "$ref": "#/components/parameters/TaskLiveFilter"
       - "$ref": "#/components/parameters/TaskOverdueFilter"
       - "$ref": "#/components/parameters/TaskPriorityFilter"
@@ -4252,7 +4006,7 @@ paths:
       operationId: updateTask
       summary: Update a task's wording, spec pointer, parent, owner, or due date
       description: >
-        Update task wording, repository, document, assignment, measurements or schedule.
+        Update task wording, document, assignment, measurements or schedule.
         Difficulty and three-point estimate are independent; omission preserves each
         value, and null clears it. The task inherits priority from its requirement.
         Requirement ownership cannot be changed here. kind and parent_id are
@@ -5279,95 +5033,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
-  /repo_credentials:
-    get:
-      tags: [Repo Credentials]
-      operationId: listRepoCredentials
-      summary: List repository credentials
-      responses:
-        "200":
-          description: Repository credential list
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RepoCredentialListResponse"
-    post:
-      tags: [Repo Credentials]
-      operationId: createRepoCredential
-      summary: Create a repository credential
-      requestBody:
-        $ref: "#/components/requestBodies/RepoCredentialCreate"
-      responses:
-        "201":
-          description: Repository credential created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RepoCredentialResponse"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  /repo_credentials/{id}:
-    parameters:
-      - $ref: "#/components/parameters/RepoCredentialId"
-    get:
-      tags: [Repo Credentials]
-      operationId: getRepoCredential
-      summary: Get a repository credential
-      responses:
-        "200":
-          description: Repository credential details
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RepoCredentialResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    patch:
-      tags: [Repo Credentials]
-      operationId: updateRepoCredential
-      summary: Update a repository credential
-      description: Omitting token retains its current value.
-      requestBody:
-        $ref: "#/components/requestBodies/RepoCredentialUpdate"
-      responses:
-        "200":
-          description: Repository credential updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RepoCredentialResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    put:
-      tags: [Repo Credentials]
-      operationId: replaceRepoCredential
-      summary: Update a repository credential
-      description: Alias of PATCH. Omitting token retains its current value.
-      requestBody:
-        $ref: "#/components/requestBodies/RepoCredentialUpdate"
-      responses:
-        "200":
-          description: Repository credential updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RepoCredentialResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    delete:
-      tags: [Repo Credentials]
-      operationId: deleteRepoCredential
-      summary: Delete a repository credential
-      description: Repository references are set to null.
-      responses:
-        "204":
-          description: Repository credential deleted
-        "404":
-          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     KnowledgeConfirmationCookie:
@@ -5399,18 +5064,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ProjectUpdateInput"
-    ProjectRepoCreate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ProjectRepoCreateInput"
-    ProjectRepoUpdate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ProjectRepoUpdateInput"
     TaskCreate:
       required: true
       content:
@@ -5441,18 +5094,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/DocumentRevisionCreateInput"
-    RepoCredentialCreate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/RepoCredentialCreateInput"
-    RepoCredentialUpdate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/RepoCredentialUpdateInput"
     AnnotationCreate:
       required: true
       content:
@@ -5576,13 +5217,6 @@ components:
             format: uuid
           - type: string
             enum: [none]
-    TaskRepoFilter:
-      name: repo_id
-      in: query
-      description: Only tasks belonging to this repository.
-      schema:
-        type: string
-        format: uuid
     TaskDocumentFilter:
       name: document_id
       in: query
@@ -5676,27 +5310,11 @@ components:
       schema:
         type: string
         format: uuid
-    ProjectRepoId:
-      name: id
-      in: path
-      required: true
-      description: Project repository UUIDv7 identifier.
-      schema:
-        type: string
-        format: uuid
     TaskId:
       name: id
       in: path
       required: true
       description: Task UUIDv7 identifier.
-      schema:
-        type: string
-        format: uuid
-    RepoCredentialId:
-      name: id
-      in: path
-      required: true
-      description: Repository credential UUIDv7 identifier.
       schema:
         type: string
         format: uuid
@@ -7435,7 +7053,7 @@ components:
       additionalProperties: false
     Project:
       type: object
-      required: [id, name, slug, description, status, repos]
+      required: [id, name, slug, description, status]
       properties:
         id:
           type: string
@@ -7450,10 +7068,6 @@ components:
           type: string
         status:
           $ref: "#/components/schemas/ProjectStatus"
-        repos:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectRepo"
         inserted_at:
           type: string
           format: date-time
@@ -8136,135 +7750,6 @@ components:
           items:
             $ref: "#/components/schemas/DocumentRevisionSummary"
       additionalProperties: false
-    ProjectRepo:
-      type: object
-      required: [id, project_id, name, git_url]
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: UUIDv7 identifier.
-        project_id:
-          type: string
-          format: uuid
-        name:
-          type: string
-          description: >
-            The name of this repository within its project;
-            unique there, and editable. Has to start with a letter or digit and
-            hold only letters, digits, `.`, `_` and `-`. Not where the working
-            copy lives -- that is addressed by id, so renaming costs nothing.
-            Derived from `git_url` when a registration does not choose one.
-        git_url:
-          type: string
-          format: uri
-        credential_id:
-          type: string
-          format: uuid
-          nullable: true
-        last_synced_at:
-          type: string
-          format: date-time
-          nullable: true
-          readOnly: true
-        last_sync_error:
-          type: string
-          nullable: true
-          readOnly: true
-        inserted_at:
-          type: string
-          format: date-time
-          nullable: true
-        updated_at:
-          type: string
-          format: date-time
-          nullable: true
-      additionalProperties: false
-    ProjectRepoCheckout:
-      type: object
-      required: [path, branch, commit]
-      properties:
-        path:
-          type: string
-          description: >
-            Absolute path on the server. Meaningful only to something running on
-            that machine, which is what this endpoint is for.
-        branch:
-          type: string
-        commit:
-          type: string
-          description: >
-            The commit the working copy is at. What makes a statement about this
-            code attributable to a version of it.
-        synced_at:
-          type: string
-          format: date-time
-          nullable: true
-          description: When the mirror was last known to match the remote.
-        sync_error:
-          type: string
-          nullable: true
-          description: >
-            Present when this copy was served but could not be refreshed. The
-            path is real; the code in it is older than the remote.
-      additionalProperties: false
-    ProjectRepoCheckoutResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/ProjectRepoCheckout"
-      additionalProperties: false
-    ProjectRepoCreateInput:
-      type: object
-      required: [git_url]
-      properties:
-        name:
-          type: string
-          description: >
-            Optional. Left out, it is derived from the last segment of
-            `git_url` and suffixed if that is already taken in this project --
-            which is what somebody would have typed anyway. Send one only to
-            override that.
-        git_url:
-          type: string
-          format: uri
-          description: Must use HTTPS when credential_id is set.
-        credential_id:
-          type: string
-          format: uuid
-          nullable: true
-      additionalProperties: false
-    ProjectRepoUpdateInput:
-      type: object
-      properties:
-        name:
-          type: string
-        git_url:
-          type: string
-          format: uri
-          description: Must use HTTPS when credential_id is set.
-        credential_id:
-          type: string
-          format: uuid
-          nullable: true
-      additionalProperties: false
-    ProjectRepoResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/ProjectRepo"
-      additionalProperties: false
-    ProjectRepoListResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectRepo"
-      additionalProperties: false
     TaskStatus:
       type: string
       enum:
@@ -8280,16 +7765,10 @@ components:
       - id
       - project_id
       - requirement_id
-      - repo_id
       - title
       - status
       - priority
       properties:
-        repo_id:
-          type: string
-          format: uuid
-          description: The single repository for this task, in the same project. Cannot
-            be cleared.
         requirement_id:
           type: string
           format: uuid
@@ -8426,7 +7905,7 @@ components:
           maxItems: 200
           items:
             type: object
-            required: [key, title, repo_id]
+            required: [key, title]
             additionalProperties: false
             properties:
               key:
@@ -8441,10 +7920,6 @@ components:
                 type: string
                 nullable: true
                 description: Task details as Markdown. Omission means null in the source snapshot.
-              repo_id:
-                type: string
-                format: uuid
-                description: Exactly one registered Repo from the document's project.
     TaskSyncResponse:
       type: object
       required: [data]
@@ -8477,13 +7952,7 @@ components:
       required:
       - title
       - requirement_id
-      - repo_id
       properties:
-        repo_id:
-          type: string
-          format: uuid
-          description: The single repository for this task, in the same project. Cannot
-            be cleared.
         requirement_id:
           type: string
           format: uuid
@@ -8549,11 +8018,6 @@ components:
         is inherited from the requirement. Status changes use event endpoints. Unlisted
         fields other than the explicitly rejected fields are ignored.
       properties:
-        repo_id:
-          type: string
-          format: uuid
-          description: The single repository for this task, in the same project. Cannot
-            be cleared.
         title:
           type: string
           minLength: 1
@@ -8627,7 +8091,7 @@ components:
           description: The handle a `202` hands back. Keep it across reconnects.
         worker:
           type: string
-          description: Which kind of work this is, e.g. `RintoPMO.Workspace.SyncWorker`.
+          description: Which kind of work this is, e.g. `RintoPMO.Embeddings.Worker`.
         status:
           type: string
           enum: [running, succeeded, failed]
@@ -9293,70 +8757,6 @@ components:
               type: object
               description: The shape of `POST /documents/{document_id}/tasks/sync`.
           additionalProperties: false
-      additionalProperties: false
-    RepoCredential:
-      type: object
-      required: [id, name, username]
-      description: The token is never returned.
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: UUIDv7 identifier.
-        name:
-          type: string
-        username:
-          type: string
-        inserted_at:
-          type: string
-          format: date-time
-          nullable: true
-        updated_at:
-          type: string
-          format: date-time
-          nullable: true
-      additionalProperties: false
-    RepoCredentialCreateInput:
-      type: object
-      required: [name, username, token]
-      properties:
-        name:
-          type: string
-        username:
-          type: string
-        token:
-          type: string
-          format: password
-          writeOnly: true
-      additionalProperties: false
-    RepoCredentialUpdateInput:
-      type: object
-      description: An omitted token retains the existing token.
-      properties:
-        name:
-          type: string
-        username:
-          type: string
-        token:
-          type: string
-          format: password
-          writeOnly: true
-      additionalProperties: false
-    RepoCredentialResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/RepoCredential"
-      additionalProperties: false
-    RepoCredentialListResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/RepoCredential"
       additionalProperties: false
     AnnotationSummary:
       type: object
@@ -10294,10 +9694,6 @@ components:
       - no_chunks
       - task_before_chunk
       - corrupt_image
-      - invalid_branch
-      - unknown_branch
-      - no_default_branch
-      - unusable_repo_name
       - webhook_delivery_not_failed
       - webhook_rule_unavailable
       - internal_server_error
@@ -10312,9 +9708,6 @@ components:
       - chat_timeout
       - chat_unavailable
       - chat_unexpected_response
-      - workspace_unwritable
-      - workspace_not_configured
-      - repo_unavailable
       - attachment_unwritable
       - attachment_unreadable
     APIError:

@@ -8,16 +8,15 @@ defmodule RintoPMO.Tasks.SyncItem do
     field :key, :string
     field :title, :string
     field :description, :string
-    field :repo_id, Ecto.UUID
   end
 
   def changeset(item, attrs) do
     item
-    |> cast(attrs, [:key, :title, :description, :repo_id])
-    |> validate_required([:key, :title, :repo_id])
+    |> cast(attrs, [:key, :title, :description])
+    |> validate_required([:key, :title])
     |> validate_format(:key, ~r/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/)
     |> validate_length(:title, max: 255)
-    |> reject_unknown(attrs, ~w(key title description repo_id))
+    |> reject_unknown(attrs, ~w(key title description))
   end
 
   def reject_unknown(changeset, attrs, allowed) do

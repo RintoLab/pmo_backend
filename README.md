@@ -23,6 +23,10 @@ The REST API contract is maintained in [`openapi.yaml`](openapi.yaml). See
 For an isolated PostgreSQL-backed Compose instance that a frontend and a private MCP client can
 pair with, see [development pairing](deploy/dev/README.md).
 
+## Upgrade: repository retirement
+
+Before applying migration `20261201190530`, back up the database and stop all old PMO nodes and workers. Deploy the matching frontend and backend together. This migration removes Git credentials, registrations and task mappings; there is no compatibility period. Rollback requires restoring the backup and the prior application versions. Task and document history is preserved. Remote repositories and old on-disk working copies are not touched.
+
 ## Document publication webhooks
 
 Rules and delivery history use the existing API token. A new installation has

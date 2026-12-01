@@ -34,7 +34,6 @@ defmodule RintoPMOWeb.V1.TaskFilter do
          {:ok, filter} <- enum_filter(params, %{}, "status", :status, @statuses),
          {:ok, filter} <- assignee_filter(params, filter),
          {:ok, filter} <- document_filter(params, filter),
-         {:ok, filter} <- repo_filter(params, filter),
          {:ok, filter} <- boolean_filter(params, filter, "live", :live),
          {:ok, filter} <- boolean_filter(params, filter, "overdue", :overdue),
          {:ok, filter} <- priority_filter(params, filter),
@@ -53,13 +52,6 @@ defmodule RintoPMOWeb.V1.TaskFilter do
     case UUIDv7.cast(value) do
       {:ok, id} -> {:ok, Map.put(filter, key, id)}
       :error -> {:error, :bad_request, %{parameter => ["is invalid"]}}
-    end
-  end
-
-  defp repo_filter(params, filter) do
-    case Map.get(params, "repo_id") do
-      nil -> {:ok, filter}
-      value -> uuid_filter(value, filter, :repo_id, "repo_id")
     end
   end
 

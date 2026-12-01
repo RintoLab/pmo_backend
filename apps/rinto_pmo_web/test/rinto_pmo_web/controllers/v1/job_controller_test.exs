@@ -11,7 +11,7 @@ defmodule RintoPMOWeb.V1.JobControllerTest do
 
       assert %{
                "id" => id,
-               "worker" => "RintoPMO.Workspace.SyncWorker",
+               "worker" => "RintoPMO.Embeddings.Worker",
                "status" => "running",
                "error" => nil
              } = json_response(conn, 200)["data"]
@@ -42,7 +42,7 @@ defmodule RintoPMOWeb.V1.JobControllerTest do
             "at" => "2026-08-22T09:00:00.000000Z",
             "attempt" => 1,
             "error" =>
-              "** (Oban.PerformError) RintoPMO.Workspace.SyncWorker failed with " <>
+              "** (Oban.PerformError) RintoPMO.Embeddings.Worker failed with " <>
                 "{:cancel, \"the model stopped responding\"}"
           }
         ])
@@ -81,7 +81,7 @@ defmodule RintoPMOWeb.V1.JobControllerTest do
 
   defp insert_job(state, errors \\ []) do
     Repo.insert!(%Oban.Job{
-      worker: "RintoPMO.Workspace.SyncWorker",
+      worker: "RintoPMO.Embeddings.Worker",
       queue: "default",
       args: %{"task_id" => UUIDv7.generate(), "kind" => "difficulty"},
       state: state,

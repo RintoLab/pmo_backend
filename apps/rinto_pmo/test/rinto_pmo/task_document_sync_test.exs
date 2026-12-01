@@ -10,8 +10,6 @@ defmodule RintoPMO.TaskDocumentSyncTest do
   setup do
     project = insert(:project)
     requirement = insert(:requirement, project: project, priority: 2)
-    backend = insert(:project_repo, project: project)
-    frontend = insert(:project_repo, project: project)
 
     document =
       insert(:document,
@@ -31,15 +29,12 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     item = %{
       "key" => "T001",
       "title" => "Endpoint",
-      "description" => "Acceptance criteria",
-      "repo_id" => backend.id
+      "description" => "Acceptance criteria"
     }
 
     %{
       project: project,
       requirement: requirement,
-      backend: backend,
-      frontend: frontend,
       document: document,
       revision: revision,
       item: item
@@ -56,14 +51,12 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     assert RintoPMO.Requirements.get_requirement!(ctx.requirement.id).status == :analyzed
   end
 
-  test "creates work in multiple repos and retries reuse IDs and execution data", ctx do
-    second = %{ctx.item | "key" => "T002", "repo_id" => ctx.frontend.id}
+  test "creates distinct tasks in a project and retries reuse IDs and execution data", ctx do
+    second = %{ctx.item | "key" => "T002"}
     input = payload(ctx.revision, [ctx.item, second])
     assert {:ok, result} = Tasks.sync_document(ctx.document, input)
     assert Enum.map(result.items, & &1.action) == [:created, :created]
     [first, last] = Enum.map(result.items, & &1.task)
-    assert first.repo_id == ctx.backend.id
-    assert last.repo_id == ctx.frontend.id
     assert first.requirement_id == ctx.requirement.id
     assert first.document_id == ctx.document.id
     assert first.priority == 2
@@ -93,7 +86,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
 
     assert {:ok, _} = Tasks.update_task(task, %{title: "Manual title", difficulty: 5})
     next = insert_revision_after(ctx.revision, document: ctx.document)
-    updated = %{ctx.item | "description" => "New criteria", "repo_id" => ctx.frontend.id}
+    updated = %{ctx.item | "description" => "New criteria"}
 
     assert {:ok, %{items: [%{action: :updated, task: changed}]}} =
              Tasks.sync_document(ctx.document, payload(next, [updated]))
@@ -101,7 +94,6 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     assert changed.id == task.id
     assert changed.title == "Manual title"
     assert changed.description == "New criteria"
-    assert changed.repo_id == ctx.frontend.id
     assert changed.difficulty == 5
   end
 
@@ -142,16 +134,16 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     assert Tasks.get_task!(task.id).title == "Endpoint"
   end
 
-  test "stale revisions and invalid Repo ownership write nothing", ctx do
+  test "stale revisions and unknown input fields write nothing", ctx do
     next = insert_revision_after(ctx.revision, document: ctx.document)
 
     assert {:error, :stale_document, _} =
              Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))
 
-    wrong_repo = %{ctx.item | "key" => "T002", "repo_id" => insert(:project_repo).id}
+    invalid_item = ctx.item |> Map.put("key", "T002") |> Map.put("repo_id", UUIDv7.generate())
 
-    assert {:error, :validation_error, %{key: "T002"}} =
-             Tasks.sync_document(ctx.document, payload(next, [ctx.item, wrong_repo]))
+    assert {:error, %Ecto.Changeset{valid?: false}} =
+             Tasks.sync_document(ctx.document, payload(next, [ctx.item, invalid_item]))
 
     assert Repo.aggregate(Task, :count) == 0
     assert Repo.aggregate(DocumentEntry, :count) == 0

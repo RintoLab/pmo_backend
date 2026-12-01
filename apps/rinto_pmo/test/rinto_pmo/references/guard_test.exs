@@ -189,7 +189,6 @@ defmodule RintoPMO.References.GuardTest do
       project,
       attrs
       |> Map.put_new(:requirement_id, task_requirement(project).id)
-      |> Map.put_new(:repo_id, task_repo(project).id)
     )
   end
 end

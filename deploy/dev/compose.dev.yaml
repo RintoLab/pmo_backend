@@ -9,7 +9,6 @@ services:
       DB_USER: pilot
       DB_PASSWORD: ${PMO_DEV_DB_PASSWORD:?set a sandbox database password}
       RINTO_STORAGE_ROOT: /var/lib/pmo-dev/storage
-      RINTO_WORKSPACE_ROOT: /var/lib/pmo-dev/workspace
       RINTO_INSTANCE_ID: ${PMO_DEV_INSTANCE:?set a distinct sandbox instance ID}
       RINTO_WORKTREE_SHA: ${PMO_DEV_SHA:?set the source checkout Git SHA}
       RINTO_TOKEN: ${PMO_DEV_TOKEN:?set a sandbox API token}

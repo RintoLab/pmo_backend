@@ -6,7 +6,6 @@ defmodule RintoPMOWeb.V1.TaskSyncControllerTest do
     stub_with(RintoPMO.TasksMock, RintoPMO.Tasks)
     project = insert(:project)
     requirement = insert(:requirement, project: project)
-    repository = insert(:project_repo, project: project)
 
     document =
       insert(:document,
@@ -20,10 +19,10 @@ defmodule RintoPMOWeb.V1.TaskSyncControllerTest do
 
     input = %{
       base_revision_id: revision.id,
-      tasks: [%{key: "T001", title: "Work", repo_id: repository.id}]
+      tasks: [%{key: "T001", title: "Work"}]
     }
 
-    %{document: document, input: input, repository: repository, requirement: requirement}
+    %{document: document, input: input, requirement: requirement}
   end
 
   test "sync derives scope from the document and responds with stable IDs", ctx do
@@ -31,7 +30,7 @@ defmodule RintoPMOWeb.V1.TaskSyncControllerTest do
     created = ctx.conn |> post(url, ctx.input) |> json_response(200)
     assert [%{"key" => "T001", "action" => "created", "task" => task}] = created["data"]["items"]
     assert task["requirement_id"] == ctx.requirement.id
-    assert task["repo_id"] == ctx.repository.id
+    refute Map.has_key?(task, "repo_id")
     assert task["document_id"] == ctx.document.id
     repeated = ctx.conn |> post(url, ctx.input) |> json_response(200)
     assert [%{"action" => "unchanged", "task" => same}] = repeated["data"]["items"]

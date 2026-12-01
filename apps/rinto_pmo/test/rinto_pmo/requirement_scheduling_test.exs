@@ -13,7 +13,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
     %{project: project, root: root}
   end
 
-  test "expands multiple levels and repositories, preserving existing plans and history", %{
+  test "expands multiple levels, preserving existing plans and history", %{
     project: project,
     root: root
   } do
@@ -21,13 +21,11 @@ defmodule RintoPMO.RequirementSchedulingTest do
     leaf = insert(:requirement, project: project, parent_id: branch.id, priority: 1)
     sibling = insert(:requirement, project: project, parent_id: root.id)
     first = insert(:task, project: project, requirement: leaf)
-    repo = insert(:project_repo, project: project)
 
     second =
       insert(:task,
         project: project,
         requirement: sibling,
-        repo: repo,
         status: :in_progress,
         first_planned_on: ~D[2026-10-01]
       )

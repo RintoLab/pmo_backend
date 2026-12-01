@@ -23,7 +23,7 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSONTest do
                json_response(conn, 200)["data"]
 
       assert sync["required"] == ["base_revision_id", "tasks"]
-      assert create["required"] == ["title", "requirement_id", "repo_id"]
+      assert create["required"] == ["title", "requirement_id"]
       refute Map.has_key?(create["properties"], "kind")
       refute Map.has_key?(create["properties"], "parent_id")
     end
@@ -80,7 +80,6 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSONTest do
       example =
         example
         |> Map.put("requirement_id", task_requirement(project).id)
-        |> Map.put("repo_id", task_repo(project).id)
 
       assert {:ok, task} = Tasks.create_task(project, example)
       assert task.title == example["title"]
@@ -102,7 +101,7 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSONTest do
 
       revision = insert(:document_revision, document: document)
       [example] = shapes.sync.examples
-      item = example["tasks"] |> hd() |> Map.put("repo_id", task_repo(project).id)
+      item = example["tasks"] |> hd()
       input = %{example | "base_revision_id" => revision.id, "tasks" => [item]}
 
       assert {:ok, %{items: [%{action: :created, task: task}]}} =

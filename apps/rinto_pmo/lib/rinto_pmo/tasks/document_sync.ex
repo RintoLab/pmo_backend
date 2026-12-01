@@ -3,7 +3,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
   Applies structured work read from an adopted task document, independent of
   Markdown layout. The caller supplies the revision it actually read.
 
-  Only title, description and Repo are synchronized. Last-imported values let
+  Only title and description are synchronized. Last-imported values let
   us distinguish document changes from manual task edits. Omitted items and
   all execution fields are preserved. A conflict rolls back the entire batch.
   """
@@ -19,7 +19,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
   alias RintoPMO.Tasks.SyncInput
   alias RintoPMO.Tasks.Task
 
-  @fields ~w(title description repo_id)
+  @fields ~w(title description)
 
   def sync(%Document{id: id}, attrs) do
     with {:ok, input} <- SyncInput.parse(attrs) do

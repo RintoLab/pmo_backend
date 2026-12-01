@@ -104,7 +104,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       refute guide =~ "rinto-pmo "
     end
 
-    test "code guidance describes repository metadata without promising source access" do
+    test "code guidance directs source access outside PMO" do
       assert {:ok, guide} =
                call(Toolsets.server(:architect), "guide", %{"name" => "rinto-code-reference"})
 

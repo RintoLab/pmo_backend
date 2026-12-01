@@ -41,10 +41,10 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
       "$schema" => @dialect,
       title: "TaskCreateInput",
       description: """
-      The body of `POST /projects/{slug}/tasks`. `title`, `requirement_id` and `repo_id` are required. Priority is inherited from that leaf requirement.
+      The body of `POST /projects/{slug}/tasks`. `title` and `requirement_id` are required. Priority is inherited from that leaf requirement.
       """,
       type: "object",
-      required: ["title", "requirement_id", "repo_id"],
+      required: ["title", "requirement_id"],
       additionalProperties: false,
       properties:
         Map.merge(common_properties(), %{
@@ -59,7 +59,6 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
           "title" => "Wire the estimator into the task board",
           "description" => "Reuse the job channel the decomposer already publishes on.",
           "requirement_id" => "01990000-0000-7000-8000-000000000011",
-          "repo_id" => "01990000-0000-7000-8000-000000000021",
           "planned_start_on" => "2026-09-01",
           "estimate" => %{"optimistic" => 60, "likely" => 120, "pessimistic" => 240},
           "difficulty" => 5
@@ -73,7 +72,7 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
       "$schema" => @dialect,
       title: "TaskSyncInput",
       description:
-        "Read an adopted task document with doc show, then submit the structured work with task sync DOCUMENT_ID --input FILE. Same-document keys must stay stable across retries and revisions. Markdown layout is not parsed. Only title, description and Repo may change; manual edits and started work cause an atomic conflict. Omitted tasks and execution fields are preserved. A key cannot change its content within the same source revision. Deleting an imported task leaves a tombstone; use a new key for replacement work. This operation does not create or remove dependencies.",
+        "Read an adopted task document with doc show, then submit the structured work with task sync DOCUMENT_ID --input FILE. Same-document keys must stay stable across retries and revisions. Markdown layout is not parsed. Only title and description may change; manual edits and started work cause an atomic conflict. Omitted tasks and execution fields are preserved. A key cannot change its content within the same source revision. Deleting an imported task leaves a tombstone; use a new key for replacement work. This operation does not create or remove dependencies.",
       type: "object",
       required: ["base_revision_id", "tasks"],
       additionalProperties: false,
@@ -90,10 +89,10 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
           maxItems: 200,
           items: %{
             type: "object",
-            required: ["key", "title", "repo_id"],
+            required: ["key", "title"],
             additionalProperties: false,
             properties:
-              Map.put(Map.take(common_properties(), [:title, :description, :repo_id]), :key, %{
+              Map.put(Map.take(common_properties(), [:title, :description]), :key, %{
                 type: "string",
                 pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
                 description:
@@ -109,7 +108,6 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
             %{
               "key" => "T001",
               "title" => "Implement the verification endpoint",
-              "repo_id" => "01990000-0000-7000-8000-000000000021",
               "description" =>
                 "Implement the behavior and acceptance criteria in the task document."
             }
@@ -158,12 +156,6 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
         the call that created the target rather than typing a UUID from
         memory.
         """
-      },
-      repo_id: %{
-        type: "string",
-        format: "uuid",
-        description:
-          "The single repository this task belongs to. Must belong to the same project. Cannot be cleared."
       },
       document_id: %{
         type: ["string", "null"],

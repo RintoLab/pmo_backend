@@ -18,16 +18,10 @@ defmodule RintoPMOWeb.V1.ProjectControllerTest do
     refute Map.has_key?(data, "repos")
   end
 
-  test "GET /api/v1/projects/:slug includes multiple repositories", %{conn: conn} do
+  test "GET /api/v1/projects/:slug returns project metadata", %{conn: conn} do
     project = insert(:project)
     project_slug = project.slug
 
-    repos = [
-      insert(:project_repo, project: project, name: "backend"),
-      insert(:project_repo, project: project, name: "frontend")
-    ]
-
-    project = %{project | repos: repos}
     project_id = project.id
 
     expect(ProjectsMock, :get_project_by_slug!, fn ^project_slug -> project end)
@@ -36,7 +30,7 @@ defmodule RintoPMOWeb.V1.ProjectControllerTest do
 
     response = json_response(conn, 200)["data"]
     assert response["id"] == project_id
-    assert Enum.map(response["repos"], & &1["name"]) == ["backend", "frontend"]
+    refute Map.has_key?(response, "repos")
   end
 
   test "POST /api/v1/projects creates a project", %{conn: conn} do
@@ -51,7 +45,7 @@ defmodule RintoPMOWeb.V1.ProjectControllerTest do
 
     conn = post(conn, ~p"/api/v1/projects", params)
 
-    assert %{"id" => project_id, "slug" => ^project_slug, "repos" => []} =
+    assert %{"id" => project_id, "slug" => ^project_slug} =
              json_response(conn, 201)["data"]
 
     assert {:ok, %{processing: %{state: "pending"}, deliveries: []}} =
