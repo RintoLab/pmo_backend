@@ -4,18 +4,18 @@
 
 ## 找到正确工作
 
-已有任务 ID 就直接 `task_show`。否则用 `project_list`、`project_show` 确认项目与仓库，再用 `task_list` 找工作：
+已有任务 ID 就直接 `task_show`。否则用 `project_list`、`project_show` 确认项目，再用 `task_list` 找工作：
 
 - `assignee_id: "none"`、`live: true` 找未领取工作。
 - `mine: true`、`live: true` 恢复自己的工作，不与 assignee_id 同传。
 - 不传 project_slug 表示跨项目任务池；`sort: "plan"` 按排期板顺序。
 - `scheduled: false` 是 backlog。用 `schedule` 看周计划，overflow 是本周放不下的工作，blocked 是等待未装入计划的前置，两者不能混淆。
 
-用户点名的任务不必先查计划；自主挑活时明确它是否在计划内。`project_show` 的仓库 URL 和 ID 用来确认本地工作区，不能在恰好打开的另一个仓库里实现。
+用户点名的任务不必先查计划；自主挑活时明确它是否在计划内。在 Multica 确认授权的源码位置。
 
 ## 领取与读取
 
-先 `task_claim`，成功后 `task_show` 核对描述、document_id、requirement_id、repo_id、负责人、期限、估时和排期。claim 冲突说明别人先领了，换任务，不重试抢占。`task_start`、`task_complete`、`task_release` 只允许持有人操作；task_not_yours 不通过重新分配或别的工具绕过。
+先 `task_claim`，成功后 `task_show` 核对描述、document_id、requirement_id、负责人、期限、估时和排期。claim 冲突说明别人先领了，换任务，不重试抢占。`task_start`、`task_complete`、`task_release` 只允许持有人操作；task_not_yours 不通过重新分配或别的工具绕过。
 
 用 `doc_show` 读取关联文档全文。`doc_annotations` 传 `confirmed: false` 检查相关异议，用 `doc_annotation` 读全部追评。批注不是已采纳规范，不能自行按批注改实现；依据冲突影响正确性时先向用户说明，不悄悄偏离正文。
 

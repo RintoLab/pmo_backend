@@ -27,9 +27,7 @@ config :rinto_pmo, :injectors,
   attachments: RintoPMO.AttachmentsMock,
   documents: RintoPMO.DocumentsMock,
   projects: RintoPMO.ProjectsMock,
-  repo_credentials: RintoPMO.RepoCredentialsMock,
   tasks: RintoPMO.TasksMock,
-  workspace: RintoPMO.WorkspaceMock,
   os_process: RintoPMO.OSProcessMock,
   reference_resolver: RintoPMO.References.ResolverMock,
   links: RintoPMO.LinksMock,
@@ -44,17 +42,6 @@ config :rinto_pmo, RintoPMO.Attachments,
     Path.join(
       System.tmp_dir!(),
       "rinto-pmo-attachments-test#{System.get_env("MIX_TEST_PARTITION")}"
-    )
-
-# Configured, so that the paths which only queue work -- registering a
-# repository -- behave here the way they do on a server with a workspace.
-# Nothing writes here unless a test asks for a checkout, and the tests that do
-# point the root at their own temporary directory.
-config :rinto_pmo, RintoPMO.Workspace,
-  root:
-    Path.join(
-      System.tmp_dir!(),
-      "rinto-pmo-workspace-test#{System.get_env("MIX_TEST_PARTITION")}"
     )
 
 # Shorter SIGTERM grace so kill/stop tests finish quickly.

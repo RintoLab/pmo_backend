@@ -1,6 +1,6 @@
 defmodule RintoPMO.Projects.Project do
   @moduledoc """
-  A project groups documents, repositories, and the rest of the PMO domain.
+  A project groups requirements, tasks and documents.
 
   Projects are archived rather than physically deleted.
 
@@ -26,7 +26,6 @@ defmodule RintoPMO.Projects.Project do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Embeddings
-  alias RintoPMO.Projects.ProjectRepo
 
   @type t :: %__MODULE__{}
 
@@ -41,7 +40,6 @@ defmodule RintoPMO.Projects.Project do
     # the name and description it was made from. See `RintoPMO.Embeddings`.
     field :embedding, Pgvector.Ecto.Vector
 
-    has_many :repos, ProjectRepo
     has_many :documents, Document
 
     timestamps()

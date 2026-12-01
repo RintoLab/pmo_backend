@@ -8,7 +8,6 @@ defmodule RintoPMO.Tasks do
   alias RintoPMO.Documents.Document
   alias RintoPMO.Links
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Projects.ProjectRepo
   alias RintoPMO.References
   alias RintoPMO.References.Guard
   alias RintoPMO.References.Reference
@@ -52,7 +51,7 @@ defmodule RintoPMO.Tasks do
   @impl true
   def get_task!(id), do: Repo.get!(Task.with_priority(), id)
 
-  @doc "Creates an open executable task under a leaf requirement and repository."
+  @doc "Creates an open executable task under a leaf requirement."
   @impl true
   def create_task(%Project{} = project, attrs) do
     with :ok <- Guard.check(description_of(attrs)),
@@ -152,14 +151,14 @@ defmodule RintoPMO.Tasks do
   defp description_of(attrs), do: Map.get(attrs, :description) || Map.get(attrs, "description")
 
   defp insert_task(repo, chset) do
-    with {:ok, task} <- chset |> validate_requirement() |> validate_repo() |> repo.insert() do
+    with {:ok, task} <- chset |> validate_requirement() |> repo.insert() do
       index(repo, task)
       inherited_priority({:ok, task})
     end
   end
 
   defp apply_update(repo, chset) do
-    with {:ok, updated} <- chset |> validate_repo() |> repo.update() do
+    with {:ok, updated} <- repo.update(chset) do
       index(repo, updated)
       inherited_priority({:ok, updated})
     end
@@ -423,8 +422,7 @@ defmodule RintoPMO.Tasks do
   defp insert_node(node, %Document{} = breakdown, spec, repo) do
     %Task{
       project_id: breakdown.project_id,
-      requirement_id: breakdown.requirement_id,
-      repo_id: sole_repo_id(breakdown.project_id)
+      requirement_id: breakdown.requirement_id
     }
     |> Task.creation_changeset(%{
       title: node.title,
@@ -432,7 +430,6 @@ defmodule RintoPMO.Tasks do
       document_id: spec && spec.id
     })
     |> validate_requirement()
-    |> validate_repo()
     |> repo.insert()
     |> inherited_priority()
   end
@@ -582,7 +579,6 @@ defmodule RintoPMO.Tasks do
         {:status, status} -> task.status == status
         {:assignee_id, assignee_id} -> task.assignee_id == assignee_id
         {:document_id, document_id} -> task.document_id == document_id
-        {:repo_id, repo_id} -> task.repo_id == repo_id
         {:live, live} -> task.status in live_statuses == live
         {:overdue, overdue} -> overdue?(task, live_statuses, today) == overdue
         {:priority, priority} -> task.priority == priority
@@ -939,33 +935,6 @@ defmodule RintoPMO.Tasks do
   end
 
   defp complete_attrs(_event, _attrs), do: {:ok, %{}}
-
-  defp sole_repo_id(project_id) do
-    case Repo.all(
-           from repo in ProjectRepo,
-             where: repo.project_id == ^project_id,
-             select: repo.id,
-             limit: 2
-         ) do
-      [id] -> id
-      _other -> nil
-    end
-  end
-
-  defp validate_repo(%Changeset{valid?: false} = chset), do: chset
-
-  defp validate_repo(chset) do
-    id = Changeset.get_field(chset, :repo_id)
-    project_id = Changeset.get_field(chset, :project_id)
-
-    if Repo.exists?(
-         from repo in ProjectRepo, where: repo.id == ^id and repo.project_id == ^project_id
-       ) do
-      chset
-    else
-      Changeset.add_error(chset, :repo_id, "must be a repository in this project")
-    end
-  end
 
   # Called inside the task-creation transaction. Requirement child creation
   # locks the same row, so task ownership and leaf status cannot race.

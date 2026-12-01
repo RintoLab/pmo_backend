@@ -12,8 +12,6 @@ defmodule RintoPMO.Factory do
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Projects.ProjectRepo
-  alias RintoPMO.RepoCredentials.RepoCredential
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Tasks.Task
 
@@ -97,22 +95,6 @@ defmodule RintoPMO.Factory do
     }
   end
 
-  def project_repo_factory do
-    %ProjectRepo{
-      project: build(:project),
-      name: sequence(:project_repo_name, &"repo-#{&1}"),
-      git_url: "https://example.com/owner/repo.git"
-    }
-  end
-
-  def repo_credential_factory do
-    %RepoCredential{
-      name: sequence(:repo_credential_name, &"Credential #{&1}"),
-      username: sequence(:repo_credential_username, &"git-user-#{&1}"),
-      token: "test-token"
-    }
-  end
-
   def annotation_factory do
     %Annotation{
       document: build(:document),
@@ -180,23 +162,13 @@ defmodule RintoPMO.Factory do
       )
   end
 
-  def task_repo(project) do
-    RintoPMO.Repo.get_by(ProjectRepo, project_id: project.id, name: "task-fixture") ||
-      insert(:project_repo, project: project, name: "task-fixture")
-  end
-
   def task_factory(attrs) do
     project = task_project(attrs)
     requirement = task_owner(attrs, project)
 
-    repo =
-      Map.get(attrs, :repo) || fixture_row(ProjectRepo, attrs[:repo_id]) ||
-        task_repo(project)
-
     %Task{
       project_id: project.id,
       requirement_id: requirement.id,
-      repo_id: repo.id,
       priority: requirement.priority,
       title: sequence(:task_title, &"Task #{&1}"),
       status: :open

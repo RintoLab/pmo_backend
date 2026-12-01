@@ -1,6 +1,6 @@
 # 在 MCP 中完善需求
 
-Requirement 的 description 保存背景、目标和验收描述，不另建同内容 PRD。Project 是业务系统，Repo 是代码仓库；需求可拆成同项目下的子需求。生成 spec、plan、task 时先读 `guide` 的 rinto-spec-workflow。
+Requirement 的 description 保存背景、目标和验收描述，不另建同内容 PRD。Project 是业务系统；需求可拆成同项目下的子需求。生成 spec、plan、task 时先读 `guide` 的 rinto-spec-workflow。
 
 ## 定位与读取
 
@@ -30,13 +30,13 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 用 `doc_show` 读完整正文及 `base_revision_id`。文档必须已采纳、未归档、kind=task，归属开放叶子需求。草稿先让用户在网页采纳；同步不能替代采纳。
 
-`project_show` 获取已登记的 Repo ID。检查需求现有任务和所有 task 文档，编号在同一需求内跨文档、跨批次唯一，不能每批重从 T001 开始。用 `task_list` 按项目或文档取候选，再核对需求归属。
+检查需求现有任务和所有 task 文档，编号在同一需求内跨文档、跨批次唯一，不能每批重从 T001 开始。用 `task_list` 按项目或文档取候选，再核对需求归属。
 
-调用 `task_sync`，参数为 document_id、实际阅读的 base_revision_id 和 tasks 数组。每项含稳定 key、title、repo_id、可选 description；title 必须保留完整编号前缀，例如 key=T001 对应标题“T001 实现验证码校验”。提交前核对正文编号、key、标题一致。每个任务只属于一个 Repo；跨 Repo 工作拆成独立条目。
+调用 `task_sync`，参数为 document_id、实际阅读的 base_revision_id 和 tasks 数组。每项含稳定 key、title、可选 description；title 必须保留完整编号前缀，例如 key=T001 对应标题“T001 实现验证码校验”。提交前核对正文编号、key、标题一致。任务按可独立验收的业务范围拆分。
 
 系统不解析 Markdown、复选框或依赖声明。只同步明确的执行条目，不把待决事项和剩余范围变成任务。同一文档的 key 标识同一任务，不能为规避冲突换 key 或文档。没有编号先提案修正文档，采纳后同步。
 
-同步只更新无冲突的未开始任务的标题、说明和 Repo；不覆盖估时、负责人、排期、状态、依赖。遗漏不删任务，已删除任务不重建。人工修改、已开始工作或版本冲突会拒绝整个批次；报告具体问题，不用 `task_create` 或 `task_update` 绕过。stale_document 必须重读正文，不能只换 revision ID。
+同步只更新无冲突的未开始任务的标题和说明；不覆盖估时、负责人、排期、状态、依赖。遗漏不删任务，已删除任务不重建。人工修改、已开始工作或版本冲突会拒绝整个批次；报告具体问题，不用 `task_create` 或 `task_update` 绕过。stale_document 必须重读正文，不能只换 revision ID。
 
 ## 人员与进度
 

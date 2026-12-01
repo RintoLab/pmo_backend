@@ -13,8 +13,7 @@ defmodule RintoPMOWeb.V1.TaskWbsRemovalTest do
 
     attrs = %{
       title: "Executable task",
-      requirement_id: task.requirement_id,
-      repo_id: task.repo_id
+      requirement_id: task.requirement_id
     }
 
     for {field, value} <- [{:kind, "summary"}, {:parent_id, task.id}] do

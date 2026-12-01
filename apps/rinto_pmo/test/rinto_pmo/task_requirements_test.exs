@@ -64,8 +64,7 @@ defmodule RintoPMO.TaskRequirementsTest do
       assert {:error, chset} =
                Tasks.create_task(project, %{
                  title: "Work",
-                 requirement_id: id,
-                 repo_id: task_repo(project).id
+                 requirement_id: id
                })
 
       assert errors_on(chset).requirement_id
@@ -76,8 +75,7 @@ defmodule RintoPMO.TaskRequirementsTest do
     assert {:ok, task} =
              Tasks.create_task(project, %{
                title: "Work",
-               requirement_id: requirement.id,
-               repo_id: task_repo(project).id
+               requirement_id: requirement.id
              })
 
     assert Requirements.get_requirement!(requirement.id).status == :analyzed

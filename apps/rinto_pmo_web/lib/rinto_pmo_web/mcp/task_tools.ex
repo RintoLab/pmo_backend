@@ -35,8 +35,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
     :assignee_id,
     :priority,
     :planned_start_on,
-    :requirement_id,
-    :repo_id
+    :requirement_id
   ]
 
   @estimate %{
@@ -64,7 +63,6 @@ defmodule RintoPMOWeb.MCP.TaskTools do
       "type" => ["string", "null"],
       "description" => "The detail, as Markdown"
     },
-    "repo_id" => Schema.uuid("The single repository this task belongs to"),
     "document_id" => %{
       "type" => ["string", "null"],
       "description" => "The document this work implements"
@@ -124,7 +122,6 @@ defmodule RintoPMOWeb.MCP.TaskTools do
               "type" => "boolean",
               "description" => "Only the token's own tasks; not with `assignee_id`"
             },
-            "repo_id" => %{"type" => "string"},
             "document_id" => %{"type" => "string"},
             "live" => %{
               "type" => "boolean",
@@ -160,8 +157,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
       Tool.new("task_create", &__MODULE__.task_create/2,
         title: "Create a task",
         description:
-          "Creates an open task under a leaf requirement and one of the project's " <>
-            "repositories. `requirement_id` and `repo_id` are required. Priority is " <>
+          "Creates an open task under a leaf requirement. `requirement_id` is required. Priority is " <>
             "inherited from the requirement and cannot be set here.",
         input_schema:
           object(
@@ -170,7 +166,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
               "description" => "The project the task belongs to"
             })
             |> Map.put("requirement_id", Schema.uuid("An open leaf requirement in this project")),
-            ["project_slug", "title", "requirement_id", "repo_id"]
+            ["project_slug", "title", "requirement_id"]
           )
       ),
       Tool.new("task_update", &__MODULE__.task_update/2,
@@ -186,7 +182,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
         description:
           "Applies structured work read from an adopted task document. The document must " <>
             "be an unarchived, adopted `task` document with an open leaf requirement. Keys " <>
-            "must stay stable across revisions. Only title, description and repo may change; " <>
+            "must stay stable across revisions. Only title and description may change; " <>
             "manual edits and started work cause an atomic conflict. Omitted items and " <>
             "execution fields are preserved.",
         input_schema: %{
@@ -208,10 +204,9 @@ defmodule RintoPMOWeb.MCP.TaskTools do
                     "description" => "Stable identifier within this document, for example T001"
                   },
                   "title" => %{"type" => "string", "minLength" => 1, "maxLength" => 255},
-                  "description" => %{"type" => ["string", "null"]},
-                  "repo_id" => Schema.uuid("The repository this item's task belongs to")
+                  "description" => %{"type" => ["string", "null"]}
                 },
-                "required" => ["key", "title", "repo_id"],
+                "required" => ["key", "title"],
                 "additionalProperties" => false
               }
             }

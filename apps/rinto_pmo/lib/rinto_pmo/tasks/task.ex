@@ -1,5 +1,5 @@
 defmodule RintoPMO.Tasks.Task do
-  @moduledoc "An executable task owned by a leaf requirement and one repository."
+  @moduledoc "An executable task owned by a leaf requirement."
 
   use RintoPMO, :schema
 
@@ -75,7 +75,6 @@ defmodule RintoPMO.Tasks.Task do
 
     belongs_to :project, Project
     belongs_to :requirement, RintoPMO.Requirements.Requirement
-    belongs_to :repo, RintoPMO.Projects.ProjectRepo
     belongs_to :document, Document
     belongs_to :assignee, Actor
 
@@ -164,7 +163,6 @@ defmodule RintoPMO.Tasks.Task do
       :title,
       :description,
       :document_id,
-      :repo_id,
       :assignee_id,
       :due_on,
       :estimate_optimistic,
@@ -174,7 +172,7 @@ defmodule RintoPMO.Tasks.Task do
       :actual_minutes,
       :planned_start_on
     ])
-    |> validate_required([:title, :requirement_id, :repo_id])
+    |> validate_required([:title, :requirement_id])
     |> validate_length(:title, min: 1, max: 255)
     |> reject_input(attrs, :kind, "is no longer supported; tasks are executable work")
     |> reject_input(attrs, :parent_id, "is no longer supported; use requirement_id")
@@ -183,7 +181,6 @@ defmodule RintoPMO.Tasks.Task do
     |> put_assigned_at()
     |> foreign_key_constraint(:project_id)
     |> foreign_key_constraint(:requirement_id)
-    |> foreign_key_constraint(:repo_id)
     |> foreign_key_constraint(:document_id)
     |> foreign_key_constraint(:assignee_id)
   end

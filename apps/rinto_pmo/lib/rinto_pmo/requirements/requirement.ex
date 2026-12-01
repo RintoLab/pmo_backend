@@ -1,7 +1,6 @@
 defmodule RintoPMO.Requirements.Requirement do
   @moduledoc """
-  A requirement belongs to a Project (the business system). Repository scope
-  is derived from tasks. Status is a reversible progress marker, not an execution gate.
+  A requirement belongs to a Project (the business system). Status is a reversible progress marker, not an execution gate.
   """
   use RintoPMO, :schema
 

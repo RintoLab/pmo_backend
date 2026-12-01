@@ -70,9 +70,9 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
       assert {:ok, %{tasks: []}} = call(@server, "task_list", %{"project_slug" => project.slug})
     end
 
-    test "an id that is not one is refused as REST refuses it" do
-      assert refusal!(call(@server, "task_list", %{"repo_id" => "nope"})) ==
-               "server returned 400 (bad_request): The request is invalid.\n  repo_id: is invalid"
+    test "an invalid document id is refused as REST refuses it" do
+      assert refusal!(call(@server, "task_list", %{"document_id" => "nope"})) =~
+               "document_id: is invalid"
     end
   end
 
@@ -135,8 +135,7 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
     test "creates the task in the project it names" do
       project = insert(:project)
       requirement = insert(:requirement, project: project)
-      repo = insert(:project_repo, project: project)
-      task = insert(:task, project: project, requirement: requirement, repo: repo)
+      task = insert(:task, project: project, requirement: requirement)
 
       expect(ProjectsMock, :get_active_project_by_slug!, fn _slug -> project end)
 
@@ -144,7 +143,6 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
         assert attrs == %{
                  "title" => "Wire the estimator",
                  "requirement_id" => requirement.id,
-                 "repo_id" => repo.id,
                  "difficulty" => 5
                }
 
@@ -156,7 +154,6 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
                  "project_slug" => project.slug,
                  "title" => "Wire the estimator",
                  "requirement_id" => requirement.id,
-                 "repo_id" => repo.id,
                  "difficulty" => 5
                })
 
@@ -189,20 +186,19 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
   describe "task_sync" do
     test "applies the document's items and returns what happened" do
       document = insert(:document)
-      repo_id = UUIDv7.generate()
 
       expect(DocumentsMock, :get_document!, fn _id -> document end)
 
       expect(TasksMock, :sync_document, fn ^document, attrs ->
         assert attrs == %{
                  "base_revision_id" => "01990000-0000-7000-8000-000000000031",
-                 "tasks" => [%{"key" => "T001", "title" => "One", "repo_id" => repo_id}]
+                 "tasks" => [%{"key" => "T001", "title" => "One"}]
                }
 
         {:ok, %{document_id: document.id, revision_id: UUIDv7.generate(), items: []}}
       end)
 
-      task = %{"key" => "T001", "title" => "One", "repo_id" => repo_id}
+      task = %{"key" => "T001", "title" => "One"}
 
       assert {:ok, sync} =
                call(@server, "task_sync", %{

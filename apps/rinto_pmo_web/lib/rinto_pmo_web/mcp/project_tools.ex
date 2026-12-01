@@ -1,11 +1,5 @@
 defmodule RintoPMOWeb.MCP.ProjectTools do
-  @moduledoc """
-  Finding a project and its repositories.
-
-  `project_show` returns repository metadata. A remote server cannot write a repository onto the caller's disk, so it gives the
-  caller what cloning needs -- the name, URL and id of every repository -- and
-  the agent runs git where it already is.
-  """
+  @moduledoc "Finding projects and reading their metadata."
 
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Reply
@@ -31,10 +25,7 @@ defmodule RintoPMOWeb.MCP.ProjectTools do
       ),
       Tool.new("project_show", &__MODULE__.project_show/2,
         title: "Show a project",
-        description:
-          "Shows one project's description and its repositories, each with the id a task " <>
-            "names and the git URL to clone. This is where an agent working locally finds " <>
-            "the code: there is no MCP tool that checks a repository out onto its disk.",
+        description: "Shows one project’s metadata.",
         input_schema: Schema.object(%{"slug" => Schema.string("The project's slug")}, ["slug"]),
         annotations: Tool.read_only()
       )
