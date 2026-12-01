@@ -15,7 +15,7 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHuman do
 
   The token is not this task's business, and never appears in its output. It is
   agreed in advance and configured on both ends -- `RINTO_TOKEN` for the
-  server, a config file for each client that calls it (`rinto-pmo config init`)
+  server, a bearer token for each client that calls it
   -- because there is no way to distribute a token from here: every client
   keeps its own copy, so a value this task invented would be a fourth thing to
   copy around rather than a source anybody reads. See `RintoPMO.Actors`.
@@ -84,7 +84,7 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHuman do
         token, start the server with it, and give the same value to each client:
 
           RINTO_TOKEN=<token> mix phx.server
-          rinto-pmo config init --api http://localhost:4000/api/v1
+          Authorization: Bearer <token> (client request header)
         """)
 
       _configured ->

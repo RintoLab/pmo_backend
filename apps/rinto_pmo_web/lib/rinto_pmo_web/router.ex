@@ -187,8 +187,7 @@ defmodule RintoPMOWeb.Router do
     # on why nothing merges a ranking across types.
     get "/search", SearchController, :index
 
-    # Adopting a scratch document as a formal one. A person's action, so it has
-    # no counterpart in the agent CLI.
+    # Adopting a scratch document as a formal one. A person's action.
     post "/documents/:id/formalize", DocumentController, :formalize
 
     # A person's bookmark: pinned documents always sort first. Not a status,
@@ -329,7 +328,7 @@ defmodule RintoPMOWeb.Router do
       only: [:index, :show, :create, :update, :delete]
   end
 
-  # The same system over MCP, for agents that call tools instead of a CLI.
+  # The same system over MCP, for tool clients.
   #
   # Outside the `:api` pipeline on purpose: `:accepts ["json"]` would refuse the
   # event streams an MCP client may open, and `ActorToken` halts with its own

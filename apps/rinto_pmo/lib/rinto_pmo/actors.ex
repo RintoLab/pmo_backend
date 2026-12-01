@@ -13,7 +13,7 @@ defmodule RintoPMO.Actors do
 
   One token, agreed in advance, given to the server as `RINTO_TOKEN` and
   written by hand into the configuration of everything that calls it -- the
-  CLI, the editor, the browser. Nothing here issues, stores, or hands one out.
+  MCP client, the editor, the browser. Nothing here issues, stores, or hands one out.
 
   That is what the shape of this system actually is. A token cannot be
   *distributed* from here: every client keeps its own copy in its own config

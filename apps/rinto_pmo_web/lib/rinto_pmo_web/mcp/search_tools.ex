@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.MCP.SearchTools do
   @moduledoc """
   Finding things by what they mean.
 
-  The tool is `rinto-pmo search` over MCP, calling what
+  The search tool calls what
   `RintoPMOWeb.V1.SearchController` calls: `RintoPMO.Search.search/2`, with the
   controller's own parameter parser (`RintoPMOWeb.V1.SearchParams`) reading the
   same scope and limits. Results are rendered by `SearchJSON`, whose `uri` is

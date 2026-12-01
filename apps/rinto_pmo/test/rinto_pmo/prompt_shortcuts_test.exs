@@ -34,7 +34,7 @@ defmodule RintoPMO.PromptShortcutsTest do
 
     for shortcut <- workflow do
       assert shortcut.prompt =~ "rinto-spec-workflow"
-      assert shortcut.prompt =~ "requirement show"
+      assert shortcut.prompt =~ "requirement_show"
     end
 
     plan = Enum.find(workflow, &(&1.label == "设计方案"))
@@ -121,7 +121,7 @@ defmodule RintoPMO.PromptShortcutsTest do
 
       assert {:created, act} = outcome_for(outcomes, "按批注提案")
       assert act.resource_type == "annotation"
-      assert act.prompt =~ "rinto-pmo doc propose"
+      assert act.prompt =~ "doc_propose"
       assert act.prompt == act.default_prompt
     end
 
@@ -136,12 +136,12 @@ defmodule RintoPMO.PromptShortcutsTest do
       assert act.prompt =~ "一条都不清楚就一条都不提"
 
       # Confirming a note is the person's act, and the preset has to say so:
-      # nothing in the CLI would stop it, because there is no verb for it.
+      # the review decision still belongs to the person.
       assert act.prompt =~ "不要确认批注"
 
-      assert act.prompt =~ "--with-block-ids"
+      assert act.prompt =~ "with_block_ids"
       refute act.prompt =~ "--working"
-      assert act.prompt =~ "--base-revision-id"
+      assert act.prompt =~ "base_revision_id"
     end
   end
 
@@ -176,23 +176,20 @@ defmodule RintoPMO.PromptShortcutsTest do
       # proposals in, one more out, on the block they are arguing over. Losing
       # the command or the block scope would leave it answering in prose.
 
-      assert conflict.prompt =~ "rinto-pmo doc propose"
-      assert conflict.prompt =~ "--block"
-      assert conflict.prompt =~ "--base-revision-id"
+      assert conflict.prompt =~ "doc_propose"
+      assert conflict.prompt =~ "block_id"
+      assert conflict.prompt =~ "base_revision_id"
 
       # Real ids come from a read; the `[block:b1]` in the expansion is a label.
-      assert conflict.prompt =~ "--with-block-ids"
+      assert conflict.prompt =~ "with_block_ids"
 
-      # The command is four lines joined by shell continuations. A single `\`
-      # in the source would be a *heredoc* continuation instead, folding the
-      # example onto one line and eating the backslashes on the way.
-      assert conflict.prompt =~ "<document-id> \\\n"
+      assert conflict.prompt =~ "doc_propose(document_id, base_revision_id, block_id, body:"
     end
 
     test "the review one writes nothing and says so" do
       {:created, review} = outcome_for(Presets.seed(), "提案评审")
 
-      refute review.prompt =~ "rinto-pmo doc propose"
+      refute review.prompt =~ "doc_propose"
       assert review.prompt =~ "只做评审"
     end
 
@@ -264,15 +261,15 @@ defmodule RintoPMO.PromptShortcutsTest do
     test "the proposal one proposes on the cited conflict" do
       {:created, cited} = outcome_for(Presets.seed(), "解决冲突")
 
-      assert cited.prompt =~ "rinto-pmo doc propose"
-      assert cited.prompt =~ "--block"
-      assert cited.prompt =~ "--base-revision-id"
-      assert cited.prompt =~ "--with-block-ids"
+      assert cited.prompt =~ "doc_propose"
+      assert cited.prompt =~ "block_id"
+      assert cited.prompt =~ "base_revision_id"
+      assert cited.prompt =~ "with_block_ids"
       assert cited.prompt =~ "不要 adopt"
-      assert cited.prompt =~ "<document-id> \\\n"
+      assert cited.prompt =~ "doc_propose(document_id, base_revision_id, block_id, body:"
 
       # It merges what was cited, not every argument on the document.
-      refute cited.prompt =~ "rinto-pmo doc contentions"
+      refute cited.prompt =~ "doc_contentions"
     end
 
     test "the document one finds every conflict before it proposes" do
@@ -280,17 +277,17 @@ defmodule RintoPMO.PromptShortcutsTest do
 
       # The cited document contains committed text, not candidate wording.
       # Without these two reads the preset would be guessing from ids.
-      assert whole.prompt =~ "rinto-pmo doc contentions"
-      assert whole.prompt =~ "rinto-pmo doc proposal <document-id>"
-      refute whole.prompt =~ "rinto-pmo doc proposals"
+      assert whole.prompt =~ "doc_contentions"
+      assert whole.prompt =~ "doc_proposal(document_id, proposal_id)"
+      refute whole.prompt =~ "doc_proposals"
 
-      assert whole.prompt =~ "rinto-pmo doc propose"
-      assert whole.prompt =~ "--block"
-      assert whole.prompt =~ "--base-revision-id"
-      assert whole.prompt =~ "--with-block-ids"
+      assert whole.prompt =~ "doc_propose"
+      assert whole.prompt =~ "block_id"
+      assert whole.prompt =~ "base_revision_id"
+      assert whole.prompt =~ "with_block_ids"
       refute whole.prompt =~ "--working"
       assert whole.prompt =~ "不要 adopt"
-      assert whole.prompt =~ "<document-id> \\\n"
+      assert whole.prompt =~ "doc_propose(document_id, base_revision_id, block_id, body:"
     end
   end
 

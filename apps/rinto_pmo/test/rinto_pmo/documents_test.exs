@@ -136,10 +136,6 @@ defmodule RintoPMO.DocumentsTest do
     end
   end
 
-  # A write made inside a topic is by that topic's assistant; one made outside
-  # any topic is by whoever says so. The CLI is configured with the server's
-  # human actor, so without this a topic-bound client would have
-  # credited its documents to a person.
   describe "who a new document is by" do
     test "credits the named actor when there is no topic" do
       actor = insert(:actor)

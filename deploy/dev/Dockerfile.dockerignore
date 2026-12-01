@@ -1,4 +1,4 @@
-# Default-deny the worktree; never send .git, dotenv, CLI config or build caches.
+# Default-deny the worktree; never send .git, dotenv, local credentials or build caches.
 **
 !.formatter.exs
 !VERSION

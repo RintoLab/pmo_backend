@@ -6,26 +6,11 @@ This is a web application written using the Phoenix web framework.
 - Keep `openapi.yaml` synchronized with every REST API or response-format change
 - Use the already included and available `:req` (`Req`) library for HTTP requests, **avoid** `:httpoison`, `:tesla`, and `:httpc`. Req is included by default and is the preferred HTTP client for Phoenix apps
 
-### Local development and the CLI
+### Local development
 
 - For cross-worktree frontend/backend pairing, see the [isolated development guide](deploy/dev/README.md) for Compose, private Tidewave MCP registration, identity checks and cleanup.
-- The production Rinto system manages this project's real tasks and documents.
-  Use the installed `rinto-pmo` for that work, including while editing this repository.
-- Run `mise run cli:build` before first using the development CLI and after changing
-  `cli/` sources. Also rebuild after changing `skills/` when testing the CLI's embedded
-  skills or its `skill install` / `skill sync` commands. The binary is
-  `cli/target/debug/rinto-pmo`; this task does not install it globally.
-- Run `mise run dev` to start Phoenix. It only runs `mix phx.server` with task-scoped
-  environment variables; it never builds the CLI or installs skills. Building the CLI is a separate, explicit task.
-- `skills/<bundle>/<skill>/SKILL.md` is the only source registry. The CLI build
-  discovers and embeds every bundle automatically. Do not duplicate individual skill names in application code.
-- Run development CLI commands with `mise run rinto-pmo:dev -- <args>`.
-  This task selects `cli/target/debug/rinto-pmo` and `config/cli.json`, clears inherited connection and topic variables, and fails when the local CLI has
-  not been built. For example: `mise run rinto-pmo:dev -- task list`.
-- Initialize the development CLI configuration against the running local API with
-  `RINTO_CONFIG="$PWD/config/cli.json" cli/target/debug/rinto-pmo config init --api http://localhost:4000/api/v1`.
-  Supply the development server's token when prompted. For manual development CLI
-  calls, prefix the local binary with the same `RINTO_CONFIG` variable.
+- Start Phoenix with `mise run dev`. Use the PMO MCP tools for project tasks and documents.
+- Keep `skills/<bundle>/<skill>/SKILL.md` metadata and its `MCP.md` companion together: the MCP guide embeds both at compile time.
 - Every repository task must extend mise's `development` task template. It sources
   `.env.dev` with Bash; that file first sources `.env`, then sets development
   overrides. Copy `.env.dev.example` to `.env.dev` when setting up a checkout.

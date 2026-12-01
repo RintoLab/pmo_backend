@@ -12,8 +12,7 @@ defmodule RintoPMOWeb.MCP.Server do
   authenticator, is this module. Each address is a separate MCP server to a
   client: its own handshake, its own tool list, its own instructions.
 
-  The workflow guides the CLI installs as skills travel through here too, as
-  the `guide` tool: the server instructions list them, and a client reads one
+  The `guide` tool serves the workflow guides: the server instructions list them, and a client reads one
   when it needs it. Nothing has to be installed on the client, and a guide can
   never describe a tool its server does not have -- both ship in one release.
 

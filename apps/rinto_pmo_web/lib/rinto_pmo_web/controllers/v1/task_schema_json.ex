@@ -41,8 +41,7 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
       "$schema" => @dialect,
       title: "TaskCreateInput",
       description: """
-      The body of `POST /projects/{slug}/tasks`, which is the file
-      `rinto-pmo task create --input FILE` reads. `title`, `requirement_id` and `repo_id` are required. Priority is inherited from that leaf requirement.
+      The body of `POST /projects/{slug}/tasks`. `title`, `requirement_id` and `repo_id` are required. Priority is inherited from that leaf requirement.
       """,
       type: "object",
       required: ["title", "requirement_id", "repo_id"],
@@ -125,8 +124,7 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
       "$schema" => @dialect,
       title: "TaskUpdateInput",
       description: """
-      The body of `PATCH /tasks/{id}`, which is the file
-      `rinto-pmo task update --input FILE` reads. Every field is optional;
+      The body of `PATCH /tasks/{id}`. Every field is optional;
       what is absent is left alone, and an explicit `null` clears.
 
       Status moves only through task start, complete, cancel and reopen.

@@ -251,13 +251,13 @@ if config_env() == :prod do
   # The origins a browser may open the socket from, which is not the same thing
   # as `url[host]` below. The frontend is served same-origin under its own name
   # and only ever talks to that one; this API answers to a different name, which
-  # is what the CLI dials. `check_origin: true` -- the default -- compares the
+  # is what API clients use. `check_origin: true` -- the default -- compares the
   # `Origin` header against `url[host]` with a plain string equality, so leaving
   # it to that refuses every browser with a 403, raised inside the transport
   # before `RintoPMOWeb.ChatSocket.connect/3` is ever reached.
   #
   # Only browsers send `Origin`, and a request carrying none is let through
-  # whatever this says -- so the CLI is unaffected either way, and a wrong value
+  # whatever this says -- so non-browser clients are unaffected either way, and a wrong value
   # here stays invisible until the first browser opens a socket.
   #
   # Comma-separated absolute origins, each with its scheme. A leading `*.` label

@@ -113,7 +113,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert text =~ " 1. # One"
     end
 
-    test "a blank body is refused here, as the CLI refuses it" do
+    test "rejects a blank document body" do
       assert refusal!(call(@server, "doc_create", %{"title" => "Rollout", "body" => "  "})) =~
                "body has no content to write"
     end

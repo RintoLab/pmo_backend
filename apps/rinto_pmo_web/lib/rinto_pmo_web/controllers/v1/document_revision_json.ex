@@ -59,8 +59,6 @@ defmodule RintoPMOWeb.V1.DocumentRevisionJSON do
       parent_id: revision.parent_id,
       title: revision.title,
       change_summary: revision.change_summary,
-      # Which discussion produced this. "What did that discussion change?" is
-      # then a query rather than an entity anyone had to store.
       inserted_at: revision.inserted_at
     }
   end

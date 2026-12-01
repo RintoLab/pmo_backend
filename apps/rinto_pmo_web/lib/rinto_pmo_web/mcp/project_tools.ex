@@ -2,8 +2,7 @@ defmodule RintoPMOWeb.MCP.ProjectTools do
   @moduledoc """
   Finding a project and its repositories.
 
-  `project_show` is the answer to `rinto-pmo repo checkout` over MCP: a remote
-  server cannot write a repository onto the caller's disk, so it gives the
+  `project_show` returns repository metadata. A remote server cannot write a repository onto the caller's disk, so it gives the
   caller what cloning needs -- the name, URL and id of every repository -- and
   the agent runs git where it already is.
   """

@@ -3,7 +3,7 @@ defmodule RintoPMOWeb.V1.AnnotationFilter do
   Reads an annotation list's filters out of request parameters.
 
   Shared by `RintoPMOWeb.V1.AnnotationController` and the MCP document tools.
-  `confirmed` is one boolean with two spellings in the CLI; over HTTP it is the
+  `confirmed` is one boolean; over HTTP it is the
   query parameter `confirmed=true|false`, and over MCP it is a typed boolean
   converted back to that string.
   """

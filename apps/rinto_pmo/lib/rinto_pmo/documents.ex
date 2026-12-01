@@ -171,7 +171,7 @@ defmodule RintoPMO.Documents do
 
   ## A person's action
 
-  Reachable only over HTTP, with no counterpart in the agent CLI -- the same
+  A human action over HTTP -- the same
   rule `formalize_document/1` follows. Which project a document belongs to is
   the judgement an author got wrong, so an author is not the one who gets to
   correct it.
@@ -256,8 +256,7 @@ defmodule RintoPMO.Documents do
 
   A person's bookmark, not a judgement about the content: pinning does not
   adopt the document, unpinning does not archive it, and nothing about the
-  revision history moves. Reachable only over HTTP, with no counterpart in
-  the agent CLI -- the same rule `formalize_document/1` follows.
+  revision history moves. A human action over HTTP -- the same rule `formalize_document/1` follows.
   """
   @impl true
   def pin_document(%Document{} = document) do

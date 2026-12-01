@@ -4,13 +4,13 @@ defmodule RintoPMOWeb.MCP.Reply do
 
   A refusal from the domain -- a task somebody else claimed, a stale revision,
   a field that does not validate -- is a tool *result* marked as an error, with
-  the server's own wording, the same line the CLI prints:
+  the server's own wording:
 
       server returned 409 (task_already_claimed): The task is already claimed.
 
   Not a protocol error: the model is the one that has to decide what to do
   about a conflict, so it has to be able to read it. Nothing here retries or
-  rewrites one, for the reason the CLI gives in `docs/ai-document-cli.md`.
+  rewrites one.
 
   The codes, statuses and messages are `RintoPMOWeb.ErrorJSON`'s, and changeset
   errors go through `RintoPMOWeb.ChangesetJSON` -- the catalog the REST API
@@ -20,7 +20,7 @@ defmodule RintoPMOWeb.MCP.Reply do
   alias FastestMCP.Tools.Result
   alias RintoPMOWeb.ErrorJSON
 
-  # A cap rather than everything, as in the CLI: one bad block in a long
+  # Limit error details: one bad block in a long
   # document can produce a detail per field.
   @max_details 10
 
@@ -62,8 +62,7 @@ defmodule RintoPMOWeb.MCP.Reply do
   @doc """
   A view's map with string keys, as a client of `/api/v1` receives it.
 
-  The text formatters read the views' output the way the CLI reads a response,
-  so they are written against the same shape and cannot drift from it.
+  Formatters consume the same shape as REST clients.
   """
   @spec as_json(map()) :: map()
   def as_json(view), do: view |> JSON.encode!() |> JSON.decode!()
@@ -97,8 +96,7 @@ defmodule RintoPMOWeb.MCP.Reply do
 
   defp changeset_details(changeset), do: RintoPMOWeb.ChangesetJSON.translate_errors(changeset)
 
-  # `field: message` lines, nested by association, as the CLI's
-  # `flatten_details` prints them. A string list is a leaf, not a list to index.
+  # `field: message` lines, nested by association. A string list is a leaf, not a list to index.
   defp flatten(value, path) when is_map(value) do
     Enum.flat_map(value, fn {field, nested} -> flatten(nested, join(path, field)) end)
   end

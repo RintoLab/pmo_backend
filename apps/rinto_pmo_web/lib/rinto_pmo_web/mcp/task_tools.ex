@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
   @moduledoc """
   The work pool, and moving one's own work through it.
 
-  Each tool is the CLI command of the same name, calling what
+  The task tools call what
   `RintoPMOWeb.V1.TaskController` calls: the list goes through the controller's
   own filter parser (`RintoPMOWeb.V1.TaskFilter`), and every task comes back as
   `RintoPMOWeb.V1.TaskJSON` renders it. Who claims, starts, completes or
@@ -10,8 +10,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
   follows.
 
   `task_create` and `task_update` take the fields the API's task schema
-  describes instead of a JSON file: over MCP the tool's own input schema is
-  that shape, so `rinto-pmo task schema` has no counterpart here.
+  describes. The tool input schema exposes these fields directly.
   """
 
   alias RintoPMO.Tasks.Task
@@ -26,7 +25,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
 
   @task_id %{"type" => "string", "description" => "The task's id"}
 
-  # What a row of the list says. The CLI prints id, status, assignee and title;
+  # What a row of the list says. It includes id, status, assignee and title;
   # the plan's own columns are here too because `sort: "plan"` sends an agent to
   # the first row, and it should be able to see why that row is first.
   @summary_fields [
@@ -428,7 +427,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
     end)
   end
 
-  # `mine` is the CLI's spelling of "the actor this token is"; the server knows
+  # `mine` means "the actor this token is"; the server knows
   # that actor, so the caller does not have to look it up first.
   defp resolve_mine(%{"mine" => true, "assignee_id" => id}, _ctx) when not is_nil(id) do
     Reply.input_error("pass mine or assignee_id, not both")
