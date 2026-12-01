@@ -115,10 +115,8 @@ defmodule RintoPMO.ReferencesTest do
       end
     end
 
-    test "a conversation may be linked to but not expanded" do
-      conversation = References.types()["conversation"]
-      assert conversation.linkable
-      refute conversation.expandable
+    test "local conversations are no longer addressable" do
+      refute Map.has_key?(References.types(), "conversation")
     end
 
     test "worksets are addressable without expanding their temporary documents" do

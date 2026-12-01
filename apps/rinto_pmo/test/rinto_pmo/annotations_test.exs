@@ -384,22 +384,6 @@ defmodule RintoPMO.AnnotationsTest do
       :ok
     end
 
-    test "signs as the stand-in AI when the note comes from a topic" do
-      %{document: document} = document_with_blocks(["## One\n\nText"])
-      signatory = default_assistant()
-      caller = insert(:actor)
-
-      assert {:ok, annotation} =
-               Annotations.create_annotation(document, %{
-                 "actor_id" => caller.id,
-                 "conversation_id" => Ecto.UUID.generate(),
-                 "content" => "This contradicts the section above."
-               })
-
-      assert annotation.actor_id == signatory.id
-      refute annotation.actor_id == caller.id
-    end
-
     test "snapshots the block's text when the caller named a block but no text" do
       %{document: document, blocks: [block | _rest]} = document_with_blocks(["## One\n\nText"])
       default_assistant()
@@ -473,22 +457,6 @@ defmodule RintoPMO.AnnotationsTest do
       :ok
     end
 
-    test "signs as the stand-in AI when the reply comes from a topic" do
-      annotation = insert(:annotation)
-      signatory = default_assistant()
-      caller = insert(:actor)
-
-      assert {:ok, reply} =
-               Annotations.create_reply(annotation, %{
-                 "actor_id" => caller.id,
-                 "conversation_id" => Ecto.UUID.generate(),
-                 "content" => "The section above already says the opposite."
-               })
-
-      assert reply.actor_id == signatory.id
-      refute reply.actor_id == caller.id
-    end
-
     test "keeps the caller when there is no topic" do
       annotation = insert(:annotation)
       default_assistant()
@@ -506,33 +474,6 @@ defmodule RintoPMO.AnnotationsTest do
     # Nothing stores the topic, and signing no longer depends on which
     # assistant it was configured with, so `conversation_id` says only "a model
     # is writing this". Looking the topic up would not make that truer.
-    test "does not look the topic up" do
-      annotation = insert(:annotation)
-      signatory = default_assistant()
-
-      assert {:ok, reply} =
-               Annotations.create_reply(annotation, %{
-                 "actor_id" => insert(:actor).id,
-                 "conversation_id" => Ecto.UUID.generate(),
-                 "content" => "Still signed."
-               })
-
-      assert reply.actor_id == signatory.id
-    end
-
-    test "refuses when setup never made the stand-in" do
-      annotation = insert(:annotation)
-      conversation_id = Ecto.UUID.generate()
-
-      assert {:error, :default_assistant_missing, details} =
-               Annotations.create_reply(annotation, %{
-                 "actor_id" => insert(:actor).id,
-                 "conversation_id" => conversation_id,
-                 "content" => "Nobody signs this."
-               })
-
-      assert details.conversation_id == conversation_id
-    end
   end
 
   defp document_with_blocks(sections) do

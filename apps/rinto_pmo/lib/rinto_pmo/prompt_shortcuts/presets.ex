@@ -52,7 +52,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   the model picks a merge from the document as a whole and proposes it. One is
   offered against the cited proposals; the other is offered against the document,
   and has to find every remaining argument first -- `doc contentions` for the
-  pairs, `doc proposal` for the wording `doc show --working` withholds. A shortcut
+  pairs, `doc proposal` for each candidate’s proposed wording. A shortcut
   is one `resource_type`, so they are two rows rather than one that belongs to
   both. The rest answer in prose.
 
@@ -396,8 +396,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       ## 读每条在争的提案
 
-      引用里的文档是已发布的正文，不含别人提的改法。`doc show --working` 也只代入
-      你这个话题自己的提案，别人要改成什么样不在那里。对组里每一条：
+      引用里的文档是已发布的正文，不包含待审候选的文字。对组里每一条：
 
           rinto-pmo doc proposal <document-id> <proposal-id>
 
@@ -414,7 +413,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       取正文和 `base_revision_id`：
 
-          rinto-pmo doc show <document-id> --with-block-ids --working
+          rinto-pmo doc show <document-id> --with-block-ids
 
       `base_revision_id` 原样传给下一步，不要另外查一个"最新的"顶上。
 
@@ -428,8 +427,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       争的是标题而不是某一段时，用 `--title`，不要传 `--block`。
 
-      **一个 block 只提一条。** 你这个话题在同一个 block 上只挂得住一条 live
-      提案，再提一次是替换掉自己上一条，不是多一个候选。
+      **一个 block 只提一条。** 再提一次会产生独立候选，不会撤回上一条。
 
       写正文时：
 
@@ -481,10 +479,9 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       先读回文档，一次拿到真的 block id 和 `base_revision_id`：
 
-          rinto-pmo doc show <document-id> --with-block-ids --working
+          rinto-pmo doc show <document-id> --with-block-ids
 
-      `--working` 不能省。`doc show` 给的是已发布的正文，不含你自己挂着的提案，
-      拿它去改等于把上一轮的改动当成没提过，而且不会报错。提示词里的 `[block:b3]`
+      `doc show` 给的是已发布的正文；提案应用前要由人审阅。提示词里的 `[block:b3]`
       是给人读的标签，**不是 id**。
 
       **默认传整篇：**
@@ -505,8 +502,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
             --body one-section.md \\
             --base-revision-id <上面读到的值>
 
-      响应里的 `superseded` 非空，说明本轮撤下了你上一轮的某些提案 —— 看一眼有没有
-      漏掉仍然想保留的改动。
+      再次提交前先检查现有候选，避免重复提案。
 
       ## 存疑的那些：问，不要提
 
@@ -598,7 +594,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       取正文和真的 block id：
 
-          rinto-pmo doc show <document-id> --with-block-ids --working
+          rinto-pmo doc show <document-id> --with-block-ids
 
       两样东西都在这一次输出里：每一段真实的 block id，以及 `base_revision_id: ...`
       那一行。提示词里的 `[block:b1]` 是给人读的标签，**不是 id**，编一个出来不会
@@ -613,8 +609,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
             --base-revision-id <上面读到的值> \\
             --change-summary "按讨论融合 N 条提案"
 
-      **一个 block 只提一条。** 你这个话题在同一个 block 上只挂得住一条 live
-      提案，再提一次是替换掉自己上一条，不是多一个候选。
+      **一个 block 只提一条。** 再提一次会产生独立候选，不会撤回上一条。
 
       写正文时：
 
@@ -673,7 +668,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       取正文和真的 block id：
 
-          rinto-pmo doc show <document-id> --with-block-ids --working
+          rinto-pmo doc show <document-id> --with-block-ids
 
       两样东西都在这一次输出里：每一段真实的 block id，以及 `base_revision_id: ...`
       那一行。提示词里的 `[block:b1]` 是给人读的标签，**不是 id**，编一个出来不会
@@ -690,8 +685,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       争的是标题而不是某一段时，用 `--title`，不要传 `--block`。
 
-      **一个 block 只提一条。** 你这个话题在同一个 block 上只挂得住一条 live
-      提案，再提一次是替换掉自己上一条，不是多一个候选。几个 block 各有各的争用，
+      **一个 block 只提一条。** 再提一次会产生独立候选，不会撤回上一条。几个 block 各有各的争用，
       每组各提一条。
 
       写正文时：

@@ -2,7 +2,6 @@ defmodule RintoPMO.LinksRebuildTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.Annotations
-  alias RintoPMO.Conversations
   alias RintoPMO.Documents
   alias RintoPMO.Links
   alias RintoPMO.Links.Link
@@ -62,13 +61,6 @@ defmodule RintoPMO.LinksRebuildTest do
       create_task(project, %{
         title: "甲",
         description: "依赖 [那个](#{uri("task", target.id)})"
-      })
-
-    {:ok, _message} =
-      Conversations.append_message(insert(:conversation), %{
-        actor_id: actor.id,
-        role: :user,
-        content: "看看 [这个](#{uri("task", target.id)})"
       })
 
     document
@@ -176,7 +168,7 @@ defmodule RintoPMO.LinksRebuildTest do
     assert tally["document"] > 0
     assert tally["annotation"] == 1
     assert tally["task"] > 0
-    assert tally["message"] == 1
+    refute Map.has_key?(tally, "message")
   end
 
   test "on an empty system produces an empty index" do

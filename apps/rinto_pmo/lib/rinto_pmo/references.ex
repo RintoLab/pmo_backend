@@ -18,7 +18,7 @@ defmodule RintoPMO.References do
 
       rinto://project/{slug}        rinto://task/{id}
       rinto://requirement/{id}      rinto://workset/{id}
-      rinto://document/{id}         rinto://conversation/{id}
+      rinto://document/{id}
       rinto://block/{id}            rinto://attachment/{id}
       rinto://annotation/{id}       rinto://proposal/{id}
 
@@ -111,12 +111,6 @@ defmodule RintoPMO.References do
     "requirement" => %{key: :id, linkable: true, expandable: true, searchable: false},
     # A workset is a purpose-scoped collection; its notes are read explicitly via workset tools.
     "workset" => %{key: :id, linkable: true, expandable: false, searchable: false},
-
-    # Linkable but not expandable, which is the distinction that lets a topic be
-    # cited at all. Expanding a conversation is what has no bottom -- every
-    # message in it carries references of its own -- and that is a property of
-    # expansion, not of naming the thing. See docs/api-frontend-guide.md.
-    "conversation" => %{key: :id, linkable: true, expandable: false, searchable: true},
 
     # Two types are linkable without a projection of their own, for opposite
     # reasons. An attachment has almost no text -- a filename -- and embedding

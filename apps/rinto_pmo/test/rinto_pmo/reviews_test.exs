@@ -125,7 +125,7 @@ defmodule RintoPMO.ReviewsTest do
 
   test "notes save immediately, preserve arbitrary Markdown and create no ordinary documents or work",
        %{review: review} do
-    counts = Enum.map(["documents", "conversations", "oban_jobs"], &Repo.aggregate(&1, :count))
+    counts = Enum.map(["documents", "oban_jobs"], &Repo.aggregate(&1, :count))
     text = "# Findings\n\n[Unresolved reference](rinto://document/#{UUIDv7.generate()})\n\n  "
     {:ok, document} = Reviews.create_document(review.id, %{title: " Roadmap ", markdown: text})
     assert document.title == "Roadmap"
@@ -134,7 +134,7 @@ defmodule RintoPMO.ReviewsTest do
     assert Reviews.get_review!(review.id).title == "Cross-session review"
     assert Reviews.get_review!(review.id).document_count == 1
 
-    assert Enum.map(["documents", "conversations", "oban_jobs"], &Repo.aggregate(&1, :count)) ==
+    assert Enum.map(["documents", "oban_jobs"], &Repo.aggregate(&1, :count)) ==
              counts
 
     [revision] = Reviews.list_revisions(review.id, document.id)

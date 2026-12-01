@@ -139,9 +139,8 @@ defmodule RintoPMO.PromptShortcutsTest do
       # nothing in the CLI would stop it, because there is no verb for it.
       assert act.prompt =~ "不要确认批注"
 
-      # Read first, and read the working copy -- a proposal computed against
-      # the published body silently drops this topic's own standing work.
-      assert act.prompt =~ "--with-block-ids --working"
+      assert act.prompt =~ "--with-block-ids"
+      refute act.prompt =~ "--working"
       assert act.prompt =~ "--base-revision-id"
     end
   end
@@ -279,7 +278,7 @@ defmodule RintoPMO.PromptShortcutsTest do
     test "the document one finds every conflict before it proposes" do
       {:created, whole} = outcome_for(Presets.seed(), "解决所有冲突")
 
-      # Rival wording is not in the cited document, and `--working` withholds it.
+      # The cited document contains committed text, not candidate wording.
       # Without these two reads the preset would be guessing from ids.
       assert whole.prompt =~ "rinto-pmo doc contentions"
       assert whole.prompt =~ "rinto-pmo doc proposal <document-id>"
@@ -288,7 +287,8 @@ defmodule RintoPMO.PromptShortcutsTest do
       assert whole.prompt =~ "rinto-pmo doc propose"
       assert whole.prompt =~ "--block"
       assert whole.prompt =~ "--base-revision-id"
-      assert whole.prompt =~ "--with-block-ids --working"
+      assert whole.prompt =~ "--with-block-ids"
+      refute whole.prompt =~ "--working"
       assert whole.prompt =~ "不要 adopt"
       assert whole.prompt =~ "<document-id> \\\n"
     end

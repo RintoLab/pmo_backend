@@ -40,7 +40,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       end
 
       tools = Toolsets.names(:all)
-      assert length(tools) == 80
+      assert length(tools) == 77
       refute "requirement_estimate" in tools
       refute "requirement_prioritize" in tools
       assert Toolsets.names(:dev) -- Toolsets.names(:all) == []
@@ -51,11 +51,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert "actor_list" in Toolsets.names(toolset)
       end
 
-      for toolset <- [:architect, :pm, :all] do
-        assert "topic_create" in Toolsets.names(toolset)
-      end
-
-      refute "topic_create" in Toolsets.names(:dev)
+      refute "topic_create" in Toolsets.names(:all)
     end
 
     test "guides are listed only on the servers that offer them" do
@@ -103,9 +99,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
       assert guide =~ "# 在 MCP 中写文档"
       assert guide =~ "`doc_create`"
-      assert guide =~ "`topic_create`"
-      assert guide =~ "`topic.id`"
-      assert guide =~ "`topic_id`"
+      refute guide =~ "`topic_create`"
       assert guide =~ "你写，人审"
       refute guide =~ "rinto-pmo "
     end
@@ -123,45 +117,6 @@ defmodule RintoPMOWeb.MCP.ServerTest do
     test "a guide from another toolset fails schema validation" do
       assert {:error, %FastestMCP.Error{code: :invalid_params}} =
                call(Toolsets.server(:dev), "guide", %{"name" => "rinto-code-reference"})
-    end
-  end
-
-  describe "the topic header" do
-    test "wins over a topic_id that disagrees with it" do
-      conversation_id = UUIDv7.generate()
-      other_id = UUIDv7.generate()
-
-      assert refusal!(
-               call(
-                 Toolsets.server(:all),
-                 "doc_propose",
-                 %{
-                   "document_id" => UUIDv7.generate(),
-                   "base_revision_id" => UUIDv7.generate(),
-                   "body" => "x",
-                   "topic_id" => other_id
-                 },
-                 caller(conversation_id)
-               )
-             ) =~ "only write to its own topic"
-    end
-
-    test "is used when the arguments name no topic" do
-      conversation_id = UUIDv7.generate()
-
-      assert refusal!(
-               call(
-                 Toolsets.server(:all),
-                 "doc_propose",
-                 %{
-                   "document_id" => UUIDv7.generate(),
-                   "base_revision_id" => UUIDv7.generate(),
-                   "title" => "New",
-                   "body" => "x"
-                 },
-                 caller(conversation_id)
-               )
-             ) =~ "nothing to propose"
     end
   end
 
@@ -193,6 +148,31 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       end
     end
 
+    test "an authenticated MCP client can initialize", %{conn: conn} do
+      params = %{
+        "protocolVersion" => "2025-11-25",
+        "capabilities" => %{},
+        "clientInfo" => %{"name" => "upgrade-check", "version" => "1"}
+      }
+
+      conn =
+        conn
+        |> put_req_header("accept", "application/json, text/event-stream")
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/mcp/all",
+          JSON.encode!(%{
+            "jsonrpc" => "2.0",
+            "id" => 1,
+            "method" => "initialize",
+            "params" => params
+          })
+        )
+
+      assert %{"result" => %{"protocolVersion" => _, "serverInfo" => %{"name" => _}}} =
+               json_response(conn, 200)
+    end
+
     test "answers a missing token with the challenge MCP clients look for" do
       conn = mcp_request(build_conn(), "/mcp/all", "tools/list")
 
@@ -200,7 +180,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert [_challenge] = get_resp_header(conn, "www-authenticate")
     end
 
-    test "carries the topic header to the tool", %{conn: conn} do
+    test "an obsolete header does not change proposal validation", %{conn: conn} do
       conversation_id = UUIDv7.generate()
 
       conn =

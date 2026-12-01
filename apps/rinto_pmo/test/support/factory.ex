@@ -7,9 +7,6 @@ defmodule RintoPMO.Factory do
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
   alias RintoPMO.Attachments.Attachment
-  alias RintoPMO.Conversations.Conversation
-  alias RintoPMO.Conversations.Message
-  alias RintoPMO.Conversations.MessageRef
   alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
@@ -25,19 +22,6 @@ defmodule RintoPMO.Factory do
       kind: :human,
       name: sequence(:actor_name, &"Actor #{&1}")
     }
-  end
-
-  @doc "Constructs a preserved legacy row without pretending new chats are locally writable."
-  def insert_legacy_chat do
-    topic = insert(:conversation, assistant_actor: nil)
-
-    RintoPMO.Repo.query!(
-      "UPDATE conversations SET mode = 'chat', provider = 'fixture', model = 'fixture', " <>
-        "thinking_level = 'off' WHERE id = $1::text::uuid",
-      [topic.id]
-    )
-
-    RintoPMO.Repo.reload!(topic)
   end
 
   @doc """
@@ -163,31 +147,12 @@ defmodule RintoPMO.Factory do
   # a topic cannot be opened without its assistant and proposals are credited
   # to that actor. Plain-chat tests opt into `mode: :chat` and clear the
   # association explicitly.
-  def conversation_factory do
-    %Conversation{
-      title: sequence(:conversation_title, &"Topic #{&1}"),
-      actor: build(:actor),
-      assistant_actor: build(:actor, kind: :ai)
-    }
-  end
-
-  def message_factory do
-    %Message{
-      conversation: build(:conversation),
-      actor: build(:actor),
-      role: :user,
-      content: sequence(:message_content, &"Message #{&1}"),
-      position: 0
-    }
-  end
-
   def block_proposal_factory do
     revision = build(:document_revision)
 
     %BlockProposal{
       document: revision.document,
       base_revision: revision,
-      conversation: build(:conversation),
       actor: build(:actor),
       scope: :block,
       operation: :update,
@@ -257,14 +222,4 @@ defmodule RintoPMO.Factory do
 
   defp fixture_row(_schema, nil), do: nil
   defp fixture_row(schema, id), do: RintoPMO.Repo.get!(schema, id)
-
-  def message_ref_factory do
-    %MessageRef{
-      message: build(:message),
-      ref_type: "document",
-      position: 0,
-      ref_id: UUIDv7.generate(),
-      payload: %{"type" => "document", "id" => UUIDv7.generate()}
-    }
-  end
 end

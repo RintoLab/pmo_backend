@@ -2,15 +2,8 @@ defmodule RintoPMO.Documents.Session do
   @moduledoc """
   An open editing session on one document.
 
-  ## Per document, not per topic
-
-  Multiple topics editing the same document share this process.
-
-  Giving each topic its own working copy would produce N forked documents and a
-  genuine merge problem, worse than the one it set out to avoid. Sharing one
-  copy means the document never forks; disagreement is pushed down to the
-  block, where two proposals on the same block are simply a question for a
-  human rather than text to be merged.
+  Independent candidates for one document share this process. Competing changes
+  are resolved by human review, not by a session owner.
 
   ## What it holds: nothing
 
@@ -18,11 +11,6 @@ defmodule RintoPMO.Documents.Session do
   deliberately caches none of them. What it provides is serialisation -- one
   document's edits go through one process, in order -- and every call reads
   current state.
-
-  That is why proposals had to be persisted in the first place: "settle this in
-  a new topic" puts two of them in front of an agent through `message_refs`,
-  and a reference can only point at something with an id, not at a term inside
-  a GenServer.
 
   A cached view was tried and removed: every `RintoPMO.Documents` function here
   re-reads the latest revision under its own lock, so the cache was never read
@@ -60,32 +48,9 @@ defmodule RintoPMO.Documents.Session do
     %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :temporary}
   end
 
-  @doc """
-  Records what a topic wants a block to say.
-
-  `base_revision_id` is the revision whose text the topic read. It travels with
-  the proposal rather than being looked up here: a base filled in on the way
-  past would say the topic had read something it never saw.
-
-  Answers with what was written and every argument it walked into, so a topic
-  learns straight away that it is not alone in the block.
-  """
-  @spec propose(UUIDv7.t(), UUIDv7.t(), UUIDv7.t(), UUIDv7.t(), String.t()) ::
-          {:ok, Documents.Behaviour.proposed()}
-          | {:error, Ecto.Changeset.t()}
-          | {:error, atom(), map()}
-  def propose(document_id, block_id, conversation_id, base_revision_id, content) do
-    call(document_id, {:propose, block_id, conversation_id, base_revision_id, content})
-  end
-
-  @doc """
-  Reads the document as one topic sees it: its own proposals standing in, and
-  the count of anyone else's.
-  """
-  @spec get_blocks(UUIDv7.t(), UUIDv7.t()) ::
-          {:ok, [Documents.Behaviour.conversation_block()]} | {:error, :not_found}
-  def get_blocks(document_id, conversation_id) do
-    call(document_id, {:get_blocks, conversation_id})
+  @doc "Submit a block proposal against the named base revision."
+  def propose(document_id, block_id, base_revision_id, content) do
+    call(document_id, {:propose, block_id, base_revision_id, content})
   end
 
   @doc """
@@ -114,8 +79,7 @@ defmodule RintoPMO.Documents.Session do
 
   A commit spanning several documents is several revisions -- `document_revisions`
   belongs to one document -- so the layer above calls this on each session
-  inside one transaction. There is no cross-document commit record; "what did
-  that discussion change?" is answered by `source_conversation_id`.
+  inside one transaction. There is no cross-document commit record.
   """
   @spec commit(UUIDv7.t(), map()) ::
           {:ok, Documents.DocumentRevision.t()}
@@ -158,20 +122,15 @@ defmodule RintoPMO.Documents.Session do
   end
 
   @impl true
-  def handle_call({:propose, block_id, conversation_id, base_revision_id, content}, _from, state) do
+  def handle_call({:propose, block_id, base_revision_id, content}, _from, state) do
     result =
       Documents.propose_block(state.document, %{
         block_id: block_id,
-        conversation_id: conversation_id,
         base_revision_id: base_revision_id,
         content: content
       })
 
     {:reply, result, state}
-  end
-
-  def handle_call({:get_blocks, conversation_id}, _from, state) do
-    {:reply, {:ok, Documents.blocks_for_conversation(state.document, conversation_id)}, state}
   end
 
   def handle_call(:contentions, _from, state) do

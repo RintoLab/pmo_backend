@@ -2,7 +2,6 @@ defmodule RintoPMO.References.GuardTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.Annotations
-  alias RintoPMO.Conversations
   alias RintoPMO.Documents
   alias RintoPMO.Tasks
 
@@ -165,14 +164,6 @@ defmodule RintoPMO.References.GuardTest do
 
     # A conversation is a person or a model thinking out loud. Refusing to send
     # one over a mistyped link would trade the thing that matters for the index.
-    test "a message, which is never refused" do
-      assert {:ok, _message} =
-               Conversations.append_message(insert(:conversation), %{
-                 actor_id: insert(:actor).id,
-                 role: :user,
-                 content: "见 [没有的](#{absent()})"
-               })
-    end
   end
 
   describe "a deleted target" do

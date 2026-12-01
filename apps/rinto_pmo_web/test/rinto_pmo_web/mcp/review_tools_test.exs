@@ -171,7 +171,6 @@ defmodule RintoPMOWeb.MCP.ReviewToolsTest do
     end
 
     assert RintoPMO.Repo.aggregate("documents", :count) == 0
-    assert RintoPMO.Repo.aggregate("conversations", :count) == 0
     assert RintoPMO.Repo.aggregate("oban_jobs", :count) == 0
   end
 

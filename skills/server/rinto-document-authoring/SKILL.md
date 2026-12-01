@@ -31,17 +31,9 @@ description: 在 Rinto 里新建和修改文档。当讨论收敛出了值得固
 
 文档建出来就会出现在项目里被人看到。**建错的成本高于不建**，拿不准时倾向于问。
 
-## 前提：你不需要配置任何东西
+## 连接与署名
 
-在话题里跑的时候，API 地址、token 和「你是哪个 AI」都已经由环境给好了
-（`RINTO_API` / `RINTO_TOKEN` / `RINTO_CONVERSATION_ID`）。
-`rinto-pmo config show` 能看到当前状态，其中 `conversation_id` 非空就说明你在一个话题里。
-
-**不要运行 `config init`。** 那条命令是给人在自己机器上用的，
-它会把这个 CLI 配成「代表某个人」—— 于是你写的东西会被署名成那个人。
-
-**不要手工传 actor id。** 服务端从话题推导出作者,你传什么都不会被采纳。
-内容的署名是这个系统最要紧的记录之一：「这段是模型写的还是人写的」必须一直答得出来。
+使用已配置的 API 和 token，不传话题或作者 ID。提案不代表某个经过验证的 Agent。
 
 ## 怎么建
 
@@ -130,7 +122,7 @@ rinto://task/01a023e3-2a4a-7839-…   0.68  接入 r-nacos
 ```
 rinto://requirement/{id}
 rinto://project/{slug}        rinto://task/{id}
-rinto://document/{id}         rinto://conversation/{id}
+rinto://document/{id}
 rinto://block/{id}            rinto://attachment/{id}
 rinto://annotation/{id}       rinto://proposal/{id}
 ```
@@ -146,8 +138,7 @@ rinto://annotation/{id}       rinto://proposal/{id}
 
 - 指**一整篇文档**用 `document`；指**文档里具体某一节**用 `block`。
   能指到 block 就指 block —— 读的人会被直接带到那一节，而不是从头找
-- **话题（conversation）可以指，但那是指「那次讨论」**，不是把讨论内容搬过来。
-  结论应该写在正文里，或者指向承载结论的批注
+
 
 ### 搜不到就先别指
 
@@ -230,8 +221,7 @@ rinto-pmo doc backlinks <document-id>
 
 **发现了牵连怎么办：**
 
-- **同一个话题可以对多篇文档分别提案。** 一次讨论改 N 篇是正常的，
-  `doc propose` 对每篇各发一次即可，它们会挂在同一个话题下等人一起审
+- 对每篇文档分别提交提案，由人审阅。
 - **不要顺手把别人那篇也改了。** 先把牵连讲给用户听：
   「改这个会牵动 X 和 Y，要不要一起提？」由他决定范围
 - 引用里有的是**顺带提一句**，不是照抄决定。看 excerpt 判断，判断不了就问
@@ -243,7 +233,7 @@ rinto-pmo doc backlinks <document-id>
 `doc create` 则需要同时传 `--title` 和 `--body`，不要把创建时的参数组合照搬到提案命令。
 
 **每次提案都要先读一遍文档，并把读到的 revision id 带上。**
-`doc show` 和 `doc show --working` 的输出里都有一行
+`doc show` 的输出里有一行
 `<!-- base_revision_id: ... -->`，把那个值原样传给 `--base-revision-id`。
 
 这不是格式要求。服务端拿这个值判断你的改动是**从哪份正文改起的**：
@@ -253,7 +243,7 @@ rinto-pmo doc backlinks <document-id>
 **整篇输入** —— 最常用，也是唯一能表达结构性改动的方式：
 
 ```sh
-rinto-pmo doc show <document-id> --working        # 读，记下 base_revision_id
+rinto-pmo doc show <document-id>        # 读，记下 base_revision_id
 rinto-pmo doc propose <document-id> --body new.md \
   --base-revision-id <上面那一行的值> --change-summary "拆出监控一节"
 ```
@@ -302,83 +292,9 @@ rinto-pmo doc propose <document-id> --title "上线与回滚流程" \
 一条条局部改动。只有在「改动确实只落在一节、且你已经知道是哪一节」时，`--block`
 才更省事。
 
-### 提案 id 是固定的，改主意就是新的一条
+### 审阅候选
 
-一条提案 id 永远指同一份修改：内容、目标、位置和它是从哪份正文改起的，写下来就不再变。
-聊天里引用了它，那条引用以后打开还是当时那份东西。
-
-所以**改主意不是原地改，而是新提一条**：原来那条变成 superseded，新的一条是新 id。
-一模一样地再提一次则会复用原来那条（id 不变），不会平白多出一条。
-
-再提一次整篇，只替换**你这个话题**在这篇文档正文上挂着的东西；你的标题提案和别人的
-提案都不动。响应里的 `superseded` 会列出本轮撤下的旧提案 —— 看到非空列表时，
-确认一下有没有漏掉上一轮仍想保留的改动。
-
-### 提之前，先读回你自己的工作版
-
-这一条没有报错保护你，所以要自己当心。
-
-`rinto-pmo doc show` 给的是**已发布的正文**。你挂着的提案还没被人发布，
-所以**不在里面**。基于它再提一次，等于拿一份不含你自己改动的文本去算差异 ——
-你上一轮的改动会被当成"没提过"，命令还成功，没有任何警告。
-
-要看自己的工作版，加 `--working`：
-
-```sh
-rinto-pmo doc show <document-id> --working
-```
-
-它把你这个话题挂着的、当前还能应用的改动叠加到正文上，标出哪几段是你的提案（`*`）、
-哪几段别人也在改（`!`），并且用 `!` 单独列出你挂着但**已经没法应用**的那几条
-（比如它要改的段落被人删了）。那是给你看的信息，不是错误：那几条得重新提。
-
-**它是算出来的视图，不是分支，也不是草稿** —— 不存在任何地方，下次问就重新算一遍。
-
-整篇重写还有另一半风险：它是按「你给的正文 vs 你读到的那份正文」算差异的。
-如果你手上是很旧的文本却当成新的传上去，差异里就会出现「把那几段改回去」。
-`--working` 同样解决这一半 —— 它顶替的是**当前**正文，`base_revision_id` 也是它给的。
-
-什么时候尤其要读：
-
-- 同一次会话里隔了很久，中间你自己提过案
-- 你打算基于「记忆里的版本」或自己拼接的旧内容去改
-- 不确定中间发生过什么
-
-（会话被重开时不用担心：系统会把当前正文和你还挂着的提案一并交回给你。
-`--working` 是给**同一次会话里**的情况用的 —— 注入只发生在重开的那一刻，
-你之后自己提的案不会再注入一次。）
-
-### 看看自己挂着哪些改动
-
-```sh
-rinto-pmo doc proposals <document-id> --mine --status live
-```
-
-一行一条，说明它是哪种改动（改/加/删/移）、落在哪个 block，以及改动摘要。
-标题提案只在这里看得到，`--working` 不显示标题。
-
-### 别人也在改同一处
-
-提案返回里会点名说「你这条和某某条抢同一件事」，`doc show --working` 也会用 `!`
-标出来。这是**告知，不是错误** —— 两个版本并存，由人来选。
-
-想看清楚都有哪些分歧：
-
-```sh
-rinto-pmo doc contentions <document-id>
-```
-
-它列出的是**两两一对**：这一条和那一条不能同时成立，以及为什么。
-不是分组 —— 同一段的"改写"和"移动"可以同时要，虽然它们各自都和"删掉这一段"冲突。
-
-`--working` 只代入你这个话题自己的提案，别人要改成什么样不在那里。读一条：
-
-```sh
-rinto-pmo doc proposal <document-id> <proposal-id>
-```
-
-看到争用的时候，把情况说给用户听，然后停下等他决定。
-不要为了「赢」而反复改自己那条。用户明确要你融一版时除外。
+每次提交产生独立提案，不会替换之前的修改。使用 `doc proposals <document-id> --status live` 列出待审项，`doc proposal <document-id> <proposal-id>` 读具体改动，`doc contentions <document-id>` 查看争用。不要替人采纳或发布。
 
 ### 正文在你提案之后变了
 
@@ -390,7 +306,7 @@ rinto-pmo doc proposal <document-id> <proposal-id>
 - 你要改的那一段被删了 —— 会标成不可应用，那条得重提
 - 你想要的结果别人已经写成了 —— 会标成已经生效，不会再发一次
 
-你要做的只是在再次修改之前 `--working` 读一遍，然后带上那次读到的
+你要做的只是在再次修改之前 用 `doc show` 读一遍，然后带上那次读到的
 `base_revision_id`。
 
 ## 回复批注

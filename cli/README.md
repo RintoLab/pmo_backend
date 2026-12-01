@@ -97,15 +97,7 @@ variables cleared by `rinto-pmo:dev` still take precedence.
 ## What it can do
 
 `rinto-pmo <group> --help` lists a group's commands and every flag; this is the
-map, not the reference. Two environments run this binary and they can do
-different things:
-
-* **Outside a topic** -- a coding agent on a developer's machine, configured by
-  `config init`. Writes are credited to the configured human.
-* **Inside a topic** -- an explicitly scoped tool connection with `RINTO_CONVERSATION_ID` set. Writes are credited to that topic's assistant,
-  and changes to documents can only be *proposed*, never committed.
-
-`repo checkout` belongs to the second one only. The path it prints is the
+map, not the reference. Document proposals are independent candidates on a document. Review and publication are human decisions. `repo checkout` is useful only on the server. The path it prints is the
 server's own, and the directory behind it is **read-only**: the agent reading a
 project's code is not the developer changing it, and the next checkout throws
 away anything written there. On a developer's machine the repository to be in is
@@ -151,20 +143,10 @@ shape does not list is *ignored* rather than refused -- a PATCH carrying
 `status` answers 200 and changes nothing.
 
 
-**Documents are read two ways.** `doc show` prints what has been committed.
-`doc show --working` prints the document as the current topic sees it, with that
-topic's own standing proposals in place of the text they would replace. A topic
-that changed a document and then reads it back with plain `doc show` sees the
-text it replaced -- and proposing again from that overwrites its earlier
-proposal, because a topic holds one live proposal per block. Read `--working`
-before changing the same document twice. A competing topic's wording is not in
-that view -- only a count that somebody else is there. `doc contentions <id>`
-lists the pairs that cannot both stand; `doc proposal <id> <proposal-id>` reads
-one, including the text it wants.
+**Read the committed revision before proposing.** `doc show` prints the base revision ID. Use `doc proposals`, `doc proposal` and `doc contentions` to inspect pending candidates and competing changes.
 
 **What people wrote about a document is not in the document.** An annotation is
-somebody pointing at a paragraph and saying it is wrong, and neither `doc show`
-nor `--working` carries one. `doc annotations <id> --unconfirmed` lists the ones
+somebody pointing at a paragraph and saying it is wrong, and `doc show` does not include it. `doc annotations <id> --unconfirmed` lists the ones
 nobody has marked as settled, with the block each is anchored to; `doc
 annotation <id> <annotation-id>` reads one thread in full. The thread is where
 it matters -- what a discussion landed on is at the bottom of it, and is often

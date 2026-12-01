@@ -35,7 +35,6 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.SearchTools
   alias RintoPMOWeb.MCP.TaskTools
   alias RintoPMOWeb.MCP.Toolsets
-  alias RintoPMOWeb.MCP.TopicTools
   alias RintoPMOWeb.MCP.WorksetTools
 
   @doc "The definition of the server a `RintoPMOWeb.MCP.ToolsetServer` module serves."
@@ -61,7 +60,6 @@ defmodule RintoPMOWeb.MCP.Server do
     |> ReviewTools.register(toolset)
     |> TaskTools.register(toolset)
     |> DocumentTools.register(toolset)
-    |> TopicTools.register(toolset)
     |> SearchTools.register(toolset)
     |> ScheduleTools.register(toolset)
     |> JobTools.register(toolset)

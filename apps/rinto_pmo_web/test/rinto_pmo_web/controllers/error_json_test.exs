@@ -21,8 +21,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     chat_timeout: {504, "The Multica chat request timed out.", %{}},
     chat_unavailable: {503, "Multica chat is temporarily unavailable.", %{}},
     chat_unexpected_response: {502, "Multica returned an unexpected chat response.", %{}},
-    legacy_chat_retired:
-      {410, "Local chat is retired. Start or continue a chat in Multica.", %{}},
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
     token_not_configured:
@@ -64,16 +62,8 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{kind: "wormhole", allowed: ["document", "block", "title"]}},
     annotation_not_found:
       {422, "The annotation does not belong to this document.", %{annotation_id: "annotation-1"}},
-    conversation_not_found:
-      {422, "The topic the proposal names does not exist.", %{conversation_id: "topic-1"}},
-    conversation_archived: {409, "The topic has been archived.", %{conversation_id: "topic-1"}},
-    assistant_actor_required:
-      {422, "The topic has no assistant configured, so nothing in it can propose.",
-       %{conversation_id: "topic-1"}},
     default_assistant_missing:
-      {422,
-       "The default assistant does not exist, so a plain chat has no name to write under. " <>
-         "Run `mix rinto.actors.setup_human`.", %{conversation_id: "topic-1"}},
+      {422, "The default proposal actor is missing. Run `mix rinto.actors.setup_human`.", %{}},
     task_blocked:
       {422, "The task is blocked by unfinished dependencies.", %{blocking_tasks: ["task-1"]}},
     review_round_open:

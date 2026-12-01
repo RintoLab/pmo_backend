@@ -59,7 +59,6 @@ defmodule RintoPMO.References.Resolver do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Attachments.Attachment
-  alias RintoPMO.Conversations.Conversation
   alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
@@ -392,17 +391,6 @@ defmodule RintoPMO.References.Resolver do
          excerpt: excerpt(task.description)
        })}
     end)
-  end
-
-  # Only the title, never the messages. A topic is a transcript, and putting
-  # any of it in a hover card would surface half a conversation as though it
-  # were a conclusion -- the same reason a conversation is linkable but not
-  # expandable in `RintoPMO.References`.
-  defp load("conversation", ids) do
-    Conversation
-    |> where([conversation], conversation.id in ^ids)
-    |> Repo.all()
-    |> Map.new(&{&1.id, projection(%{title: &1.title})})
   end
 
   defp load("attachment", ids) do

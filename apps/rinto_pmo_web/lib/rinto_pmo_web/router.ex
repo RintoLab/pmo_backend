@@ -231,10 +231,6 @@ defmodule RintoPMOWeb.Router do
       post "/proposals/:id/reject", BlockProposalController, :reject
       get "/contentions", BlockProposalController, :contentions
 
-      # The document as one topic sees it: its own proposals standing in, and
-      # only the count of anyone else's.
-      get "/conversations/:conversation_id/blocks", BlockProposalController, :blocks
-
       # Where a revision, the annotations it settles, and the proposals it
       # accepts all move together.
       post "/commit", DocumentRevisionController, :commit
@@ -257,24 +253,6 @@ defmodule RintoPMOWeb.Router do
       # the way it is for a day's leave.
       post "/annotations/:id/confirm", AnnotationController, :confirm
       delete "/annotations/:id/confirm", AnnotationController, :unconfirm
-
-      # The many-to-many between annotations and topics, derived from message
-      # refs. No join table backs this.
-      get "/annotations/:id/conversations", AnnotationController, :conversations
-    end
-
-    # Not nested under documents: a topic can span several documents, or none,
-    # so it belongs to no document's URL space.
-    resources "/conversations", ConversationController,
-      only: [:index, :show, :create, :update, :delete] do
-      # Append and read only -- a conversation records what happened.
-      resources "/messages", MessageController, only: [:index, :show, :create]
-
-      # Everything this topic has standing, across every document it touched.
-      # The per-document listing answers the same question one document at a
-      # time, which leaves a client to find out which documents to ask about --
-      # and nothing but this could tell it.
-      get "/proposals", ConversationController, :proposals
     end
 
     get "/chat/agents", ChatController, :agents

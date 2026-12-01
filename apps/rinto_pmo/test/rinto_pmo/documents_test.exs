@@ -4,8 +4,6 @@ defmodule RintoPMO.DocumentsTest do
 
   alias RintoPMO.Actors
   alias RintoPMO.ActorsMock
-  alias RintoPMO.Conversations
-  alias RintoPMO.ConversationsMock
   alias RintoPMO.Documents
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentRevision
@@ -16,7 +14,6 @@ defmodule RintoPMO.DocumentsTest do
   setup do
     # Creating a document inside a topic reads that topic to learn who wrote it,
     # and a plain chat sends it on to the default actor.
-    stub_with(ConversationsMock, Conversations)
     stub_with(ActorsMock, Actors)
     # A document created without a project is filed in the default one, which
     # therefore has to exist.
@@ -144,29 +141,6 @@ defmodule RintoPMO.DocumentsTest do
   # human actor, so without this a topic-bound client would have
   # credited its documents to a person.
   describe "who a new document is by" do
-    test "signs as the stand-in AI, ignoring both the caller and the topic's persona" do
-      signatory = default_assistant()
-      conversation = insert(:conversation)
-      impostor = insert(:actor)
-
-      assert {:ok, document} =
-               Documents.create_document(%{
-                 title: "Written by a model",
-                 conversation_id: conversation.id,
-                 actor_id: impostor.id,
-                 markdown: "## One\n\nText"
-               })
-
-      blocks = Documents.get_document!(document.id).latest_revision.blocks
-      assert Enum.map(blocks, & &1.actor_id) == [signatory.id]
-
-      # Not the caller's, which was never theirs to say, and not the topic's
-      # assistant either: what a signature answers is model-or-person, and the
-      # persona is a question the conversation already answers.
-      refute impostor.id in Enum.map(blocks, & &1.actor_id)
-      refute conversation.assistant_actor_id in Enum.map(blocks, & &1.actor_id)
-    end
-
     test "credits the named actor when there is no topic" do
       actor = insert(:actor)
 
@@ -183,68 +157,15 @@ defmodule RintoPMO.DocumentsTest do
 
     # The same question every later revision can answer, and no reason for the
     # first one to be the exception.
-    test "records which topic produced it" do
-      default_assistant()
-      conversation = insert(:conversation)
-
-      assert {:ok, document} =
-               Documents.create_document(%{
-                 title: "From a discussion",
-                 conversation_id: conversation.id,
-                 markdown: "## One\n\nText"
-               })
-
-      assert document.latest_revision.source_conversation_id == conversation.id
-    end
 
     # This used to be `assistant_actor_required`. A topic still choosing its
     # assistant has nothing to *call*, which `RintoPMO.Conversations.Sessions`
     # still refuses -- but it has always had something to sign as, and failing
     # the write was a decision nobody had made yet taking the writing down
     # with it.
-    test "writes from a topic that has not chosen an assistant yet" do
-      signatory = default_assistant()
-      conversation = insert(:conversation, assistant_actor: nil)
-
-      assert {:ok, document} =
-               Documents.create_document(%{
-                 title: "Nobody chose a persona",
-                 conversation_id: conversation.id,
-                 markdown: "## One\n\nText"
-               })
-
-      blocks = Documents.get_document!(document.id).latest_revision.blocks
-      assert Enum.map(blocks, & &1.actor_id) == [signatory.id]
-    end
 
     # A plain chat is talking to a model rather than to a persona, so the
     # default actor is the name it writes under.
-    test "credits the default actor from a plain chat" do
-      signatory = default_assistant()
-
-      assert {:ok, document} =
-               Documents.create_document(%{
-                 title: "Written in a plain chat",
-                 conversation_id: plain_chat().id,
-                 markdown: "## One\n\nText"
-               })
-
-      blocks = Documents.get_document!(document.id).latest_revision.blocks
-      assert Enum.map(blocks, & &1.actor_id) == [signatory.id]
-    end
-
-    test "refuses a plain chat when setup never made the default actor" do
-      conversation = plain_chat()
-
-      assert {:error, :default_assistant_missing, details} =
-               Documents.create_document(%{
-                 title: "Nobody signs this",
-                 conversation_id: conversation.id,
-                 markdown: "## One\n\nText"
-               })
-
-      assert details.conversation_id == conversation.id
-    end
   end
 
   describe "documents" do
@@ -661,6 +582,4 @@ defmodule RintoPMO.DocumentsTest do
   defp document_ids(documents) do
     documents |> Enum.map(& &1.id) |> MapSet.new()
   end
-
-  defp plain_chat, do: insert_legacy_chat()
 end

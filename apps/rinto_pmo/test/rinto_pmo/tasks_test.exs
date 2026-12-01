@@ -2,8 +2,6 @@ defmodule RintoPMO.TasksTest do
   use RintoPMO.DataCase, async: true
   use Oban.Testing, repo: RintoPMO.Repo
 
-  alias RintoPMO.Conversations
-  alias RintoPMO.ConversationsMock
   alias RintoPMO.Documents
   alias RintoPMO.DocumentsMock
   alias RintoPMO.Projects
@@ -673,7 +671,6 @@ defmodule RintoPMO.TasksTest do
     setup do
       stub_with(DocumentsMock, Documents)
       stub_with(ProjectsMock, Projects)
-      stub_with(ConversationsMock, Conversations)
       insert(:default_project)
       :ok
     end

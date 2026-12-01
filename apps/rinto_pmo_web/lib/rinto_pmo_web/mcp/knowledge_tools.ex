@@ -38,8 +38,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
   defp call(operation, args, ctx) do
     audit = %{
       actor_id: Caller.actor(ctx).id,
-      channel: "mcp",
-      topic_id: Caller.conversation_id(ctx)
+      channel: "mcp"
     }
 
     Reply.run(fn -> KnowledgeAPI.call(operation, args, audit, :mcp) end)

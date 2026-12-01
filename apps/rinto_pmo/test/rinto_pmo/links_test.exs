@@ -2,7 +2,6 @@ defmodule RintoPMO.LinksTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.Annotations
-  alias RintoPMO.Conversations
   alias RintoPMO.Documents
   alias RintoPMO.Links.Link
   alias RintoPMO.Reviews
@@ -256,38 +255,6 @@ defmodule RintoPMO.LinksTest do
 
       {:ok, _deleted} = Tasks.delete_task(task)
       assert links("task") == []
-    end
-  end
-
-  describe "messages" do
-    test "a URI written into the prose is indexed" do
-      conversation = insert(:conversation)
-      task = insert(:task)
-
-      {:ok, _message} =
-        Conversations.append_message(conversation, %{
-          actor_id: insert(:actor).id,
-          role: :user,
-          content: "看看 [这个](#{uri("task", task.id)})"
-        })
-
-      assert [link] = links("message")
-      assert link.target_id == task.id
-    end
-
-    # `reference#N` is the mention UI's own pointer into the `refs` array. It is
-    # not a `rinto://` URI and has no business in this index.
-    test "the mention pointers a client writes are not references" do
-      conversation = insert(:conversation)
-
-      {:ok, _message} =
-        Conversations.append_message(conversation, %{
-          actor_id: insert(:actor).id,
-          role: :user,
-          content: "看看 [这个](reference#0)"
-        })
-
-      assert links("message") == []
     end
   end
 

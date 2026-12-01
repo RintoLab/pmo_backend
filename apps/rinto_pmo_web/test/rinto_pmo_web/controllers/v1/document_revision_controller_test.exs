@@ -130,7 +130,6 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     current_actor: current_actor
   } do
     document = expect_document()
-    conversation = insert(:conversation)
     annotation = insert(:annotation, document: document)
     taken = insert(:block_proposal, document: document)
     beaten = insert(:block_proposal, document: document, block_id: taken.block_id)
@@ -138,19 +137,16 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     revision =
       insert_revision_after(document.latest_revision,
         document: document,
-        change_summary: "Tightened §3",
-        source_conversation: conversation
+        change_summary: "Tightened §3"
       )
 
     revision_id = revision.id
-    conversation_id = conversation.id
     taken_id = taken.id
     beaten_id = beaten.id
 
     params = %{
       "base_revision_id" => document.latest_revision.id,
       "proposal_ids" => [taken.id],
-      "source_conversation_id" => conversation.id,
       "confirm_annotation_ids" => [annotation.id],
       "change_summary" => "Tightened §3"
     }
@@ -178,8 +174,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
 
     assert %{
              "id" => ^revision_id,
-             "change_summary" => "Tightened §3",
-             "source_conversation_id" => ^conversation_id
+             "change_summary" => "Tightened §3"
            } = response["data"]
 
     # What happened to each proposal, because "it worked" is not enough to

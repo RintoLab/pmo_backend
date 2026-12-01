@@ -54,7 +54,6 @@ _.path = ["{{config_root}}/cli/target/debug"]
 RINTO_CONFIG = "{{config_root}}/config/cli.json"
 RINTO_API = false
 RINTO_TOKEN = false
-RINTO_CONVERSATION_ID = false
 
 [tasks.check]
 extends = "development"

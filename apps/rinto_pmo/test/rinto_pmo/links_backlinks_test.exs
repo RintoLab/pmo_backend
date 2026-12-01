@@ -2,7 +2,6 @@ defmodule RintoPMO.LinksBacklinksTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.Annotations
-  alias RintoPMO.Conversations
   alias RintoPMO.Documents
   alias RintoPMO.Links
   alias RintoPMO.References
@@ -69,47 +68,22 @@ defmodule RintoPMO.LinksBacklinksTest do
     {:ok, _task} =
       create_task(insert(:project), %{title: "甲", description: "见 [丁](#{target})"})
 
-    conversation = insert(:conversation, title: "关于部署")
-
-    {:ok, _message} =
-      Conversations.append_message(conversation, %{
-        actor_id: actor.id,
-        role: :user,
-        content: "见 [戊](#{target})"
-      })
-
     found = backlinks(target)
 
-    assert length(found) == 5
+    assert length(found) == 4
 
     assert MapSet.new(found, & &1.source_type) ==
-             MapSet.new(~w(document_block annotation annotation_reply task message))
+             MapSet.new(~w(document_block annotation annotation_reply task))
 
     by_type = Map.new(found, &{&1.source_type, &1})
 
     assert by_type["annotation"].document_id == document.id
     assert by_type["annotation_reply"].document_title == "上线流程"
     assert by_type["task"].title == "甲"
-    assert by_type["message"].title == "关于部署"
   end
 
   # The transcript stays out of it, the same way a conversation is linkable but
   # never expandable.
-  test "a message contributes its topic's title, not its text" do
-    task = insert(:task)
-    conversation = insert(:conversation, title: "关于部署")
-
-    {:ok, _message} =
-      Conversations.append_message(conversation, %{
-        actor_id: insert(:actor).id,
-        role: :user,
-        content: "这句不该出现在反查里，见 [x](#{uri("task", task.id)})"
-      })
-
-    assert [entry] = backlinks(uri("task", task.id))
-    assert entry.title == "关于部署"
-    assert entry.excerpt == nil
-  end
 
   test "a project is found by slug" do
     insert(:project, slug: "infra")
