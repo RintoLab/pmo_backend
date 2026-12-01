@@ -15,8 +15,7 @@ defmodule RintoPMO.Annotations do
   ## The AI writes here through the same door a person does
 
   There is one write path and everything uses it. A model answering a note or
-  reviewing a document is a topic running `rinto-pmo doc annotation`, which is
-  an API call into `create_annotation/2` and `create_reply/2` -- so what it
+  reviewing a document uses the same context functions, `create_annotation/2` and `create_reply/2` -- so what it
   writes is positioned, indexed and reference-checked exactly like anybody
   else's, and a dead `rinto://` link earns it the same refusal.
 

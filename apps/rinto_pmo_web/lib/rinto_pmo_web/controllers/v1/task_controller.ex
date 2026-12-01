@@ -54,7 +54,7 @@ defmodule RintoPMOWeb.V1.TaskController do
   It describes the API rather than any row, which is why it takes neither a
   project nor an id and touches no context. It is served instead of being
   written into the client because the enums and the estimate ceiling come off
-  `RintoPMO.Tasks.Task` as the request is answered: a CLI carrying its own
+  `RintoPMO.Tasks.Task` as the request is answered: a client carrying its own
   copy updates on its own schedule and would go on teaching last release's
   rules to an agent with no way to notice.
   """

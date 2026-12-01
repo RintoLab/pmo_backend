@@ -8,7 +8,7 @@ defmodule RintoPMO.References do
       见 [上线流程](rinto://document/0193...) 的第二节
 
   A canonical link is self-contained in both a document body and a Multica
-  chat message. Local topics may also have structured historical references.
+  chat message.
 
   ## The shape
 
@@ -33,9 +33,7 @@ defmodule RintoPMO.References do
 
   **Nothing is nested under its parent.** A block's document is not in the URI
   even though a block always has one: `RintoPMO.Links` resolves the parent when
-  it indexes the reference and stores it there, the same way
-  `RintoPMO.Conversations.MessageRef` stores the id a project slug resolved to
-  at write time. The index carries the parent pointer so the address does not
+  it indexes the reference and stores it there. The index carries the parent pointer so the address does not
   have to, which leaves every type addressed the same way.
 
   **`:` never separates the type from the key.** `rinto://block:0193...` parses
@@ -48,9 +46,7 @@ defmodule RintoPMO.References do
   ## Unknown types parse
 
   `parse/1` succeeds for a well-formed URI whose type this build does not know,
-  and `linkable?/1` then answers false. This follows `MessageRef`, where an
-  unknown ref type is stored and ignored rather than failing the write that
-  carried it: a body mentioning a kind of thing that does not exist yet should
+  and `linkable?/1` then answers false. A body mentioning a kind of thing that does not exist yet should
   still save, and should still render as an ordinary link.
 
   A *malformed* URI is a different answer -- `:error` -- and so is a known type
@@ -63,8 +59,7 @@ defmodule RintoPMO.References do
 
   @scheme "rinto://"
 
-  # Free-form rather than an enum for the same reason `MessageRef.ref_type` is:
-  # the set grows, and growth should not invalidate text already written.
+  # The set grows, and growth should not invalidate text already written.
   @type_format ~r/^[a-z][a-z_]*$/
 
   # A slug is what `RintoPMO.Projects` already accepts. Kept loose on purpose --

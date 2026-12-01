@@ -28,8 +28,7 @@ defmodule RintoPMO.Links.Link do
 
   ## Not deduplicated
 
-  A block citing one task twice is two rows with different `position`s. Same
-  reason `RintoPMO.Conversations.MessageRef` does not dedupe: collapsing them
+  A block citing one task twice is two rows with different `position`s. Collapsing them
   would renumber positions and lose which mention was which.
 
   ## Only the latest revision

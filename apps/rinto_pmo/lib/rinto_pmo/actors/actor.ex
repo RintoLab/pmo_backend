@@ -3,7 +3,7 @@ defmodule RintoPMO.Actors.Actor do
   A human or AI participant used for PMO attribution, not runtime configuration.
 
   The installation token is configured on the server, not stored on an actor.
-  The one default AI actor signs work attributed to a local topic. It is
+  The default AI actor is the byline for document proposals. It is
   reserved for setup and cannot be chosen by a caller. Multica chat agents
   come from Multica and are not represented by these rows.
   """

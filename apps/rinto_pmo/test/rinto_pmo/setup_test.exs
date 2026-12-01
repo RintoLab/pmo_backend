@@ -32,6 +32,7 @@ defmodule RintoPMO.SetupTest do
                Setup.ensure_default_assistant()
 
       assert assistant.default
+      assert assistant.description == "Default byline for AI proposals on documents."
     end
 
     test "adopts the one already there, whatever it has been renamed to" do

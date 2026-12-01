@@ -3,8 +3,7 @@ defmodule RintoPMOWeb.MCP.Caller do
   The authenticated PMO actor for an MCP request.
 
   The token is the one `/api/v1` takes, checked the same way
-  (`RintoPMO.Actors.authenticate/1`), so a client configured for the CLI is
-  configured for this. It is not a plug in a pipeline because a plug that halts
+  (`RintoPMO.Actors.authenticate/1`). It is not a plug in a pipeline because a plug that halts
   hides the `WWW-Authenticate` challenge MCP clients expect; FastestMCP answers
   the 401 itself when this refuses.
 

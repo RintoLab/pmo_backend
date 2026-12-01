@@ -52,7 +52,7 @@ defmodule RintoPMO.Documents.BlockOps do
   # `block_id` is optional and usually absent: a revision written directly names
   # only the text and where it goes. A published proposal supplies one, because
   # the block was given its id when the insertion was proposed -- so the
-  # paragraph somebody reviewed, cited in a topic and then published is one
+  # paragraph somebody reviewed, cited and then published is one
   # block throughout, rather than a new one appearing at commit time.
   defp insert_after(entries, operation) do
     with {:ok, after_block_id} <- fetch(operation, :after_block_id),

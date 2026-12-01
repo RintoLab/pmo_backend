@@ -3112,8 +3112,7 @@ paths:
         Moves `status` from `draft` to `formal`, idempotently. The only way out of
         the state every document is created in, and a person's action alone: it
         records that somebody looked at the document and decided it counts, which is
-        not a judgement its author can make on its own behalf -- so this has no
-        counterpart in the agent CLI.
+        not a judgement its author can make on its own behalf.
 
 
         Nothing about the content moves. No revision is created and no proposal is
@@ -3148,8 +3147,7 @@ paths:
       description: >-
         Sets `pin` to `true`, idempotently. A person's bookmark, not a judgement
         about the content: pinning does not adopt the document, and nothing about
-        the revision history moves. There is no counterpart in the agent CLI --
-        the same rule `formalize` follows.
+        the revision history moves.
 
 
         A draft can be pinned. An applied document can be pinned. Archiving still
@@ -3192,10 +3190,8 @@ paths:
       description: >
         Corrects which project a document is filed under. What it is for is a
         document that landed in the wrong place and is fixed shortly after --
-        typically one an AI wrote in a topic without naming a project, which
-        files it in the default project. A person's action, like `formalize`,
-        with no counterpart in the agent CLI: the author is not who corrects
-        the author.
+        for example one created in the default project. Like `formalize`, this
+        is a person's action.
 
 
         **Meant for documents just written.** Independent documents are
@@ -3546,7 +3542,7 @@ paths:
         `DELETE` on the same path rather than a third verb, the way a day's
         leave is set and cleared. Deleting the *annotation* is a different
         thing and stays a different thing -- it takes the replies with it and
-        leaves the topics that cited it pointing at nothing.
+        leaves references to that annotation pointing at a deleted resource.
       responses:
         "200":
           description: Annotation reopened
@@ -3772,7 +3768,7 @@ paths:
     post:
       tags: [Proposals]
       operationId: proposeChanges
-      summary: Record what a topic read and rewrote, as the changes it is made of
+      summary: Propose changes against a published document revision
       description: >
         `input.kind` says what was written, not what is stored. `document` is
         whole-body Markdown and is the ordinary case; it comes back as several
@@ -3782,7 +3778,7 @@ paths:
         "the rewrite".**
 
 
-        `input.base_revision_id` is the revision the topic actually read. It is
+        `input.base_revision_id` is the document revision the caller actually read. It is
         required and is never filled in server-side: stamping the latest
         revision onto a body written against an older one would turn a stale
         rewrite into a silent revert of everything that landed in between.
@@ -5384,8 +5380,7 @@ components:
       scheme: bearer
       description: >
         The token the server was started with as `RINTO_TOKEN`. It is agreed in
-        advance rather than issued, so a client is configured with it by hand
-        -- `rinto-pmo config init` asks for it -- and no endpoint returns one.
+        advance rather than issued; configure clients with it. No endpoint returns one.
 
 
         Only the `Bearer` scheme is read: a bare token in the header, or one in
@@ -8155,7 +8150,7 @@ components:
         name:
           type: string
           description: >
-            How people and the CLI name this repository within its project;
+            The name of this repository within its project;
             unique there, and editable. Has to start with a letter or digit and
             hold only letters, digits, `.`, `_` and `-`. Not where the working
             copy lives -- that is addressed by id, so renaming costs nothing.
@@ -9576,7 +9571,7 @@ components:
           description: >
             The block this is about; `null` for a title. An `insert` names the
             block it is going to *create*, allocated at propose time -- so the
-            paragraph somebody reviews, cites in a topic and then publishes is
+            paragraph somebody reviews, cites and then publishes is
             one block throughout.
         after_block_id:
           type: string
@@ -9616,7 +9611,7 @@ components:
           type: string
           format: uuid
           description: >
-            The revision the topic actually read. Not a version to be bumped and
+            The document revision the caller actually read. Not a version to be bumped and
             not a rebase: it says what this change is a change *from*, which is
             what every comparison downstream is computed against.
         staged:
@@ -9629,9 +9624,9 @@ components:
           enum: [live, accepted, rejected, superseded]
           description: >
             `live` is standing, `accepted` landed in a revision, `rejected` is
-            somebody saying no, `superseded` is being overtaken -- by a newer
-            version of the same intent, or by a competing change that published
-            first. Rows are never deleted.
+            somebody saying no, and `superseded` means overtaken (for example,
+            by a competing proposal that was published first). Independent
+            submissions do not supersede earlier proposals. Rows are never deleted.
         accepted_revision_id:
           type: string
           format: uuid
@@ -9642,8 +9637,7 @@ components:
           format: uuid
           nullable: true
           description: >
-            The earlier proposal this one replaced, where a later intent rewrote
-            exactly one earlier one.
+            Historical replacement link. New independent proposals leave it null.
         decided_by_actor_id:
           type: string
           format: uuid
@@ -9820,7 +9814,7 @@ components:
       type: object
       required: [kind, base_revision_id]
       description: >
-        What the topic read and wrote. An input format, not a stored shape: a
+        What the caller read and wrote. An input format, not a stored shape: a
         `document` input becomes several proposals and no row holds the whole of
         it.
       properties:

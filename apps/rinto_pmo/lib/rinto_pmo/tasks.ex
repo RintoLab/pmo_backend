@@ -46,7 +46,7 @@ defmodule RintoPMO.Tasks do
   @doc """
   Fetches a task by id, raising when it does not exist.
 
-  Not scoped through a project: a task id is enough to name one, and the CLI
+  Not scoped through a project: a task id is enough to name one, and the client
   that picked a task out of the pool has the id and not the project slug.
   """
   @impl true

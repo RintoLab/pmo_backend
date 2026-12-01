@@ -64,10 +64,8 @@ defmodule RintoPMOWeb.V1.DocumentController do
   @doc """
   Files a document under a different project.
 
-  For a document that landed in the wrong project and is corrected right after
-  -- typically one an AI wrote in a topic without naming a project, which put
-  it in the default one. A person's action, so it is reachable here and not
-  from the agent CLI: the author is not who corrects the author.
+  Lets a person correct a document's project after creation, for example
+  when omitting the project put the document in the default one.
 
   Any document may be moved, including an `:applied` one, and that is not an
   invitation. Tasks filed from a breakdown keep the project they were filed
@@ -105,7 +103,7 @@ defmodule RintoPMOWeb.V1.DocumentController do
   Adopts a `draft` document as a `formal` one.
 
   A person's action -- see `RintoPMO.Documents.formalize_document/1` -- so it is
-  reachable only here and not from the agent CLI. An `applied` document is
+  reachable only here. An `applied` document is
   refused: there is no way back along this axis.
   """
   def formalize(conn, %{"id" => id}) do
@@ -121,7 +119,7 @@ defmodule RintoPMOWeb.V1.DocumentController do
   Pins a document so listings keep it at the front.
 
   A person's bookmark -- see `RintoPMO.Documents.pin_document/1` -- so it is
-  reachable only here and not from the agent CLI. Idempotent: pinning an
+  reachable only here. Idempotent: pinning an
   already pinned document changes nothing.
   """
   def pin(conn, %{"id" => id}) do
@@ -151,10 +149,8 @@ defmodule RintoPMOWeb.V1.DocumentController do
   @doc """
   Files an adopted task document as the project's work breakdown.
 
-  A task document arrives from a topic -- somebody sends the breakdown
-  shortcut, the model writes it with `rinto-pmo doc create` -- and this turns
-  the document they settled on into the work. Between them sits the only gate
-  that matters: somebody adopted it, with `POST /documents/{id}/formalize`.
+  A person must first adopt the task document with
+  `POST /documents/{id}/formalize`.
 
   Answers `201` with every task created, flat and in document order, with
   `parent_id` on each. Same shape as `GET /projects/{slug}/tasks`, so a client

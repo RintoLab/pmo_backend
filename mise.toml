@@ -1,7 +1,6 @@
 [tools]
 erlang = "29.0.4"
 elixir = "1.20.2-otp-29"
-rust = "1.97.1"
 
 [env]
 # Shared values are available to the ordinary terminal as well as tasks.
@@ -12,48 +11,11 @@ _.file = { path = ".env", redact = true }
 # Every repository task extends this template; the terminal never sources it.
 _.source = { path = ".env.dev", redact = true }
 
-[tasks."cli:build"]
-extends = "development"
-description = "Compile the local rinto-pmo CLI"
-dir = "{{config_root}}"
-run = "cargo build --locked --manifest-path cli/Cargo.toml --target-dir cli/target"
-
-# The task environment belongs to the server and its children, only.
-# The shared template loads .env.dev; this task adds the development CLI,
-# configuration and skill locations.
 [tasks.dev]
 extends = "development"
-description = "Start Phoenix with the development CLI, configuration and skills"
-# Built rather than assumed: _.path below points at the build directory, so a
-# stale or missing binary would leave the topic agent silently running the
-# installed release against this server. Cargo is incremental, so an unchanged
-# checkout costs a mtime comparison.
-depends = ["cli:build"]
+description = "Start Phoenix"
 dir = "{{config_root}}"
 run = "mix phx.server"
-
-[tasks.dev.env]
-_.path = ["{{config_root}}/cli/target/debug"]
-RINTO_CONFIG = "{{config_root}}/config/cli.json"
-
-[tasks."rinto-pmo:dev"]
-extends = "development"
-description = "Run the development rinto-pmo CLI with its isolated configuration"
-dir = "{{config_root}}"
-raw = true
-run = '''
-test -x "{{config_root}}/cli/target/debug/rinto-pmo" || {
-  echo "development CLI is missing; run: mise run cli:build" >&2
-  exit 1
-}
-exec rinto-pmo "$@"
-'''
-
-[tasks."rinto-pmo:dev".env]
-_.path = ["{{config_root}}/cli/target/debug"]
-RINTO_CONFIG = "{{config_root}}/config/cli.json"
-RINTO_API = false
-RINTO_TOKEN = false
 
 [tasks.check]
 extends = "development"

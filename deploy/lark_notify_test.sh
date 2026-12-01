@@ -120,7 +120,7 @@ export MOCK_REQUEST_DIR="${tmp}/requests"
 export TMPDIR="${tmp}/notify-tmp"
 
 missing_output="$(env -u LARK_APP_ID -u LARK_APP_SECRET -u LARK_CHAT_ID \
-  "${root}/deploy/lark_notify.sh" start CLI 1.2.3 refs/heads/main abcdef1234567890 \
+  "${root}/deploy/lark_notify.sh" start Server 1.2.3 refs/heads/main abcdef1234567890 \
   planning https://gitea.invalid/run/missing 2>/dev/null)"
 [ -z "${missing_output}" ]
 [ ! -f "${tmp}/requests/count" ]
@@ -131,13 +131,13 @@ export LARK_CHAT_ID=oc_test_chat
 export LARK_KEYWORD='Rinto 发布'
 
 insecure_output="$(LARK_API_BASE=http://feishu.invalid \
-  "${root}/deploy/lark_notify.sh" start CLI 1.2.3 refs/heads/main abcdef1234567890 \
+  "${root}/deploy/lark_notify.sh" start Server 1.2.3 refs/heads/main abcdef1234567890 \
   planning https://gitea.invalid/run/insecure 2>/dev/null)"
 [ -z "${insecure_output}" ]
 [ ! -f "${tmp}/requests/count" ]
 
 export LARK_API_BASE=https://feishu.invalid
-message_id="$("${root}/deploy/lark_notify.sh" start CLI 1.2.3 refs/heads/main abcdef1234567890 \
+message_id="$("${root}/deploy/lark_notify.sh" start Server 1.2.3 refs/heads/main abcdef1234567890 \
   'release planning in progress' https://gitea.invalid/run/42)"
 [ "${message_id}" = om_test_message ]
 [ -z "$(find "${TMPDIR}" -mindepth 1 -maxdepth 1 -print -quit)" ]
@@ -161,7 +161,7 @@ jq -e '.receive_id == "oc_test_chat" and .msg_type == "interactive" and
     ([.. | strings] | all(contains("\\n") | not)))' \
   "${tmp}/requests/2.payload" >/dev/null
 
-"${root}/deploy/lark_notify.sh" finish "${message_id}" CLI success 1.2.3 refs/heads/main \
+"${root}/deploy/lark_notify.sh" finish "${message_id}" Server success 1.2.3 refs/heads/main \
   abcdef1234567890 published https://gitea.invalid/run/42
 [ -z "$(find "${TMPDIR}" -mindepth 1 -maxdepth 1 -print -quit)" ]
 [ "$(cat "${tmp}/requests/3.method")" = POST ]

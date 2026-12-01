@@ -4,7 +4,7 @@ defmodule RintoPMO.Setup do
 
   Three things, none of which the token can supply: somebody for requests to be
   answered as, somewhere for a document created without a project to go, and a
-  name for what an AI writes from a plain chat to be signed with. A server with
+  byline for AI proposals. A server with
   a perfectly good `RINTO_TOKEN` and none of these refuses every call with
   `human_actor_missing`.
 
@@ -89,12 +89,8 @@ defmodule RintoPMO.Setup do
   end
 
   @doc """
-  Creates the actor a plain chat's writing is signed with, unless it is there.
-
-  It carries no model configuration and never will: what wrote the text is
-  whichever provider and model the person had selected, and this row exists to
-  answer the coarser question a document actually needs answered -- a model
-  wrote this, not a person. See `RintoPMO.Actors.Actor`.
+  Creates the default byline for AI proposals unless it already exists.
+  It identifies neither a particular agent nor a model configuration.
 
   Renaming it later is ordinary: the name is what a reader sees beside a block,
   and `PATCH /actors/{id}` is how somebody changes it.
@@ -108,7 +104,7 @@ defmodule RintoPMO.Setup do
       nil ->
         %{
           name: @default_assistant_name,
-          description: "PMO uses this actor to attribute work written from a topic."
+          description: "Default byline for AI proposals on documents."
         }
         |> Actor.default_changeset()
         |> Repo.insert()

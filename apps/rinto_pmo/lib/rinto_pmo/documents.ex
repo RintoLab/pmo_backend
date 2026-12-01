@@ -155,9 +155,8 @@ defmodule RintoPMO.Documents do
   ## What this is for
 
   A document that landed in the wrong project, corrected shortly after it was
-  written. The case it exists for is an AI writing a document in a topic
-  without a `project_id`, which files it in the default project (see
-  `create_document/1`) rather than the one the discussion was about.
+  written. For example, omitting `project_id` files a document in the default
+  project (see `create_document/1`) rather than the intended project.
 
   **It is not a general re-filing tool, and there is deliberately no check
   stopping it from behaving as one.** An `:applied` document has already been
@@ -171,7 +170,7 @@ defmodule RintoPMO.Documents do
 
   ## A person's action
 
-  Reachable only over HTTP, with no counterpart in the agent CLI -- the same
+  A human action over HTTP -- the same
   rule `formalize_document/1` follows. Which project a document belongs to is
   the judgement an author got wrong, so an author is not the one who gets to
   correct it.
@@ -256,8 +255,7 @@ defmodule RintoPMO.Documents do
 
   A person's bookmark, not a judgement about the content: pinning does not
   adopt the document, unpinning does not archive it, and nothing about the
-  revision history moves. Reachable only over HTTP, with no counterpart in
-  the agent CLI -- the same rule `formalize_document/1` follows.
+  revision history moves. A human action over HTTP -- the same rule `formalize_document/1` follows.
   """
   @impl true
   def pin_document(%Document{} = document) do

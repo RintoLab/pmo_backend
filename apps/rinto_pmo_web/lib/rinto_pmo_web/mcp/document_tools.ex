@@ -3,8 +3,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   Reading a document, proposing a change to it, and everything written about
   it.
 
-  A document's text is answered as markdown, laid out as `rinto-pmo doc show`
-  and `doc propose` print it: a document is markdown, and markdown escaped into
+  A document's text is answered as markdown; Markdown escaped into
   a JSON string is harder for a model to read than the markdown itself. The
   comment lines carry what a follow-up call needs -- above all
   `base_revision_id`, which a proposal has to name. Everything that is data
@@ -552,7 +551,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
     end)
   end
 
-  # Which of the three inputs this is, as the CLI decides it. A whole-document
+  # Which of the three inputs this is. A whole-document
   # input comes back as several proposals, because that is what a rewrite is.
   defp kind(args) do
     case {Map.has_key?(args, "title"), Map.has_key?(args, "body"), Map.has_key?(args, "block_id")} do

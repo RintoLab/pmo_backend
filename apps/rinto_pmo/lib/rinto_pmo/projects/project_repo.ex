@@ -46,7 +46,7 @@ defmodule RintoPMO.Projects.ProjectRepo do
   # Hygiene rather than safety. The workspace addresses a repository by id
   # precisely so that this name can be edited without orphaning a directory
   # (`RintoPMO.Workspace`), so nothing downstream depends on its shape -- but it
-  # is what a person types to ask for a repository and what the CLI prints back,
+  # is what a person types to ask for a repository and what clients display,
   # and a name that starts with a dash or a dot reads as a mistake wherever it
   # appears.
   @name ~r{\A[A-Za-z0-9][A-Za-z0-9._-]*\z}
