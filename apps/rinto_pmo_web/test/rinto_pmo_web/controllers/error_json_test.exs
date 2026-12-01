@@ -159,6 +159,21 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     webhook_delivery_not_failed: {409, "Only failed webhook deliveries can be retried.", %{}},
     webhook_rule_unavailable:
       {409, "The webhook rule is no longer available for this retry.", %{}},
+    confirmation_required: {403, "A valid human confirmation session is required.", %{}},
+    confirmation_rate_limited:
+      {429, "Too many confirmation credential attempts. Try again shortly.",
+       %{retry_after_seconds: 60}},
+    fact_index_updating:
+      {503, "The project's current fact index is updating. Try again shortly.", %{}},
+    request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
+    fact_revision_conflict:
+      {409, "The fact no longer has the expected current revision.",
+       %{current_revision_id: "rev-2"}},
+    fact_archived: {409, "The fact has been archived.", %{}},
+    skill_source_conflict: {409, "Some habits are not recorded as sources of that skill.", %{}},
+    skill_too_large:
+      {422, "The complete temporary skill exceeds the transfer budget.",
+       %{required_bytes: 96, available_bytes: 64}},
     internal_server_error: {500, "An internal server error occurred.", %{}},
     ai_not_configured:
       {503, "The server was started without RINTO_AI_TOKEN, so it cannot search.", %{}},

@@ -31,6 +31,9 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     task_list task_show task_stats
     doc_list doc_show doc_backlinks doc_annotations doc_annotation
     search schedule
+    habit_register habit_list habit_show habit_skill_read habit_archive
+    skill_record skill_list skill_show
+    fact_register fact_list fact_show fact_search fact_propose_correction
   )
 
   @architect @common ++

@@ -25,12 +25,22 @@ defmodule RintoPMOWeb.ErrorJSON do
       {401, "The server was started without RINTO_TOKEN, so it can answer nothing."},
     human_actor_missing:
       {401, "This installation has no human actor. Run `mix rinto.actors.setup_human`."},
-    # Authenticated, and refused anyway. The only 403 in the catalog, and it is
+    # Authenticated, and refused anyway. This task-specific refusal is
     # one on purpose: every other refusal here is about the request or the state
     # of a thing, while this one is about who is asking. Told apart from
     # `task_already_claimed` because they answer differently -- losing a race
     # means pick another task, and this means the id was wrong or the work was
     # never yours to move.
+    confirmation_required: {403, "A valid human confirmation session is required."},
+    confirmation_rate_limited:
+      {429, "Too many confirmation credential attempts. Try again shortly."},
+    fact_index_updating:
+      {503, "The project's current fact index is updating. Try again shortly."},
+    request_id_conflict: {409, "This request ID is already used with different parameters."},
+    fact_revision_conflict: {409, "The fact no longer has the expected current revision."},
+    fact_archived: {409, "The fact has been archived."},
+    skill_source_conflict: {409, "Some habits are not recorded as sources of that skill."},
+    skill_too_large: {422, "The complete temporary skill exceeds the transfer budget."},
     task_not_yours: {403, "The task is assigned to someone else."},
     not_found: {404, "The requested resource was not found."},
     # An id that names nothing, or names something in another document. A 404

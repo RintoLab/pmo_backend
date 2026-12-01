@@ -1,0 +1,181 @@
+defmodule RintoPMOWeb.KnowledgeAPI do
+  @moduledoc false
+
+  alias FastestMCP.Transport.Serializer
+  alias RintoPMO.Knowledge.{Facts, Habits, Input}
+  alias RintoPMOWeb.MCP.Schema
+
+  @fact_text {:nonblank, 8_192}
+  @evidence {:nonblank, 65_536}
+  @request_id {:nonblank, 128}
+  @fact [project_id: :id, id: :id]
+  @revision @fact ++ [revision_id: :id]
+
+  def fields(:habit_register) do
+    [
+      body: {:nonblank, config(:habit_body_bytes)},
+      reference: optional({:text, config(:habit_reference_bytes)}),
+      request_id: @request_id,
+      source: optional({:nonblank, 2_048})
+    ]
+  end
+
+  def fields(:habit_list), do: [confirmed: optional(:boolean), archived: optional(:boolean)]
+  def fields(:habit_show), do: [id: :id]
+  def fields(:habit_skill_read), do: []
+  def fields(:habit_archive), do: [ids: :ids, skill_id: optional(:id)]
+  def fields(:habit_confirm), do: [id: :id]
+
+  def fields(:skill_record) do
+    [name: {:nonblank, 512}, artifact_ref: {:nonblank, 1_024}, habit_ids: :ids]
+  end
+
+  def fields(:skill_list), do: []
+  def fields(:skill_show), do: [id: :id]
+
+  def fields(:fact_register) do
+    [
+      project_id: :id,
+      subject: {:nonblank, 512},
+      applies_to: optional({:text, 1_024}),
+      statement: @fact_text,
+      evidence: optional({:text, 65_536}),
+      request_id: @request_id
+    ]
+  end
+
+  def fields(:fact_list) do
+    [
+      project_id: :id,
+      state: optional({:enum, ~w(pending confirmed)}),
+      archived: optional(:boolean)
+    ]
+  end
+
+  def fields(:fact_show), do: @fact
+
+  def fields(:fact_search) do
+    [project_id: :id, q: {:nonblank, 4_096}, limit: {:default, {:integer, 1..50}, 10}]
+  end
+
+  def fields(:fact_propose_correction) do
+    @fact ++
+      [base_revision_id: :id, statement: @fact_text, evidence: @evidence, request_id: @request_id]
+  end
+
+  def fields(:fact_confirm), do: @revision ++ [expected_current_revision_id: {:nullable, :id}]
+  def fields(:fact_archive), do: [project_id: :id, ids: :ids]
+  def fields(:fact_retry_embedding), do: @revision
+
+  def call(operation, params, audit, transport) do
+    with {:ok, input} <- parse(operation, params) do
+      operation |> execute(input, audit, transport) |> error_details()
+    end
+  end
+
+  defp error_details({:error, {:fact_revision_conflict, current}}),
+    do: {:error, :fact_revision_conflict, %{current_revision_id: current}}
+
+  defp error_details(result), do: result
+
+  def schema(operation) do
+    specs = fields(operation)
+    properties = Map.new(specs, fn {key, spec} -> {to_string(key), shape(spec, key)} end)
+
+    required =
+      for {key, spec} <- specs, not match?({:default, _, _}, spec), do: to_string(key)
+
+    Schema.object(properties, required)
+  end
+
+  defp parse(operation, params) do
+    specs = fields(operation)
+    known = Map.new(specs, fn {key, _spec} -> {to_string(key), key} end)
+    attrs = Map.new(params, fn {key, value} -> {Map.get(known, key, key), value} end)
+    Input.parse(attrs, specs)
+  end
+
+  defp optional(spec), do: {:default, {:nullable, spec}, nil}
+
+  defp shape({:default, spec, _default}, key), do: shape(spec, key)
+  defp shape({:nullable, spec}, key), do: Schema.nullable(shape(spec, key))
+
+  defp shape({kind, max}, key) when kind in [:text, :nonblank] do
+    Schema.string("#{description(key)} (maximum #{max} UTF-8 bytes).")
+  end
+
+  defp shape(:id, key), do: Schema.uuid(description(key))
+
+  defp shape(:ids, key),
+    do: Schema.array(description(key), Schema.uuid("Record ID."), min_items: 1)
+
+  defp shape(:boolean, key), do: Schema.boolean(description(key), nil)
+
+  defp shape({:integer, first..last//1}, key),
+    do: Schema.integer(description(key), minimum: first, maximum: last)
+
+  defp shape({:enum, values}, key), do: Schema.enum(description(key), values)
+
+  defp description(:id), do: "The record ID."
+  defp description(:ids), do: "IDs to archive."
+  defp description(:habit_ids), do: "Source habit IDs."
+  defp description(:body), do: "The Markdown rule agents should execute."
+  defp description(:reference), do: "Supporting material kept in the habit detail."
+  defp description(:source), do: "Caller-supplied issue or comment reference."
+  defp description(:request_id), do: "Client-generated idempotency key."
+  defp description(:artifact_ref), do: "Stable reference to the published artifact."
+  defp description(:project_id), do: "The PMO project UUID."
+
+  defp description(:base_revision_id),
+    do: "The fact's current revision used as the correction base."
+
+  defp description(:q), do: "The semantic search query."
+  defp description(:limit), do: "Maximum results. Defaults to 10."
+  defp description(:applies_to), do: "Applicable version or condition."
+  defp description(:state), do: "Filter facts by current confirmation or pending revision."
+  defp description(key), do: key |> to_string() |> String.replace("_", " ") |> String.capitalize()
+
+  defp execute(:habit_register, attrs, audit, _transport), do: Habits.register(attrs, audit)
+  defp execute(:habit_list, attrs, _audit, _transport), do: {:ok, Habits.list(attrs)}
+  defp execute(:habit_show, attrs, _audit, _transport), do: Habits.show(attrs.id)
+  defp execute(:habit_skill_read, _attrs, _audit, transport), do: temporary_skill(transport)
+  defp execute(:habit_archive, attrs, audit, _transport), do: Habits.archive(attrs, audit)
+  defp execute(:habit_confirm, attrs, actor, :http), do: Habits.confirm(attrs.id, actor)
+  defp execute(:skill_record, attrs, audit, _transport), do: Habits.record_skill(attrs, audit)
+  defp execute(:skill_list, _attrs, _audit, _transport), do: {:ok, Habits.list_skills()}
+  defp execute(:skill_show, attrs, _audit, _transport), do: Habits.show_skill(attrs.id)
+
+  defp execute(:fact_register, attrs, audit, _transport), do: Facts.register(attrs, audit)
+  defp execute(:fact_list, attrs, _audit, _transport), do: Facts.list(attrs)
+  defp execute(:fact_show, attrs, _audit, _transport), do: Facts.show(attrs)
+  defp execute(:fact_search, attrs, _audit, _transport), do: Facts.search(attrs)
+
+  defp execute(:fact_propose_correction, attrs, audit, _transport),
+    do: Facts.propose(attrs, audit)
+
+  defp execute(:fact_confirm, attrs, actor, :http), do: Facts.confirm(attrs, actor)
+  defp execute(:fact_archive, attrs, actor, :http), do: Facts.archive(attrs, actor)
+  defp execute(:fact_retry_embedding, attrs, _audit, :http), do: Facts.retry_embedding(attrs)
+
+  defp temporary_skill(transport) do
+    result = Habits.temporary_skill()
+    required = result |> encoded_skill(transport) |> IO.iodata_length()
+    available = min(config(:skill_server_bytes), config(:skill_client_bytes))
+
+    if required <= available do
+      {:ok, result}
+    else
+      {:error, :skill_too_large, %{required_bytes: required, available_bytes: available}}
+    end
+  end
+
+  defp encoded_skill(result, :http), do: Phoenix.json_library().encode_to_iodata!(result)
+
+  defp encoded_skill(result, :mcp) do
+    # The MCP library includes a JSON text fallback in addition to structuredContent.
+    result |> Serializer.tool_result() |> JSON.encode_to_iodata!()
+  end
+
+  defp config(key),
+    do: :rinto_pmo_web |> Application.fetch_env!(__MODULE__) |> Keyword.fetch!(key)
+end

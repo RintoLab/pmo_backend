@@ -40,7 +40,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       end
 
       tools = Toolsets.names(:all)
-      assert length(tools) == 67
+      assert length(tools) == 80
       refute "requirement_estimate" in tools
       refute "requirement_prioritize" in tools
       assert Toolsets.names(:dev) -- Toolsets.names(:all) == []

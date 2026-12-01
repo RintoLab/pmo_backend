@@ -27,6 +27,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.Guides
   alias RintoPMOWeb.MCP.JobTools
+  alias RintoPMOWeb.MCP.KnowledgeTools
   alias RintoPMOWeb.MCP.ProjectTools
   alias RintoPMOWeb.MCP.RequirementTools
   alias RintoPMOWeb.MCP.ReviewTools
@@ -64,5 +65,6 @@ defmodule RintoPMOWeb.MCP.Server do
     |> SearchTools.register(toolset)
     |> ScheduleTools.register(toolset)
     |> JobTools.register(toolset)
+    |> KnowledgeTools.register(toolset)
   end
 end
