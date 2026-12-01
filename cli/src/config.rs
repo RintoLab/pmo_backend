@@ -117,7 +117,7 @@ impl Config {
     /// rather than acting as one.
     pub fn actor_id(&self) -> Result<&str> {
         self.actor_id.as_deref().ok_or_else(|| {
-            Error::Config(format!("no actor recorded; run `rinto-pmo config init`, "))
+            Error::Config(format!("no actor recorded; run `rinto-pmo config init`"))
         })
     }
 }
