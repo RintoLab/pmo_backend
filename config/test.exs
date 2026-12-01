@@ -31,12 +31,7 @@ config :rinto_pmo, :injectors,
   repo_credentials: RintoPMO.RepoCredentialsMock,
   tasks: RintoPMO.TasksMock,
   workspace: RintoPMO.WorkspaceMock,
-  rpc: RintoPMO.Agent.RpcMock,
-  codex_auth_helper: RintoPMO.Agent.CodexAuth.HelperMock,
   os_process: RintoPMO.OSProcessMock,
-  title_generator: RintoPMO.Agent.TitleGeneratorMock,
-  task_estimator: RintoPMO.Agent.TaskEstimatorMock,
-  requirement_prioritizer: RintoPMO.Agent.RequirementPrioritizerMock,
   reference_resolver: RintoPMO.References.ResolverMock,
   links: RintoPMO.LinksMock,
   ai: RintoPMO.AIMock,
@@ -62,10 +57,6 @@ config :rinto_pmo, RintoPMO.Workspace,
       System.tmp_dir!(),
       "rinto-pmo-workspace-test#{System.get_env("MIX_TEST_PARTITION")}"
     )
-
-# Keeps the application's own catalog off pi. Tests that exercise discovery
-# start a catalog of their own with a `:discover` of their choosing.
-config :rinto_pmo, RintoPMO.Agent.ModelCatalog, load_on_start: false
 
 # Shorter SIGTERM grace so kill/stop tests finish quickly.
 config :rinto_pmo, RintoPMO.OSProcess, kill_timeout: 1, drain_timeout: 25

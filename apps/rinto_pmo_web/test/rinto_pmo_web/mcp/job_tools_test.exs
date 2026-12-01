@@ -10,7 +10,7 @@ defmodule RintoPMOWeb.MCP.JobToolsTest do
 
   defp insert_job(state, errors \\ []) do
     Repo.insert!(%Oban.Job{
-      worker: "RintoPMO.Tasks.EstimationWorker",
+      worker: "RintoPMO.Workspace.SyncWorker",
       queue: "default",
       args: %{"task_id" => UUIDv7.generate(), "kind" => "difficulty"},
       state: state,

@@ -10,13 +10,9 @@ defmodule RintoPMOWeb.MCP.Caller do
   the 401 itself when this refuses.
 
   The topic comes from the `X-Rinto-Conversation-Id` header, which is to an MCP
-  client what `RINTO_CONVERSATION_ID` is to the CLI. The backend starts each
-  topic's agent with that variable in its environment, and the agent's MCP
-  configuration sends it -- `"X-Rinto-Conversation-Id":
-  "${RINTO_CONVERSATION_ID}"` in Pi's `mcp.json` -- so each topic speaks as
-  itself through one shared configuration. It is trusted exactly as far as the
-  CLI's `conversation_id` body field is: both are the caller's word, behind the
-  same token.
+  client what `RINTO_CONVERSATION_ID` is to the CLI. A caller with an explicit
+  local topic may pass it for attribution; it must not pass a Multica chat ID.
+  Both are caller-supplied values behind the same token.
   """
 
   alias RintoPMO.Actors

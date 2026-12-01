@@ -1089,15 +1089,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
   # No actor: a proposal is attributed to the stand-in AI, and a caller able to
   # name an author could name the wrong one.
-  defp plain_chat do
-    insert(:conversation,
-      mode: :chat,
-      assistant_actor: nil,
-      provider: "openai",
-      model: "gpt-5.4",
-      thinking_level: "medium"
-    )
-  end
+  defp plain_chat, do: insert_legacy_chat()
 
   # One block per heading: the body is cut server-side, so a test wanting N
   # blocks has to write a body that cuts into N.

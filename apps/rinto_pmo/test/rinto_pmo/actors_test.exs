@@ -47,14 +47,11 @@ defmodule RintoPMO.ActorsTest do
       assert MapSet.new(details.actor_ids) == MapSet.new([first.id, second.id])
     end
 
-    test "updates configuration and disables an actor" do
+    test "updates attribution metadata and disables an actor" do
       {:ok, actor} = Actors.create_actor(valid_ai_attrs("AI"))
 
-      assert {:ok, updated_actor} =
-               Actors.update_actor(actor, %{model: "new-model", thinking_level: "high"})
-
-      assert updated_actor.model == "new-model"
-      assert updated_actor.thinking_level == "high"
+      assert {:ok, updated_actor} = Actors.update_actor(actor, %{description: "Architecture"})
+      assert updated_actor.description == "Architecture"
 
       assert {:ok, disabled_actor} = Actors.update_actor(updated_actor, %{enabled: false})
       refute disabled_actor.enabled
@@ -153,13 +150,12 @@ defmodule RintoPMO.ActorsTest do
   # model lives on the conversation. It exists so that a block written from one
   # still answers "a model wrote this, not a person".
   describe "the default actor" do
-    test "is the one row marked default, and carries no model" do
+    test "is the one row marked default" do
       {:created, :assistant, assistant} = Setup.ensure_default_assistant()
 
       assert Actors.get_default_assistant().id == assistant.id
       assert assistant.kind == :ai
       assert assistant.default
-      assert {assistant.provider, assistant.model, assistant.thinking_level} == {nil, nil, nil}
     end
 
     test "is nil before setup has run" do
@@ -175,7 +171,6 @@ defmodule RintoPMO.ActorsTest do
       assert {:ok, renamed} = Actors.update_actor(assistant, %{name: "Assistant"})
       assert renamed.name == "Assistant"
       assert renamed.default
-      assert renamed.provider == nil
 
       assert {:ok, off} = Actors.update_actor(renamed, %{name: "Assistant", enabled: false})
       refute off.enabled
@@ -212,13 +207,5 @@ defmodule RintoPMO.ActorsTest do
     :ok
   end
 
-  defp valid_ai_attrs(name) do
-    %{
-      kind: :ai,
-      name: name,
-      provider: "provider",
-      model: "model",
-      thinking_level: "high"
-    }
-  end
+  defp valid_ai_attrs(name), do: %{kind: :ai, name: name}
 end

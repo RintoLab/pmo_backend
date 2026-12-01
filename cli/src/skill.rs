@@ -6,9 +6,7 @@
 //! * **drift** -- a skill describes this CLI's own commands, so it belongs to
 //!   the same artifact as `--help`. A binary can no longer be paired with a
 //!   skill written for a different version of itself.
-//! * **deployment that lives in someone's memory** -- `rinto-pmo skill install`
-//!   is one line in `deploy/provision_agent.sh`, where copying a directory tree
-//!   would be a step somebody forgets when rebuilding a machine.
+//! * **manual setup** -- `rinto-pmo skill install` installs the bundled files.
 //!
 //! This does not contradict "fetch teaching material from the server": that
 //! rule covers the vocabulary a model constructs *data* against (block schema),

@@ -7,7 +7,6 @@ defmodule RintoPMO.Tasks.Behaviour do
   @typedoc """
   Which of the two questions a model is being asked about a task.
   """
-  @type estimation_kind :: :difficulty | :time
 
   @type filter :: %{
           optional(:status) => Task.status(),
@@ -82,11 +81,6 @@ defmodule RintoPMO.Tasks.Behaviour do
               {:ok, Task.t()} | {:error, Ecto.Changeset.t()} | refusal()
   @callback transition_task(Task.t(), Task.event(), term(), map()) ::
               {:ok, Task.t()} | {:error, Ecto.Changeset.t()} | refusal()
-
-  @callback request_estimation(Task.t(), estimation_kind()) ::
-              {:ok, Oban.Job.t()} | refusal()
-  @callback run_estimation(integer(), UUIDv7.t(), estimation_kind()) ::
-              :ok | {:cancel, String.t()}
 
   @callback sync_document(RintoPMO.Documents.Document.t(), map()) ::
               {:ok, map()} | {:error, Ecto.Changeset.t()} | refusal()

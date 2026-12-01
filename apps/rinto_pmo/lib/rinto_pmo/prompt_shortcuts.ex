@@ -46,8 +46,7 @@ defmodule RintoPMO.PromptShortcuts do
   @doc """
   Every shortcut, oldest first.
 
-  The whole set, always: a client replaces what it holds rather than merging,
-  the way `RintoPMO.AIRoles` is read.
+  The whole set, always: a client replaces what it holds rather than merging.
   """
   @spec list_shortcuts() :: [PromptShortcut.t()]
   def list_shortcuts do

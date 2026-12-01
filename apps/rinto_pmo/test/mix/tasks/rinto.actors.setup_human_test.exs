@@ -73,17 +73,12 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHumanTest do
     assert actor_ids() == before
   end
 
-  # The name beside every block an AI writes from a plain chat. Created here
-  # rather than configured, because there is nothing about it to choose.
-  test "creates the default assistant, with no model configuration" do
+  test "creates the default assistant for topic attribution" do
     run([])
 
     assert %Actor{} = assistant = Actors.get_default_assistant()
     assert assistant.kind == :ai
     assert assistant.default
-    assert assistant.provider == nil
-    assert assistant.model == nil
-    assert assistant.thinking_level == nil
     assert output() =~ "created default assistant"
   end
 

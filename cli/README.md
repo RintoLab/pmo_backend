@@ -79,22 +79,6 @@ RINTO_CONFIG="$PWD/config/cli.json" \
   rinto-pmo task list
 ```
 
-To open an interactive Pi outside the server with the development CLI and all
-source skills:
-
-```sh
-mise run pi:dev
-```
-
-This task uses `config/cli.json` and `--no-skills --skill <repository>/skills`,
-with terminal input and output connected directly to Pi. It does not build the
-CLI or start Phoenix. It fails with an instruction to run `mise run cli:build`
-when the local binary is absent, instead of finding the production CLI later on
-PATH. It clears inherited
-`RINTO_API`, `RINTO_TOKEN` and `RINTO_CONVERSATION_ID` to use the selected config
-file outside a topic. Pass additional Pi arguments after `--`, for example
-`mise run pi:dev -- --help`.
-
 Run the same development CLI directly with:
 
 ```sh
@@ -103,20 +87,16 @@ mise run rinto-pmo:dev -- task list
 
 `rinto-pmo:dev` selects the local binary and `config/cli.json`, clears inherited
 API, token and topic overrides, and forwards everything after `--` to the CLI.
-Like `pi:dev`, it asks you to run `mise run cli:build` when the local binary is
+It asks you to run `mise run cli:build` when the local binary is
 missing.
 
-Skill sources live only under `skills/<bundle>/<skill>/SKILL.md`. Pi scans these
-directories recursively, and the CLI build generates its embedded registry from
-the same tree. Development topic sessions load the `server` bundle directly
-using `--no-skills --skill <repository>/skills/server`. Start a new topic process after editing it;
-there is no need to overwrite the installed production skills. Run
+The CLI build embeds skills from `skills/<bundle>/<skill>/SKILL.md`. Run
 `mise run check` for the backend's `mix check`. Every repository task extends
 the `development` template and sources `.env.dev`, which loads the shared
 `.env` before applying development overrides. These overrides stay in tasks
 and their children; `.env` alone is loaded into the ordinary terminal. Keep
 the development `RINTO_TOKEN` in `.env.dev`. The explicit connection and topic
-variables cleared by `pi:dev` and `rinto-pmo:dev` still take precedence.
+variables cleared by `rinto-pmo:dev` still take precedence.
 
 ## What it can do
 
@@ -126,8 +106,7 @@ different things:
 
 * **Outside a topic** -- a coding agent on a developer's machine, configured by
   `config init`. Writes are credited to the configured human.
-* **Inside a topic** -- spawned by the server with `RINTO_CONVERSATION_ID` in the
-  environment. Writes are credited to that topic's assistant,
+* **Inside a topic** -- an explicitly scoped tool connection with `RINTO_CONVERSATION_ID` set. Writes are credited to that topic's assistant,
   and changes to documents can only be *proposed*, never committed.
 
 `repo checkout` belongs to the second one only. The path it prints is the
@@ -391,28 +370,12 @@ updater never observes a finalized channel whose binaries or checksums are
 missing. The channel name is kept in step with `CHANNEL_VERSION` in
 `cli/src/update.rs`.
 
-The Server release lives in the same workflow and waits on the CLI, because the
-deploy installs the CLI onto the server's own host. A push that leaves
-`cli/VERSION` alone skips every CLI job and the Server still releases; a CLI job
-that *fails* holds the Server back, since `latest` would still be the previous
-CLI.
+The Server and CLI releases are versioned independently.
 
 ## Requirements
 
-AI can set one requirement's priority directly:
-
-```sh
-rinto-pmo requirement prioritize <UUID> --wait
-rinto-pmo requirement update <UUID> --priority 2
-```
-
-The `requirement_prioritization` AI role must be configured. Only the named
-requirement is updated; children retain their own priorities. There is no review
-or apply step. Priorities use 1–5, with 1 highest; the UI labels these P0–P4.
-Task priorities follow their owning requirement. Manual changes while the job is
-queued or running take precedence over its result. `--wait` polls the shared
-jobs endpoint, then displays the current requirement. You can always correct a
-priority with `update --priority`.
+Set the requirement's priority with `rinto-pmo requirement update <UUID> --priority 2`.
+Priorities use 1–5, with 1 highest; tasks inherit their requirement's current priority.
 
 Requirements belong to a Project (the business system); repositories are the
 codebases that implement its work. The requirement description carries the PRD
@@ -465,20 +428,7 @@ history; remaining includes only open/in-progress tasks. Unplanned open leaves a
 counted separately. Null estimates mean unknown, not zero. These are effort minutes,
 not a delivery date; there is no separately writable requirement estimate.
 
-```sh
-rinto-pmo requirement estimate <UUID> <OTHER_UUID>
-rinto-pmo requirement estimate <UUID> --wait
-```
-
-This expands open descendants, deduplicates overlapping selections and queues one
-job per open leaf in an active project. It only fills missing estimates on unfinished
-work tasks. Existing estimates are preserved. Skipped leaves explain whether they
-need task breakdown, have no unfinished tasks, or are already estimated. Configure
-the `task_estimation` AI role first. Each model call estimates at most 20 tasks using
-ancestor descriptions, unarchived spec/plan/task documents and project history.
-A malformed or stale batch is rejected; earlier successful batches remain visible.
-Failures are not retried automatically. `--wait` reports each outcome; use `show`
-afterward to read the rollup. Without it, the output includes job IDs for `GET /jobs/{id}`.
+Use task updates to set or clear individual tasks' difficulty and estimates.
 
 ## Document types and requirement ownership
 

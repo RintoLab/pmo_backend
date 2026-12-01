@@ -9,9 +9,6 @@ defmodule RintoPMOWeb.Application do
   def start(_type, _args) do
     children = [
       RintoPMOWeb.Telemetry,
-      # Runs channel commands off the channel process; see
-      # RintoPMOWeb.PiSessionChannel.
-      {Task.Supervisor, name: RintoPMOWeb.TaskSupervisor},
       # One server per MCP toolset, before the endpoint, which forwards the
       # `/mcp/<toolset>` paths to them.
       RintoPMOWeb.MCP.Servers.Architect,

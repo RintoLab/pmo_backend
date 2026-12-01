@@ -12,18 +12,14 @@ defmodule RintoPMO.Application do
       {Finch, name: RintoPMO.PublishWebhooks.Finch},
       RintoPMO.Notify.Tokens,
       {DynamicSupervisor, name: RintoPMO.Notify.BindingSupervisor, strategy: :one_for_one},
+      # Start before Oban: the embedding worker uses this supervisor for fact indexing.
+      {Task.Supervisor, name: RintoPMO.TaskSupervisor},
       {Oban, Application.fetch_env!(:rinto_pmo, Oban)},
       {DNSCluster, query: Application.get_env(:rinto_pmo, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: RintoPMO.PubSub},
-      # Isolates model discovery from the catalog that starts it; see
-      # RintoPMO.Agent.ModelCatalog.
-      {Task.Supervisor, name: RintoPMO.TaskSupervisor},
       RintoPMO.OSProcess.Supervisor,
-      RintoPMO.Agent.PiSession.Supervisor,
-      RintoPMO.Agent.CodexAuth,
-      RintoPMO.Conversations.Recorder.Supervisor,
+      RintoPMO.MulticaChat.Realtime,
       RintoPMO.Documents.Session.Supervisor,
-      RintoPMO.Agent.ModelCatalog,
       # The queue that keeps two git checkouts out of one directory. Started
       # whether or not a workspace is configured; see its moduledoc.
       RintoPMO.Workspace.Server,

@@ -2,8 +2,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   @moduledoc """
   Reading and refining requirements.
 
-  These call `RintoPMO.Requirements` and its estimation and prioritization
-  modules, the same code the requirement controller calls. The hierarchy -- a
+  These tools use the same requirements context as REST. The hierarchy -- a
   root requirement per project, children under it, and the leaf that owns
   tasks -- is the context's, not this layer's: a tool only names the scope it
   was given and renders what came back.
@@ -16,8 +15,6 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   """
 
   alias RintoPMO.Requirements
-  alias RintoPMO.Requirements.Estimation
-  alias RintoPMO.Requirements.Prioritization
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Reply
   alias RintoPMOWeb.MCP.Schema
@@ -92,35 +89,6 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
             },
             ["id"]
           )
-      ),
-      Tool.new("requirement_estimate", &__MODULE__.requirement_estimate/2,
-        title: "Estimate requirements",
-        description:
-          "Queues a model to fill in missing task estimates and difficulty ratings under " <>
-            "the given open leaf requirements, descendants included. Answers with one " <>
-            "entry per requirement: a job id, or the reason nothing was queued. Call " <>
-            "`job_show` with that job id (optionally with `wait_seconds`) until its status " <>
-            "is not running; on failure read `error`, and do not retry automatically.",
-        input_schema:
-          Schema.object(
-            %{
-              "requirement_ids" =>
-                Schema.array("Requirement ids", Schema.uuid("A requirement id"),
-                  min_items: 1,
-                  max_items: 100
-                )
-            },
-            ["requirement_ids"]
-          )
-      ),
-      Tool.new("requirement_prioritize", &__MODULE__.requirement_prioritize/2,
-        title: "Prioritize a requirement",
-        description:
-          "Queues a model to set one requirement's priority directly. A manual edit made " <>
-            "while the job is queued wins, and the job then stops. Call `job_show` with the " <>
-            "returned job id (optionally with `wait_seconds`) until its status is not " <>
-            "running; on failure read `error`, and do not retry automatically.",
-        input_schema: Schema.object(%{"id" => Schema.uuid("The requirement's id")}, ["id"])
       )
     ]
   end
@@ -200,24 +168,6 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     with {:ok, requirement} <- Requirements.update_requirement(requirement, attrs) do
       {:ok, detail(requirement.id)}
     end
-  end
-
-  @doc false
-  def requirement_estimate(%{"requirement_ids" => ids}, _ctx) do
-    Reply.run(fn ->
-      with {:ok, entries} <- Estimation.request(ids) do
-        {:ok, %{estimates: entries}}
-      end
-    end)
-  end
-
-  @doc false
-  def requirement_prioritize(%{"id" => id}, _ctx) do
-    Reply.run(fn ->
-      with {:ok, job} <- Prioritization.request(id) do
-        {:ok, %{job: job}}
-      end
-    end)
   end
 
   # The read behind `requirement show`: the requirement, and the documents

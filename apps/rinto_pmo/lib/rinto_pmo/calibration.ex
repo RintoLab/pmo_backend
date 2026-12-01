@@ -4,10 +4,7 @@ defmodule RintoPMO.Calibration do
 
   This system spends a great deal of effort collecting three numbers -- a
   three-point estimate, a Fibonacci story point, and the minutes a task
-  actually took -- and until now nothing put them next to each other. An
-  estimator that is never checked against what happened is not an estimator,
-  it is a habit, and `RintoPMO.Agent.TaskEstimator` had no way to be calibrated
-  because the comparison had no home.
+  actually took -- and until now nothing put them next to each other. These records let people compare their estimates with the time taken.
 
   Two groupings, because there are two questions.
 

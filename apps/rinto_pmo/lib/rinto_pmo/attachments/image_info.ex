@@ -2,14 +2,8 @@ defmodule RintoPMO.Attachments.ImageInfo do
   @moduledoc """
   Identifies an image from its own bytes: format and pixel dimensions.
 
-  The uploader's `Content-Type` is a claim, not evidence, so it is never
-  consulted. The recognised set is exactly what pi forwards inline to a model --
-  PNG, JPEG, GIF, WebP, the four `pi-ai` accepts as `ImageContent` -- because
-  anything else is rejected further down the pipeline anyway, and upload time is
-  the only point where a person is still around to read the error.
-
-  Only headers are parsed. A truncated or malformed file fails here rather than
-  at the provider.
+  The uploader's `Content-Type` is not trusted. Parse the headers for PNG,
+  JPEG, GIF and WebP and refuse unsupported or malformed uploads.
   """
 
   import Bitwise, only: [band: 2, bsr: 2]

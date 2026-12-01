@@ -18,7 +18,7 @@ description = "Compile the local rinto-pmo CLI"
 dir = "{{config_root}}"
 run = "cargo build --locked --manifest-path cli/Cargo.toml --target-dir cli/target"
 
-# The task environment belongs to the server and its children, including Pi.
+# The task environment belongs to the server and its children, only.
 # The shared template loads .env.dev; this task adds the development CLI,
 # configuration and skill locations.
 [tasks.dev]
@@ -35,29 +35,6 @@ run = "mix phx.server"
 [tasks.dev.env]
 _.path = ["{{config_root}}/cli/target/debug"]
 RINTO_CONFIG = "{{config_root}}/config/cli.json"
-RINTO_PI_SKILLS_DIR = "{{config_root}}/skills/server"
-
-[tasks."pi:dev"]
-extends = "development"
-description = "Open interactive Pi with the development CLI, configuration and skills"
-dir = "{{config_root}}"
-raw = true
-run = '''
-test -x "{{config_root}}/cli/target/debug/rinto-pmo" || {
-  echo "development CLI is missing; run: mise run cli:build" >&2
-  exit 1
-}
-exec pi --no-skills --skill "{{config_root}}/skills" "$@"
-'''
-
-[tasks."pi:dev".env]
-_.path = ["{{config_root}}/cli/target/debug"]
-RINTO_CONFIG = "{{config_root}}/config/cli.json"
-# This is an outside-topic session using the selected config file. Do not
-# inherit a backend's connection overrides or its topic identity.
-RINTO_API = false
-RINTO_TOKEN = false
-RINTO_CONVERSATION_ID = false
 
 [tasks."rinto-pmo:dev"]
 extends = "development"

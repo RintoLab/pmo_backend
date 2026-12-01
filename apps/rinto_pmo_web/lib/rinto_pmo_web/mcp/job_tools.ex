@@ -2,11 +2,7 @@ defmodule RintoPMOWeb.MCP.JobTools do
   @moduledoc """
   Looking up a job that was started but whose result nobody has seen yet.
 
-  `requirement_estimate` and `requirement_prioritize` queue work and answer
-  with the job id; this is how a caller finds out whether that work finished,
-  and why it failed if it did. It is the MCP counterpart of the CLI's `--wait`,
-  without making every call wait: `wait_seconds` is the caller saying how long
-  it is willing to.
+  Look up a previously returned job ID without blocking every call.
 
   A pruned job is not an error. Pruning only reaches jobs that are over, so the
   answer to "is it still going" is no, and the caller should re-read the thing
@@ -32,17 +28,16 @@ defmodule RintoPMOWeb.MCP.JobTools do
       Tool.new("job_show", &__MODULE__.job_show/2,
         title: "Show a background job",
         description:
-          "Looks up a job by the id `requirement_estimate` or `requirement_prioritize` " <>
-            "returned; it is a job id, not a requirement id. While the job is running, " <>
+          "Looks up a background job by its returned job ID. While the job is running, " <>
             "`wait_seconds` (0 to 30, default 0) is how long to wait, checking once a " <>
             "second and returning as soon as it finishes. Keep the id and ask again until " <>
             "status is not running; on failed, read `error` and do not retry automatically. " <>
             "A job that has been pruned comes back as an ordinary note saying to stop waiting " <>
-            "and re-read the requirement -- pruning only reaches finished jobs.",
+            "and re-read the affected resource -- pruning only reaches finished jobs.",
         input_schema:
           Schema.object(
             %{
-              "job_id" => Schema.integer("The job id, not a requirement id", minimum: 1),
+              "job_id" => Schema.integer("The background job ID", minimum: 1),
               "wait_seconds" =>
                 Schema.integer("Seconds to wait for a running job, 0 to 30",
                   minimum: 0,

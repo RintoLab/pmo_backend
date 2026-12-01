@@ -11,7 +11,7 @@ defmodule RintoPMOWeb.MCP.TopicToolsTest do
   @server Toolsets.server(:pm)
 
   describe "topic_create" do
-    test "creates a cold topic attributed to the caller without messages or an agent", %{
+    test "creates a local topic attributed to the caller without messages or an agent", %{
       current_actor: actor
     } do
       expect(ConversationsMock, :create_conversation, fn attrs ->
@@ -23,12 +23,9 @@ defmodule RintoPMOWeb.MCP.TopicToolsTest do
                call(@server, "topic_create", %{"title" => "Export review"})
 
       assert topic["title"] == "Export review"
-      assert topic["hot"] == false
       conversation = RintoPMO.Conversations.get_conversation!(topic["id"])
       assert conversation.actor_id == actor.id
       assert conversation.title_source == :manual
-      assert conversation.pi_session_id == nil
-      assert conversation.replay_pending == false
       assert RintoPMO.Conversations.list_messages(conversation, %{}) == []
     end
 
@@ -102,7 +99,6 @@ defmodule RintoPMOWeb.MCP.TopicToolsTest do
       assert proposal.actor_id == assistant.id
       assert proposal.content == "Revised"
       assert RintoPMO.Repo.reload!(block).content == "Original"
-      assert RintoPMO.Conversations.get_conversation!(topic["id"]).pi_session_id == nil
     end
   end
 
@@ -121,7 +117,6 @@ defmodule RintoPMOWeb.MCP.TopicToolsTest do
 
       assert topic["id"] == conversation.id
       assert topic["title"] == "Export discussion"
-      assert topic["hot"] == false
       assert topic["updated_at"]
       refute Map.has_key?(topic, "actor_id")
     end

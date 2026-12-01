@@ -48,14 +48,8 @@ tags:
   description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or Pi execution.
 - name: Actors
   description: Global human participants and AI personas.
-- name: AI Models
-  description: Providers and models available from the local pi RPC runtime for AI
-    actor configuration.
-- name: AI Authentication
-  description: 'Backend-owned provider authorization. Only display-safe device-code
-    data crosses the API; OAuth credentials remain in Pi''s auth.json.
-
-'
+- name: Multica Chat
+  description: The configured member's workspace chat. The backend keeps the Multica credential private.
 - name: Projects
   description: Projects and their archive lifecycle.
 - name: Project Repositories
@@ -120,11 +114,6 @@ tags:
     Absent means finished -- pruning only ever reaches jobs that are over.
 
 '
-- name: AI roles
-  description: |
-    How the two jobs that happen outside a conversation call a model: naming a topic, and estimating a task. Each carries a provider, a model, a thinking level and an optional standing instruction.
-
-    Deliberately runtime state rather than deploy configuration: which model does a job is tuned by reading what came back, and a config file would make each adjustment a release. The set of jobs is fixed -- a role exists because code reads it by name -- so there is no `POST`.
 - name: Knowledge Library
   description: Habits, published skill provenance and project facts.
 paths:
@@ -1725,84 +1714,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
-  /ai_roles:
-    get:
-      tags: [AI roles]
-      operationId: listAIRoles
-      summary: How each automatic job calls a model
-      description: >
-        Answers with every job the system has, including the ones nobody has
-        configured, so a client renders the same screen whether or not anything
-        has been set up. An unconfigured job is `null` rather than an object of
-        nulls.
-      responses:
-        "200":
-          description: Every job and its configuration
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AIRolesResponse"
-  /ai_roles/{key}:
-    parameters:
-      - $ref: "#/components/parameters/AIRoleKey"
-    put:
-      tags: [AI roles]
-      operationId: putAIRole
-      summary: Configure an automatic job
-      description: >
-        Writes the row whole. `provider`, `model` and `thinking_level` are
-        required together -- a role holding two of the three is a call nobody
-        can make -- and `system_prompt` left out of the body clears whatever was
-        there, which is how a standing instruction is removed.
-
-
-        The keys are defined by the system, so an unknown one is a 404 rather
-        than the creation of a new job: a row nothing reads would be
-        configuration for work that never happens. The response is the full set,
-        the same shape `GET /ai_roles` returns.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AIRoleUpdateInput"
-      responses:
-        "200":
-          description: Every job and its configuration
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AIRolesResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    delete:
-      tags: [AI roles]
-      operationId: deleteAIRole
-      summary: Empty an automatic job
-      description: >
-        What an empty job means belongs to the job, and the two answer
-        differently. `topic_naming` falls back to the topic's own model
-        configuration -- naming happens inside a conversation, so there is
-        always another configuration right there to inherit.
-        `task_estimation` refuses: it belongs to no conversation, so there is
-        nothing to fall back to, and `POST /tasks/{id}/estimate` answers
-        `no_estimation_ai` until it is configured again.
-
-
-        Emptying a job nobody configured succeeds -- what was asked for is true
-        either way. Answers with the full set rather than `204`, because the
-        client is looking at the screen this changed.
-      responses:
-        "200":
-          description: Every job and its configuration
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AIRolesResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
   /projects:
     get:
       tags: [Projects]
@@ -2129,48 +2040,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
-  /requirements/{id}/prioritize:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      tags: [Requirements]
-      operationId: prioritizeRequirement
-      summary: Set one requirement's priority using AI
-      description: >-
-        Uses the requirement_prioritization AI role to determine and directly write the
-        named requirement's priority (1 highest, 5 lowest). Requires an open hierarchy
-        in an active project. Does not compare other requirements or expand children.
-        Tasks inherit their owning requirement's priority. There is no review/apply step.
-        An in-flight request for the same requirement reuses the existing job.
-        Poll GET /jobs/{id} then re-read the requirement. Manual edits while queued or
-        running take precedence; changed reference context cancels the update as well.
-      responses:
-        "202":
-          description: Priority update queued
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/JobResponse"
-        "400":
-          description: Invalid id or a closed requirement hierarchy/project
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          description: requirement_prioritization AI role is not configured
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-
   /requirements/{id}/schedule:
     parameters:
       - name: id
@@ -2238,63 +2107,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
 
-  /requirements/estimate:
-    post:
-      tags: [Requirements]
-      operationId: estimateRequirements
-      summary: Fill missing task time and difficulty estimates across selected requirement hierarchies
-      description: >-
-        Expands open descendants to leaf requirements and deduplicates overlapping selections.
-        All selected requirements and ancestors must be open and unarchived in active projects.
-        Only open/in_progress work tasks missing time estimates or difficulty ratings are eligible.
-        Existing values in each dimension are preserved; no independent requirement estimate is written.
-        One background job per leaf, deduplicated while incomplete, first fills missing Fibonacci
-        difficulty ratings, then fills missing three-point time estimates using the updated ratings.
-        Jobs use the task_estimation AI role and batches of at most 20 tasks per dimension.
-        Invalid or stale batches are rejected atomically; previous successful batches and dimensions
-        remain. A failure stops the job; a later explicit request fills only the remaining missing values. No automatic retries. Poll GET /jobs/{id} then re-read the requirement.
-        Empty results mean no eligible open leaf descendants. Requires no project parameter.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [requirement_ids]
-              properties:
-                requirement_ids:
-                  type: array
-                  minItems: 1
-                  maxItems: 100
-                  items:
-                    type: string
-                    format: uuid
-              additionalProperties: false
-      responses:
-        "202":
-          description: At least one job queued or already running; other leaves may be skipped.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RequirementEstimationResponse"
-        "200":
-          description: No jobs needed; every leaf was skipped or no open leaves exist.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RequirementEstimationResponse"
-        "400":
-          description: Invalid selection; no jobs enqueued.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "422":
-          description: task_estimation AI role is missing; no jobs enqueued.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
   /requirements:
     get:
       tags: [Requirements]
@@ -2416,8 +2228,9 @@ paths:
       summary: Edit requirement metadata or progress marker by ID
       description: >-
         Titles and descriptions are editable only on unarchived drafts in active projects. Priority can also be changed on unarchived analyzed or active requirements. Updates only
-        supplied fields. An empty description clears it;
-        null is invalid. Project and parent cannot be changed. Status can be set to draft,
+        supplied fields. Priority is an integer from 1 (highest) to 5, inherited
+        by the requirement's tasks. An empty description clears it; null is invalid.
+        Project and parent cannot be changed. Status can be set to draft,
         analyzed, active or completed on any unarchived requirement in an active project, including parents.
         It is reversible, has no document or task prerequisites, and does not change tasks.
       requestBody:
@@ -4326,8 +4139,8 @@ paths:
       operationId: listConversations
       summary: List non-archived topics
       description: >
-        Newest first. Filters combine as AND. Archived topics are omitted;
-        `GET /conversations/{id}` still finds them.
+        Newest first. Filters combine as AND. Archived topics and legacy chat
+        rows are omitted. For current chat use /chat/sessions.
       parameters:
         - name: actor_id
           in: query
@@ -4371,8 +4184,7 @@ paths:
       operationId: createConversation
       summary: Start a topic
       description: >
-        Created cold: no pi process is implied. A topic is not attached to any
-        document, since one topic can span several.
+        Stores a topic for document and proposal work. This does not open a chat.
       requestBody:
         required: true
         content:
@@ -4410,10 +4222,7 @@ paths:
       operationId: updateConversation
       summary: Rename a topic
       description: >
-        Only the title is mutable. Archiving is `DELETE /conversations/{id}` --
-        a topic is kept permanently and merely leaves the list. Naming a topic
-        here marks it as named by a person, which stops the automatic namer
-        from ever replacing it.
+        Update the title or assistant attribution. A title supplied here is marked manual.
       requestBody:
         $ref: "#/components/requestBodies/ConversationUpdate"
       responses:
@@ -4452,36 +4261,138 @@ paths:
       description: >
         Idempotently archives the topic. The row is not physically deleted and
         cannot be restored: `GET /conversations/{id}` still finds it, and it
-        leaves every list. A hot topic is cooled first, so archiving also frees
-        its process slot. A further turn is refused with `conversation_archived`.
+        leaves the list. A further message is refused with `conversation_archived`.
       responses:
         "204":
           description: Conversation archived
         "404":
           $ref: "#/components/responses/NotFound"
-  /conversations/{id}/close:
-    parameters:
-      - $ref: "#/components/parameters/ConversationId"
-    post:
-      tags: [Conversations]
-      operationId: closeConversation
-      summary: Cool a topic
-      description: >
-        Closes the pi process carrying the topic and clears `pi_session_id`.
-        Nothing is lost: every message stays, the topic stays in the list, and
-        it can be revived from them. This is also what happens when a topic is
-        evicted to free a process slot. Archiving is `DELETE`, not close.
+  /chat/agents:
+    get:
+      tags: [Multica Chat]
+      operationId: listChatAgents
+      description: Includes archived agents for display in existing chats; do not offer them in drafts.
       responses:
         "200":
-          description: Conversation cooled
+          description: Agent directory
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ConversationResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/ChatAgent"}
+        default: {$ref: "#/components/responses/ChatError"}
+  /chat/sessions:
+    get:
+      tags: [Multica Chat]
+      operationId: listChatSessions
+      description: All visible chat sessions in the configured workspace, including archived sessions; no Issue threads.
+      responses:
+        "200":
+          description: The member's Multica chat sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/ChatSession"}
+        default: {$ref: "#/components/responses/ChatError"}
+    post:
+      tags: [Multica Chat]
+      operationId: createChatSession
+      description: Submit only when sending a draft's first message, not when opening the draft. Keep the returned id before posting the message. If the result is unknown, check the list before deciding how to proceed; creation is not idempotent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_id]
+              properties:
+                agent_id: {type: string, format: uuid}
+              additionalProperties: false
+      responses:
+        "201": {$ref: "#/components/responses/ChatSession"}
+        default: {$ref: "#/components/responses/ChatError"}
+  /chat/sessions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ConversationId"
+    get:
+      tags: [Multica Chat]
+      operationId: showChatSession
+      responses:
+        "200": {$ref: "#/components/responses/ChatSession"}
+        default: {$ref: "#/components/responses/ChatError"}
+  /chat/sessions/{id}/messages:
+    parameters:
+      - $ref: "#/components/parameters/ConversationId"
+    get:
+      tags: [Multica Chat]
+      operationId: listChatMessages
+      description: Latest page by default; pass both cursor values for older messages. Order within a page is chronological.
+      parameters:
+        - name: before_created_at
+          in: query
+          schema: {type: string, format: date-time}
+        - name: before_id
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: A page of canonical history
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/ChatMessagePage"}
+        default: {$ref: "#/components/responses/ChatError"}
+    post:
+      tags: [Multica Chat]
+      operationId: sendChatMessage
+      description: Reuse an unchanged submission ID and payload for the same send on the same session after reconciliation. Create a new submission ID for a different message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content, submission_id]
+              properties:
+                content: {type: string}
+                submission_id: {type: string, format: uuid}
+                refs:
+                  type: array
+                  items: {type: object}
+                  description: PMO composer references for this message only; canonical links are stored in Multica with the content.
+              additionalProperties: false
+      responses:
+        "201":
+          description: Message accepted by Multica; does not mean an assistant reply finished
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [message_id, task_id]
+                    properties:
+                      message_id: {type: string, format: uuid}
+                      task_id: {type: string, format: uuid}
+                      message_task_id: {type: string, format: uuid}
+                      message_created_at: {type: string, format: date-time}
+                      queued: {type: boolean}
+        default: {$ref: "#/components/responses/ChatError"}
+
   /conversations/{conversation_id}/proposals:
     parameters:
       - $ref: "#/components/parameters/ConversationNestedId"
@@ -4564,11 +4475,8 @@ paths:
       operationId: createMessage
       summary: Append a turn
       description: >
-        Assigns the next monotonic position. `content` must be the raw text,
-        never a prelude expanded from the references -- replay re-expands them
-        against the documents as they stand then, rather than feeding back an
-        old snapshot. An archived topic refuses a further turn with
-        `conversation_archived`.
+        Stores the raw text and references at the next monotonic position in
+        a local topic. Archived topics and historical chat rows cannot be appended to.
       requestBody:
         required: true
         content:
@@ -4590,6 +4498,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
+        "410": {$ref: "#/components/responses/LegacyChatRetired"}
         "422":
           $ref: "#/components/responses/ValidationError"
   /conversations/{conversation_id}/messages/{id}:
@@ -4612,124 +4521,6 @@ paths:
                 $ref: "#/components/schemas/MessageResponse"
         "404":
           $ref: "#/components/responses/NotFound"
-  /ai_models:
-    get:
-      tags: [AI Models]
-      operationId: listAIModels
-      summary: List supported AI providers and models
-      description: >
-        Returns the providers and models discovered from the local `pi --mode rpc`
-        `get_available_models` catalog at application startup. Use this when creating an
-        AI actor so the client can offer only currently supported provider/model pairs and
-        the thinking levels each model actually supports.
-
-
-        Discovery runs in the background, so `data` may be empty while it is still in
-        flight or if it failed. Read `status` rather than inferring from an empty list.
-      responses:
-        "200":
-          description: Provider and model catalog, plus discovery status
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AIModelCatalogResponse"
-  /ai_models/refresh:
-    post:
-      tags: [AI Models]
-      operationId: refreshAIModels
-      summary: Trigger rediscovery of AI models
-      description: >
-        Asks the server to re-run model discovery against the local pi runtime and
-        returns immediately without waiting for it. Use after installing or updating
-        models, which the server otherwise picks up only on restart.
-
-
-        Poll `GET /ai_models` and watch `status.loading` to observe the outcome; a
-        failure appears there as `status.state = "error"`, which is why this endpoint has
-        no error response of its own. A refresh already in flight absorbs the request, so
-        repeated calls do not stack up. The currently cached models remain readable
-        throughout, and a failed refresh leaves them untouched.
-      responses:
-        "204":
-          description: Rediscovery has been requested
-  /ai_auth/openai_codex:
-    get:
-      tags: [AI Authentication]
-      operationId: getOpenAICodexAuthStatus
-      summary: Get OpenAI Codex authorization status
-      description: >
-        Reports the single local authorization state. `authenticated` is read
-        from the same auth.json used by Pi RPC. No token or credential fields
-        are returned.
-      responses:
-        "200":
-          description: Current authorization state
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CodexAuthStatus"
-    delete:
-      tags: [AI Authentication]
-      operationId: logoutOpenAICodex
-      summary: Remove the OpenAI Codex credential
-      description: >
-        Cancels a pending flow, if any, then calls Pi ModelRuntime.logout for
-        `openai-codex`. Other provider entries in auth.json are preserved.
-      responses:
-        "200":
-          description: Logged out
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CodexAuthStatus"
-        "503":
-          description: The Pi SDK helper could not complete logout
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  /ai_auth/openai_codex/device:
-    post:
-      tags: [AI Authentication]
-      operationId: startOpenAICodexDeviceAuth
-      summary: Start OpenAI Codex device authorization
-      description: >
-        Starts at most one backend Pi SDK login flow and waits until its device
-        code is available. A repeated request while pending returns that same
-        flow; it never starts a second poller. Terminal failures are represented
-        by `status: failed` or `status: expired` with a display-safe error code.
-      responses:
-        "200":
-          description: Pending, completed, failed, or expired authorization state
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CodexAuthStatus"
-        "503":
-          description: Pi, Node/Bun, or the matching Pi SDK entry is unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  /ai_auth/openai_codex/cancel:
-    post:
-      tags: [AI Authentication]
-      operationId: cancelOpenAICodexDeviceAuth
-      summary: Cancel pending OpenAI Codex authorization
-      description: Terminates the helper process and its SDK polling request.
-      responses:
-        "200":
-          description: Authorization cancelled
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CodexAuthStatus"
-        "409":
-          description: No authorization is pending
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
   "/tasks":
     get:
       tags:
@@ -4801,9 +4592,12 @@ paths:
       - Tasks
       operationId: updateTask
       summary: Update a task's wording, spec pointer, parent, owner, or due date
-      description: Update task wording, repository, document, assignment, measurements
-        or schedule. Priority and requirement ownership cannot be changed here. kind
-        and parent_id are retired and rejected. Use event endpoints for status changes.
+      description: >
+        Update task wording, repository, document, assignment, measurements or schedule.
+        Difficulty and three-point estimate are independent; omission preserves each
+        value, and null clears it. The task inherits priority from its requirement.
+        Requirement ownership cannot be changed here. kind and parent_id are
+        retired and rejected. Use event endpoints for status changes.
       requestBody:
         "$ref": "#/components/requestBodies/TaskUpdate"
       responses:
@@ -5525,38 +5319,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/TaskStateConflict"
-  "/tasks/{id}/estimate":
-    parameters:
-    - "$ref": "#/components/parameters/TaskId"
-    post:
-      tags:
-      - Tasks
-      operationId: estimateTask
-      summary: Have a model fill in what this node is missing
-      description: Estimate missing difficulty or time for this task only. kind is required
-        and must be difficulty or time. Returns a deduplicated Oban job with 202; follow
-        task:{id} estimation events or poll GET /jobs/{job_id}. Already filled fields
-        return nothing_to_estimate; no configured role returns no_estimation_ai. Time
-        estimates are applied only if the task is unchanged.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              "$ref": "#/components/schemas/TaskEstimationInput"
-      responses:
-        '202':
-          description: The queued job
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/JobResponse"
-        '400':
-          "$ref": "#/components/responses/BadRequest"
-        '404':
-          "$ref": "#/components/responses/NotFound"
-        '422':
-          "$ref": "#/components/responses/ValidationError"
   /jobs/{id}:
     parameters:
       - name: id
@@ -6231,14 +5993,6 @@ components:
         type: string
         enum: [oldest, plan]
         default: oldest
-    AIRoleKey:
-      name: key
-      in: path
-      required: true
-      description: The automatic job being configured.
-      schema:
-        type: string
-        enum: [topic_naming, task_estimation, requirement_prioritization]
     ActorId:
       name: id
       in: path
@@ -6403,6 +6157,25 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/NotifyError'}
+    ChatSession:
+      description: The canonical Multica session
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: {$ref: '#/components/schemas/ChatSession'}
+    LegacyChatRetired:
+      description: The historical chat row is retained for provenance and cannot be changed.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/APIError'}
+    ChatError:
+      description: Request rejected; only 404 chat_session_not_found means the session is missing. See deploy/multica-chat.md for error codes.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/APIError'}
     HumanConfirmationRequired:
       description: "confirmation_required: the human credential or session check failed, or the feature is unconfigured."
       content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
@@ -7656,246 +7429,30 @@ components:
     ActorKind:
       type: string
       enum: [human, ai]
-    ThinkingLevel:
-      type: string
-      minLength: 1
-      description: >
-        Provider-specific thinking/reasoning level id as reported by pi
-        (for example off, high, max). Not a fixed global enum.
-    AIModel:
-      type: object
-      required: [model, context_window, max_output, thinking, thinking_levels, images]
-      properties:
-        model:
-          type: string
-          description: Model id as reported by pi.
-        name:
-          type: string
-          nullable: true
-          description: Display name from pi, when available.
-        context_window:
-          type: integer
-          minimum: 1
-        max_output:
-          type: integer
-          minimum: 1
-        thinking:
-          type: boolean
-          description: Whether the model supports extended thinking/reasoning.
-        thinking_levels:
-          type: array
-          description: Thinking levels supported by this model (from pi thinkingLevelMap).
-          items:
-            $ref: "#/components/schemas/ThinkingLevel"
-        images:
-          type: boolean
-      additionalProperties: false
-    AIProviderModels:
-      type: object
-      required: [provider, models]
-      properties:
-        provider:
-          type: string
-        models:
-          type: array
-          items:
-            $ref: "#/components/schemas/AIModel"
-      additionalProperties: false
-    AIModelCatalogResponse:
-      type: object
-      required: [data, status]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/AIProviderModels"
-        status:
-          $ref: "#/components/schemas/AIModelCatalogStatus"
-      additionalProperties: false
-    AIModelCatalogStatus:
-      type: object
-      required: [state, loading, updated_at, error]
-      description: >
-        Whether the catalog in `data` is usable, and whether discovery is running.
-        `state` and `loading` are independent: a refresh keeps serving the models it is
-        replacing, so `state: ok` with `loading: true` means usable but being updated.
-      properties:
-        state:
-          type: string
-          enum: [not_loaded, ok, error]
-          description: >
-            Outcome of the last finished discovery. `not_loaded` means none has finished
-            yet, so an empty `data` says nothing about whether pi is available.
-        loading:
-          type: boolean
-          description: Whether a discovery is running right now. Poll until false.
-        updated_at:
-          type: string
-          format: date-time
-          nullable: true
-          description: When the catalog was last loaded successfully.
-        error:
-          type: string
-          nullable: true
-          description: >
-            Why the last discovery failed, for display to an operator. Diagnostic text,
-            not a stable code -- branch on `state` instead.
-      additionalProperties: false
-    CodexAuthStatus:
-      type: object
-      required: [provider, authenticated, status]
-      description: >
-        State of the installation-wide OpenAI Codex authorization. Device fields
-        are present only while pending. `error` is a display-safe stable code,
-        never an upstream response body.
-      properties:
-        provider:
-          type: string
-          enum: [openai-codex]
-        authenticated:
-          type: boolean
-        status:
-          type: string
-          enum: [idle, pending, completed, failed, expired, cancelled]
-        verificationUrl:
-          type: string
-          format: uri
-        userCode:
-          type: string
-        expiresInSeconds:
-          type: integer
-          minimum: 0
-        error:
-          type: string
-          enum:
-            - auth_failed
-            - auth_cancelled
-            - auth_expired
-            - helper_unavailable
-            - helper_crashed
-            - malformed_helper_output
-            - credential_missing
-            - pi_sdk_unavailable
-            - logout_failed
-      additionalProperties: false
     Actor:
       type: object
       required: [id, kind, name, enabled, default]
       properties:
-        id:
-          type: string
-          format: uuid
-          description: UUIDv7 identifier.
-        kind:
-          $ref: "#/components/schemas/ActorKind"
-        name:
-          type: string
-        description:
-          type: string
-          nullable: true
-        enabled:
-          type: boolean
+        id: {type: string, format: uuid}
+        kind: {$ref: "#/components/schemas/ActorKind"}
+        name: {type: string}
+        description: {type: string, nullable: true}
+        enabled: {type: boolean}
         default:
           type: boolean
-          description: >
-            True on the one actor that stands in for an AI nobody named.
-            Everything an AI writes from a topic is signed with it -- documents,
-            proposals, annotation replies -- whatever mode the topic is in and
-            whichever assistant it is configured to call.
-
-
-            It carries no `provider`, `model` or `thinking_level`, and never
-            will -- what wrote the text is whichever model the person had
-            selected. So it cannot be a topic's assistant, and a client
-            offering that choice should leave it out of the list. It is created
-            by
-            `mix rinto.actors.setup_human`; `name` and `description` are
-            editable like any other actor's, and it is the name a reader sees
-            beside an AI-written block.
-
-
-            Read-only: no create or update input accepts it.
-        provider:
-          type: string
-          nullable: true
-        model:
-          type: string
-          nullable: true
-        thinking_level:
-          allOf:
-            - $ref: "#/components/schemas/ThinkingLevel"
-          nullable: true
-          description: Free-form level string for AI actors; must match a level exposed by the selected model.
-        system_prompt:
-          type: string
-          nullable: true
-        injection_profile:
-          type: object
-          nullable: true
-          additionalProperties: true
-        inserted_at:
-          type: string
-          format: date-time
-          nullable: true
-        updated_at:
-          type: string
-          format: date-time
-          nullable: true
+          description: Read-only; marks the reserved stand-in used for AI attribution.
+        inserted_at: {type: string, format: date-time, nullable: true}
+        updated_at: {type: string, format: date-time, nullable: true}
       additionalProperties: false
-    HumanActorCreateInput:
+    ActorCreateInput:
       type: object
       required: [kind, name]
       properties:
-        kind:
-          type: string
-          enum: [human]
-        name:
-          type: string
-        description:
-          type: string
-          nullable: true
-        enabled:
-          type: boolean
-          default: true
+        kind: {$ref: "#/components/schemas/ActorKind"}
+        name: {type: string}
+        description: {type: string, nullable: true}
+        enabled: {type: boolean, default: true}
       additionalProperties: false
-    AIActorCreateInput:
-      type: object
-      required: [kind, name, provider, model, thinking_level]
-      properties:
-        kind:
-          type: string
-          enum: [ai]
-        name:
-          type: string
-        description:
-          type: string
-          nullable: true
-        enabled:
-          type: boolean
-          default: true
-        provider:
-          type: string
-        model:
-          type: string
-        thinking_level:
-          $ref: "#/components/schemas/ThinkingLevel"
-        system_prompt:
-          type: string
-          nullable: true
-        injection_profile:
-          type: object
-          nullable: true
-          additionalProperties: true
-      additionalProperties: false
-    ActorCreateInput:
-      oneOf:
-        - $ref: "#/components/schemas/HumanActorCreateInput"
-        - $ref: "#/components/schemas/AIActorCreateInput"
-      discriminator:
-        propertyName: kind
-        mapping:
-          human: "#/components/schemas/HumanActorCreateInput"
-          ai: "#/components/schemas/AIActorCreateInput"
     ActorUpdateInput:
       type: object
       properties:
@@ -7903,26 +7460,9 @@ components:
           allOf:
             - $ref: "#/components/schemas/ActorKind"
           description: May be supplied unchanged; changing it is rejected.
-        name:
-          type: string
-        description:
-          type: string
-          nullable: true
-        enabled:
-          type: boolean
-        provider:
-          type: string
-        model:
-          type: string
-        thinking_level:
-          $ref: "#/components/schemas/ThinkingLevel"
-        system_prompt:
-          type: string
-          nullable: true
-        injection_profile:
-          type: object
-          nullable: true
-          additionalProperties: true
+        name: {type: string}
+        description: {type: string, nullable: true}
+        enabled: {type: boolean}
       additionalProperties: false
     ActorResponse:
       type: object
@@ -8033,34 +7573,6 @@ components:
                     enum: [not_live, already_scheduled]
                 additionalProperties: false
           additionalProperties: false
-      additionalProperties: false
-    RequirementEstimationResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items:
-            type: object
-            required: [requirement_id, title, job, reason]
-            properties:
-              requirement_id:
-                type: string
-                format: uuid
-              title:
-                type: string
-              job:
-                oneOf:
-                  - $ref: "#/components/schemas/Job"
-                  - type: object
-                    nullable: true
-                    enum: [null]
-              reason:
-                type: string
-                nullable: true
-                enum: [no_tasks, no_pending_tasks, already_estimated, null]
-                description: Null when a job is returned, otherwise explains why this leaf was skipped. already_estimated means all unfinished tasks have both time estimates and difficulty ratings.
-            additionalProperties: false
       additionalProperties: false
     Requirement:
       type: object
@@ -9515,7 +9027,7 @@ components:
           description: The handle a `202` hands back. Keep it across reconnects.
         worker:
           type: string
-          description: Which kind of work this is, e.g. `RintoPMO.Tasks.EstimationWorker`.
+          description: Which kind of work this is, e.g. `RintoPMO.Workspace.SyncWorker`.
         status:
           type: string
           enum: [running, succeeded, failed]
@@ -9533,16 +9045,6 @@ components:
         inserted_at:
           type: string
           format: date-time
-      additionalProperties: false
-    TaskEstimationInput:
-      type: object
-      required: [kind]
-      properties:
-        kind:
-          type: string
-          enum: [difficulty, time]
-          description: >
-            Which question to put to the model. Required -- there is no default.
       additionalProperties: false
     JobResponse:
       type: object
@@ -11111,203 +10613,68 @@ components:
               type: string
               format: uuid
         - $ref: "#/components/schemas/CommitInput"
+    ChatAgent:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        description: {type: string}
+        avatar_url: {type: string, nullable: true}
+        archived_at: {type: string, format: date-time, nullable: true}
+    ChatSession:
+      type: object
+      required: [id, agent_id, status]
+      properties:
+        id: {type: string, format: uuid}
+        agent_id: {type: string, format: uuid}
+        title: {type: string}
+        status: {type: string, enum: [active, archived]}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ChatMessage:
+      type: object
+      required: [id, chat_session_id, role, content]
+      properties:
+        id: {type: string, format: uuid}
+        chat_session_id: {type: string, format: uuid}
+        role: {type: string}
+        content: {type: string}
+        task_id: {type: string, format: uuid, nullable: true}
+        created_at: {type: string, format: date-time}
+        message_kind: {type: string, nullable: true}
+        failure_reason: {type: string, nullable: true}
+    ChatMessagePage:
+      type: object
+      required: [messages, has_more, next_cursor]
+      properties:
+        messages:
+          type: array
+          items: {$ref: "#/components/schemas/ChatMessage"}
+        has_more: {type: boolean}
+        next_cursor:
+          type: object
+          nullable: true
+          required: [created_at, id]
+          properties:
+            created_at: {type: string, format: date-time}
+            id: {type: string, format: uuid}
     Conversation:
       type: object
-      required:
-        [
-          id,
-          title,
-          title_source,
-          actor_id,
-          mode,
-          pi_session_id,
-          assistant_actor_id,
-          provider,
-          model,
-          thinking_level,
-          hot,
-          replay_pending,
-          archived_at,
-          inserted_at,
-          updated_at
-        ]
+      required: [id, title, title_source, actor_id, mode, assistant_actor_id, archived_at, inserted_at, updated_at]
       properties:
-        id:
-          type: string
-          format: uuid
-        title:
-          type: string
-          nullable: true
-          description: >
-            Null until the topic is named. A topic is created unnamed and is
-            named automatically from its first user message, in the background,
-            so a client may see this fill in shortly after sending -- watch for
-            `conversation_updated` on the topic's channel.
-        title_source:
-          type: string
-          enum: [auto, manual]
-          nullable: true
-          description: >
-            Who named the topic. `manual` is a person's words and is never
-            overwritten; `auto` is the system's, generated from the first user
-            message; `null` means nobody has named it yet and the system still
-            may. `title: null` with `title_source: manual` is a topic somebody
-            deliberately cleared, and it stays nameless.
-        actor_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: Who started the topic.
+        id: {type: string, format: uuid}
+        title: {type: string, nullable: true}
+        title_source: {type: string, enum: [auto, manual], nullable: true}
+        actor_id: {type: string, format: uuid, nullable: true}
         mode:
           type: string
           enum: [actor, chat]
-          description: >
-            `actor` talks as a fixed AI actor and gets its model configuration
-            from that actor. `chat` is an ordinary model conversation: it has
-            no assistant actor and uses the provider, model and thinking level
-            stored directly on the topic.
-        assistant_actor_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            The fixed AI persona an `actor` topic is a conversation with. Its
-            replies and formal operations are attributed to this actor. Null in
-            `chat` mode; ordinary chat replies are deliberately unattributed.
-        provider:
-          type: string
-          nullable: true
-          description: Selected provider in `chat` mode; null in `actor` mode.
-        model:
-          type: string
-          nullable: true
-          description: Selected model in `chat` mode; null in `actor` mode.
-        thinking_level:
-          type: string
-          nullable: true
-          description: Selected thinking level in `chat` mode; null in `actor` mode.
-        pi_session_id:
-          type: string
-          nullable: true
-          description: >
-            The pi session claimed to be carrying this topic. Non-null is a
-            claim, not a guarantee -- see `hot`.
-        hot:
-          type: boolean
-          description: >
-            Whether a live pi process is actually carrying the topic. Derived
-            rather than stored, because a session can die with nothing left to
-            clear the column. Cold is the resting state, not a failure: the
-            messages are enough to revive the topic.
-        replay_pending:
-          type: boolean
-          description: >
-            A fresh agent process was started and the next message still owes
-            it the recent turns. Entirely server-side; exposed only because it
-            explains why one reply may take longer than the rest.
-        archived_at:
-          type: string
-          format: date-time
-          nullable: true
-          description: >
-            When the topic was archived. Null means it is still in the list.
-            Set by `DELETE /conversations/{id}`, not writable through PATCH.
-        inserted_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-      additionalProperties: false
-    AIRole:
-      type: object
-      required:
-        [id, key, provider, model, thinking_level, system_prompt, inserted_at, updated_at]
-      properties:
-        id:
-          type: string
-          format: uuid
-        key:
-          type: string
-          enum: [topic_naming, task_estimation, requirement_prioritization]
-        provider:
-          type: string
-          description: A provider id from `GET /ai_models`.
-        model:
-          type: string
-          description: A model id offered by that provider.
-        thinking_level:
-          type: string
-          description: >
-            One of the levels `GET /ai_models` reports for the model. Naming is
-            usually configured with it off -- it is a fixed, tiny job.
-        system_prompt:
-          type: string
-          nullable: true
-          description: >
-            Standing instructions, put in front of the job's own prompt rather
-            than in place of it. Use it to steer what the model pays attention
-            to; the built-in prompt keeps the last word on the shape of the
-            answer, which is what the caller parses.
-        inserted_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-      additionalProperties: false
-    AIRoles:
-      type: object
-      required: [topic_naming, task_estimation, requirement_prioritization]
-      properties:
-        topic_naming:
-          allOf:
-            - $ref: "#/components/schemas/AIRole"
-          nullable: true
-          description: >
-            Names a conversation from its first user message. Null means nobody
-            has configured it, in which case each topic is named by its own
-            assistant actor or plain-chat model configuration instead -- with no
-            standing instruction, since an assistant's persona is written for
-            holding a discussion rather than for titling one.
-        task_estimation:
-          allOf:
-            - $ref: "#/components/schemas/AIRole"
-          nullable: true
-          description: >
-            Rates a task's difficulty, or produces its three-point estimate.
-            Null means nobody has configured it, and unlike naming there is no
-            fallback: the job belongs to no conversation, so
-            `POST /tasks/{id}/estimate` answers `no_estimation_ai` until it is.
-        requirement_prioritization:
-          allOf:
-            - $ref: "#/components/schemas/AIRole"
-          nullable: true
-          description: Sets a single requirement priority directly; null refuses new requests with no_prioritization_ai.
-      additionalProperties: false
-    AIRolesResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/AIRoles"
-      additionalProperties: false
-    AIRoleUpdateInput:
-      type: object
-      required: [provider, model, thinking_level]
-      properties:
-        provider:
-          type: string
-        model:
-          type: string
-        thinking_level:
-          type: string
-        system_prompt:
-          type: string
-          nullable: true
-          description: >
-            Omit it or send null to clear the standing instruction: this is a
-            `PUT` and the row is written whole.
+          description: The historical chat mode is retained for provenance only; new chats use /chat/sessions.
+        assistant_actor_id: {type: string, format: uuid, nullable: true}
+        archived_at: {type: string, format: date-time, nullable: true}
+        inserted_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
       additionalProperties: false
     ConversationResponse:
       type: object
@@ -11328,76 +10695,15 @@ components:
     ConversationCreateInput:
       type: object
       properties:
-        title:
-          type: string
-          maxLength: 255
-          nullable: true
-          description: >
-            Optional. A title given here is a person's choice of words
-            (`title_source: manual`) and is never replaced by the automatic
-            one. Omit it, or send null, to have the topic named from its first
-            message.
-        mode:
-          type: string
-          enum: [actor, chat]
-          default: actor
-          description: >
-            `actor` uses a fixed AI actor. `chat` accepts a freely selected
-            provider, model and thinking level without creating or associating
-            an AI actor.
-        assistant_actor_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            The AI persona for `actor` mode. It may be omitted while the user
-            is still choosing, but the first prompt is refused until it is set.
-            Must be null or omitted in `chat` mode.
-        provider:
-          type: string
-          nullable: true
-          description: Required in `chat` mode; must be null or omitted in `actor` mode.
-        model:
-          type: string
-          nullable: true
-          description: Required in `chat` mode; must be null or omitted in `actor` mode.
-        thinking_level:
-          type: string
-          nullable: true
-          description: Required in `chat` mode; must be null or omitted in `actor` mode.
+        title: {type: string, maxLength: 255, nullable: true}
+        mode: {type: string, enum: [actor], default: actor}
+        assistant_actor_id: {type: string, format: uuid, nullable: true}
       additionalProperties: false
     ConversationUpdateInput:
       type: object
       properties:
-        title:
-          type: string
-          maxLength: 255
-          nullable: true
-          description: >
-            Sending this at all marks the title as a person's
-            (`title_source: manual`), including when it is null: clearing a
-            title is a decision, and the topic is not named automatically
-            afterwards. A blank string is stored as null.
-        mode:
-          type: string
-          enum: [actor, chat]
-          description: >
-            Switching to `chat` clears `assistant_actor_id`; switching to
-            `actor` clears provider, model and thinking level. The new mode's
-            required configuration must be included in the same request.
-        assistant_actor_id:
-          type: string
-          format: uuid
-          nullable: true
-        provider:
-          type: string
-          nullable: true
-        model:
-          type: string
-          nullable: true
-        thinking_level:
-          type: string
-          nullable: true
+        title: {type: string, maxLength: 255, nullable: true}
+        assistant_actor_id: {type: string, format: uuid, nullable: true}
       additionalProperties: false
     MessageRef:
       type: object
@@ -11734,10 +11040,8 @@ components:
           format: date-time
           nullable: true
           description: >
-            When this image was last expanded into an agent prompt. Null means
-            it was uploaded but never sent, which is the state an abandoned
-            upload stays in. Recorded for a future retention policy; nothing
-            deletes on it today.
+            A historical timestamp kept for existing uploads. Current chat
+            does not update it.
       additionalProperties: false
     AttachmentResponse:
       type: object
@@ -11763,7 +11067,8 @@ components:
       - task_not_yours
       - task_state_conflict
       - task_sync_conflict
-      - codex_auth_not_pending
+      - conversation_archived
+      - legacy_chat_retired
       - dependency_cycle
       - validation_error
       - task_blocked
@@ -11776,9 +11081,6 @@ components:
       - invalid_difficulty
       - invalid_actual
       - document_not_formal
-      - no_estimation_ai
-      - no_prioritization_ai
-      - nothing_to_estimate
       - no_chunks
       - task_before_chunk
       - corrupt_image
@@ -11789,7 +11091,17 @@ components:
       - webhook_delivery_not_failed
       - webhook_rule_unavailable
       - internal_server_error
-      - codex_auth_unavailable
+      - chat_invalid_request
+      - chat_unauthorized
+      - chat_forbidden
+      - chat_session_not_found
+      - chat_archived
+      - chat_rejected
+      - chat_conflict
+      - chat_not_configured
+      - chat_timeout
+      - chat_unavailable
+      - chat_unexpected_response
       - workspace_unwritable
       - workspace_not_configured
       - repo_unavailable

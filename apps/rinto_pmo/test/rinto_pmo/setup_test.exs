@@ -32,7 +32,6 @@ defmodule RintoPMO.SetupTest do
                Setup.ensure_default_assistant()
 
       assert assistant.default
-      assert {assistant.provider, assistant.model, assistant.thinking_level} == {nil, nil, nil}
     end
 
     test "adopts the one already there, whatever it has been renamed to" do

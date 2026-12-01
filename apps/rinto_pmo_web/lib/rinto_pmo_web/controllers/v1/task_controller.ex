@@ -1,14 +1,10 @@
 defmodule RintoPMOWeb.V1.TaskController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Jobs
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
-  alias RintoPMOWeb.V1.JobJSON
   alias RintoPMOWeb.V1.TaskFilter
   alias RintoPMOWeb.V1.TaskSchemaJSON
-
-  @estimation_kinds %{"difficulty" => :difficulty, "time" => :time}
 
   # The status machine is exposed one endpoint per event rather than as a
   # settable field. `PATCH {status: "done"}` would let a client invent
@@ -239,48 +235,6 @@ defmodule RintoPMOWeb.V1.TaskController do
   Returns a finished or abandoned task to `:open`.
   """
   def reopen(conn, %{"id" => id}), do: transition(conn, id, :reopen)
-
-  @doc """
-  Asks a model to fill in what this node is missing.
-
-  One endpoint with a `kind`, unlike the transitions above: those are events on
-  a state machine and each one means something different, while these two are
-  the same operation asking the model a different question. Everything around
-  them -- what is targeted, what is refused, what comes back -- is identical.
-
-  Answers `202` with the *job*, not the numbers: the model call runs in a
-  queue. The `id` in that job is an Oban job id and the only handle there is --
-  not to be confused with the task id in the path. Keep it, listen on
-  `task:{id}` for the result, and ask `GET /jobs/{job_id}` if the connection
-  dropped while the model was thinking.
-  """
-  def estimate(conn, %{"id" => id} = params) do
-    context = tasks_context()
-
-    with {:ok, kind} <- estimation_kind(params),
-         {:ok, job} <- context.request_estimation(context.get_task!(id), kind) do
-      accept_estimation(conn, job)
-    end
-  end
-
-  # Required rather than defaulted. There is no obvious default between the
-  # two, and guessing would spend a model call on the question nobody asked.
-  defp estimation_kind(params) do
-    case Map.fetch(@estimation_kinds, Map.get(params, "kind")) do
-      {:ok, kind} -> {:ok, kind}
-      :error -> {:error, :bad_request, %{"kind" => ["is invalid"]}}
-    end
-  end
-
-  # Answered the same whether this call queued the job or found one already
-  # queued: a double-click is one estimation, and a client that gets the same
-  # id back twice needs no branch for it.
-  defp accept_estimation(conn, job) do
-    conn
-    |> put_status(:accepted)
-    |> put_view(JobJSON)
-    |> render(:show, job: Jobs.describe(job))
-  end
 
   # The token says who is doing this, the same way it does for `claim`. Two of
   # the four events refuse when that is not the actor holding the task; the

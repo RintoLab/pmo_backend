@@ -41,8 +41,7 @@ defmodule RintoPMOWeb.V1.MessageController do
   end
 
   # A person's turn is theirs, and the token already says which person -- the
-  # same rule `RintoPMOWeb.ConversationChannel` follows on the live path, which
-  # is where a person's turn normally arrives.
+  # actor that authenticated this REST request.
   #
   # An assistant turn is left alone. Its author is not this endpoint's to know:
   # whatever ran the model is the only thing that can say which actor spoke and

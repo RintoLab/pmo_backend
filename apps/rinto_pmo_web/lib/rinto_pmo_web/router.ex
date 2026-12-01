@@ -83,18 +83,6 @@ defmodule RintoPMOWeb.Router do
     get "/reviews/:id/documents/:document_id/revisions", ReviewController, :revisions
     get "/reviews/:id/documents/:document_id/revisions/:revision_id", ReviewController, :revision
 
-    # How the two jobs that happen outside a conversation call a model. A
-    # runtime choice rather than deploy configuration: it is tuned by reading
-    # what came back, and a `config.exs` entry would make each adjustment a
-    # release.
-    #
-    # No `POST`: the keys are `RintoPMO.AIRoles.keys/0` and a row under any
-    # other one would configure work nothing runs. `DELETE` empties a role,
-    # which is a state both readers handle -- see the context.
-    get "/ai_roles", AIRoleController, :index
-    put "/ai_roles/:key", AIRoleController, :update
-    delete "/ai_roles/:key", AIRoleController, :delete
-
     # The quick prompts offered beside the composer. Rows rather than a table
     # baked into the client, so that rewording one is a request instead of a
     # release -- and so the client stops knowing which of them exist.
@@ -139,20 +127,8 @@ defmodule RintoPMOWeb.Router do
     put "/calendar/days/:day/leave", CalendarController, :put_leave
     delete "/calendar/days/:day/leave", CalendarController, :delete_leave
 
-    get "/ai_models", AIModelController, :index
-    post "/ai_models/refresh", AIModelController, :refresh
-
-    # OpenAI Codex subscription OAuth. Tokens never cross this API: the device
-    # code is display-only and Pi's SDK persists the exchanged credential.
-    get "/ai_auth/openai_codex", CodexAuthController, :status
-    post "/ai_auth/openai_codex/device", CodexAuthController, :start
-    post "/ai_auth/openai_codex/cancel", CodexAuthController, :cancel
-    delete "/ai_auth/openai_codex", CodexAuthController, :logout
-
     get "/requirements", RequirementController, :overview
     post "/requirements", RequirementController, :create_unscoped
-    post "/requirements/estimate", RequirementController, :estimate
-    post "/requirements/:id/prioritize", RequirementController, :prioritize
     post "/requirements/:id/schedule", RequirementController, :schedule
 
     get "/requirements/:id", RequirementController, :show_by_id
@@ -301,11 +277,12 @@ defmodule RintoPMOWeb.Router do
       get "/proposals", ConversationController, :proposals
     end
 
-    # Cooling is not archiving: the process goes, every message stays, and the
-    # topic stays in the list. Archiving is DELETE, which cools first. There is
-    # no matching "open" -- you cannot talk to a cold topic, so sending a
-    # message is what heats one.
-    post "/conversations/:id/close", ConversationController, :close
+    get "/chat/agents", ChatController, :agents
+    get "/chat/sessions", ChatController, :index
+    post "/chat/sessions", ChatController, :create
+    get "/chat/sessions/:id", ChatController, :show
+    get "/chat/sessions/:id/messages", ChatController, :messages
+    post "/chat/sessions/:id/messages", ChatController, :send_message
 
     # What a write has to look like: the shapes `create`, `update` and `split`
     # read. It belongs to no project and no task, and it sits ahead of
@@ -350,22 +327,6 @@ defmodule RintoPMOWeb.Router do
     post "/tasks/:id/complete", TaskController, :complete
     post "/tasks/:id/cancel", TaskController, :cancel
     post "/tasks/:id/reopen", TaskController, :reopen
-
-    # Direct model calls, one-shot rather than a conversation. A work item is
-    # estimated itself; a summary is estimated as the work under it that still
-    # has no value. Results write onto the task fields; a person who disagrees
-    # PATCHes, and asking twice is allowed -- this is a helper for an empty
-    # field, not an authority on what belongs in it.
-    #
-    # One endpoint taking `kind`, unlike the transitions above. Those are
-    # events, and one route each is what stops a client inventing a transition
-    # the domain refuses. Difficulty and time are not two events: they are one
-    # operation putting a different question to the model.
-    #
-    # Answers with the *job*. Nothing records the asking: what a client does
-    # next is listen on `task:{id}`, and `GET /jobs/{job_id}` is the way back
-    # if it was not listening when the answer came.
-    post "/tasks/:id/estimate", TaskController, :estimate
 
     # The only thing a client can ask about a background job, and the only
     # place anything about one is kept. `404` means pruned, which means over --

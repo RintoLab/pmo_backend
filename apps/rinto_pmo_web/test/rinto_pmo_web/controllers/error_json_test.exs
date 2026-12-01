@@ -7,10 +7,22 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     task_sync_conflict:
       {409, "Task synchronization conflicts with existing work. No tasks were changed.",
        %{key: "T001"}},
-    no_prioritization_ai:
-      {422,
-       "The requirement priority AI is not configured. Set it with PUT /ai_roles/requirement_prioritization.",
-       %{}},
+    chat_invalid_request:
+      {422, "The chat request, submission ID, or resource references are invalid.", %{}},
+    chat_unauthorized: {502, "Multica rejected the configured chat credential.", %{}},
+    chat_forbidden: {403, "Multica denied access to this operation.", %{}},
+    chat_session_not_found: {404, "The Multica chat session no longer exists.", %{}},
+    chat_archived:
+      {409, "The Multica chat session is archived and cannot receive messages.", %{}},
+    chat_rejected: {422, "Multica rejected the chat request.", %{}},
+    chat_conflict:
+      {409, "Multica refused the chat request because it conflicts with its current state.", %{}},
+    chat_not_configured: {503, "The server has no usable Multica chat configuration.", %{}},
+    chat_timeout: {504, "The Multica chat request timed out.", %{}},
+    chat_unavailable: {503, "Multica chat is temporarily unavailable.", %{}},
+    chat_unexpected_response: {502, "Multica returned an unexpected chat response.", %{}},
+    legacy_chat_retired:
+      {410, "Local chat is retired. Start or continue a chat in Multica.", %{}},
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
     token_not_configured:
@@ -115,13 +127,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{depends_on_id: "task-2", depends_on_planned_start_on: "2026-09-14"}},
     document_not_formal:
       {422, "The document has to be adopted, and not already used, for this.", %{status: "draft"}},
-    no_estimation_ai:
-      {422,
-       "The task estimation AI is not configured. Set it with `PUT /ai_roles/task_estimation`.",
-       %{}},
-    nothing_to_estimate:
-      {422, "There is nothing left to estimate on this task.",
-       %{kind: "difficulty", reason: "every work item already has a difficulty"}},
     no_chunks: {422, "The document has no headings, so there is no work in it to file.", %{}},
     task_before_chunk:
       {422, "A task heading stands above the first chunk heading, so it belongs to nothing.", %{}},
@@ -170,17 +175,9 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {422, "The complete temporary skill exceeds the transfer budget.",
        %{required_bytes: 96, available_bytes: 64}},
     internal_server_error: {500, "An internal server error occurred.", %{}},
-    agent_unavailable:
-      {503, "The agent runtime could not be started.", %{reason: ":pi_not_found"}},
     ai_not_configured:
       {503, "The server was started without RINTO_AI_TOKEN, so it cannot search.", %{}},
     ai_unavailable: {503, "The inference service could not complete the search.", %{status: 502}},
-    session_limit_reached:
-      {409, "Every running agent session is waiting on a person. Close one to make room.", %{}},
-    codex_auth_not_pending:
-      {409, "There is no pending OpenAI Codex authorization to cancel.", %{}},
-    codex_auth_unavailable:
-      {503, "The Pi OpenAI Codex authorization helper is unavailable.", %{}},
     not_a_preset:
       {422, "This prompt shortcut was not shipped with the system, so it has no default.", %{}},
     attachment_unwritable: {500, "The attachment could not be stored.", %{reason: "enospc"}},

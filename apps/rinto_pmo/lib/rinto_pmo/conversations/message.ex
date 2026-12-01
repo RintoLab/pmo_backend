@@ -1,21 +1,7 @@
 defmodule RintoPMO.Conversations.Message do
   @moduledoc """
-  One turn in a conversation.
-
-  Turn-level, never frame-level: `message_update` is a high-frequency delta
-  stream and storing it would buy nothing, so a message is written once, when
-  pi reports the message complete.
-
-  `content` is the raw text -- what the human typed, or what the model said --
-  and never the prelude `RintoPMO.Agent.PromptBuilder` assembles from the refs.
-  The refs are stored beside it instead, so replay re-expands them against the
-  documents as they stand at replay time. Storing the expanded prelude would
-  feed a stale snapshot back to the model weeks later.
-
-  `role` is kept even when `actor.kind` implies it: replay needs what pi was
-  given, not our attribution of who gave it. A plain-chat assistant turn has no
-  actor at all, and snapshots the provider, model and thinking level that
-  produced it instead. User turns always retain their human actor.
+  One stored turn in a local document topic. The raw text and its refs are
+  kept separately. Historical assistant turns may also keep their model snapshot.
   """
 
   use RintoPMO, :schema

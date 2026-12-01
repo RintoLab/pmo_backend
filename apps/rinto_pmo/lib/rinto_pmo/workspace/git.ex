@@ -6,7 +6,7 @@ defmodule RintoPMO.Workspace.Git do
   ## The token never reaches the disk
 
   `git clone https://user:token@host/repo` writes the credential verbatim into
-  `.git/config`, and that file sits inside a directory pi is given to read. It
+  `.git/config`, and that file sits inside a directory agents may read. It
   could then copy the token into a document. So the URL carries the username
   only -- which is not secret -- and the token arrives through `GIT_ASKPASS`,
   read from the environment of one short-lived child process.
@@ -35,7 +35,7 @@ defmodule RintoPMO.Workspace.Git do
 
   Nothing here raises. A non-zero exit, a timeout and a missing executable are
   all values, because every one of them ends up as text in
-  `project_repos.last_sync_error` and, from there, in front of pi.
+  `project_repos.last_sync_error` and, from there, in front of a caller.
   """
 
   alias RintoPMO.OSProcess

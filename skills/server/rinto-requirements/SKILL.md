@@ -69,29 +69,9 @@ rinto-pmo doc create --title "短信登录规格" --body spec.md --kind spec --r
 
 已有文档的正文修改沿用 `rinto-document-authoring` 技能的提案与人工审阅流程。需求描述的编辑命令不能用于绕过文档审阅。用户要求的某份文档已经存在时，先读取再修改，避免另建重复文档。
 
-## 按需求批量估算时间与难度
+## 手动设置任务估时和需求优先级
 
-```sh
-rinto-pmo requirement estimate <requirement-id> <another-id> --wait
-rinto-pmo requirement show <requirement-id>
-```
-
-按用户要求启动，使用已配置的 `task_estimation` AI 角色。依次补齐未完成 Task 缺失的难度和三点时间估算；分别判断缺失，不覆盖任一维度的已有值。先估难度，再用更新后的难度估时；仅缺难度的任务也会处理。选择父需求自动展开开放的叶子需求，重叠选择去重；没有 Task 的叶子需求返回待拆解，不能另写一个需求粗估代替。
-
-汇总包含所有后代需求的 Task，每个任务只计入一次。总计保留已结束任务和已归档后代的历史估时；剩余仅统计 open/in_progress。未估时任务和未拆解叶子需求分别计数，null 表示未知，不能当作零。工时不等于交付日期。
-
-估时使用需求及其祖先的描述、未归档 spec/plan/task 文档和同 Project 历史。每个维度每批最多 20 个任务；期间人工修改或文档变化会拒绝过期结果。两步共用同一个后台作业，任一步失败即停止。失败时先查看原因和最新汇总，之前成功的维度和批次会保留；不要自动反复调用模型。
-
-## AI 判断优先级
-
-```sh
-rinto-pmo requirement prioritize <requirement-id> --wait
-rinto-pmo requirement update <requirement-id> --priority 2
-```
-
-使用 `requirement_prioritization` AI 角色，根据当前需求及其上下文直接更新该需求的优先级（1 最高、5 最低）。不比较其他需求，不展开子需求，也没有审阅或应用步骤。Task 自动继承各自所属需求的优先级；用户认为不合适时直接手动修改。
-
-`--wait` 等待后台作业结束并显示需求。排队或执行期间有人修改需求时，保留手动修改，不用旧结果覆盖；相关描述或文档变化也会停止写入。失败时查看原因，不自动反复调用模型。
+使用 `task update` 独立设置或清空任务难度与三点估时；用 `requirement update <id> --priority 2` 手动设置需求优先级（1 最高、5 最低），任务从所属需求继承优先级。`requirement show` 仍提供工时汇总；null 表示未知而不是零。
 
 ## Task repository ownership
 

@@ -7,23 +7,8 @@ defmodule RintoPMO.References do
 
       见 [上线流程](rinto://document/0193...) 的第二节
 
-  ## Why the reference lives in the text
-
-  Chat messages carry references beside the body, in `message_refs`, and
-  `RintoPMO.Agent.PromptBuilder` will not read one out of a message body. That
-  works because a message is written once by a client whose mention UI
-  maintains the array.
-
-  **Document bodies have no such client.** A block is rewritten wholesale by a
-  model inside a proposal, and nothing on that path maintains a sidecar. So a
-  reference written into a document has to be self-contained -- carried by the
-  text, surviving whatever rewrites the text.
-
-  `PromptBuilder`'s objection to reading the body was that it would mean
-  inventing an escape syntax and guessing where a title ends. It also says, in
-  the same breath, that reading a mention's href is safe because an href is a
-  bounded token rather than prose. A Markdown link destination is that same
-  bounded token, so the objection does not reach this.
+  A canonical link is self-contained in both a document body and a Multica
+  chat message. Local topics may also have structured historical references.
 
   ## The shape
 
@@ -106,7 +91,7 @@ defmodule RintoPMO.References do
 
     * `key` -- whether the URI's second segment is an id or a slug
     * `linkable` -- may be the target of a reference
-    * `expandable` -- may be inlined into a prompt by `PromptBuilder`
+    * `expandable` -- describes whether this kind carries usable content
     * `searchable` -- has a projection in the search index
   """
   @type capabilities :: %{
@@ -233,7 +218,7 @@ defmodule RintoPMO.References do
   def linkable?(%Reference{type: type}), do: capability(type, :linkable)
 
   @doc """
-  Whether `RintoPMO.Agent.PromptBuilder` may inline this reference's target.
+  Whether this reference's target was classified as expandable.
   """
   @spec expandable?(Reference.t()) :: boolean()
   def expandable?(%Reference{type: type}), do: capability(type, :expandable)

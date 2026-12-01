@@ -37,7 +37,7 @@ defmodule RintoPMOWeb.ChannelCase do
   """
   def connect_as(_actor) do
     {:ok, socket} =
-      connect(RintoPMOWeb.PiSocket, %{"token" => RintoPMO.Actors.configured_token()})
+      connect(RintoPMOWeb.ChatSocket, %{"token" => RintoPMO.Actors.configured_token()})
 
     socket
   end
