@@ -239,17 +239,20 @@ defmodule RintoPMO.Search do
   # Reranking is what the candidate set was gathered for, so a reranker that is
   # unavailable is a failed search rather than a chance to hand back the cosine
   # order. Cosine order is the thing measured to be wrong.
-  defp rank(_query, []), do: {:ok, []}
-
   defp rank(query, candidates) do
+    with {:ok, ranked} <- score_candidates(query, candidates), do: {:ok, collapse(ranked)}
+  end
+
+  @doc false
+  def score_candidates(_query, []), do: {:ok, []}
+
+  def score_candidates(query, candidates) do
     with {:ok, rankings} <-
            named(ai().rerank(query, Enum.map(candidates, & &1.text)), :rerank) do
       {:ok,
-       rankings
-       |> Enum.map(fn %{index: index, score: score} ->
+       Enum.map(rankings, fn %{index: index, score: score} ->
          candidates |> Enum.at(index) |> Map.put(:score, score)
-       end)
-       |> collapse()}
+       end)}
     end
   end
 

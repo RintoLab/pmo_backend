@@ -72,6 +72,43 @@ if config_env() != :test do
   config :rinto_pmo, RintoPMO.Actors, token: System.get_env("RINTO_TOKEN")
 end
 
+# Knowledge-library limits. Empty values retain defaults. Use positive byte/time
+# limits, or zero for sync rows to leave all fact embedding to the worker.
+knowledge_limit = fn name, default, minimum ->
+  case Integer.parse(System.get_env(name, "")) do
+    {value, ""} when value >= minimum -> value
+    _ -> default
+  end
+end
+
+config :rinto_pmo_web, RintoPMOWeb.KnowledgeAPI,
+  habit_body_bytes: knowledge_limit.("RINTO_HABIT_BODY_BYTES", 8_192, 1),
+  habit_reference_bytes: knowledge_limit.("RINTO_HABIT_REFERENCE_BYTES", 32_768, 1),
+  skill_server_bytes: knowledge_limit.("RINTO_SKILL_SERVER_BYTES", 65_536, 1),
+  skill_client_bytes: knowledge_limit.("RINTO_SKILL_CLIENT_BYTES", 65_536, 1)
+
+config :rinto_pmo, RintoPMO.Knowledge.FactIndex,
+  sync_rows: knowledge_limit.("RINTO_FACT_SYNC_ROWS", 2, 0),
+  sync_ms: knowledge_limit.("RINTO_FACT_SYNC_MS", 1_500, 1),
+  retry_initial_seconds: knowledge_limit.("RINTO_FACT_RETRY_INITIAL_SECONDS", 30, 1),
+  retry_max_seconds: knowledge_limit.("RINTO_FACT_RETRY_MAX_SECONDS", 3_600, 1)
+
+if config_env() != :test do
+  trusted_proxy =
+    case :inet.parse_address(
+           String.to_charlist(System.get_env("RINTO_CONFIRMATION_PROXY_IP", ""))
+         ) do
+      {:ok, address} -> address
+      {:error, _} -> nil
+    end
+
+  config :rinto_pmo_web, RintoPMOWeb.ConfirmationSession,
+    origin: System.get_env("RINTO_CONFIRMATION_ORIGIN"),
+    actor_id: System.get_env("RINTO_CONFIRMATION_ACTOR_ID"),
+    credential_sha256: System.get_env("RINTO_CONFIRMATION_TOKEN_SHA256"),
+    trusted_proxy_ip: trusted_proxy
+end
+
 # The credential for the inference service in `config/config.exs`. Read here
 # rather than there for the same reason `RINTO_TOKEN` is: a token committed to
 # a tracked file is a token that has leaked.
