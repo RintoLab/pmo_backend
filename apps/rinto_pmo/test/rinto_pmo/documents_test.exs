@@ -525,13 +525,7 @@ defmodule RintoPMO.DocumentsTest do
       project = insert(:project)
       first_actor = insert(:actor)
 
-      second_actor =
-        insert(:actor,
-          kind: :ai,
-          provider: "openai",
-          model: "gpt",
-          thinking_level: "low"
-        )
+      second_actor = insert(:actor, kind: :ai)
 
       {:ok, document} =
         create_document(project, %{
@@ -668,13 +662,5 @@ defmodule RintoPMO.DocumentsTest do
     documents |> Enum.map(& &1.id) |> MapSet.new()
   end
 
-  defp plain_chat do
-    insert(:conversation,
-      mode: :chat,
-      assistant_actor: nil,
-      provider: "openai",
-      model: "gpt-5.4",
-      thinking_level: "medium"
-    )
-  end
+  defp plain_chat, do: insert_legacy_chat()
 end

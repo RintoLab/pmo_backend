@@ -19,24 +19,16 @@ defmodule RintoPMO.Conversations.Behaviour do
   @callback create_conversation(map()) ::
               {:ok, Conversation.t()} | {:error, Ecto.Changeset.t()}
   @callback update_conversation(Conversation.t(), map()) ::
-              {:ok, Conversation.t()} | {:error, Ecto.Changeset.t()}
+              {:ok, Conversation.t()} | {:error, Ecto.Changeset.t() | :legacy_chat_retired}
   @callback archive_conversation(Conversation.t()) ::
-              {:ok, Conversation.t()} | {:error, Ecto.Changeset.t()}
+              {:ok, Conversation.t()} | {:error, Ecto.Changeset.t() | :legacy_chat_retired}
 
   @callback list_messages(Conversation.t(), message_opts()) :: [Message.t()]
-  @callback recent_messages(Conversation.t(), pos_integer()) :: [Message.t()]
   @callback get_message!(Conversation.t(), UUIDv7.t()) :: Message.t()
   @callback append_message(Conversation.t(), map()) ::
               {:ok, Message.t()}
               | {:error, Ecto.Changeset.t()}
-              | {:error, :conversation_archived}
-
-  @callback attach_session(Conversation.t(), String.t()) ::
-              {:ok, Conversation.t()} | {:error, Ecto.Changeset.t()}
-  @callback detach_session(Conversation.t()) ::
-              {:ok, Conversation.t()} | {:error, Ecto.Changeset.t()}
-  @callback get_conversation_by_session(String.t()) :: Conversation.t() | nil
-  @callback claim_replay(Conversation.t()) :: boolean()
+              | {:error, :conversation_archived | :legacy_chat_retired}
 
   @callback list_conversations_for_ref(String.t(), UUIDv7.t()) :: [Conversation.t()]
 end

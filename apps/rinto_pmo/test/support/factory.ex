@@ -27,6 +27,19 @@ defmodule RintoPMO.Factory do
     }
   end
 
+  @doc "Constructs a preserved legacy row without pretending new chats are locally writable."
+  def insert_legacy_chat do
+    topic = insert(:conversation, assistant_actor: nil)
+
+    RintoPMO.Repo.query!(
+      "UPDATE conversations SET mode = 'chat', provider = 'fixture', model = 'fixture', " <>
+        "thinking_level = 'off' WHERE id = $1::text::uuid",
+      [topic.id]
+    )
+
+    RintoPMO.Repo.reload!(topic)
+  end
+
   @doc """
   The one actor every AI write is signed by, created if setup has not run.
 

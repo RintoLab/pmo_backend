@@ -5,9 +5,7 @@ defmodule RintoPMO.PromptShortcuts.PromptShortcut do
   ## Why it is a row and not code
 
   The set grows, and the wording of a prompt is tuned by reading what came
-  back. Both of those are edits somebody makes while looking at the result,
-  which is the same argument `RintoPMO.AIRoles` makes for the two automatic
-  jobs: put it in the source and every adjustment is a deploy.
+  back. The wording can be edited without a deploy.
 
   ## `key` is not `id`
 
@@ -116,7 +114,7 @@ defmodule RintoPMO.PromptShortcuts.PromptShortcut do
   # this is a person filling in a form, and a typo here produces a button that
   # silently never appears. Refusing it is the kinder answer.
   defp validate_resource_type(chset) do
-    # Requirement is already a chat reference expanded by PromptBuilder, but
+    # The requirement is already a chat reference, but
     # does not yet participate in the document URI/backlink registry.
     validate_inclusion(chset, :resource_type, ["requirement" | Map.keys(References.types())])
   end

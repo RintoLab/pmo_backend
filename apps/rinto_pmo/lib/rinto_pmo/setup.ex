@@ -108,7 +108,7 @@ defmodule RintoPMO.Setup do
       nil ->
         %{
           name: @default_assistant_name,
-          description: "What an AI writes from a plain chat is signed with this."
+          description: "PMO uses this actor to attribute work written from a topic."
         }
         |> Actor.default_changeset()
         |> Repo.insert()

@@ -27,12 +27,6 @@ cleanup() {
       echo "the current release path ${app_root} was left untouched" >&2
     fi
     echo "database migrations and the installed environment/unit were not rolled back" >&2
-    # provision_agent.sh runs before this script, so by the time anything here
-    # can fail the agent side is already this attempt's. Named because it is the
-    # one part of a failed deploy that answers requests: a topic's pi keeps
-    # working, against whichever release ends up serving.
-    echo "neither is the agent side -- provision_agent.sh ran first, so the CLI," >&2
-    echo "its skill and ~deploy/.pi/agent/AGENTS.md are already this attempt's" >&2
   fi
   exit "${status}"
 }
@@ -80,6 +74,22 @@ test -x "${incoming}/bin/pmo_backend" || {
   echo "the tarball has no bin/pmo_backend; refusing to install it" >&2
   exit 1
 }
+
+# A retired worker must not run or write while the migration cancels its jobs.
+# Fence only the transition from a release that contains the worker to one
+# that does not. Do not stop a running service on the operator's behalf.
+has_estimation_worker() {
+  compgen -G "$1/lib/rinto_pmo-*/ebin/Elixir.RintoPMO.Tasks.EstimationWorker.beam" >/dev/null
+}
+if has_estimation_worker "${app_root}" && ! has_estimation_worker "${incoming}"; then
+  case "$(systemctl show -p ActiveState --value "${unit}")" in
+    inactive|failed) ;;
+    *)
+      echo "stop all old PMO instances before migrating the retired estimation jobs" >&2
+      exit 1
+      ;;
+  esac
+fi
 
 # Migrate and run setup from the incoming release while the prior release path
 # remains untouched. A migration failure therefore needs no filesystem restore;

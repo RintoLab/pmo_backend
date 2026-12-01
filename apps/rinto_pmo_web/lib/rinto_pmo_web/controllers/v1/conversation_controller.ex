@@ -1,7 +1,6 @@
 defmodule RintoPMOWeb.V1.ConversationController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Conversations.Sessions
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.ConversationFilter
@@ -19,8 +18,6 @@ defmodule RintoPMOWeb.V1.ConversationController do
   end
 
   # `actor_id` here is who started the topic, which is whoever is calling.
-  # How the assistant answers stays in the body: either a fixed
-  # `assistant_actor_id`, or a plain chat's provider/model/thinking selection.
   def create(conn, params) do
     attrs = Map.put(params, "actor_id", ActorToken.current_actor!(conn).id)
 
@@ -36,31 +33,13 @@ defmodule RintoPMOWeb.V1.ConversationController do
     conversation = context.get_conversation!(id)
     attrs = Map.delete(params, "id")
 
-    with {:ok, conversation} <- write(conversation, attrs) do
+    with {:ok, conversation} <- context.update_conversation(conversation, attrs) do
       render(conn, :show, conversation: conversation)
     end
   end
 
-  # Changing either an actor assistant or a plain chat's model configuration has
-  # to go through `Sessions`, not straight at the row: a running pi process was
-  # told its configuration at startup and cannot be reconfigured, so the switch
-  # has to cool the topic to take effect.
-  #
-  # The topic itself survives -- history lives here, and cooling arms the replay
-  # that hands it to the new model on the next prompt.
-  defp write(conversation, attrs) do
-    if Enum.any?(assistant_configuration_keys(), &Map.has_key?(attrs, &1)) do
-      Sessions.switch_configuration(conversation, attrs)
-    else
-      conversations_context().update_conversation(conversation, attrs)
-    end
-  end
-
-  defp assistant_configuration_keys,
-    do: ~w(mode assistant_actor_id provider model thinking_level)
-
   @doc """
-  Archives a topic: cools it, then takes it off every list.
+  Archives a topic without deleting its contents.
 
   The row stays. A conversation is the only thing that can answer why a
   passage reads the way it does, so it is kept permanently and merely stops
@@ -71,23 +50,8 @@ defmodule RintoPMOWeb.V1.ConversationController do
     context = conversations_context()
     conversation = context.get_conversation!(id)
 
-    with {:ok, conversation} <- Sessions.cool(conversation),
-         {:ok, _conversation} <- context.archive_conversation(conversation) do
+    with {:ok, _conversation} <- context.archive_conversation(conversation) do
       send_resp(conn, :no_content, "")
-    end
-  end
-
-  @doc """
-  Cools a topic: closes its pi process and keeps everything it said.
-
-  This is not archive. The topic stays in the list, just without a process.
-  """
-  def close(conn, %{"id" => id}) do
-    context = conversations_context()
-    conversation = context.get_conversation!(id)
-
-    with {:ok, conversation} <- Sessions.cool(conversation) do
-      render(conn, :show, conversation: conversation)
     end
   end
 

@@ -2,16 +2,7 @@ defmodule RintoPMO.Attachments do
   @moduledoc """
   The context for uploaded images.
 
-  An attachment is validated and identified **once, at upload**: format sniffed
-  from the bytes, dimensions read, size capped. Every later use -- notably
-  expanding a chat reference into a pi `ImageContent` -- is then a plain file
-  read, because the expensive and failure-prone half already happened while a
-  human was still watching.
-
-  The caps mirror what pi will actually forward. pi normalises images on its
-  `@file` path (`cli/file-processor.js`) but **not** on the RPC path, which
-  hands `images` straight to the provider, so an image that is too large or in
-  the wrong format has to be stopped here or it fails at the model instead.
+  Validate format, dimensions and size once at upload; reads return the stored bytes.
   """
 
   use RintoPMO, :context
@@ -25,18 +16,12 @@ defmodule RintoPMO.Attachments do
 
     alias RintoPMO.Attachments.Attachment
 
-    @type image_content :: %{
-            required(String.t()) => String.t()
-          }
-
     @callback create_attachment(map()) ::
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback get_attachment!(UUIDv7.t()) :: Attachment.t()
-    @callback touch_attachments([UUIDv7.t()]) :: :ok
     @callback delete_attachment(Attachment.t()) ::
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()}
     @callback read_attachment(Attachment.t()) :: {:ok, binary()} | {:error, atom(), map()}
-    @callback image_content(Attachment.t()) :: {:ok, image_content()} | {:error, atom(), map()}
   end
 
   @behaviour Behaviour
@@ -69,32 +54,6 @@ defmodule RintoPMO.Attachments do
   def get_attachment!(id), do: Repo.get!(Attachment, id)
 
   @doc """
-  Records that these attachments were just expanded into a prompt.
-
-  Recording only -- nothing deletes on the strength of this column yet. It
-  exists because the question a retention policy has to answer, "is anyone
-  still using this?", is otherwise unanswerable here: chat messages are not
-  persisted, so there is no reference to count. A stamp at the moment of use is
-  the one signal available without that.
-
-  `updated_at` is deliberately left alone. Being sent to an agent is not an
-  edit of the attachment, and collapsing the two would destroy the distinction
-  the moment either is wanted.
-  """
-  @impl true
-  def touch_attachments([]), do: :ok
-
-  def touch_attachments(ids) when is_list(ids) do
-    now = DateTime.utc_now()
-
-    Attachment
-    |> where([attachment], attachment.id in ^ids)
-    |> Repo.update_all(set: [last_used_at: now])
-
-    :ok
-  end
-
-  @doc """
   Deletes the row and its bytes.
 
   The blob goes after the row so a crash in between leaves an orphaned file
@@ -116,26 +75,6 @@ defmodule RintoPMO.Attachments do
     case Storage.read(attachment.id) do
       {:ok, bytes} -> {:ok, bytes}
       {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
-    end
-  end
-
-  @doc """
-  Renders an attachment as pi's `ImageContent`: base64 payload plus mime type.
-
-  Encoding on every use rather than caching the base64 form is deliberate. The
-  costly part of an image pipeline is decode/resize/re-encode, and that is
-  already spent at upload; a read plus `Base.encode64/1` is noise next to the
-  model turn it is feeding.
-  """
-  @impl true
-  def image_content(%Attachment{} = attachment) do
-    with {:ok, bytes} <- read_attachment(attachment) do
-      {:ok,
-       %{
-         "type" => "image",
-         "mimeType" => attachment.mime_type,
-         "data" => Base.encode64(bytes)
-       }}
     end
   end
 

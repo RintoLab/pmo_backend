@@ -38,8 +38,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
                  doc_create doc_classify doc_propose doc_proposals doc_proposal
                  doc_contentions doc_annotate doc_annotation_reply
                   topic_create topic_list topic_messages
-                 requirement_create requirement_update requirement_estimate
-                 job_show
+                 requirement_create requirement_update job_show
                  task_create task_update task_sync
                )
 
@@ -48,8 +47,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
           doc_create doc_classify doc_propose doc_proposals doc_proposal
           doc_contentions doc_annotate doc_annotation_reply
           topic_create topic_list topic_messages
-          requirement_create requirement_update requirement_estimate
-          requirement_prioritize job_show
+          requirement_create requirement_update job_show
           history calibration
           task_create task_update task_sync task_assign task_cancel
           task_reopen task_delete

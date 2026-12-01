@@ -14,7 +14,6 @@ defmodule RintoPMO.ConversationsTest do
 
       assert conversation.title == "Tighten §3"
       assert conversation.actor_id == actor.id
-      assert conversation.pi_session_id == nil
 
       refute Map.has_key?(conversation, :document_id)
       refute Map.has_key?(conversation, :annotation_id)
@@ -27,66 +26,23 @@ defmodule RintoPMO.ConversationsTest do
       assert conversation.mode == :actor
     end
 
-    test "creates a plain chat with inline model configuration" do
-      assert {:ok, conversation} =
-               Conversations.create_conversation(%{
-                 mode: :chat,
-                 provider: "anthropic",
-                 model: "claude-sonnet-4",
-                 thinking_level: "medium"
-               })
-
-      assert conversation.mode == :chat
-      assert conversation.assistant_actor_id == nil
-      assert conversation.provider == "anthropic"
-      assert conversation.model == "claude-sonnet-4"
-      assert conversation.thinking_level == "medium"
+    test "refuses creating a local chat session" do
+      assert {:error, changeset} = Conversations.create_conversation(%{mode: :chat})
+      assert errors_on(changeset).mode != []
     end
 
-    test "plain chat requires a complete inline model configuration and no assistant actor" do
-      actor = insert(:actor, kind: :ai)
+    test "keeps old records addressable for provenance without listing or changing legacy chats" do
+      topic = insert_legacy_chat()
+      assert Conversations.get_conversation!(topic.id).mode == :chat
+      refute Enum.any?(Conversations.list_conversations(%{}), &(&1.id == topic.id))
 
-      assert {:error, incomplete} =
-               Conversations.create_conversation(%{mode: :chat, provider: "anthropic"})
+      assert {:error, :legacy_chat_retired} =
+               Conversations.update_conversation(topic, %{title: "Edited"})
 
-      assert "can't be blank" in errors_on(incomplete).model
-      assert "can't be blank" in errors_on(incomplete).thinking_level
+      assert {:error, :legacy_chat_retired} = Conversations.archive_conversation(topic)
 
-      assert {:error, attributed} =
-               Conversations.create_conversation(%{
-                 mode: :chat,
-                 assistant_actor_id: actor.id,
-                 provider: "anthropic",
-                 model: "claude-sonnet-4",
-                 thinking_level: "medium"
-               })
-
-      assert "must be blank in chat mode" in errors_on(attributed).assistant_actor_id
-    end
-
-    test "switching modes clears the old mode's configuration" do
-      assistant = insert(:actor, kind: :ai)
-
-      chat =
-        insert(:conversation,
-          mode: :chat,
-          assistant_actor: nil,
-          provider: "openai",
-          model: "gpt-5.4",
-          thinking_level: "medium"
-        )
-
-      assert {:ok, actor_topic} =
-               Conversations.update_conversation(chat, %{
-                 "mode" => "actor",
-                 "assistant_actor_id" => assistant.id
-               })
-
-      assert actor_topic.mode == :actor
-      assert actor_topic.assistant_actor_id == assistant.id
-      assert actor_topic.provider == nil
-      assert actor_topic.model == nil
-      assert actor_topic.thinking_level == nil
+      assert {:error, :legacy_chat_retired} =
+               Conversations.append_message(topic, %{role: :assistant, content: "New"})
     end
 
     test "renames a topic" do
@@ -371,20 +327,6 @@ defmodule RintoPMO.ConversationsTest do
              ) == ~w(c d)
     end
 
-    test "recent_messages returns the tail, still oldest first" do
-      conversation = insert(:conversation)
-      actor = insert(:actor)
-
-      for text <- ~w(a b c d e) do
-        {:ok, _message} = append(conversation, actor, text)
-      end
-
-      assert Enum.map(Conversations.recent_messages(conversation, 2), & &1.content) == ~w(d e)
-
-      assert Enum.map(Conversations.recent_messages(conversation, 99), & &1.content) ==
-               ~w(a b c d e)
-    end
-
     test "scopes get_message! to its conversation" do
       conversation = insert(:conversation)
       other = insert(:conversation)
@@ -590,69 +532,6 @@ defmodule RintoPMO.ConversationsTest do
       {:ok, _archived} = Conversations.archive_conversation(conversation)
 
       assert Conversations.list_conversations_for_ref("annotation", annotation.id) == []
-    end
-  end
-
-  describe "hot and cold" do
-    test "attaches and detaches a pi session" do
-      conversation = insert(:conversation)
-
-      assert {:ok, hot} = Conversations.attach_session(conversation, "pi-1")
-      assert hot.pi_session_id == "pi-1"
-
-      assert Conversations.get_conversation_by_session("pi-1").id == conversation.id
-
-      assert {:ok, cold} = Conversations.detach_session(hot)
-      assert cold.pi_session_id == nil
-      assert Conversations.get_conversation_by_session("pi-1") == nil
-    end
-
-    test "history survives the session going away" do
-      conversation = insert(:conversation)
-      actor = insert(:actor)
-
-      {:ok, hot} = Conversations.attach_session(conversation, "pi-2")
-      {:ok, _message} = append(hot, actor, "Said while hot")
-      {:ok, cold} = Conversations.detach_session(hot)
-
-      assert Enum.map(Conversations.list_messages(cold, %{}), & &1.content) ==
-               ["Said while hot"]
-    end
-
-    test "attaching a session leaves a replay owing, and only one caller pays it" do
-      conversation = insert(:conversation)
-
-      refute conversation.replay_pending
-
-      {:ok, hot} = Conversations.attach_session(conversation, "pi-4")
-      # A fresh pi process starts empty, so the next prompt owes it the history.
-      assert hot.replay_pending
-
-      # Two tabs prompting at once must not both decide they are the one.
-      assert Conversations.claim_replay(hot)
-      refute Conversations.claim_replay(hot)
-      refute Conversations.get_conversation!(hot.id).replay_pending
-    end
-
-    test "cooling clears the debt with the session" do
-      conversation = insert(:conversation)
-
-      {:ok, hot} = Conversations.attach_session(conversation, "pi-5")
-      {:ok, cold} = Conversations.detach_session(hot)
-
-      # There is no process left to owe anything to.
-      refute cold.replay_pending
-      refute Conversations.claim_replay(cold)
-    end
-
-    test "one pi session cannot carry two topics" do
-      first = insert(:conversation)
-      second = insert(:conversation)
-
-      {:ok, _hot} = Conversations.attach_session(first, "pi-3")
-
-      assert {:error, changeset} = Conversations.attach_session(second, "pi-3")
-      assert "has already been taken" in errors_on(changeset).pi_session_id
     end
   end
 

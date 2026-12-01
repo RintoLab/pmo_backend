@@ -10,7 +10,7 @@ defmodule RintoPMO.MulticaChat.Client do
 
   @sessions "/api/chat/sessions"
   @session_fields ~w(id agent_id title status created_at updated_at)
-  @agent_fields ~w(id name description avatar_url)
+  @agent_fields ~w(id name description avatar_url archived_at)
   @message_fields ~w(id chat_session_id role content task_id created_at failure_reason message_kind)
   @submission_fields ~w(message_id task_id message_created_at message_task_id queued)
 
@@ -30,7 +30,7 @@ defmodule RintoPMO.MulticaChat.Client do
 
   @spec agents() :: result([map()])
   def agents do
-    project_list(request(:get, "/api/agents", 200), &agent/1)
+    project_list(request(:get, "/api/agents", 200, params: [include_archived: true]), &agent/1)
   end
 
   @spec sessions() :: result([map()])
@@ -113,14 +113,18 @@ defmodule RintoPMO.MulticaChat.Client do
   end
 
   @doc "Reads text transcript rows for an already associated chat task; not a public task lookup."
-  @spec transcript(String.t(), non_neg_integer()) :: result([map()])
-  def transcript(task_id, since) when is_integer(since) and since in 0..2_147_483_647 do
+  @spec transcript(String.t(), non_neg_integer() | nil) :: result([map()])
+  def transcript(task_id, since)
+      when is_nil(since) or (is_integer(since) and since in 0..2_147_483_647) do
+    params = if is_nil(since), do: [], else: [since: since]
+    after_seq = since || -1
+
     with {:ok, id} <- uuid(task_id),
          {:ok, rows} when is_list(rows) <-
-           request(:get, "/api/tasks/#{id}/messages", 200, params: [since: since]) do
+           request(:get, "/api/tasks/#{id}/messages", 200, params: params) do
       text_rows =
         for %{"task_id" => ^id, "type" => "text", "seq" => seq, "content" => text} <- rows,
-            is_integer(seq) and seq > since and is_binary(text),
+            is_integer(seq) and seq > after_seq and is_binary(text),
             do: %{"seq" => seq, "content" => text}
 
       {:ok, text_rows}
@@ -132,7 +136,7 @@ defmodule RintoPMO.MulticaChat.Client do
 
   def transcript(_task_id, _since), do: {:error, :invalid_request}
 
-  defp request(method, path, expected, options \\ [], scope \\ :workspace) do
+  defp request(method, path, expected, options, scope \\ :workspace) do
     settings = Application.get_env(:rinto_pmo, __MODULE__, [])
 
     with {:ok, origin, token, workspace} <- credentials(settings) do
@@ -150,6 +154,11 @@ defmodule RintoPMO.MulticaChat.Client do
       |> Req.request()
       |> response(expected, scope)
     end
+  end
+
+  @doc false
+  def credentials do
+    credentials(Application.get_env(:rinto_pmo, __MODULE__, []))
   end
 
   defp credentials(settings) do

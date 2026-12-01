@@ -4,26 +4,17 @@ defmodule RintoPMO.Conversations do
 
   ## Why this exists separately from annotations
 
-  `RintoPMO.Annotations` carries conclusions -- low frequency, read by humans,
-  and permanently attached to a document. Review also produces a great deal of
-  reasoning, probing and clarification, which is high frequency and read mostly
-  by the model. Putting both in one table drowns the annotation thread in chat
-  transcript; keeping only the annotations throws away the reasoning, and
-  `RintoPMO.Agent.PiSession` cannot hold it either -- it is a `:temporary` OS
-  process started with `--no-session`, so pi stores no history of its own.
+  Annotations carry conclusions; topics store the discussion associated with collaborative review.
 
   ## What is stored
 
-  Turns, not frames. A message is written once, complete, and holds the raw
-  text plus the refs that accompanied it -- never the expanded prelude. See
-  `RintoPMO.Conversations.Message` and `RintoPMO.Conversations.MessageRef` for
-  why each of those is the way it is.
+  A message records its text and refs. The chat runtime and its history live in Multica;
+  local topics are kept for explicitly associated document and proposal work.
 
   Nothing here is editable. A conversation is a record of what happened, so
   there is no message update and no message delete; conversations themselves
   are kept permanently, since they are the only thing that can answer "why was
-  this paragraph changed to say that", and the only basis for reviving a cold
-  topic. Putting one away is archive, not delete: the row stays, it leaves the
+  this paragraph changed to say that", and the source for associated formal work. Putting one away is archive, not delete: the row stays, it leaves the
   list, and `DELETE /conversations/{id}` is the call that does it.
   """
 
@@ -33,8 +24,6 @@ defmodule RintoPMO.Conversations do
   alias RintoPMO.Conversations.Conversation
   alias RintoPMO.Conversations.Message
   alias RintoPMO.Conversations.MessageRef
-  alias RintoPMO.Conversations.Notifier
-  alias RintoPMO.Conversations.Titles
   alias RintoPMO.Links
   alias RintoPMO.Utils
 
@@ -51,7 +40,7 @@ defmodule RintoPMO.Conversations do
   @impl true
   def list_conversations(filter) when is_map(filter) do
     Conversation
-    |> where([conversation], is_nil(conversation.archived_at))
+    |> where([conversation], is_nil(conversation.archived_at) and conversation.mode == :actor)
     |> filter_conversations(filter)
     |> order_by([conversation], desc: conversation.id)
     |> Repo.all()
@@ -64,7 +53,7 @@ defmodule RintoPMO.Conversations do
   def get_conversation!(id), do: Repo.get!(Conversation, id)
 
   @doc """
-  Starts a topic. It is created cold: no pi process is implied.
+  Starts a topic for document and proposal work.
   """
   @impl true
   def create_conversation(attrs) do
@@ -74,15 +63,11 @@ defmodule RintoPMO.Conversations do
   end
 
   @doc """
-  Updates a topic's title or assistant configuration.
-
-  Naming a topic here is a person's decision and is marked as such, so the
-  automatic namer will not touch it -- including when the new name is no name
-  at all. See `RintoPMO.Conversations.Titles`. A running assistant is cooled by
-  `RintoPMO.Conversations.Sessions` before its configuration changes take
-  effect; callers changing those fields must go through that module.
+  Updates a topic's title or assistant attribution.
   """
   @impl true
+  def update_conversation(%Conversation{mode: :chat}, _attrs), do: {:error, :legacy_chat_retired}
+
   def update_conversation(%Conversation{} = conversation, attrs) do
     conversation
     |> Conversation.update_changeset(attrs)
@@ -93,23 +78,15 @@ defmodule RintoPMO.Conversations do
   Idempotently archives a topic rather than deleting it.
 
   The row stays: it is still the record of what was said, and `get_conversation!/1`
-  still finds it. It leaves every list, and a further turn is refused. Cooling
-  the process is the caller's job -- HTTP DELETE does that first, the same way
-  close does -- so this function can stay a row change.
+  still finds it. It leaves every list, and a further turn is refused.
   """
   @impl true
+  def archive_conversation(%Conversation{mode: :chat}), do: {:error, :legacy_chat_retired}
+
   def archive_conversation(%Conversation{} = conversation) do
     conversation
     |> Conversation.archive_changeset()
     |> Repo.update()
-    |> case do
-      {:ok, archived} = ok ->
-        Notifier.broadcast_updated(archived)
-        ok
-
-      error ->
-        error
-    end
   end
 
   @doc """
@@ -139,25 +116,6 @@ defmodule RintoPMO.Conversations do
   end
 
   @doc """
-  The last `limit` messages, still oldest first.
-
-  This is what a replay is built from. Replaying an entire topic is expensive
-  and rarely more useful than its tail, so reviving a cold conversation
-  re-establishes only the recent turns and re-expands their refs.
-  """
-  @impl true
-  def recent_messages(%Conversation{} = conversation, limit)
-      when is_integer(limit) and limit > 0 do
-    conversation
-    |> Ecto.assoc(:messages)
-    |> order_by([message], desc: message.position)
-    |> limit(^limit)
-    |> Repo.all()
-    |> Enum.reverse()
-    |> Repo.preload(:refs)
-  end
-
-  @doc """
   Fetches one message scoped to its conversation, with refs.
   """
   @impl true
@@ -176,10 +134,6 @@ defmodule RintoPMO.Conversations do
   the raw ref maps the client sent. Each is stored verbatim as `payload` and
   additionally normalised into indexed columns.
 
-  A user message on a still-unnamed topic queues
-  `RintoPMO.Conversations.Titles` to name it. Nothing waits for that, and
-  nothing here fails if it cannot be queued.
-
   An archived topic refuses a further turn: putting it away means the
   discussion is over, not that it continues out of sight.
   """
@@ -197,61 +151,12 @@ defmodule RintoPMO.Conversations do
         |> lock("FOR UPDATE")
         |> repo.one!()
 
-      if locked.archived_at do
-        {:error, :conversation_archived}
-      else
-        append_locked_message(repo, locked, attrs, refs)
+      cond do
+        locked.mode == :chat -> {:error, :legacy_chat_retired}
+        locked.archived_at -> {:error, :conversation_archived}
+        true -> append_locked_message(repo, locked, attrs, refs)
       end
     end)
-    |> tap(&name_topic(conversation, &1))
-  end
-
-  @doc """
-  Marks a conversation hot by recording the pi session carrying it.
-  """
-  @impl true
-  def attach_session(%Conversation{} = conversation, pi_session_id)
-      when is_binary(pi_session_id) do
-    conversation
-    |> Conversation.session_changeset(pi_session_id)
-    |> Repo.update()
-  end
-
-  @doc """
-  Marks a conversation cold. The messages stay; only the process pointer goes.
-  """
-  @impl true
-  def detach_session(%Conversation{} = conversation) do
-    conversation
-    |> Conversation.session_changeset(nil)
-    |> Repo.update()
-  end
-
-  @doc """
-  Finds the conversation a pi session is carrying, if any.
-  """
-  @impl true
-  def get_conversation_by_session(pi_session_id) when is_binary(pi_session_id) do
-    Repo.get_by(Conversation, pi_session_id: pi_session_id)
-  end
-
-  @doc """
-  Claims the obligation to replay this topic's recent turns, once.
-
-  A revived topic has a pi process that starts empty, so the next prompt owes
-  it the history. Claiming is a conditional update rather than a read followed
-  by a write, so two browser tabs prompting at the same moment do not both
-  decide they are the one to pay it.
-  """
-  @impl true
-  def claim_replay(%Conversation{} = conversation) do
-    {claimed, _} =
-      Conversation
-      |> where([candidate], candidate.id == ^conversation.id)
-      |> where([candidate], candidate.replay_pending == true)
-      |> Repo.update_all(set: [replay_pending: false])
-
-    claimed == 1
   end
 
   @doc """
@@ -273,21 +178,6 @@ defmodule RintoPMO.Conversations do
     |> order_by([conversation], desc: conversation.id)
     |> Repo.all()
   end
-
-  # Naming
-
-  # Queued here rather than at each entry point, because there are two -- the
-  # channel's prompt and `POST /conversations/{id}/messages` -- and a topic
-  # opened from the document panel should end up named the same way as one
-  # opened from the global chat.
-  #
-  # After the transaction, never inside it: the job would otherwise be visible
-  # to a worker before the message it is meant to read had committed.
-  defp name_topic(%Conversation{id: conversation_id}, {:ok, %Message{role: :user}}) do
-    Titles.enqueue(conversation_id)
-  end
-
-  defp name_topic(_conversation, _result), do: :ignore
 
   # Refs
 

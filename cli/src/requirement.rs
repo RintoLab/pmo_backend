@@ -18,29 +18,6 @@ pub enum RequirementCommand {
     Create(CreateArgs),
     /// Edit metadata, priority or the reversible progress marker
     Update(UpdateArgs),
-    /// Fill missing task time estimates and difficulty ratings, including descendant requirements
-    Estimate(EstimateArgs),
-    /// Let AI set this requirement's priority directly; correct it with update --priority
-    Prioritize(PrioritizeArgs),
-}
-
-#[derive(Args)]
-pub struct PrioritizeArgs {
-    /// Requirement UUID; does not include children
-    id: String,
-    /// Wait for the update and show the resulting requirement
-    #[arg(long)]
-    wait: bool,
-}
-
-#[derive(Args)]
-pub struct EstimateArgs {
-    /// Requirement UUIDs; parent/child overlaps are deduplicated on the server
-    #[arg(required = true, num_args = 1..=100)]
-    ids: Vec<String>,
-    /// Wait for queued jobs to finish; reports failures without automatically retrying
-    #[arg(long)]
-    wait: bool,
 }
 
 #[derive(Args)]
@@ -119,26 +96,7 @@ pub fn run(command: RequirementCommand) -> Result<()> {
         RequirementCommand::Show(args) => show(client, args),
         RequirementCommand::Create(args) => create(client, args),
         RequirementCommand::Update(args) => update(client, args),
-        RequirementCommand::Estimate(args) => estimate(client, args),
-        RequirementCommand::Prioritize(args) => prioritize(client, args),
     }
-}
-
-fn prioritize(client: &Client, args: PrioritizeArgs) -> Result<()> {
-    let job = client::data(client.post(
-        &format!("/requirements/{}/prioritize", segment(&args.id)),
-        json!({}),
-    )?)?;
-    let id = job
-        .get("id")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| Error::Network("missing priority job id".into()))?;
-    println!("{}  job:{id}", args.id);
-    if args.wait {
-        wait_for_jobs(client, vec![id])?;
-        show(client, RequirementArgs { id: args.id })?;
-    }
-    Ok(())
 }
 
 fn list(client: &Client, args: ListArgs) -> Result<()> {
@@ -209,86 +167,6 @@ fn update(client: &Client, args: UpdateArgs) -> Result<()> {
         "updated {}",
         summary(&requirement, project_slug(&requirement))
     );
-    Ok(())
-}
-
-fn estimate(client: &Client, args: EstimateArgs) -> Result<()> {
-    let response = client::data(client.post(
-        "/requirements/estimate",
-        json!({"requirement_ids": args.ids}),
-    )?)?;
-    let entries = response
-        .as_array()
-        .ok_or_else(|| Error::Network("estimation response was not an array".into()))?;
-    if entries.is_empty() {
-        println!("no open leaf requirements to estimate");
-    }
-    let mut jobs = Vec::new();
-    for entry in entries {
-        if let Some(id) = entry
-            .get("job")
-            .and_then(|job| job.get("id"))
-            .and_then(Value::as_u64)
-        {
-            println!(
-                "{}  job:{}  {}",
-                string(entry, "requirement_id", "?"),
-                id,
-                string(entry, "title", "")
-            );
-            jobs.push(id);
-        } else {
-            println!(
-                "{}  skipped:{}  {}",
-                string(entry, "requirement_id", "?"),
-                string(entry, "reason", "unknown"),
-                string(entry, "title", "")
-            );
-        }
-    }
-    if args.wait {
-        wait_for_jobs(client, jobs)?;
-    }
-    Ok(())
-}
-
-fn wait_for_jobs(client: &Client, mut jobs: Vec<u64>) -> Result<()> {
-    let mut failed = false;
-    while !jobs.is_empty() {
-        let mut pending = Vec::new();
-        for id in jobs {
-            let response = match client.get(&format!("/jobs/{id}"), &[]) {
-                Ok(response) => response,
-                Err(Error::Api { status: 404, .. }) => {
-                    println!("job:{id} pruned; re-read the requirement");
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            let job = client::data(response)?;
-            match string(&job, "status", "unknown") {
-                "running" => pending.push(id),
-                "succeeded" => println!("job:{id} succeeded"),
-                "failed" => {
-                    failed = true;
-                    eprintln!(
-                        "job:{id} failed: {}",
-                        string(&job, "error", "unknown error")
-                    );
-                }
-                _ => return Err(Error::Network("invalid job status".into())),
-            }
-        }
-        jobs = pending;
-        if !jobs.is_empty() {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        }
-    }
-    if failed {
-        return Err(Error::Input(
-            "some jobs failed; inspect the requirements before retrying".into(),
-        ));
-    }
     Ok(())
 }
 
@@ -430,95 +308,10 @@ fn string<'a>(value: &'a Value, field: &str, fallback: &'a str) -> &'a str {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn prioritization_updates_one_requirement_and_waits_through_generic_jobs() {
-        let server = StubServer::start(vec![
-            Reply::json(202, json!({"data": {"id": 15, "status": "running"}})),
-            Reply::json(200, json!({"data": {"id": 15, "status": "succeeded"}})),
-            Reply::json(200, json!({"data": {"id": "req-id", "priority": 2}})),
-        ]);
-        prioritize(
-            &client(&server),
-            PrioritizeArgs {
-                id: "req-id".into(),
-                wait: true,
-            },
-        )
-        .unwrap();
-        let requests = server.requests();
-        assert_eq!(requests.len(), 3);
-        assert_eq!(requests[0].target, "/api/v1/requirements/req-id/prioritize");
-        assert_eq!(requests[0].json(), json!({}));
-        assert_eq!(requests[1].target, "/api/v1/jobs/15");
-        assert_eq!(requests[2].target, "/api/v1/requirements/req-id");
-    }
-
-    #[test]
-    fn failed_prioritization_does_not_retry_or_report_success() {
-        let server = StubServer::start(vec![
-            Reply::json(202, json!({"data": {"id": 15, "status": "running"}})),
-            Reply::json(
-                200,
-                json!({"data": {"id": 15, "status": "failed", "error": "Requirement changed"}}),
-            ),
-        ]);
-        assert!(matches!(
-            prioritize(
-                &client(&server),
-                PrioritizeArgs {
-                    id: "req-id".into(),
-                    wait: true
-                }
-            ),
-            Err(Error::Input(_))
-        ));
-        assert_eq!(server.requests().len(), 2);
-    }
-
     use super::*;
     use crate::testing::{client, text_file, Reply, StubServer};
     use crate::{Cli, Command};
     use clap::Parser;
-
-    #[test]
-    fn bulk_estimation_uses_only_requirement_ids_and_waits_for_failures() {
-        let server = StubServer::start(vec![
-            Reply::json(
-                202,
-                json!({"data": [{"requirement_id": "a", "title": "A", "job": {"id": 9}, "reason": null}, {"requirement_id": "b", "job": null, "reason": "no_tasks"}]}),
-            ),
-            Reply::json(
-                200,
-                json!({"data": {"id": 9, "status": "failed", "error": "scope changed"}}),
-            ),
-        ]);
-        assert!(estimate(
-            &client(&server),
-            EstimateArgs {
-                ids: vec!["a".into(), "b".into()],
-                wait: true
-            }
-        )
-        .is_err());
-        let requests = server.requests();
-        assert_eq!(requests[0].target, "/api/v1/requirements/estimate");
-        assert_eq!(requests[0].json(), json!({"requirement_ids": ["a", "b"]}));
-        assert_eq!(requests[1].target, "/api/v1/jobs/9");
-        assert!(
-            Cli::try_parse_from(["rinto-pmo", "requirement", "estimate", "a", "b", "--wait"])
-                .is_ok()
-        );
-        assert!(Cli::try_parse_from(["rinto-pmo", "requirement", "estimate"]).is_err());
-        assert!(Cli::try_parse_from([
-            "rinto-pmo",
-            "requirement",
-            "estimate",
-            "a",
-            "--project",
-            "pmo"
-        ])
-        .is_err());
-    }
 
     fn scope() -> RequirementArgs {
         RequirementArgs {

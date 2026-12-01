@@ -7,7 +7,7 @@ defmodule RintoPMOWeb.MCP.TopicTools do
   lands in that topic, where a person reviews it on the web. These tools answer
   that question -- which topics touched this document, and what was said in
   one. When the work has no existing discussion, a local session can create a
-  cold topic for proposals without starting an assistant or publishing changes.
+  topic for proposals without starting an assistant or publishing changes.
   """
 
   alias RintoPMO.Utils
@@ -30,7 +30,7 @@ defmodule RintoPMOWeb.MCP.TopicTools do
       Tool.new("topic_create", &__MODULE__.topic_create/2,
         title: "Create a topic",
         description:
-          "Creates a cold topic for work that has no existing discussion. Returns its id " <>
+          "Creates a topic for work that has no existing discussion. Returns its id " <>
             "and title; pass the id as topic_id to doc_propose. Does not start a model, " <>
             "send a message, or publish document changes: proposals still need human " <>
             "review. Only available outside a topic-bound connection; reuse your own " <>
@@ -89,7 +89,7 @@ defmodule RintoPMOWeb.MCP.TopicTools do
              ) do
         %{"data" => topic} = Reply.as_json(ConversationJSON.show(%{conversation: conversation}))
 
-        {:ok, %{topic: Map.take(topic, ~w(id title hot))}}
+        {:ok, %{topic: Map.take(topic, ~w(id title))}}
       end
     end)
   end
@@ -103,7 +103,7 @@ defmodule RintoPMOWeb.MCP.TopicTools do
         %{"data" => rows} =
           Reply.as_json(ConversationJSON.index(%{conversations: conversations}))
 
-        {:ok, %{topics: Enum.map(rows, &Map.take(&1, ~w(id title hot updated_at)))}}
+        {:ok, %{topics: Enum.map(rows, &Map.take(&1, ~w(id title updated_at)))}}
       end
     end)
   end
@@ -121,7 +121,7 @@ defmodule RintoPMOWeb.MCP.TopicTools do
 
         {:ok,
          %{
-           topic: Map.take(topic, ~w(id title hot)),
+           topic: Map.take(topic, ~w(id title)),
            messages:
              Enum.map(rows, &Map.take(&1, ~w(id role actor_id content position refs inserted_at)))
          }}

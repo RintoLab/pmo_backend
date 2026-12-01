@@ -4,9 +4,7 @@ defmodule RintoPMO.Documents.Session do
 
   ## Per document, not per topic
 
-  This is the opposite of `RintoPMO.Agent.PiSession`, which is one process per
-  conversation. Here N topics may be editing one document at once, and they all
-  go through this one process.
+  Multiple topics editing the same document share this process.
 
   Giving each topic its own working copy would produce N forked documents and a
   genuine merge problem, worse than the one it set out to avoid. Sharing one

@@ -19,11 +19,12 @@ quote values containing spaces or shell metacharacters. Keep the development
 `RINTO_TOKEN` in `.env.dev`, outside the shared `.env`, so it cannot override
 the production CLI's configured token. Both local files are ignored by Git.
 Task-specific settings take precedence, including the connection and topic
-variables cleared by `pi:dev` and `rinto-pmo:dev`.
+variables cleared by `rinto-pmo:dev`.
 
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
-The REST API contract is maintained in [`openapi.yaml`](openapi.yaml).
+The REST API contract is maintained in [`openapi.yaml`](openapi.yaml). See
+[the Multica chat contract and cutover checklist](deploy/multica-chat.md) for chat.
 
 For an isolated PostgreSQL-backed Compose instance that a frontend and Pi can
 pair with, see [development pairing](deploy/dev/README.md).

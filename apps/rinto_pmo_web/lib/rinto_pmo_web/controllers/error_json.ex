@@ -3,6 +3,19 @@ defmodule RintoPMOWeb.ErrorJSON do
 
   @errors %{
     bad_request: {400, "The request is invalid."},
+    chat_invalid_request:
+      {422, "The chat request, submission ID, or resource references are invalid."},
+    chat_unauthorized: {502, "Multica rejected the configured chat credential."},
+    chat_forbidden: {403, "Multica denied access to this operation."},
+    chat_session_not_found: {404, "The Multica chat session no longer exists."},
+    chat_archived: {409, "The Multica chat session is archived and cannot receive messages."},
+    chat_rejected: {422, "Multica rejected the chat request."},
+    chat_conflict:
+      {409, "Multica refused the chat request because it conflicts with its current state."},
+    chat_not_configured: {503, "The server has no usable Multica chat configuration."},
+    chat_timeout: {504, "The Multica chat request timed out."},
+    chat_unavailable: {503, "Multica chat is temporarily unavailable."},
+    chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
     # Told apart from a wrong token deliberately. Both describe an operator's
     # problem rather than a caller's, and neither gives anything away: a server
@@ -32,9 +45,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},
-    no_prioritization_ai:
-      {422,
-       "The requirement priority AI is not configured. Set it with PUT /ai_roles/requirement_prioritization."},
     task_state_conflict: {409, "The task is no longer in the expected state."},
     # Losing a claim race is not a validation failure and not a retry: the task
     # has an owner now, and the answer is to pick a different one.
@@ -44,11 +54,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     # a conflict rather than a validation error.
     unresolved_contention:
       {409, "Something else claims this change too, and nobody has chosen between them."},
-    # Never resolved by retrying: a session parked on a question is waiting on
-    # a person, and is never evicted to make room.
-    session_limit_reached:
-      {409, "Every running agent session is waiting on a person. Close one to make room."},
-    codex_auth_not_pending: {409, "There is no pending OpenAI Codex authorization to cancel."},
     validation_error: {422, "Request validation failed."},
     unknown_block: {422, "The block is not part of the document's latest revision."},
     nothing_to_commit: {422, "A publish has to name the proposals it publishes."},
@@ -57,6 +62,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     conversation_not_found: {422, "The topic the proposal names does not exist."},
     # Put away, not missing. GET still finds it; a further turn does not.
     conversation_archived: {409, "The topic has been archived."},
+    legacy_chat_retired: {410, "Local chat is retired. Start or continue a chat in Multica."},
     assistant_actor_required:
       {422, "The topic has no assistant configured, so nothing in it can propose."},
     # The plain-chat half of the same question: the topic is configured, but
@@ -118,12 +124,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     # same axis: a document has to be adopted before it can be filed, and a
     # document already filed cannot be filed again.
     document_not_formal: {422, "The document has to be adopted, and not already used, for this."},
-    # Estimating. It belongs to no conversation, so an unconfigured role is a
-    # refusal rather than a fallback -- there is nothing to fall back to.
-    no_estimation_ai:
-      {422,
-       "The task estimation AI is not configured. Set it with `PUT /ai_roles/task_estimation`."},
-    nothing_to_estimate: {422, "There is nothing left to estimate on this task."},
     # A shortcut somebody created through the API has no default wording to be
     # put back to: nobody but its author ever chose one.
     not_a_preset:
@@ -175,8 +175,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     webhook_delivery_not_failed: {409, "Only failed webhook deliveries can be retried."},
     webhook_rule_unavailable: {409, "The webhook rule is no longer available for this retry."},
     internal_server_error: {500, "An internal server error occurred."},
-    agent_unavailable: {503, "The agent runtime could not be started."},
-    codex_auth_unavailable: {503, "The Pi OpenAI Codex authorization helper is unavailable."},
     # Searching without the service that does the searching. Told apart from
     # `ai_unavailable` for the same reason `token_not_configured` is told apart
     # from `unauthorized`: this one is an installation nobody finished
@@ -206,6 +204,14 @@ defmodule RintoPMOWeb.ErrorJSON do
     "422.json" => :validation_error,
     "500.json" => :internal_server_error
   }
+
+  @chat_codes Map.new(
+                for {code, _} <- @errors,
+                    "chat_" <> name <- [Atom.to_string(code)],
+                    do: {name, code}
+              )
+
+  def chat_code(reason), do: Map.fetch!(@chat_codes, Atom.to_string(reason))
 
   @spec codes() :: [atom()]
   def codes, do: Map.keys(@errors)

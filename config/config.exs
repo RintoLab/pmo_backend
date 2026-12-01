@@ -13,13 +13,6 @@ import Config
 config :rinto_pmo,
   namespace: RintoPMO,
   ecto_repos: [RintoPMO.Repo],
-  pi_executable: "pi",
-  # Pi itself reads this environment variable. `nil` means use its native
-  # resolution: PI_CODING_AGENT_DIR, then $HOME/.pi/agent.
-  pi_agent_dir: nil,
-  # nil keeps Pi's normal skill discovery. A directory supplied at runtime
-  # selects the server skills explicitly for conversation sessions.
-  pi_skills_dir: nil,
   injectors: [
     actors: RintoPMO.Actors,
     annotations: RintoPMO.Annotations,
@@ -32,16 +25,7 @@ config :rinto_pmo,
     # The on-disk copies of a project's repositories. Injected so a controller
     # test can be about the endpoint rather than about git.
     workspace: RintoPMO.Workspace,
-    # Each layer of pi model discovery, so a test of one mocks the next.
-    rpc: RintoPMO.Agent.Rpc,
-    codex_auth_helper: RintoPMO.Agent.CodexAuth.Helper,
     os_process: RintoPMO.OSProcess,
-    # The model calls made outside a conversation, each swappable on its own so
-    # that everything around them -- eligibility, fallbacks, conditional writes
-    # -- is testable without a model.
-    title_generator: RintoPMO.Agent.TitleGenerator,
-    task_estimator: RintoPMO.Agent.TaskEstimator,
-    requirement_prioritizer: RintoPMO.Agent.RequirementPrioritizer,
     # Reading what a `rinto://` reference points at. Only the read side is
     # injected: parsing a reference is pure and belongs to every write path,
     # and mocking it would let a document test lie about what it stored.
@@ -60,13 +44,6 @@ config :rinto_pmo,
   ]
 
 # The local inference service: embeddings and reranking.
-#
-# Not pi. pi is a coding assistant that holds a conversation, and neither of
-# these is a conversation -- they are single-shot calls whose whole job is to
-# turn text into numbers. Nor is there anything to choose: `RintoPMO.AIRoles`
-# exists because somebody tunes which model does a job by reading what came
-# back, and there is nothing to read here. So this is a service address in a
-# config file rather than a row.
 #
 # `token` is deliberately absent from this file. It is a credential, and
 # credentials are read at runtime -- see `config/runtime.exs`, and
@@ -154,13 +131,7 @@ config :rinto_pmo, RintoPMO.References.Resolver,
 config :rinto_pmo, RintoPMO.Attachments,
   # Where uploaded image bytes live is set at runtime from RINTO_STORAGE_ROOT.
   # It must differ by machine and must never be baked into a release.
-  # pi caps an inline image at 4.5MB before handing it to a provider
-  # (`utils/image-resize-core.js`). Nothing resizes on the RPC path, so this is
-  # the real ceiling rather than a hint.
   max_bytes: 4_500_000,
-  # Well above pi's own 2000px auto-resize target, which exists to save tokens
-  # rather than to satisfy an API. We cannot resize, so this only fences off the
-  # sizes providers reject outright; clients should downscale for cost.
   max_dimension: 8_000
 
 config :rinto_pmo, RintoPMO.Workspace,
@@ -191,66 +162,6 @@ config :rinto_pmo, RintoPMO.Workspace,
   # is a whole checkout of disk held for a conversation that has moved on.
   worktree_retention_ms: :timer.hours(72)
 
-config :rinto_pmo, RintoPMO.Conversations,
-  # Simultaneously running pi processes. Topics are unlimited; processes are
-  # not, and nothing else in the system stops one from being started.
-  max_active_sessions: 8,
-  # Where the CLI an agent reaches for should call this API. Injected into the
-  # agent's environment when set; left to whatever carries the CLI when not,
-  # because the backend does not otherwise know its own public address and a
-  # guessed one is worse than an absent one.
-  agent_api_url: nil
-
-config :rinto_pmo, RintoPMO.Conversations.Titles,
-  # Automatic naming of topics from their first user message. Turning this off
-  # leaves conversations unnamed rather than failing anything.
-  enabled: true,
-  # Characters of the first message sent to the naming model. A title is a
-  # phrase; the rest of a long message says nothing more about the subject.
-  max_message_chars: 2_000,
-  # Characters per reference label. Enough to name the document, never enough
-  # to be a briefing -- the naming call never sees a document's contents.
-  max_summary_chars: 120
-
-config :rinto_pmo, RintoPMO.Agent.TitleGenerator,
-  # Which model names topics is *not* configured here: that is the
-  # `"topic_naming"` role, which is a runtime choice -- see `RintoPMO.AIRoles`
-  # and `PUT /ai_roles/topic_naming`.
-  #
-  # Wall clock for the whole call. Nothing waits on it, but a naming job should
-  # not hold a queue slot for a provider that has stopped answering.
-  timeout: 20_000
-
-config :rinto_pmo, RintoPMO.Agent.TaskEstimator,
-  # Which model rates difficulty and produces estimates is *not* configured
-  # here: that is the `"task_estimation"` role -- see `RintoPMO.AIRoles` and
-  # `PUT /ai_roles/task_estimation`.
-  #
-  # How long the call may produce **nothing** before it is treated as dead.
-  # Silence rather than a budget for the call as a whole, deliberately: a model
-  # still producing output is still working, and cutting one off mid-answer
-  # throws away everything it has done.
-  #
-  # The number has to clear the longest silence in a *healthy* call, which is
-  # the wait before the first token. Three minutes of complete silence is well
-  # past anything a working call does.
-  idle_timeout: 180_000
-
-config :rinto_pmo, RintoPMO.Agent.PromptBuilder,
-  # Characters of block content inlined per referenced document before the rest
-  # is elided.
-  max_document_chars: 20_000,
-  # Documents listed in a project reference's index.
-  max_project_documents: 50,
-  # Turns handed back when a cold topic is revived. This is a safety valve, not
-  # a budget: a hundred turns of chat is a few thousand tokens and the
-  # documents they cite are deduplicated across them, which lands an order of
-  # magnitude inside any current context window. It is set high enough that
-  # reaching it should not happen, because the alternative to degrading here is
-  # a request that overflows the window and fails outright -- a topic that
-  # cannot be opened at all.
-  max_conversation_turns: 200
-
 config :rinto_pmo, RintoPMO.OSProcess,
   # Seconds between SIGTERM and SIGKILL when stopping a child.
   kill_timeout: 5,
@@ -260,11 +171,6 @@ config :rinto_pmo, RintoPMO.OSProcess,
   # a child that never emits a newline cannot grow the buffer without bound.
   # Unbounded by default: cutting a line is lossy, so it is opt-in per child.
   max_line_bytes: :infinity
-
-config :rinto_pmo, RintoPMO.Agent.CodexAuth,
-  # Time allowed for Pi to obtain and announce a device code. Once announced,
-  # Pi's provider-supplied expiresInSeconds replaces this deadline.
-  startup_timeout: 30_000
 
 config :rinto_pmo, RintoPMO.Search,
   # Candidates pulled by cosine distance before reranking. Measured rather than
@@ -315,18 +221,7 @@ config :rinto_pmo, Oban,
     notify: 1
   ],
   plugins: [
-    # Estimation deduplicates over `:incomplete`, which assumes a job cannot
-    # sit in `executing` forever. A node that dies mid-call -- Ctrl-C on the
-    # dev server, a deploy -- leaves exactly that, and the row then holds its
-    # uniqueness slot for good: that task can never be estimated again.
-    # Lifeline is what makes the assumption true.
-    #
-    # `rescue_after` has to clear the longest *healthy* run, because Lifeline
-    # cannot tell a dead node from a slow one and will rescue either. The model
-    # call has no wall-clock budget -- it stops on silence, not on duration
-    # (see `RintoPMO.Agent.TaskEstimator`) -- so there is no number to derive
-    # this from. An hour is far past anything a real estimation takes, and
-    # being late to rescue costs only waiting.
+    # Recover jobs left executing when a worker node stops unexpectedly.
     {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(60)},
 
     # `RintoPMO.Jobs` answers "no such job" as "it is over, stop waiting", and

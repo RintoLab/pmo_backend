@@ -442,8 +442,7 @@ defmodule RintoPMO.Documents do
 
   Not scoped to a document, unlike `list_proposals/2`, because the caller is a
   topic wanting to know what it currently has standing -- and a topic is not
-  about one document. `RintoPMO.Agent.PromptBuilder` uses it to hand a revived
-  session back its own work.
+  about one document. The working set is independent of the chat runtime.
   """
   @impl true
   def live_conversation_proposals(conversation_id) when is_binary(conversation_id) do

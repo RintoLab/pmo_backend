@@ -40,6 +40,7 @@ defmodule RintoPMO.MulticaChat.ClientTest do
   test "only projects agent identity and public display fields" do
     Req.Test.expect(__MODULE__, fn conn ->
       assert %Plug.Conn{method: "GET", request_path: "/api/agents"} = conn
+      assert fetch_query_params(conn).query_params == %{"include_archived" => "true"}
       assert get_req_header(conn, "authorization") == ["Bearer #{@token}"]
       assert get_req_header(conn, "x-workspace-id") == [@workspace]
 

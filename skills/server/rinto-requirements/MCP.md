@@ -22,13 +22,9 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 `doc_create` 传 `requirement_id`、`kind`、`title`、`body`；项目由需求推导，不另传项目。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档走 `doc_propose` 和人工审阅；详细规则读 `guide` 的 rinto-document-authoring，不用需求描述编辑绕过审阅。
 
-## 估算与优先级作业
+## 手动规划字段
 
-用户要求估算时调用 `requirement_estimate`，传 `requirement_ids` 数组。父需求会展开开放叶子需求，重复项去重；只补未完成任务缺失的难度或三点估时，不覆盖已有值。没有任务的叶子需求返回待拆解，不能用需求粗估替代。
-
-每个返回的 job ID 用 `job_show` 查询，可传最多 30 秒的 `wait_seconds`；终态失败时读 error，不自动再次排队。ID 是作业 ID，不是需求 ID。已清理作业按返回提示停止等待，重读需求。结束后用 `requirement_show` 查看汇总；null 是未知不是零，工时不等于交付日期，失败前已完成批次可能保留。
-
-`requirement_prioritize` 按当前需求及上下文直接更新优先级，不是等待审阅的提案；仅在用户要求时启动。它同样返回 job ID，人工并发修改优先，不用旧模型结果覆盖。该工具仅部分工具集提供，以本连接工具清单为准；缺失时不尝试绕过。
+用 `task_update` 独立更新或清空任务难度和三点工时，再读取任务核对。需求优先级用 `requirement_update` 手动修改，任务继承。不存在自动排队入口。
 
 ## 从已采纳 task 文档同步任务
 

@@ -12,19 +12,6 @@ defmodule RintoPMOWeb.V1.RequirementController do
     end
   end
 
-  def prioritize(conn, %{"id" => id}) do
-    with {:ok, job} <- Requirements.Prioritization.request(id) do
-      conn |> put_status(:accepted) |> json(%{data: job})
-    end
-  end
-
-  def estimate(conn, _params) do
-    with {:ok, entries} <- Requirements.Estimation.request(conn.body_params["requirement_ids"]) do
-      status = if Enum.any?(entries, & &1.job), do: :accepted, else: :ok
-      conn |> put_status(status) |> json(%{data: entries})
-    end
-  end
-
   def overview(conn, params) do
     with {:ok, %{sort: sort, parent_id: parent_id}} <-
            RequirementFilter.parse(:all, params) do
