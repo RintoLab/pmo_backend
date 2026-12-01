@@ -37,7 +37,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   ## What is here, and what is not yet
 
   Several presets write. "拆成任务" creates a document, which `doc_create`
-  has always been able to do, and its prompt spells the command out because
+  has always been able to do, and its prompt names the tool because
   the shape of what it files is the whole point of the preset. "提案冲突处理" ends in a
   proposal of its own, and names `doc_propose` because the shape it
   has to produce -- one more candidate, on the block the cited ones are arguing
@@ -78,7 +78,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   somebody, gets a guess proposed against it otherwise, and a wrong proposal
   costs more to unpick than a missing one.
 
-  Every write here has the command it needs. That was the constraint the order
+  Every write here has the tool it needs. That was the constraint the order
   of this file was built around, and it is still met.
 
   ## Removing one
@@ -345,7 +345,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
           doc_show(document_id, with_block_ids: true)
 
       Never invent one. A block id that is not in the document leaves the note \
-      unanchored -- the command says so when it happens, and a note that lost \
+      unanchored -- the tool result says so, and a note that lost \
       its anchor is a note nobody can place.
 
       ## Leaving each finding
@@ -361,7 +361,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       `[its title](rinto://document/<its id>)` -- that is a live link in this \
       system, so use the id you were given and nothing else.
 
-      Read what each call prints. It tells you where the note landed, and \
+      Read each tool result. It tells you where the note landed, and \
       "unanchored" means the block id was wrong.
 
       When you are done, say how many notes you left and on which documents, or \
@@ -398,7 +398,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
           doc_proposal(document_id, proposal_id)
 
       读它要改成什么样、落在哪、跟谁冲突。提示词里的 `[block:b1]` 是给人读的标签，
-      **不是 id**；contentions 和这条命令给出的才是真的 block id。
+      **不是 id**；请使用 `doc_contentions` 和 `doc_proposal` 返回的真实 block id。
 
       一条基于已经过时的正文写的提案，可能在解决一个不存在的问题 —— 以文档现在的
       正文为准，不要把旧稿当现状。

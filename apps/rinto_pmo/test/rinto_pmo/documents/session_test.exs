@@ -1,6 +1,6 @@
 defmodule RintoPMO.Documents.SessionTest do
-  # Not async: every test here writes from a topic, so every one of them has to
-  # insert the stand-in AI -- one row behind a partial unique index. Two async
+  # Not async: setup inserts the default AI byline, which is protected by a
+  # partial unique index. Two async
   # transactions inserting it deadlock on that index, which is a fixture racing
   # itself rather than anything about the code under test.
   use RintoPMO.DataCase, async: false
@@ -20,9 +20,7 @@ defmodule RintoPMO.Documents.SessionTest do
 
   setup do
     stub_with(AnnotationsMock, Annotations)
-    # Proposing signs itself as the stand-in AI, so both of these are read for
-    # real rather than asserted against: the topic to check it exists, and the
-    # actor to sign as.
+    # Use the stored default assistant when attributing a proposal.
     stub_with(ActorsMock, Actors)
     default_assistant()
     # A document created without a project is filed in the default one, which

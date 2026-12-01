@@ -137,7 +137,7 @@ defmodule RintoPMO.DocumentsTest do
   end
 
   describe "who a new document is by" do
-    test "credits the named actor when there is no topic" do
+    test "credits the named actor on the initial blocks" do
       actor = insert(:actor)
 
       assert {:ok, document} =
@@ -150,18 +150,6 @@ defmodule RintoPMO.DocumentsTest do
       blocks = Documents.get_document!(document.id).latest_revision.blocks
       assert Enum.map(blocks, & &1.actor_id) == [actor.id]
     end
-
-    # The same question every later revision can answer, and no reason for the
-    # first one to be the exception.
-
-    # This used to be `assistant_actor_required`. A topic still choosing its
-    # assistant has nothing to *call*, which `RintoPMO.Conversations.Sessions`
-    # still refuses -- but it has always had something to sign as, and failing
-    # the write was a decision nobody had made yet taking the writing down
-    # with it.
-
-    # A plain chat is talking to a model rather than to a persona, so the
-    # default actor is the name it writes under.
   end
 
   describe "documents" do

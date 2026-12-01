@@ -9571,7 +9571,7 @@ components:
           description: >
             The block this is about; `null` for a title. An `insert` names the
             block it is going to *create*, allocated at propose time -- so the
-            paragraph somebody reviews, cites in a topic and then publishes is
+            paragraph somebody reviews, cites and then publishes is
             one block throughout.
         after_block_id:
           type: string

@@ -8,7 +8,7 @@ defmodule RintoPMO.References do
       见 [上线流程](rinto://document/0193...) 的第二节
 
   A canonical link is self-contained in both a document body and a Multica
-  chat message. Local topics may also have structured historical references.
+  chat message.
 
   ## The shape
 

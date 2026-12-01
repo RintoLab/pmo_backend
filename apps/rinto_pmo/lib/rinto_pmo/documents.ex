@@ -155,9 +155,8 @@ defmodule RintoPMO.Documents do
   ## What this is for
 
   A document that landed in the wrong project, corrected shortly after it was
-  written. The case it exists for is an AI writing a document in a topic
-  without a `project_id`, which files it in the default project (see
-  `create_document/1`) rather than the one the discussion was about.
+  written. For example, omitting `project_id` files a document in the default
+  project (see `create_document/1`) rather than the intended project.
 
   **It is not a general re-filing tool, and there is deliberately no check
   stopping it from behaving as one.** An `:applied` document has already been

@@ -31,8 +31,7 @@ defmodule RintoPMO.Factory do
   what it looks like, so building a second from a factory would be building the
   thing the unique index exists to prevent.
 
-  Any test that writes from a topic needs it -- since signing stopped resolving
-  the topic's persona, this row is the signature.
+  Document proposal tests use this row as the default byline.
   """
   def default_assistant do
     case RintoPMO.Setup.ensure_default_assistant() do
@@ -143,10 +142,6 @@ defmodule RintoPMO.Factory do
     }
   end
 
-  # Actor mode by default, matching existing rows and formal-work topics. Such
-  # a topic cannot be opened without its assistant and proposals are credited
-  # to that actor. Plain-chat tests opt into `mode: :chat` and clear the
-  # association explicitly.
   def block_proposal_factory do
     revision = build(:document_revision)
 

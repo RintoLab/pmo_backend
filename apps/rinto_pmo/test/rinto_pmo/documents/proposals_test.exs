@@ -1,6 +1,6 @@
 defmodule RintoPMO.Documents.ProposalsTest do
-  # Not async: every test here writes from a topic, so every one of them has to
-  # insert the stand-in AI -- one row behind a partial unique index. Two async
+  # Not async: setup inserts the default AI byline, which is protected by a
+  # partial unique index. Two async
   # transactions inserting it deadlock on that index, which is a fixture racing
   # itself rather than anything about the code under test.
   use RintoPMO.DataCase, async: false
@@ -25,8 +25,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
     # Publishing resolves annotations through the injected context; these tests
     # are about what actually lands in the database, so it runs for real.
     stub_with(AnnotationsMock, Annotations)
-    # A proposal's author is read off the topic, so the real context answers --
-    # and a plain chat sends the question on to the default actor.
+    # Use the stored default assistant when attributing a proposal.
     stub_with(ActorsMock, Actors)
     # A document created without a project is filed in the default one, which
     # therefore has to exist.
@@ -79,8 +78,8 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
       assert insertion.operation == :insert
       assert insertion.after_block_id == first.block_id
-      # Allocated at propose time, so the paragraph somebody reviews, cites in a
-      # topic and then publishes is one block throughout.
+      # Allocated at propose time, so the paragraph somebody reviews, cites
+      # and then publishes is one block throughout.
       assert is_binary(insertion.block_id)
 
       {:ok, published} = publish(document, [insertion.id])
@@ -206,7 +205,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
         propose_block(document, one.block_id, "One, tighter")
 
       # Different questions about one paragraph: what it says, and where it
-      # sits. One topic may hold both, and neither supersedes the other.
+      # sits. Both can remain live.
       assert reload(move).status == :live
       assert reload(update).status == :live
       refute BlockProposal.conflicting?(reload(move), reload(update))
@@ -445,7 +444,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
       pairs = Enum.map(Documents.contentions(document), &Enum.sort(&1.proposal_ids))
 
-      # Within one run the order was written down. Across two topics nothing
+      # Within one run the order was written down. Across independent runs nothing
       # says which goes first, and inventing an order is the decision this
       # system leaves to a person.
       for [first, second] <- combinations(Enum.map(run, & &1.id)) do
@@ -510,8 +509,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
       {:ok, %{proposals: [rival]}} =
         propose_block(document, one.block_id, "## One, theirs")
 
-      # A third topic, because re-proposing a body replaces the body work of the
-      # topic that does it -- which would take the rival with it.
+      # Moving a block does not resolve the competing changes to its text.
       {:ok, %{proposals: [move]}} = propose_body(document, "## Two\n\n## One")
 
       {:ok, %{proposals: [unrelated]}} =

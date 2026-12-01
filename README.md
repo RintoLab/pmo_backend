@@ -89,6 +89,7 @@ including their `review_id` field and error codes. New clients use `/api/v1/work
 `workset_*` tools and `workset_id`.
 
 Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).
+
 ## Umbrella project
 
 This is an Elixir umbrella project. It is composed of multiple apps:

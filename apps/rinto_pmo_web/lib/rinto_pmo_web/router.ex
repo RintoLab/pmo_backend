@@ -202,11 +202,8 @@ defmodule RintoPMOWeb.Router do
     # property of the document itself, not of anything it says.
     post "/documents/:id/refile", DocumentController, :refile
 
-    # The breakdown somebody adopted becomes the work. A task document is
-    # written from a topic, with the breakdown prompt shortcut; filing it is a
-    # person's action, which is why it is here and not something the model did
-    # on its way past. An action on the document because that is what it
-    # consumes -- it comes out `applied` and cannot be filed a second time.
+    # Filing an adopted task document is a person's action. It becomes
+    # `applied` and cannot be filed a second time.
     post "/documents/:id/file_breakdown", DocumentController, :file_breakdown
     post "/documents/:id/tasks/sync", DocumentController, :sync_tasks
 
