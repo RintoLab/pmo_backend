@@ -84,6 +84,7 @@ class ImageReleaseTest(unittest.TestCase):
                 self.assertEqual(build["needs"], "compile")
                 self.assertNotIn("if", build)  # Implicit success() dependency.
                 self.assertNotIn("secrets.", str(compile_))
+                self.assertNotIn("PACKAGE_PUBLISH_", str(compile_))
                 self.assertEqual([s.get("uses") for s in build["steps"]], [
                     "actions/download-artifact@v4", None,
                 ])
@@ -92,8 +93,8 @@ class ImageReleaseTest(unittest.TestCase):
                 self.assertEqual(build["steps"][-1]["env"], {
                     "VERSION": "${{ needs.compile.outputs.version }}",
                     "TAG": "${{ needs.compile.outputs.tag }}",
-                    "REGISTRY_USER": "${{ secrets.PMO_REGISTRY_USER }}",
-                    "REGISTRY_TOKEN": "${{ secrets.PMO_REGISTRY_PUSH_TOKEN }}",
+                    "REGISTRY_USER": "${{ vars.PACKAGE_PUBLISH_USER }}",
+                    "REGISTRY_TOKEN": "${{ secrets.PACKAGE_PUBLISH_TOKEN }}",
                 })
 
     def test_compile_archives_only_packaging_inputs(self):
@@ -146,7 +147,12 @@ esac''',
             ("superseded main", "refs/heads/main", None, {"MOCK_TIP": OTHER_SHA}),
             ("failed remote tip lookup", "refs/heads/main", False, {"MOCK_TIP": ""}),
             ("wrong checkout", "refs/heads/main", False, {"MOCK_HEAD": OTHER_SHA}),
-            ("missing push credentials", "refs/heads/main", False, {"REGISTRY_TOKEN": ""}),
+            ("missing publish username", "refs/heads/main", False, {
+                "REGISTRY_USER": "", "error": "missing Actions variable PACKAGE_PUBLISH_USER",
+            }),
+            ("missing publish token", "refs/heads/main", False, {
+                "REGISTRY_TOKEN": "", "error": "missing Actions secret PACKAGE_PUBLISH_TOKEN",
+            }),
             ("bad Buildx metadata", "refs/heads/main", "latest", {"MOCK_DIGEST": "bad"}),
             ("registry rejected push", "refs/heads/main", "latest", {"MOCK_PUSH_FAIL": "true"}),
         ]
@@ -156,7 +162,8 @@ esac''',
                     self.check_release(component, ref, expected, **overrides)
         self.check_release("frontend", "refs/heads/main", False, package_version="1.2.4")
 
-    def check_release(self, component, ref, expected, version=VERSION, package_version=None, **overrides):
+    def check_release(self, component, ref, expected, version=VERSION, package_version=None,
+                      error=None, **overrides):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "VERSION").write_text(version + "\n")
@@ -196,6 +203,8 @@ esac''',
 
             published = bool(expected and env["MOCK_DIGEST"] == DIGEST and env["MOCK_PUSH_FAIL"] == "false")
             self.assertEqual(result.returncode, 0 if expected is None or published else 1, result.stderr)
+            if error is not None:
+                self.assertIn(error, result.stderr)
             registry_log = root / "registry.log"
             if expected:
                 image = f"gitea.kenton.wang/rinto/pmo_{component}"

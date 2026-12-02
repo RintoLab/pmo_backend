@@ -84,8 +84,8 @@ jobs:
         env:
           VERSION: ${{ needs.compile.outputs.version }}
           TAG: ${{ needs.compile.outputs.tag }}
-          REGISTRY_USER: ${{ secrets.PMO_REGISTRY_USER }}
-          REGISTRY_TOKEN: ${{ secrets.PMO_REGISTRY_PUSH_TOKEN }}
+          REGISTRY_USER: ${{ vars.PACKAGE_PUBLISH_USER }}
+          REGISTRY_TOKEN: ${{ secrets.PACKAGE_PUBLISH_TOKEN }}
         run: |
           set -euo pipefail
           if [[ "$TAG" == latest ]]; then
@@ -96,8 +96,8 @@ jobs:
               exit 0
             fi
           fi
-          : "${REGISTRY_USER:?set PMO_REGISTRY_USER}"
-          : "${REGISTRY_TOKEN:?set PMO_REGISTRY_PUSH_TOKEN}"
+          : "${REGISTRY_USER:?missing Actions variable PACKAGE_PUBLISH_USER}"
+          : "${REGISTRY_TOKEN:?missing Actions secret PACKAGE_PUBLISH_TOKEN}"
           umask 077
           work="$(mktemp -d)"
           builder="pmo-backend-${GITHUB_RUN_ID}-${BASHPID}"

@@ -32,8 +32,10 @@ Actions 不连目标机、不执行部署或数据库迁移，也不发送通知
 
 | 位置 | 配置 | 用途 |
 |---|---|---|
-| 两仓 `build` job 的打包并推送步骤 | `PMO_REGISTRY_USER`、`PMO_REGISTRY_PUSH_TOKEN` | 向 Gitea 的对应容器包写入；后端打包还以此读取私有基础镜像 `rinto/node`（前端打包不拉取编译镜像）。优先用最小权限服务帐号；编译、测试不接收这些凭据 |
+| 两仓 `build` job 的打包并推送步骤 | 复用现有 Actions Variable `PACKAGE_PUBLISH_USER` 和 Actions Secret `PACKAGE_PUBLISH_TOKEN`，不新增 PMO 专用凭据 | 发布服务帐号及其 token 需已有对应容器包的写权限（`write:package`），后端打包仍需读取基础镜像 `rinto/node`（前端打包不拉取编译镜像）。编译、测试不接收这些凭据 |
 | 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端运行环境文件、浏览器配置、密钥和附件路径 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
+
+合并前确认两仓均能继承 Rinto 组织的发布配置，且没有同名仓库配置覆盖；若配置不可用，打包步骤在登录前报错，不使用宿主机登录或 Actions 内建 token。
 
 | Job | 执行环境 | 责任 |
 |---|---|---|
