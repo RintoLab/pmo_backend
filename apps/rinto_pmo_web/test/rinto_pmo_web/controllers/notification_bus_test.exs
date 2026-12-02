@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
   use RintoPMOWeb.ConnCase, async: false
 
   alias RintoPMO.{Documents, Notify, Repo}
+  alias RintoPMO.EventBus.Delivery
   alias RintoPMO.Notify.{Bot, Vault}
 
   @base "/api/v1/notifications"
@@ -161,6 +162,116 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert %{success: 0} = drain()
   end
 
+  @tag :tmp_dir
+  test "bot deletion reports distinct enabled and disabled rule references", %{tmp_dir: dir} do
+    configure_bots(dir)
+    a = bot("A")
+    target = register(%{channel: "feishu", bot_id: a.id})
+    webhook = register(%{channel: "webhook", name: "Relay", destination_url: receiver()})
+    enabled = rule([target, webhook], ["document.created", @type_name])
+    disabled = rule([target, webhook])
+    toggle(disabled, false)
+
+    assert build_conn() |> delete(bot_path(a.id)) |> json_response(401)
+
+    assert %{
+             "code" => "bot_in_use",
+             "details" => %{"in_flight" => false, "rules" => rules}
+           } = delete_bot(a.id, 409)["error"]
+
+    assert Map.new(rules, &{&1["id"], {&1["name"], &1["enabled"]}}) ==
+             %{enabled => {"Rule", true}, disabled => {"Rule", false}}
+
+    assert length(rules) == 2
+
+    update_rule(enabled, [webhook])
+
+    assert %{"details" => %{"rules" => [%{"id" => ^disabled, "enabled" => false}]}} =
+             delete_bot(a.id, 409)["error"]
+
+    assert {:ok, %Bot{state: "ready", open_id: "A", binding_version: 1}} = Notify.bot(a.id)
+  end
+
+  @tag :tmp_dir
+  test "retirement refuses active bus work, then keeps terminal history without making the bot usable",
+       %{ingress: ingress, tmp_dir: dir} do
+    configure_bots(dir)
+    stub_feishu(403)
+    a = bot("A")
+    b = bot("B")
+    bot_id = b.id
+    target = register(%{channel: "feishu", bot_id: bot_id})
+    other = register(%{channel: "feishu", bot_id: a.id})
+    rid = rule([target])
+    receipt = submit(ingress, event("issue"))
+    assert %{success: 1} = Oban.drain_queue(queue: :default)
+
+    assert %{"code" => "bot_in_use", "details" => %{"in_flight" => true}} =
+             delete_bot(bot_id, 409)["error"]
+
+    update_rule(rid, [other])
+    assert_in_flight(bot_id)
+    assert %{cancelled: 1} = drain()
+    assert_receive {:card, "B", delivery_id, _}
+
+    # A terminal delivery is still in flight until its current job stops.
+    job_id = Repo.get!(Delivery, delivery_id).job_id
+    job = Repo.get!(Oban.Job, job_id)
+    Repo.update!(Ecto.Changeset.change(job, state: "executing"))
+    assert_in_flight(bot_id)
+    Repo.update!(Ecto.Changeset.change(%{job | state: "executing"}, state: job.state))
+
+    assert delete_bot(bot_id, 204) == ""
+    assert_retired(bot_id, target, a.id, rid)
+
+    assert [
+             %{
+               "deliveries" => [
+                 %{
+                   "delivery_id" => ^delivery_id,
+                   "target_id" => ^target,
+                   "state" => "failed",
+                   "attempt_log" => [%{"number" => 1}]
+                 }
+               ]
+             }
+           ] = history(rid)
+
+    assert [%{"target_id" => ^target, "state" => "failed"}] = status(receipt)["deliveries"]
+    retry(rid, delivery_id, 409)
+    assert %{success: 0} = drain()
+    refute_received {:card, _, _, _}
+  end
+
+  @tag :tmp_dir
+  test "a queued bot test prevents retirement; its receipt remains after deletion", %{
+    tmp_dir: dir
+  } do
+    configure_bots(dir)
+    stub_feishu()
+    a = bot("A")
+    path = bot_path(a.id)
+
+    assert %{"test_id" => test_id} =
+             build_conn()
+             |> authenticate()
+             |> post(path <> "/test", %{binding_version: 1})
+             |> json_response(202)
+
+    assert_in_flight(a.id)
+    assert %{success: 1} = Oban.drain_queue(queue: :notify)
+    assert_receive {:card, "A", ^test_id, _}
+    assert delete_bot(a.id, 204) == ""
+
+    assert %{"id" => ^test_id, "status" => "sent"} =
+             build_conn() |> get("/notify/" <> test_id) |> json_response(200)
+
+    assert build_conn()
+           |> authenticate()
+           |> post(path <> "/test", %{binding_version: 1})
+           |> json_response(404)
+  end
+
   test "webhook editing preserves the failed version; tests and future triggers use the new address",
        %{ingress: ingress} do
     url = receiver()
@@ -299,6 +410,48 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     assert length(Enum.uniq(ids)) == 2
     refute_received {:hook, _, _}
+  end
+
+  defp assert_in_flight(id) do
+    assert %{
+             "code" => "bot_delivery_in_flight",
+             "details" => %{"rules" => [], "in_flight" => true}
+           } =
+             delete_bot(id, 409)["error"]
+  end
+
+  defp assert_retired(id, target, other_bot, rid) do
+    assert build_conn() |> authenticate() |> get(bot_path(id)) |> json_response(404)
+
+    assert %{"bots" => [%{"id" => ^other_bot, "state" => "ready"}]} =
+             build_conn() |> authenticate() |> get("/api/v1/notify/bots") |> json_response(200)
+
+    assert %{"targets" => [%{"bot_id" => ^other_bot}]} =
+             build_conn() |> authenticate() |> get(@base <> "/targets") |> json_response(200)
+
+    assert build_conn()
+           |> authenticate()
+           |> post(@base <> "/targets", %{channel: "feishu", bot_id: id})
+           |> json_response(404)
+
+    assert build_conn()
+           |> authenticate()
+           |> put(@base <> "/rules/" <> rid, %{
+             name: "Not allowed",
+             enabled: true,
+             events: [@type_name],
+             target_ids: [target]
+           })
+           |> json_response(422)
+
+    assert %Bot{secret: <<>>, open_id: nil, deleted_at: %DateTime{}} = Repo.get!(Bot, id)
+  end
+
+  defp bot_path(id), do: "/api/v1/notify/bots/" <> id
+
+  defp delete_bot(id, status) do
+    response = build_conn() |> authenticate() |> delete(bot_path(id))
+    if status == 204, do: response(response, 204), else: json_response(response, status)
   end
 
   defp event(kind),

@@ -40,6 +40,8 @@ defmodule RintoPMO.EventBus.Routing do
   defp save(_, _), do: {:error, :invalid_fields}
 
   defp persist(id, name, enabled, events, ids) do
+    Targets.lock_selected_bots(ids)
+
     with {:ok, rule} <- locked(id), true <- Targets.selectable?(ids) do
       rule =
         rule |> Ecto.Changeset.change(name: name, enabled: enabled) |> Repo.insert_or_update!()

@@ -206,6 +206,33 @@ paths:
         '404': {$ref: '#/components/responses/NotifyError'}
         '401':
           description: The request does not have a valid PMO actor token
+    delete:
+      tags: [Notify Relay]
+      operationId: deleteNotifyBot
+      summary: Remove a bot from PMO while preserving delivery history
+      description: Does not delete the Feishu application or change any rule.
+      parameters: [{$ref: '#/components/parameters/NotifyID'}]
+      responses:
+        '204':
+          description: Bot removed from PMO
+        '401':
+          description: The request does not have a valid PMO actor token
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '409':
+          description: An enabled or disabled rule references the bot, or a delivery is in flight
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyBotDeleteConflict'}
+              example:
+                error:
+                  code: bot_in_use
+                  message: The bot is still referenced by notification rules.
+                  request_id: request-fixture
+                  details:
+                    rules:
+                      - {id: 24527b9b-dc78-401c-8190-7242a761b11e, name: Ops, enabled: false}
+                    in_flight: false
+        '503': {$ref: '#/components/responses/NotifyError'}
   /notify/bots/{id}/binding:
     post:
       tags: [Notify Relay]
@@ -6363,6 +6390,32 @@ components:
             code: {type: string}
             message: {type: string}
             request_id: {type: string}
+    NotifyBotDeleteConflict:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id, details]
+          properties:
+            code: {type: string, enum: [bot_in_use, bot_delivery_in_flight]}
+            message: {type: string}
+            request_id: {type: string}
+            details:
+              type: object
+              required: [rules, in_flight]
+              properties:
+                rules:
+                  type: array
+                  description: Referencing rules, including disabled rules
+                  items:
+                    type: object
+                    required: [id, name, enabled]
+                    properties:
+                      id: {type: string, format: uuid}
+                      name: {type: string}
+                      enabled: {type: boolean}
+                in_flight: {type: boolean, description: A bot test or business delivery is non-terminal or has an active job}
     NotifyRegistrationInput:
       type: object
       additionalProperties: false

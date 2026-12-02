@@ -22,6 +22,7 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 | `GET /bots`、`GET /bots/{id}` | 返回应用状态、`binding_version`、测试回执 ID、绑定挑战到期时间和脱敏错误码。状态为 `needs_binding`、`testing`、`blocked` 或 `ready`。 |
 | `POST /bots/{id}/binding` | 提交 `{binding_version}`。201 返回一次性 `code` 和 `expires_at`，请 Kenton 在此 bot 的单聊原样发送口令。连接失败返回 503 `binding_helper_unavailable`。已有有效挑战时返回 409。 |
 | `POST /bots/{id}/revoke-binding` | 提交 `{binding_version}`，立即撤销当前收件人。旧队列记录继续绑定旧版本，仅用其原版本得出终态。 |
+| `DELETE /bots/{id}` | 无请求体。仅从 PMO 移除 Bot，204；有规则引用（包括停用规则）或在途投递时返回 409，不修改规则或删除飞书应用。历史仍可查，错误字段见 [统一通知契约](../apps/rinto_pmo/EVENT_BUS.md)。 |
 | `POST /bots/{id}/test` | 提交 `{binding_version}`，202 返回包含 `test_id` 的应用状态。用 `GET /notify/{test_id}` 查回执。已有进行中的测试时返回同一个 ID。扫码或成功消费绑定口令后会自动开始首次测试。 |
 
 所有 ready bot 地位平等。扫码、绑定或测试不会订阅通知；配置时选择具体 bot。请在手机核对测试私信，不在 API 返回应用密钥。没有 open_id 时请操作员申请口令。

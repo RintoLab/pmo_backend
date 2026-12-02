@@ -4,6 +4,7 @@ defmodule RintoPMO.Notify.Bot do
 
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "notify_bots" do
+    field :deleted_at, :utc_datetime_usec
     field :name, :string
     field :app_id, :string
     field :secret, :binary, redact: true

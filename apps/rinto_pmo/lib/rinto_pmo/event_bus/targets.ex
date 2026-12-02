@@ -21,7 +21,7 @@ defmodule RintoPMO.EventBus.Targets do
       from t in Target,
         left_join: b in Bot,
         on: b.id == t.bot_id,
-        where: t.current and t.channel in ["feishu", "webhook"],
+        where: t.current and t.channel in ["feishu", "webhook"] and is_nil(b.deleted_at),
         order_by: t.id,
         select: {t, b}
     )
@@ -38,6 +38,17 @@ defmodule RintoPMO.EventBus.Targets do
     Repo.aggregate(query, :count) == length(ids)
   end
 
+  def lock_selected_bots(ids) do
+    bot_ids =
+      Repo.all(
+        from t in Target,
+          where: t.id in ^ids and t.channel == "feishu" and not is_nil(t.bot_id),
+          select: t.bot_id
+      )
+
+    Notify.lock_active_bot_ids(bot_ids)
+  end
+
   defp available do
     bots_enabled = Notify.config(:enabled, false)
 
@@ -47,7 +58,7 @@ defmodule RintoPMO.EventBus.Targets do
       where: t.current and t.enabled,
       where:
         (t.channel == "webhook" and not is_nil(t.destination)) or
-          (t.channel == "feishu" and ^bots_enabled and b.state == "ready" and
+          (t.channel == "feishu" and ^bots_enabled and is_nil(b.deleted_at) and b.state == "ready" and
              b.binding_version == t.binding_version)
   end
 

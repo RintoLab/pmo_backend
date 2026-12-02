@@ -17,6 +17,8 @@ defmodule RintoPMOWeb.NotifyResponse do
     admission_unavailable:
       {503, "The notification could not be accepted. Retry with the same key."},
     rate_limited: {429, "The recipient's rolling notification quota is full."},
+    bot_in_use: {409, "The bot is still referenced by notification rules."},
+    bot_delivery_in_flight: {409, "The bot has deliveries in flight."},
     bot_not_ready: {409, "The binding has changed or the Feishu bot is not ready."},
     stale_binding: {409, "The binding has changed. Reload the bot before continuing."},
     invalid_challenge: {409, "The binding challenge is no longer active."},
@@ -27,18 +29,26 @@ defmodule RintoPMOWeb.NotifyResponse do
     relay_disabled: {503, "The notification relay is disabled on this deployment."}
   }
 
+  def error(conn, {code, details}) do
+    {status, message} = Map.fetch!(@errors, code)
+    error(conn, status, code, message, details)
+  end
+
   def error(conn, code) do
     {status, message} = Map.get(@errors, code, @errors.admission_unavailable)
     code = if Map.has_key?(@errors, code), do: code, else: :admission_unavailable
     error(conn, status, code, message)
   end
 
-  def error(conn, status, code, message) do
+  def error(conn, status, code, message, details \\ nil) do
     request_id = conn |> get_resp_header("x-request-id") |> List.first()
+
+    error = %{code: code, message: message, request_id: request_id}
+    error = if details, do: Map.put(error, :details, details), else: error
 
     conn
     |> put_status(status)
-    |> Phoenix.Controller.json(%{error: %{code: code, message: message, request_id: request_id}})
+    |> Phoenix.Controller.json(%{error: error})
   end
 
   def receipt(delivery) do

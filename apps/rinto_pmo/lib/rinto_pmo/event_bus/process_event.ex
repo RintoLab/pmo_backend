@@ -3,7 +3,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
   use Oban.Worker, queue: :default, max_attempts: 5
   import Ecto.Query
   alias RintoPMO.EventBus.{Deliver, Delivery, Instance, NotificationRule, Receipt, Rule, Target}
-  alias RintoPMO.Repo
+  alias RintoPMO.{Notify, Repo}
 
   @impl true
   def perform(job), do: process(job, &Oban.insert/1)
@@ -28,7 +28,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
       receipt = Repo.one!(from r in Receipt, where: r.id == ^id, lock: "FOR UPDATE")
 
       unless receipt.failed or Repo.exists?(from i in Instance, where: i.receipt_id == ^id) do
-        targets = targets(receipt)
+        targets = receipt |> targets() |> keep_active_bots()
 
         instance =
           Repo.insert!(%Instance{
@@ -60,6 +60,21 @@ defmodule RintoPMO.EventBus.ProcessEvent do
         distinct: true,
         select: {r.rule_id, t}
     )
+  end
+
+  # A route can have read the old rule just before the user removed its bot.
+  # Keep the routing snapshot, but fence delivery reservation against deletion.
+  defp keep_active_bots(targets) do
+    ids = for {_, %Target{channel: "feishu", bot_id: id}} <- targets, not is_nil(id), do: id
+    active = ids |> Notify.lock_active_bot_ids() |> MapSet.new()
+
+    Enum.filter(targets, fn
+      {_, %Target{channel: "feishu", bot_id: id}} when not is_nil(id) ->
+        MapSet.member?(active, id)
+
+      _ ->
+        true
+    end)
   end
 
   defp enqueue(instance_id, {rule_id, target}, insert_job) do

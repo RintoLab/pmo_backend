@@ -30,6 +30,7 @@ defmodule RintoPMOWeb.Router do
     get "/notify/registrations/:id", NotifyAdminController, :registration
     get "/notify/bots", NotifyAdminController, :index
     get "/notify/bots/:id", NotifyAdminController, :show
+    delete "/notify/bots/:id", NotifyAdminController, :delete
     post "/notify/bots/:id/binding", NotifyAdminController, :challenge
     post "/notify/bots/:id/revoke-binding", NotifyAdminController, :revoke
     post "/notify/bots/:id/test", NotifyAdminController, :test_delivery

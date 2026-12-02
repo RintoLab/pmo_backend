@@ -11,7 +11,8 @@ defmodule RintoPMO.EventBus.History do
     Receipt,
     Routing,
     Status,
-    Target
+    Target,
+    Targets
   }
 
   alias RintoPMO.Repo
@@ -144,7 +145,8 @@ defmodule RintoPMO.EventBus.History do
   defp retry_failed(nil), do: {:error, :not_found}
 
   defp retry_failed(%Delivery{outcome: "failed"} = d) do
-    with {:ok, job} <- Oban.insert(Deliver.new(%{delivery_id: d.id}, max_attempts: 1)) do
+    with true <- retry_target?(d),
+         {:ok, job} <- Oban.insert(Deliver.new(%{delivery_id: d.id}, max_attempts: 1)) do
       Repo.update!(
         Ecto.Changeset.change(d,
           job_id: job.id,
@@ -155,8 +157,16 @@ defmodule RintoPMO.EventBus.History do
       )
 
       {:ok, %{delivery_id: d.id, state: "pending"}}
+    else
+      false -> {:error, :not_retryable}
+      error -> error
     end
   end
 
   defp retry_failed(_), do: {:error, :not_retryable}
+
+  defp retry_target?(%Delivery{channel: "feishu", target_id: id}),
+    do: Targets.lock_selected_bots([id]) != []
+
+  defp retry_target?(_), do: true
 end

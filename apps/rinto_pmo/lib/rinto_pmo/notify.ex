@@ -25,12 +25,31 @@ defmodule RintoPMO.Notify do
     end
   end
 
-  def bot(id), do: fetch(Bot, id)
-  def bots, do: Repo.all(from bot in Bot, order_by: [asc: bot.inserted_at, asc: bot.id])
+  def bot(id), do: find_bot(active_bots(), id)
+  def bots, do: Repo.all(from bot in active_bots(), order_by: [asc: bot.inserted_at, asc: bot.id])
 
-  def lock_bot(id) do
+  def lock_bot(id), do: find_bot(from(b in active_bots(), lock: "FOR UPDATE"), id)
+
+  @doc false
+  # Call inside the transaction that reserves a delivery or selects the bot.
+  # The row locks serialize those writes against retirement, not each other.
+  def lock_active_bot_ids([]), do: []
+
+  def lock_active_bot_ids(ids) do
+    Repo.all(
+      from b in active_bots(),
+        where: b.id in ^ids,
+        order_by: b.id,
+        lock: "FOR SHARE",
+        select: b.id
+    )
+  end
+
+  defp active_bots, do: from(b in Bot, where: is_nil(b.deleted_at))
+
+  defp find_bot(query, id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
-         %Bot{} = bot <- Repo.one(from row in Bot, where: row.id == ^uuid, lock: "FOR UPDATE") do
+         %Bot{} = bot <- Repo.one(from row in query, where: row.id == ^uuid) do
       {:ok, bot}
     else
       _missing -> {:error, :not_found}

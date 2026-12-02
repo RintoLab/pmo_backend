@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Binding, Onboarding}
+  alias RintoPMO.Notify.{Binding, Onboarding, Retirement}
   alias RintoPMOWeb.NotifyResponse
 
   plug :relay_enabled
@@ -11,6 +11,13 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
   def index(conn, _params), do: json(conn, %{bots: Enum.map(Notify.bots(), &bot_view/1)})
 
   def show(conn, %{"id" => id}), do: respond(conn, Notify.bot(id), 200, &bot_view/1)
+
+  def delete(conn, %{"id" => id}) do
+    case Retirement.delete(id) do
+      {:ok, :deleted} -> send_resp(conn, 204, "")
+      {:error, reason} -> NotifyResponse.error(conn, reason)
+    end
+  end
 
   def create_registration(conn, _params) do
     case conn.body_params do
