@@ -53,13 +53,9 @@ dc ps
 
 任一步失败即停；Compose 可能已替换部分容器。继续用受限入口核对 SPA、经 Web 代理的鉴权 API 和所用集成，确认后才记录为当前健康版本、开放流量。数据库和配置能安全回退时，用同一个 project 重新应用上一健康的 Compose 配置及配套的 digest 对。若已执行不兼容迁移或可能影响新写入数据，按下文「回退」处理，不能只换镜像。
 
-### R-Nacos 配置的位置
+### 运行配置由管理员手动交付
 
-旧流程读取 `PMO_BE/.env` 和 `PMO_FE/.env` 来配置**运行环境**，不是容器编译依赖。保留 R-Nacos 作为配置源时，由有权限的操作员在受管环境读取：可复用 `bash deploy/nacos.sh get .env`，分别设 `NACOS_GROUP=PMO_BE` / `PMO_FE` 及对应的 `NACOS_NAMESPACE`（实际 tenant ID），通过受保护环境提供 `NACOS_URL`、`NACOS_USER`、`NACOS_PASS`。不要把返回正文输出到日志。
-
-- 后端 `PMO_BE/.env` 用作主机 `PMO_BACKEND_ENV`；写入受限临时文件，校验后交由目标机使用。不要送入构建上下文、镜像或制品。
-- 前端 `PMO_FE/.env` 只用于在受管环境生成独立挂载的 `runtime-config.js`；只保留浏览器配置字段。Compose 中 Nginx 固定用服务名 `api:4000`，不读取旧的 `BACKEND_UPSTREAM`。
-- `SERVER_VERSION`、`SERVER_COMMIT` 和 `PMO_FE/.deployment` 是旧发布的部署完成记录；镜像构建不读取它们作为门禁，也不会写它们来表示已部署。
+镜像构建和 Compose 部署都不依赖 R-Nacos。管理员通过现有受保护的管理入口，将实际的后端环境文件拷到目标机 `PMO_BACKEND_ENV` 指向的位置，并单独准备浏览器 `runtime-config.js`。`deploy.env.example` 只是镜像引用和路径的模板，不是后端环境文件。生产环境文件不进入 Git、Actions、构建上下文或镜像。旧的 R-Nacos 部署完成标记不再读取或写入。
 
 ## 配置、密钥与磁盘
 
