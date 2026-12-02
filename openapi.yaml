@@ -6262,7 +6262,7 @@ components:
         fact_id: {"type": "string", "format": "uuid"}
         current_revision_id: {"type": "string", "format": "uuid"}
         confirmed_at: {"type": "string", "format": "date-time"}
-        confirmed_by: {"type": "string", "format": "uuid"}
+        confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
       required: ["fact_id", "current_revision_id", "confirmed_at", "confirmed_by"]
     KnowledgeCorrectionInput:
       type: "object"
