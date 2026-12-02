@@ -1,12 +1,14 @@
 name: Build and publish PMO backend image
 
 on:
-  workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Full main commit SHA approved for image publication
-        required: true
-        type: string
+  push:
+    branches: [main]
+    tags: ['v*']
+
+# Do not let different runs overwrite the same registry tag concurrently.
+concurrency:
+  group: pmo-image-${{ github.ref }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -14,17 +16,10 @@ defaults:
 
 jobs:
   build:
+    if: ${{ vars.PMO_IMAGE_PUBLISH_ENABLED == 'true' && !github.event.deleted }}
     runs-on: pmo-docker
     timeout-minutes: 30
     steps:
-      - name: Check the approved main revision
-        env:
-          APPROVED_SHA: ${{ github.event.inputs.source_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main && "$APPROVED_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" == "$APPROVED_SHA" ]] ||
-            { echo 'Select main and supply its approved full Git SHA.' >&2; exit 1; }
-
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -38,6 +33,19 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           version="$(tr -d '[:space:]' < VERSION)"
           bash deploy/validate_version.sh "$version"
+          case "$GITHUB_REF" in
+            refs/heads/main)
+              tag=latest
+              # A queued or retried run must not replace a newer main image.
+              tip="$(git ls-remote --exit-code origin refs/heads/main)"
+              if [[ "${tip%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+                echo 'Skipping superseded main commit; latest was not changed.'
+                exit 0
+              fi
+              ;;
+            "refs/tags/v$version") tag="v$version" ;;
+            *) echo 'Expected main or a release tag v<VERSION> matching VERSION.' >&2; exit 1 ;;
+          esac
           : "${REGISTRY_USER:?set PMO_REGISTRY_USER}"
           : "${REGISTRY_TOKEN:?set PMO_REGISTRY_PUSH_TOKEN}"
           umask 077
@@ -47,7 +55,6 @@ jobs:
           mkdir "$DOCKER_CONFIG"
           registry=gitea.kenton.wang
           image="$registry/rinto/pmo_backend"
-          tag="v$version-$GITHUB_SHA-r$GITHUB_RUN_ID.${GITHUB_RUN_ATTEMPT:-1}"
 
           printf '%s' "$REGISTRY_TOKEN" | docker login "$registry" --username "$REGISTRY_USER" --password-stdin
           docker buildx build --push --tag "$image:$tag" \
