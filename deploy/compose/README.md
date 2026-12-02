@@ -17,7 +17,7 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 
 ## Gitea Actions：只构建和推送镜像
 
-合入两仓改造前请由操作员冻结旧的原生工作流，确认没有仍在执行或排队的原生发布。不要对改造前的提交推送发版 tag：Gitea 会执行该提交中的旧工作流，仍可能启动原生部署。首次 Compose 切换验收后，由管理员核对其他使用方，再退役旧原生脚本及撤销只供该旧流程使用的 R-Nacos、SSH 等凭据；不要撤销其他服务仍在使用的共享凭据。
+合入两仓改造前请由操作员冻结旧的原生工作流，确认没有仍在执行或排队的原生发布。不要对改造前的提交推送发版 tag：Gitea 会执行该提交中的旧工作流，仍可能启动原生部署。只有首次 Compose 切换验收通过、原生回退保留期结束，并经管理员确认、核对共享依赖后，才能退役旧原生脚本及撤销只供该旧流程使用的 R-Nacos、SSH 等凭据；不要撤销其他服务仍在使用的共享凭据。
 
 新 build 默认不推送；由 Kenton 确认镜像仓库及首次发布的版本后，再在两仓设置 `PMO_IMAGE_PUBLISH_ENABLED=true` 启用自动发布。请保护 `main` 与发版 Git tag，只从已包含新工作流的提交打发版 tag，勿移动已发布的 Git tag。**生产部署仍逐次由 Kenton 确认目标环境、前后端版本/digest 和 Compose SHA，不由 build 触发。**
 
@@ -42,17 +42,22 @@ Actions 不连目标机、不执行部署或数据库迁移，也不发送通知
 
 模板是仓库根目录的 `compose.yaml` 和 `deploy/compose/deploy.env.example`。把模板交给现有 Compose 管理入口；不要把目标机或部署命令交给 Actions。首次使用需要完成下文的配置、数据库准备和入口切换。有数据库变更时，先在批准的维护窗口停写、备份，再用**这次批准的后端镜像**完成显式迁移；镜像启动不自动迁移。
 
-已切换后的更新使用同一个 Compose project。以本机命令行为例，先备份当前镜像对及匹配的配置，再将获批的两个 digest 选入 `deploy.env`。从模板所在目录执行：
+在模板所在目录先定义日常更新和首次切换共用的 `dc`，确保使用同一个 Compose project：
 
 ```bash
 dc() (
-  unset PMO_BACKEND_IMAGE PMO_FRONTEND_IMAGE
-  docker compose --env-file /etc/pmo-compose/deploy.env -p pmo -f compose.yaml "$@"
+  unset PMO_BACKEND_IMAGE PMO_FRONTEND_IMAGE &&
+    docker compose --env-file /etc/pmo-compose/deploy.env -p pmo -f compose.yaml "$@"
 )
-dc config -q
-dc pull
-dc up -d --pull never --wait --wait-timeout 600
-dc ps
+```
+
+已切换后的更新：先备份当前镜像对及匹配的配置，再将获批的两个 digest 选入 `deploy.env`，然后执行：
+
+```bash
+dc config -q &&
+  dc pull &&
+  dc up -d --pull never --wait --wait-timeout 600 &&
+  dc ps
 ```
 
 此处最多等待 10 分钟让容器通过健康检查，通过就立即返回；镜像已在 Actions 构建，这里不编译。任一步失败即停；Compose 可能已替换部分容器。等待超时不等于已回退：保持维护状态，先在受管入口检查 `dc ps` 和 `dc logs --tail 100 api web`，确认是启动慢还是健康检查失败，再决定复验或回退。不要盲目重跑或开放流量。用受限入口核对 SPA、经 Web 代理的鉴权 API 和所用集成，确认后才记录为当前健康版本、开放流量。数据库和配置能安全回退时，用同一个 project 重新应用上一健康的 Compose 配置及配套的 digest 对。若已执行不兼容迁移或可能影响新写入数据，按下文「回退」处理，不能只换镜像。
@@ -78,15 +83,15 @@ dc ps
 3. 从后端仓库根目录使用**同一 project 名与配置文件**：
 
    ```bash
-   # 使用上文定义的 dc，保持同一个 Compose project。
-   dc config -q
-   dc pull                     # 仅从镜像仓库部署时执行；使用本地镜像演练时跳过
-   # 先校验部署时的原始 env（路径替换为 PMO_BACKEND_ENV）
-   bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN
-   dc run --rm --no-deps -T api sh -ec 'test -r "$RINTO_STORAGE_ROOT" && test -w "$RINTO_STORAGE_ROOT" && test -x "$RINTO_STORAGE_ROOT"'
-   dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh
-   dc up -d --pull never --wait --wait-timeout 600
-   dc ps
+   # 使用上文定义的 dc。使用本地镜像演练时，省略 dc pull && 那一行。
+   # 环境文件路径按实际的 PMO_BACKEND_ENV 替换。
+   dc config -q &&
+     dc pull &&
+     bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN &&
+     dc run --rm --no-deps -T api sh -ec 'test -r "$RINTO_STORAGE_ROOT" && test -w "$RINTO_STORAGE_ROOT" && test -x "$RINTO_STORAGE_ROOT"' &&
+     dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh &&
+     dc up -d --pull never --wait --wait-timeout 600 &&
+     dc ps
    ```
 
    **任一步失败即停，不执行下一步或开放流量**。等待超时按上文的更新与回退流程排查。准备命令只运行一次，依次执行 release 的迁移、默认用户/项目及提示词初始化，不随容器每次启动执行。`api` 健康检查用配置的 token 读取 `/api/v1/actors/me`，会发现数据库、缺失用户及鉴权故障；`web` 检查首页和 runtime-config 可读。
