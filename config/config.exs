@@ -22,11 +22,7 @@ config :rinto_pmo,
     attachments: RintoPMO.Attachments,
     documents: RintoPMO.Documents,
     projects: RintoPMO.Projects,
-    repo_credentials: RintoPMO.RepoCredentials,
     tasks: RintoPMO.Tasks,
-    # The on-disk copies of a project's repositories. Injected so a controller
-    # test can be about the endpoint rather than about git.
-    workspace: RintoPMO.Workspace,
     os_process: RintoPMO.OSProcess,
     # Reading what a `rinto://` reference points at. Only the read side is
     # injected: parsing a reference is pure and belongs to every write path,
@@ -135,34 +131,6 @@ config :rinto_pmo, RintoPMO.Attachments,
   # It must differ by machine and must never be baked into a release.
   max_bytes: 4_500_000,
   max_dimension: 8_000
-
-config :rinto_pmo, RintoPMO.Workspace,
-  # Where the repositories registered against a project are kept on disk, so the
-  # agent answering questions about a project can read its code. `nil` turns the
-  # whole thing off: nothing is cloned and every call refuses. Set in
-  # `config/runtime.exs` from RINTO_WORKSPACE_ROOT.
-  #
-  # Must not sit inside the release directory -- a deploy swaps that, and every
-  # clone would be thrown away or orphaned with it.
-  root: nil,
-  # How long a mirror is trusted before the next checkout re-fetches. There is
-  # no timer behind this: a project nobody is discussing is never fetched at
-  # all. It exists because a repository may live on the public internet, where
-  # even a fetch that finds nothing costs a round trip in front of a person.
-  ttl_ms: :timer.minutes(5),
-  # A fetch sits in front of somebody waiting for an answer, so it gives up
-  # early and the stale snapshot is served with a note. A first clone has no
-  # snapshot to fall back to and happens when a repository is registered rather
-  # than in a conversation, so it may take as long as it takes.
-  fetch_timeout: :timer.seconds(5),
-  clone_timeout: :timer.minutes(2),
-  # Everything that touches only the disk: rev-parse, worktree, reset. Slow only
-  # if the machine is in trouble.
-  local_timeout: :timer.seconds(15),
-  # How long a branch nobody has asked about keeps its working tree. Short on
-  # purpose: rebuilding one is a single local `worktree add`, while keeping one
-  # is a whole checkout of disk held for a conversation that has moved on.
-  worktree_retention_ms: :timer.hours(72)
 
 config :rinto_pmo, RintoPMO.OSProcess,
   # Seconds between SIGTERM and SIGKILL when stopping a child.

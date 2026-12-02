@@ -24,11 +24,8 @@ defmodule RintoPMOWeb.MCP.ProjectToolsTest do
   end
 
   describe "project_show" do
-    test "shows the repositories an agent needs to clone the code itself" do
+    test "shows project metadata without repository registrations" do
       project = insert(:project, slug: "pmo", description: "Project management")
-      repo = insert(:project_repo, project: project, name: "backend")
-
-      project = RintoPMO.Repo.preload(project, :repos)
 
       expect(ProjectsMock, :get_project_by_slug!, fn slug ->
         assert slug == "pmo"
@@ -39,9 +36,7 @@ defmodule RintoPMOWeb.MCP.ProjectToolsTest do
 
       assert shown["slug"] == "pmo"
       assert shown["description"] == "Project management"
-      assert [%{"id" => id, "name" => "backend", "git_url" => git_url}] = shown["repos"]
-      assert id == repo.id
-      assert git_url == repo.git_url
+      refute Map.has_key?(shown, "repos")
     end
 
     test "a slug that names no project is a 404" do

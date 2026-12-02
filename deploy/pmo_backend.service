@@ -40,9 +40,7 @@ RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
-; The deploy account needs its own Git configuration. Other homes stay hidden.
-ProtectHome=tmpfs
-BindPaths=/home/deploy
+ProtectHome=true
 ReadWritePaths=/apps/pmo_backend
 
 [Install]

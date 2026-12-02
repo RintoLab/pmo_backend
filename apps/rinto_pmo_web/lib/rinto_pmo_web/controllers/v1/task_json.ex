@@ -69,7 +69,6 @@ defmodule RintoPMOWeb.V1.TaskJSON do
       id: task.id,
       project_id: task.project_id,
       requirement_id: task.requirement_id,
-      repo_id: task.repo_id,
       document_id: task.document_id,
       assignee_id: task.assignee_id,
       title: task.title,

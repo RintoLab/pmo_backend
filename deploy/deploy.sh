@@ -78,18 +78,21 @@ test -x "${incoming}/bin/pmo_backend" || {
 # A retired worker must not run or write while the migration cancels its jobs.
 # Fence only the transition from a release that contains the worker to one
 # that does not. Do not stop a running service on the operator's behalf.
-has_estimation_worker() {
-  compgen -G "$1/lib/rinto_pmo-*/ebin/Elixir.RintoPMO.Tasks.EstimationWorker.beam" >/dev/null
+has_worker() {
+  compgen -G "$1/lib/rinto_pmo-*/ebin/Elixir.RintoPMO.$2.beam" >/dev/null
 }
-if has_estimation_worker "${app_root}" && ! has_estimation_worker "${incoming}"; then
+for worker in Tasks.EstimationWorker Workspace.SyncWorker; do
+  if ! has_worker "${app_root}" "${worker}" || has_worker "${incoming}" "${worker}"; then
+    continue
+  fi
   case "$(systemctl show -p ActiveState --value "${unit}")" in
     inactive|failed) ;;
     *)
-      echo "stop all old PMO instances before migrating the retired estimation jobs" >&2
+      echo "stop all old PMO instances before retiring ${worker}" >&2
       exit 1
       ;;
   esac
-fi
+done
 
 # Migrate and run setup from the incoming release while the prior release path
 # remains untouched. A migration failure therefore needs no filesystem restore;

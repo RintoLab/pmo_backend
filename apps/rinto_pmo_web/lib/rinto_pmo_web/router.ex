@@ -149,19 +149,8 @@ defmodule RintoPMOWeb.Router do
     resources "/projects", ProjectController,
       only: [:index, :show, :create, :update, :delete],
       param: "slug" do
-      resources "/repos", ProjectRepoController, only: [:index, :show, :create, :update, :delete]
-
       resources "/requirements", RequirementController,
         only: [:index, :show, :create, :update, :delete]
-
-      # Where a branch of this repository is on this machine, cloned or fetched
-      # first if it is not there or has gone stale. The only door to the
-      # workspace: nothing else tells a caller a path.
-      post "/repos/:id/checkout", ProjectRepoController, :checkout
-
-      # The same work, asked for by a person: queued, answered with the job.
-      # See the controller for why the two are not one endpoint.
-      post "/repos/:id/sync", ProjectRepoController, :sync
 
       # The backlog is a property of a project, so filing and browsing happen
       # here. Everything done *to* one task lives at `/tasks/:id` -- an agent
@@ -332,9 +321,6 @@ defmodule RintoPMOWeb.Router do
     get "/publish_webhook_deliveries", PublishWebhookDeliveryController, :index
     get "/publish_webhook_deliveries/:id", PublishWebhookDeliveryController, :show
     post "/publish_webhook_deliveries/:id/retry", PublishWebhookDeliveryController, :retry
-
-    resources "/repo_credentials", RepoCredentialController,
-      only: [:index, :show, :create, :update, :delete]
   end
 
   # The same system over MCP, for tool clients.

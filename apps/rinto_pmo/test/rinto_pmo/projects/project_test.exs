@@ -81,11 +81,6 @@ defmodule RintoPMO.Projects.ProjectTest do
     assert Ecto.Changeset.get_field(changeset, :status) == :archived
   end
 
-  test "has an independent collection of project repositories" do
-    assert %{cardinality: :many, related: RintoPMO.Projects.ProjectRepo} =
-             Project.__schema__(:association, :repos)
-  end
-
   test "does not contain a default agent field" do
     refute :default_agent_actor_id in Project.__schema__(:fields)
   end

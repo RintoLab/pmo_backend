@@ -12,7 +12,6 @@ defmodule RintoPMO.Tasks.Behaviour do
           optional(:status) => Task.status(),
           optional(:assignee_id) => UUIDv7.t() | nil,
           optional(:document_id) => UUIDv7.t(),
-          optional(:repo_id) => UUIDv7.t(),
           optional(:live) => boolean(),
           optional(:overdue) => boolean(),
           optional(:priority) => pos_integer(),
