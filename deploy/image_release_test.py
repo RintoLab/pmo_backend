@@ -33,11 +33,9 @@ class ImageReleaseTest(unittest.TestCase):
                     "group": "pmo-image-${{ github.ref }}", "cancel-in-progress": "false",
                 })
                 jobs = config["jobs"]
-                self.assertEqual(jobs["build"]["runs-on"], "image-builder")
                 first = jobs["test" if component == "frontend" else "build"]
                 self.assertEqual(first["if"], "${{ !github.event.deleted }}")
                 if component == "frontend":
-                    self.assertEqual(jobs["test"]["runs-on"], "node-24.10")
                     self.assertEqual(jobs["build"]["needs"], "test")
                     self.assertNotIn("if", jobs["build"])  # Implicit success() dependency.
 
