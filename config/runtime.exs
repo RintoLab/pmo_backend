@@ -3,7 +3,8 @@ import Config
 config :rinto_pmo, :event_links, %{
   "document" => System.get_env("RINTO_BUS_DOCUMENT_LINK_PREFIX"),
   "issue" => System.get_env("RINTO_BUS_ISSUE_LINK_PREFIX"),
-  "chat" => System.get_env("RINTO_BUS_CHAT_LINK_PREFIX")
+  "chat" => System.get_env("RINTO_BUS_CHAT_LINK_PREFIX"),
+  "gitea" => System.get_env("RINTO_BUS_GITEA_BASE_URL")
 }
 
 # config/runtime.exs is executed for all environments, including

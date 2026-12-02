@@ -29,7 +29,7 @@ Before applying migration `20261201190530`, back up the database and stop all ol
 
 ## Unified notifications
 
-See [event contracts, rule configuration, and local verification](apps/rinto_pmo/EVENT_BUS.md). The internal event intake is `POST /webhook`; it never chooses a default bot.
+See [event contracts, rule configuration, and local verification](apps/rinto_pmo/EVENT_BUS.md). The internal event intakes are `POST /webhook` (legacy conversation events) and `POST /webhooks/:id` ([configured Gitea Actions ingress](apps/rinto_pmo/EVENT_BUS.md#接入-gitea-actions-rinto-69)); neither chooses a default bot.
 
 ## Document publication webhooks
 

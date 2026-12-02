@@ -6,7 +6,7 @@ info:
 
 
     Endpoints under /api/v1 require the actor token as `Authorization: Bearer <token>`.
-    POST /webhook and legacy GET /notify/{id} use trusted internal ingress only.
+    POST /webhook, POST /webhooks/{id}, and legacy GET /notify/{id} use trusted internal ingress only.
 
 
     The token is configuration, not something this API issues: one value agreed
@@ -121,6 +121,38 @@ paths:
         '202': {$ref: '#/components/responses/NotificationAccepted'}
         '200': {$ref: '#/components/responses/NotificationAccepted'}
         '400': {$ref: '#/components/responses/NotifyError'}
+        '409': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/NotifyError'}
+        '503': {$ref: '#/components/responses/NotifyError'}
+  /webhooks/{id}:
+    post:
+      tags: [Notifications]
+      operationId: receiveInboundWebhook
+      summary: Accept a native event at a configured internal ingress address
+      description: >
+        The configuration ID selects the source and parser, not the body. This
+        intranet-only endpoint does not authenticate the sender. Gitea supplies
+        X-Gitea-Event natively. A missing event header returns 422; the body is
+        not used to infer the event type. Only a single workflow_run header
+        value is eligible for admission; other event types are ignored (204).
+        Only starts and completed runs with a supported conclusion are accepted.
+      servers: [{url: '/'}]
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+        - {in: header, name: X-Gitea-Event, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        '202': {$ref: '#/components/responses/NotificationAccepted'}
+        '200': {$ref: '#/components/responses/NotificationAccepted'}
+        '204':
+          description: Event ignored; no receipt or notification
+        '400': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
         '409': {$ref: '#/components/responses/NotifyError'}
         '422': {$ref: '#/components/responses/NotifyError'}
         '503': {$ref: '#/components/responses/NotifyError'}
@@ -306,6 +338,35 @@ paths:
             application/json:
               schema: {type: object, required: [events], properties: {events: {type: array, items: {type: object, required: [source, type], properties: {source: {type: string}, type: {type: string}}}}}}
         '401': {$ref: '#/components/responses/NotifyError'}
+  /notifications/inbound-webhooks:
+    post:
+      tags: [Notifications]
+      operationId: createInboundWebhook
+      summary: Create a new internal ingress address for a source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source]
+              properties:
+                source: {type: string, enum: [gitea]}
+      responses:
+        '201':
+          description: Created; resolve path against the trusted internal PMO origin
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, source, path]
+                properties:
+                  id: {type: string, format: uuid}
+                  source: {type: string, enum: [gitea]}
+                  path: {type: string, example: '/webhooks/98c85ee8-a04d-49be-b8fc-e39395f093a5'}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/NotifyError'}
   /notifications/targets:
     get:
       tags: [Notifications]
