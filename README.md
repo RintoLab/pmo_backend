@@ -96,7 +96,7 @@ The legacy `/api/v1/reviews` endpoints and `review_*` MCP tools remain compatibl
 including their `review_id` field and error codes. New clients use `/api/v1/worksets`,
 `workset_*` tools and `workset_id`.
 
-For production images, Compose, the isolated persistence smoke test, and the native cutover/rollback procedure, see the [PMO deployment runbook](deploy/compose/README.md).
+For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
 
 ## Umbrella project
 
