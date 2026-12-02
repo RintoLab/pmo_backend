@@ -1,6 +1,6 @@
 # PMO：从原生服务迁移至 Compose
 
-`compose.yaml` 是前后端共同的部署入口，无源码挂载、开发服务器或构建步骤。`api` 运行 Phoenix release，`web` 运行 Nginx 静态站点并按服务名代理 `/api/` 和 `/socket`。保留已有外部 PostgreSQL（含 pgvector）及附件目录，不把数据库搬进新卷。两个 origin 默认仅发布到宿主机回环；TLS、域名、访问控制仍在可信前置代理。此变更不执行线上切换；现有原生 Actions 保留到 RINTO-58。
+`compose.yaml` 是前后端共同的部署入口，无源码挂载、开发服务器或构建步骤。`api` 运行 Phoenix release，`web` 运行 Nginx 静态站点并按服务名代理 `/api/` 和 `/socket`。保留已有外部 PostgreSQL（含 pgvector）及附件目录，不把数据库搬进新卷。两个 origin 默认仅发布到宿主机回环；TLS、域名、访问控制仍在可信前置代理。RINTO-58 的 Actions 只负责发布制品及向已准备的目标机应用 Compose；合并代码不会发镜像或切换线上。
 
 ## 构建与隔离复验
 
@@ -14,6 +14,33 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 ```
 
 冒烟使用随机 project、私网、合成凭据、临时附件目录和一次性 pgvector 卷，不发布端口。它执行与发布相同的迁移和初始化，经 web 代理上传 PNG，删除并重建服务及网络，核对原附件 ID 和下载字节；退出仅清理该测试实例。不要将该测试的 DB overlay 或 `down -v` 用于正式部署。
+
+## Gitea Actions：发布镜像、部署已确认的镜像对
+
+**每次都先在 RINTO-58 或相应发布记录中由 Kenton 确认目标环境、前后端 Git SHA / 版本以及 Compose SHA。** 两仓的 build 和后端的 deploy 都仅允许手动从 `main` 运行，不监听 push、tag 或 PR。合入两仓改造前请由操作员冻结旧的原生工作流，确认没有仍在执行或排队的原生发布；合入不等于批准切换。配置了密钥也不是发布授权。
+
+1. 前后端分别运行 `Build and publish PMO … image`，选择 `main`，`source_sha` 填各自已批准的完整提交。若 `main` 已变化，工作流会拒绝，不会改为发布新提交。前端先保持 `VERSION`/`package.json` 一致并跑原有测试。两仓仍使用 RINTO-57 的 Dockerfile，后端 Elixir/OTP 由 Dockerfile 中固定 digest 的编译镜像提供，不由 runner 版本决定。
+2. Build 将 `v<VERSION>-<Git SHA>-r<run ID>.<attempt>` 推到 Gitea 对应的 `rinto/pmo_backend` 或 `rinto/pmo_frontend` 容器包，不推 `latest`。将两次运行日志的 `Deploy image: …@sha256:…` 原样记入发布记录，连同源提交及版本提交确认。**Deploy 只消费这个已批准的 digest 对，不重新构建，也不通过 tag 重新解析版本。** 将仍可回退的 tag/digest 保留在 Gitea，排除在包清理规则之外。
+3. 首次切换依照下文的停写、备份和迁移步骤操作；不要用 deploy 工作流直接替换仍在运行的原生服务。后续升级同样先按变更评估数据库兼容性；有数据库变更时在批准的维护窗口停写、备份，并用**这次批准的后端镜像**显式执行 `prepare-db.sh`，按同样的 project、Compose 版本和主机配置运行。不要把 `target_ready` 当作迁移开关：工作流不执行数据库迁移，也不会改宿主机 env、密钥、systemd 或入口代理。
+4. 目标已准备好后，在后端运行 `Deploy approved PMO images with Compose`，选择 `main`，填写实际批准的 `target_host`、后端 `compose_sha` 和 `backend_image` / `frontend_image`，勾选 `target_ready`。目标机以同一 `pmo` project 检查 Compose、拉取两枚 digest，再 `up --pull never --wait`；等待 API 鉴权与 Web 静态健康检查，并经 Nginx 代理执行一次鉴权 API 探针。最后再按下文第 4 步核对入口及集成。失败时不继续切流；Compose 可能已替换部分容器，不会不加判断地回退数据库或二进制。
+
+### Actions 和目标机配置（只列名称）
+
+| 位置 | 配置 | 用途 |
+|---|---|---|
+| 两仓 Actions secrets | `PMO_REGISTRY_USER`、`PMO_REGISTRY_PUSH_TOKEN` | 向 Gitea 的对应容器包写入并读取所需的私有基础镜像，优先用最小权限服务帐号 |
+| 后端 Actions secrets | `DEPLOY_PRIVATE_KEY`、`DEPLOY_KNOWN_HOSTS` | 非 root 部署帐号的 SSH 私钥及经独立渠道核验的主机公钥（非 22 端口用 `[host]:port` 格式）；任何一项缺失都拒绝连接 |
+| 后端 Actions variables | `DEPLOY_HOST`、`DEPLOY_USER`（缺省 `deploy`）、`DEPLOY_SSH_PORT`（缺省 `22`） | 明确目标机与帐号；`target_host` 必须匹配 |
+| 后端可选通知 | secrets `LARK_APP_ID`、`LARK_APP_SECRET`、`LARK_CHAT_ID`；variables `LARK_API_BASE`、`LARK_KEYWORD` | 一张 Compose 部署卡片；通知失败不改变部署结果 |
+| 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端运行环境文件、浏览器配置、密钥和附件路径 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
+
+两仓管理员将固定标签 `pmo-docker` 指向仅供受信任工作流使用的 Linux runner；预装 Bash、Git、Node（checkout action）、Docker CLI 和全局 Buildx 插件、`jq`，以及 deploy 所用的 OpenSSH 客户端与 `tar`。Runner 要有可用的 Docker daemon（构建架构须匹配目标机）和受信任的 Gitea TLS；deploy 要能访问配置的 SSH 地址。前端测试继续使用 `node-24.10`。目标机需要 Linux 的 Bash、`tar`、`flock`、GNU coreutils、Docker 和 Compose ≥2.30；部署帐号需可写 `/etc/pmo-compose`、可读配置并可管理 Docker（该权限等同高权限，应限制帐号访问）。只允许经授权的操作员触发发布或部署，不能将这个 runner 暴露给不受信任的 PR。旧原生 R-Nacos 版本标记不再控制发布，也不会被新流程改写；运行时配置仍可从现有受保护的配置源交付到主机。
+
+### 已切换 Compose 后的回退
+
+- 目标机在 `/etc/pmo-compose/releases/` 保留每次候选的 `compose.yaml` 和 `images.env`。`current` 只在两项 Compose 健康检查和经 Web 的鉴权探针全部通过后原子更新；部署日志记录了候选和前一健康目录。`current` 是**最近一次通过检查的记录**，不是失败后的实际容器状态。保留上次可用目录及配套主机配置/备份版本。不要在部署或回退中清理这些目录。
+- 无不兼容的数据库或配置变化时，先核对上一健康版本的 `images.env`、还原与它配套的受保护配置，再从经核对的后端 checkout 运行 `bash deploy/compose/apply-release.sh /etc/pmo-compose '<上一后端完整 digest 引用>' '<上一前端完整 digest 引用>' '/etc/pmo-compose/releases/<上一健康目录>/compose.yaml'`，用同一锁、project、拉取与检查流程重新应用已知可用的组合。手工停写、准备和恢复期间先禁用 deploy 调度并确认无在途运行。核对容器与入口后再放流。
+- 已执行不兼容迁移、或回退将改变新写入的数据时，先停写，不执行镜像回退命令。按下文「回退」中的数据处置恢复相匹配的数据库、附件、密钥及配置，再由数据负责人决定恢复旧 Compose 组合或原生服务。首次切换如果没有上一健康 Compose 版本，使用原生回退步骤。
 
 ## 配置、密钥与磁盘
 
@@ -34,7 +61,7 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
    ```bash
    dc() { docker compose --env-file /etc/pmo-compose/deploy.env -p pmo -f compose.yaml "$@"; }
    dc config -q
-   dc pull                     # 生产使用固定镜像；本地演练使用已构建镜像
+   dc pull                     # 仅从镜像仓库部署时执行；使用本地镜像演练时跳过
    # 先校验部署时的原始 env（路径替换为 PMO_BACKEND_ENV）
    bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN
    dc run --rm --no-deps -T api sh -ec 'test -r "$RINTO_STORAGE_ROOT" && test -w "$RINTO_STORAGE_ROOT" && test -x "$RINTO_STORAGE_ROOT"'
