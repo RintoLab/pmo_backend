@@ -1,7 +1,5 @@
 """Check both image workflows locally; no registry or daemon is contacted."""
 
-import io
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,11 +16,44 @@ VERSION = "1.2.3"
 SHA = "1" * 40
 OTHER_SHA = "2" * 40
 DIGEST = "sha256:" + "a" * 64
-OTHER_DIGEST = "sha256:" + "b" * 64
 LABELS = {
     "backend": "elixir-1.20.2-erlang-29.0.4-debain-trixie-slim",
     "frontend": "node-24.10",
 }
+INPUTS = {
+    "backend": ("Compile the Linux release and archive packaging inputs",
+                "src/_build/prod/rel/pmo_backend/bin/pmo_backend"),
+    "frontend": ("Test, compile and archive packaging inputs", "app/dist/index.html"),
+}
+DOCKER = '''test -d "$DOCKER_CONFIG"
+case "$1 $2" in
+  'buildx create') echo create >> "$REGISTRY_LOG" ;;
+  'buildx rm') echo cleanup >> "$REGISTRY_LOG" ;;
+  'login gitea.kenton.wang')
+    test "$3 $4 $5" = "--username $REGISTRY_USER --password-stdin"
+    test "$(cat)" = "$REGISTRY_TOKEN"
+    echo login >> "$REGISTRY_LOG" ;;
+  'buildx build')
+    test -f "${@: -1}/Dockerfile"
+    push=0 target= metadata= compiled=
+    while (( $# )); do
+      case "$1" in
+        --push) push=1 ;;
+        --tag) shift; target="$1" ;;
+        --metadata-file) shift; metadata="$1" ;;
+        --build-context) shift; [[ "$1" == build=* ]]; compiled="${1#build=}" ;;
+        --output|--load) exit 99 ;;
+      esac
+      shift
+    done
+    test "$push" = 1
+    test -n "$target" && test -n "$metadata"
+    test "$(stat -c %a "$compiled/$EXPECTED_INPUT")" = "$EXPECTED_MODE"
+    echo "$target" >> "$REGISTRY_LOG"
+    if [[ "$MOCK_PUSH_FAIL" == true ]]; then exit 1; fi
+    printf '{"containerimage.digest":"%s"}\\n' "$MOCK_DIGEST" > "$metadata" ;;
+  *) exit 99 ;;
+esac'''
 
 
 def workflow(root, file):
@@ -43,29 +74,29 @@ class ImageReleaseTest(unittest.TestCase):
                     "group": "pmo-image-${{ github.ref }}", "cancel-in-progress": "false",
                 })
                 jobs = config["jobs"]
-                self.assertEqual(set(jobs), {"compile", "build", "publish"})
-                compile_, build, publish = (jobs[k] for k in ("compile", "build", "publish"))
+                self.assertEqual(set(jobs), {"compile", "build"})
+                compile_, build = jobs["compile"], jobs["build"]
                 self.assertEqual(compile_["if"], "${{ !github.event.deleted }}")
                 self.assertEqual(compile_["runs-on"], LABELS[component])
                 image = (self.roots[component] / "Dockerfile").read_text()
                 self.assertIn(f"FROM {compile_['container']} AS build\n", image)
                 self.assertEqual(build["runs-on"], "image-builder")
-                self.assertEqual(publish["runs-on"], "ubuntu-24.04")
                 self.assertEqual(build["needs"], "compile")
-                self.assertEqual(publish["needs"], ["compile", "build"])
                 self.assertNotIn("if", build)  # Implicit success() dependency.
-                self.assertNotIn("if", publish)
-                for job in compile_, build:
-                    self.assertNotIn("secrets.", str(job))
+                self.assertNotIn("secrets.", str(compile_))
                 self.assertEqual([s.get("uses") for s in build["steps"]], [
-                    "actions/download-artifact@v4", None, "actions/upload-artifact@v4",
+                    "actions/download-artifact@v4", None,
                 ])
                 self.assertEqual(build["steps"][0]["with"]["name"], "image-input")
                 self.assertEqual(compile_["steps"][-1]["with"]["name"], "image-input")
-                self.assertEqual(build["steps"][-1]["with"]["name"], "built-image")
-                self.assertEqual(publish["steps"][0]["with"]["name"], "built-image")
+                self.assertEqual(build["steps"][-1]["env"], {
+                    "VERSION": "${{ needs.compile.outputs.version }}",
+                    "TAG": "${{ needs.compile.outputs.tag }}",
+                    "REGISTRY_USER": "${{ secrets.PMO_REGISTRY_USER }}",
+                    "REGISTRY_TOKEN": "${{ secrets.PMO_REGISTRY_PUSH_TOKEN }}",
+                })
 
-    def test_compile_inputs_are_packaged_without_recompiling_or_pushing(self):
+    def test_compile_archives_only_packaging_inputs(self):
         scripts = {
             "npm": 'test "$*" = "--prefix apps/rinto_pmo/priv/notify ci --omit=dev --ignore-scripts"',
             "mix": '''if [[ "$*" = 'release pmo_backend' ]]; then
@@ -78,29 +109,8 @@ fi''',
   *) exit 99 ;;
 esac''',
             "uname": 'test "$*" = -m; echo x86_64',
-            "docker": '''[[ "$1" == buildx ]]
-case "$2" in
-  create|rm) ;;
-  build)
-    for arg in "$@"; do
-      case "$arg" in
-        --push|--load|type=registry*) exit 99 ;;
-        build=*) test -f "${arg#build=}/$EXPECTED_INPUT"; found=1 ;;
-      esac
-    done
-    test "$found" = 1
-    test -f "${@: -1}/Dockerfile"
-    touch image-output/image.tar
-    ;;
-  *) exit 99 ;;
-esac''',
         }
-        names = {
-            "frontend": ("Test, compile and archive packaging inputs", "app/dist/index.html"),
-            "backend": ("Compile the Linux release and archive packaging inputs",
-                        "src/_build/prod/rel/pmo_backend/bin/pmo_backend"),
-        }
-        for component, (step, expected) in names.items():
+        for component, (step, expected) in INPUTS.items():
             with self.subTest(component=component), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 src = self.roots[component]
@@ -108,24 +118,24 @@ esac''',
                 (root / "deploy/nginx").mkdir(parents=True)
                 for f in (src / "deploy/nginx").glob("*.conf*"):
                     (root / "deploy/nginx" / f.name).write_bytes(f.read_bytes())
-                env = self.mock_env(root, scripts, EXPECTED_INPUT=expected)
+                (root / ".env").touch()
+                env = self.mock_env(root, scripts)
                 jobs = self.workflows[component]["jobs"]
-                self.assert_ok(self.run_shell(run_step(jobs["compile"], step), root, env))
+                result = self.run_shell(run_step(jobs["compile"], step), root, env)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 with tarfile.open(root / "image-input.tar") as archive:
                     self.assertIn("context/Dockerfile", archive.getnames())
+                    self.assertTrue(all(p in {"context", "compiled"} or p.startswith(("context/", "compiled/"))
+                                        for p in archive.getnames()))
+                    self.assertFalse(any(Path(p).name == ".env" for p in archive.getnames()))
                     artifact = archive.getmember(f"compiled/{expected}")
                     if component == "backend":
                         self.assertTrue(artifact.mode & 0o111)
                     else:
                         self.assertIn("context/deploy/nginx/compose-upstream.conf", archive.getnames())
-                (root / "handoff").mkdir()
-                (root / "image-input.tar").rename(root / "handoff/image-input.tar")
-                self.assert_ok(self.run_shell(run_step(jobs["build"],
-                                                       "Assemble the image without compiling or pushing"), root, env))
-                self.assertTrue((root / "image-output/image.tar").is_file())
 
     def test_publish_matrix(self):
-        # outcome: a tag to push, a successful skip (None), or a rejection (False).
+        # Outcome: push the tag, skip without Docker (None), or reject before Docker (False).
         cases = [
             ("main", "refs/heads/main", "latest", {}),
             ("matching tag", f"refs/tags/v{VERSION}", f"v{VERSION}", {"MOCK_TIP": OTHER_SHA}),
@@ -137,19 +147,16 @@ esac''',
             ("failed remote tip lookup", "refs/heads/main", False, {"MOCK_TIP": ""}),
             ("wrong checkout", "refs/heads/main", False, {"MOCK_HEAD": OTHER_SHA}),
             ("missing push credentials", "refs/heads/main", False, {"REGISTRY_TOKEN": ""}),
-            ("bad Buildx metadata", "refs/heads/main", False, {"metadata_digest": "bad"}),
-            ("wrong OCI archive", "refs/heads/main", False, {"archive_digest": OTHER_DIGEST}),
+            ("bad Buildx metadata", "refs/heads/main", "latest", {"MOCK_DIGEST": "bad"}),
+            ("registry rejected push", "refs/heads/main", "latest", {"MOCK_PUSH_FAIL": "true"}),
         ]
         for component in self.workflows:
             for name, ref, expected, overrides in cases:
                 with self.subTest(component=component, case=name):
                     self.check_release(component, ref, expected, **overrides)
-            with self.subTest(component=component, case="digest mismatch"):
-                self.check_release(component, "refs/heads/main", "latest", MOCK_DIGEST=OTHER_DIGEST)
         self.check_release("frontend", "refs/heads/main", False, package_version="1.2.4")
 
-    def check_release(self, component, ref, expected, version=VERSION, package_version=None,
-                      metadata_digest=DIGEST, archive_digest=DIGEST, **overrides):
+    def check_release(self, component, ref, expected, version=VERSION, package_version=None, **overrides):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "VERSION").write_text(version + "\n")
@@ -157,14 +164,18 @@ esac''',
             (root / "deploy").mkdir()
             (root / "deploy/validate_version.sh").write_bytes(
                 (BACKEND / "deploy/validate_version.sh").read_bytes())
-            (root / "image-output").mkdir()
-            (root / "image-output/metadata.json").write_text(
-                '{"containerimage.digest":"%s"}\n' % metadata_digest)
-            with tarfile.open(root / "image-output/image.tar", "w") as archive:
-                manifest = json.dumps({"manifests": [{"digest": archive_digest}]}).encode()
-                index = tarfile.TarInfo("index.json")
-                index.size = len(manifest)
-                archive.addfile(index, io.BytesIO(manifest))
+            (root / "handoff").mkdir()
+            _, expected_input = INPUTS[component]
+            compiled = root / "compiled" / expected_input
+            compiled.parent.mkdir(parents=True)
+            compiled.touch()
+            mode = 0o755 if component == "backend" else 0o644
+            compiled.chmod(mode)
+            (root / "context").mkdir()
+            (root / "context/Dockerfile").touch()
+            with tarfile.open(root / "handoff/image-input.tar", "w") as archive:
+                archive.add(root / "context", arcname="context")
+                archive.add(root / "compiled", arcname="compiled")
             env = self.mock_env(root, {
                 "git": '''case "$*" in
   'rev-parse HEAD') echo "$MOCK_HEAD" ;;
@@ -173,39 +184,29 @@ esac''',
     printf '%s\\trefs/heads/main\\n' "$MOCK_TIP" ;;
   *) exit 99 ;;
 esac''',
-                "skopeo": '''case "$1" in
-  login) [[ "${@: -1}" == gitea.kenton.wang ]]; echo login >> "$REGISTRY_LOG" ;;
-  copy)
-    test "$2" = --preserve-digests
-    test "$5" = --digestfile
-    test "$7" = oci-archive:image-output/image.tar
-    echo "$8" >> "$REGISTRY_LOG"
-    printf '%s\\n' "$MOCK_DIGEST" > "$6" ;;
-  *) exit 99 ;;
-esac''',
-            }, GITHUB_REF=ref, **overrides)
+                "docker": DOCKER,
+            }, GITHUB_REF=ref, EXPECTED_INPUT=expected_input, EXPECTED_MODE=f"{mode:o}", **overrides)
             jobs = self.workflows[component]["jobs"]
             result = self.run_shell(run_step(jobs["compile"], "Check VERSION and determine the image tag"),
                                     root, env)
             if result.returncode == 0:
                 outputs = dict(line.split("=", 1) for line in (root / "outputs").read_text().splitlines())
                 env.update(VERSION=outputs["version"], TAG=outputs["tag"])
-                result = self.run_shell(run_step(jobs["publish"], "Publish the OCI image and record its digest"),
-                                        root, env)
+                result = self.run_shell(run_step(jobs["build"], "Assemble and publish the image"), root, env)
 
-            bad_digest = env["MOCK_DIGEST"] != DIGEST
-            self.assertEqual(result.returncode, 1 if expected is False or bad_digest else 0, result.stderr)
+            published = bool(expected and env["MOCK_DIGEST"] == DIGEST and env["MOCK_PUSH_FAIL"] == "false")
+            self.assertEqual(result.returncode, 0 if expected is None or published else 1, result.stderr)
             registry_log = root / "registry.log"
             if expected:
                 image = f"gitea.kenton.wang/rinto/pmo_{component}"
-                self.assertEqual(registry_log.read_text().splitlines(), ["login", f"docker://{image}:{expected}"])
-                if bad_digest:
-                    self.assertNotIn("Deploy image:", result.stdout)
-                    self.assertIn("does not match", result.stderr)
-                else:
+                self.assertEqual(registry_log.read_text().splitlines(),
+                                 ["create", "login", f"{image}:{expected}", "cleanup"])
+                if published:
                     self.assertIn(f"Deploy image: {image}@{DIGEST}", result.stdout)
+                else:
+                    self.assertNotIn("Deploy image:", result.stdout)
             else:
-                self.assertFalse(registry_log.exists(), "a skipped or rejected run accessed the registry")
+                self.assertFalse(registry_log.exists(), "a skipped or rejected run accessed Docker")
 
     @staticmethod
     def mock_env(root, commands, **overrides):
@@ -215,9 +216,9 @@ esac''',
             executable.chmod(0o700)
         env = dict(PATH=f"{root}:{os.environ['PATH']}", GITHUB_SHA=SHA, GITHUB_RUN_ID="34",
                    GITHUB_SERVER_URL="https://gitea.kenton.wang", GITHUB_REPOSITORY="Rinto/pmo_example",
-                   VERSION=VERSION, GITHUB_OUTPUT=str(root / "outputs"), MOCK_HEAD=SHA, MOCK_TIP=SHA,
-                   MOCK_DIGEST=DIGEST, REGISTRY_LOG=str(root / "registry.log"), REGISTRY_USER="test",
-                   REGISTRY_TOKEN="test")
+                   GITHUB_OUTPUT=str(root / "outputs"), MOCK_HEAD=SHA, MOCK_TIP=SHA,
+                   MOCK_DIGEST=DIGEST, MOCK_PUSH_FAIL="false", REGISTRY_LOG=str(root / "registry.log"),
+                   REGISTRY_USER="test", REGISTRY_TOKEN="test")
         env.update(overrides)
         return env
 
@@ -225,9 +226,6 @@ esac''',
     def run_shell(script, root, env):
         return subprocess.run(["bash", "-c", script], cwd=root, env=env, text=True,
                               capture_output=True, timeout=15)
-
-    def assert_ok(self, result):
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

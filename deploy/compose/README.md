@@ -32,16 +32,15 @@ Actions 不连目标机、不执行部署或数据库迁移，也不发送通知
 
 | 位置 | 配置 | 用途 |
 |---|---|---|
-| 两仓 `publish` 步骤 | `PMO_REGISTRY_USER`、`PMO_REGISTRY_PUSH_TOKEN` | 仅向 Gitea 的对应容器包写入，优先用最小权限服务帐号；编译、镜像打包步骤不接收这些凭据 |
+| 两仓 `build` job 的打包并推送步骤 | `PMO_REGISTRY_USER`、`PMO_REGISTRY_PUSH_TOKEN` | 仅向 Gitea 的对应容器包写入，优先用最小权限服务帐号；编译、测试不接收这些凭据 |
 | 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端运行环境文件、浏览器配置、密钥和附件路径 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
 
 | Job | 执行环境 | 责任 |
 |---|---|---|
 | `compile` | 后端 `elixir-1.20.2-erlang-29.0.4-debain-trixie-slim`；前端 `node-24.10` | 校验版本、编译；前端还跑 Vitest。使用与 Dockerfile 一致的固定编译镜像，向同一 Actions run 上传仅含产物和打包文件的 tar。 |
-| `build` | `image-builder` | 解包后用 Buildx 将 `build` 阶段替换为已编译产物，只执行运行镜像的打包步骤并导出 OCI 归档；不编译业务代码、不装开发工具、不登录或推送到镜像仓库。 |
-| `publish` | `ubuntu-24.04` | 使用 Skopeo 直接将 OCI 归档上传到 Gitea 容器仓库，保留并核对 digest；不需要 Docker daemon。 |
+| `build` | `image-builder` | 用 Buildx 将 Dockerfile 的 `build` 阶段替换为已编译产物，打包后直接推到 Gitea 并记录镜像 digest。不编译业务代码、不跑测试、不装开发工具，也不部署。 |
 
-打包镜像目前为 `linux/amd64`；后端 release 自带 ERTS，编译环境的 Linux 架构和 libc 须与运行镜像相容。升级 Elixir/OTP 或 Node 时，更新对应编译 `runs-on`（若版本标签变化）、`compile.container`、Dockerfile 的固定 digest 和开发版本配置；打包 runner 不需要更换语言工具链。工件用 Gitea Actions v4 artifact 接口，仅供同次运行交接，保留 3 天。`image-builder` 需要受信任的 Linux Docker daemon、全局 Buildx 插件，能够匿名拉取固定的基础镜像及 BuildKit 镜像。`ubuntu-24.04` 需要 Skopeo（若未预装则通过 apt 安装）、Git、jq 和受信任的 Gitea TLS。执行 Actions 的 runner 需要能访问配置的 action 下载源（默认 GitHub）。
+打包镜像目前为 `linux/amd64`；后端 release 自带 ERTS，编译环境的 Linux 架构和 libc 须与运行镜像相容。升级 Elixir/OTP 或 Node 时，更新对应编译 `runs-on`（若版本标签变化）、`compile.container`、Dockerfile 的固定 digest 和开发版本配置；打包 runner 不需要更换语言工具链。工件用 Gitea Actions v4 artifact 接口，仅供同次运行交接，保留 3 天。`image-builder` 需要受信任的 Linux Docker daemon、全局 Buildx 插件、Git、jq 和受信任的 Gitea TLS，并能拉取固定的运行基础镜像及 BuildKit 镜像。只有编译产物跨 job 传输，不另存或传输成品镜像。执行 Actions 的 runner 需要能访问配置的 action 下载源（默认 GitHub）。
 
 `latest` 在推送前用 `git ls-remote` 检查 `main` 是否已前进；当前两仓须允许匿名读取 `main`。若改为私有，应先为这项检查配置受限的只读认证，否则 `latest` 会停止更新（不会误推）。不要把打包 runner 暴露给不受信任的 PR，也不要为 Actions 配置到目标机的 SSH 凭据。目标机继续由管理员使用现有 Compose 管理入口（Compose ≥2.30）。
 
