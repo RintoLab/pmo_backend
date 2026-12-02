@@ -15,12 +15,17 @@ mise exec -- mix test apps/rinto_pmo_web/test/rinto_pmo_web/controllers/v1/knowl
 mise run check
 ```
 
-可在空的隔离库回滚最后一条迁移后再重新应用。本 PR 的 `20261130100305_create_knowledge_library.exs` 排在主干的发布 Webhook 和通知中继迁移之后；回滚一步应只移除习惯库表和其中的数据，保留这两组主干表。
+### RINTO-75 限流表清理
+
+迁移 `20261202170515_drop_confirmation_rate_limit.exs` 只删除专用确认会话的短期限流计数，不修改习惯、事实修订、历史归属或飞书数据。回滚会按原结构重建空表，不恢复原限流计数；旧服务会重新计数。
+
+若停服回退到仍使用专用确认会话的旧 release，且已应用此迁移，须在重启旧服务前用**含此迁移的新** release 重建表。仅在确认此迁移是数据库最后一条已应用迁移后执行；如有更晚的迁移，先评估其回退范围，不要盲目执行。
 
 ```sh
-MIX_ENV=test mise exec -- mix ecto.rollback --step 1
-MIX_ENV=test mise exec -- mix ecto.migrate
+bin/pmo_backend eval 'RintoPMO.Release.rollback(RintoPMO.Repo, 20261202170515)'
 ```
+
+这只恢复限流表，不代替[飞书凭据回退](deploy/notify-relay.md#已有飞书凭据升级与回退-rinto-75)。
 
 ## 界面接入和参数
 
