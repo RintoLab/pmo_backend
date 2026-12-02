@@ -51,11 +51,11 @@ dc() (
 )
 dc config -q
 dc pull
-dc up -d --pull never --wait --wait-timeout 240
+dc up -d --pull never --wait --wait-timeout 600
 dc ps
 ```
 
-任一步失败即停；Compose 可能已替换部分容器。等待超时不等于已回退：保持维护状态，先在受管入口检查 `dc ps` 和 `dc logs --tail 100 api web`，确认是启动慢还是健康检查失败，再决定复验或回退。不要盲目重跑或开放流量。用受限入口核对 SPA、经 Web 代理的鉴权 API 和所用集成，确认后才记录为当前健康版本、开放流量。数据库和配置能安全回退时，用同一个 project 重新应用上一健康的 Compose 配置及配套的 digest 对。若已执行不兼容迁移或可能影响新写入数据，按下文「回退」处理，不能只换镜像。
+此处最多等待 10 分钟让容器通过健康检查，通过就立即返回；镜像已在 Actions 构建，这里不编译。任一步失败即停；Compose 可能已替换部分容器。等待超时不等于已回退：保持维护状态，先在受管入口检查 `dc ps` 和 `dc logs --tail 100 api web`，确认是启动慢还是健康检查失败，再决定复验或回退。不要盲目重跑或开放流量。用受限入口核对 SPA、经 Web 代理的鉴权 API 和所用集成，确认后才记录为当前健康版本、开放流量。数据库和配置能安全回退时，用同一个 project 重新应用上一健康的 Compose 配置及配套的 digest 对。若已执行不兼容迁移或可能影响新写入数据，按下文「回退」处理，不能只换镜像。
 
 ### 运行配置由管理员手动交付
 
@@ -85,7 +85,7 @@ dc ps
    bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN
    dc run --rm --no-deps -T api sh -ec 'test -r "$RINTO_STORAGE_ROOT" && test -w "$RINTO_STORAGE_ROOT" && test -x "$RINTO_STORAGE_ROOT"'
    dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh
-   dc up -d --pull never --wait --wait-timeout 240
+   dc up -d --pull never --wait --wait-timeout 600
    dc ps
    ```
 
