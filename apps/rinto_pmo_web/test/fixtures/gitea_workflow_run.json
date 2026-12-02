@@ -1,0 +1,29 @@
+{
+  "action": "in_progress",
+  "workflow": {
+    "id": "ci.yml",
+    "name": "CI",
+    "path": ".gitea/workflows/ci.yml",
+    "state": "active"
+  },
+  "workflow_run": {
+    "id": 271,
+    "html_url": "https://upstream.example/git/rinto/example/actions/runs/271",
+    "display_title": "Example commit title (not the workflow name)",
+    "path": "ci.yml@refs/heads/main",
+    "event": "push",
+    "run_attempt": 1,
+    "run_number": 42,
+    "status": "in_progress",
+    "previous_attempt_url": null
+  },
+  "repository": {
+    "id": 17,
+    "full_name": "rinto/example",
+    "html_url": "https://gitea.example/git/rinto/example"
+  },
+  "sender": {
+    "id": 8,
+    "login": "fixture-user"
+  }
+}
