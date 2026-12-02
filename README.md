@@ -27,6 +27,10 @@ pair with, see [development pairing](deploy/dev/README.md).
 
 Before applying migration `20261201190530`, back up the database and stop all old PMO nodes and workers. Deploy the matching frontend and backend together. This migration removes Git credentials, registrations and task mappings; there is no compatibility period. Rollback requires restoring the backup and the prior application versions. Task and document history is preserved. Remote repositories and old on-disk working copies are not touched.
 
+## Unified notifications
+
+See [event contracts, rule configuration, and local verification](apps/rinto_pmo/EVENT_BUS.md). The internal event intake is `POST /webhook`; it never chooses a default bot.
+
 ## Document publication webhooks
 
 Rules and delivery history use the existing API token. A new installation has

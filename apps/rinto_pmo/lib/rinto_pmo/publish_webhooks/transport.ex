@@ -10,17 +10,22 @@ defmodule RintoPMO.PublishWebhooks.Transport do
     start = System.monotonic_time(:millisecond)
 
     outcome =
-      with {:ok, url} <- Destination.open(attempt.destination),
-           {:ok, uri, ip} <- Destination.resolve(url) do
-        post(uri, ip, delivery)
-      end
+      post_json(attempt.destination, delivery.id, delivery.body)
 
     outcome
     |> result()
     |> Map.put(:duration_ms, System.monotonic_time(:millisecond) - start)
   end
 
-  defp post(uri, ip, delivery) do
+  @doc "POST one JSON body to a protected, address-pinned destination without following redirects or retrying."
+  def post_json(destination, delivery_id, body) do
+    with {:ok, url} <- Destination.open(destination),
+         {:ok, uri, ip} <- Destination.resolve(url) do
+      post(uri, ip, delivery_id, body)
+    end
+  end
+
+  defp post(uri, ip, delivery_id, body) do
     # Keep the approved numeric address for the socket and the original name
     # for Host and TLS validation. No second DNS lookup chooses the peer.
     pinned = %{uri | host: ip |> :inet.ntoa() |> List.to_string()}
@@ -41,11 +46,11 @@ defmodule RintoPMO.PublishWebhooks.Transport do
     Req.post(
       url: pinned,
       finch: [name: @finch, pool_tag: uri.host, pool_timeout: 5_000],
-      body: delivery.body,
+      body: body,
       headers: [
         {"host", authority(uri)},
         {"content-type", "application/json"},
-        {"idempotency-key", delivery.id}
+        {"idempotency-key", delivery_id}
       ],
       redirect: false,
       retry: false,

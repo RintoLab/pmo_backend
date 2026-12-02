@@ -3,6 +3,8 @@ defmodule RintoPMO.EventBus.Delivery do
   use Ecto.Schema
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "bus_deliveries" do
+    field :rule_id, :binary_id
+    field :attempt_offset, :integer, default: 0
     field :instance_id, :binary_id
     field :target_id, :binary_id
     field :channel, :string

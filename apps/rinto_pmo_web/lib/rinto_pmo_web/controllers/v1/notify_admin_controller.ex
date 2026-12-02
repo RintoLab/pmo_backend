@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Binding, Onboarding}
+  alias RintoPMO.Notify.{Binding, Onboarding, Retirement}
   alias RintoPMOWeb.NotifyResponse
 
   plug :relay_enabled
@@ -11,6 +11,13 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
   def index(conn, _params), do: json(conn, %{bots: Enum.map(Notify.bots(), &bot_view/1)})
 
   def show(conn, %{"id" => id}), do: respond(conn, Notify.bot(id), 200, &bot_view/1)
+
+  def delete(conn, %{"id" => id}) do
+    case Retirement.delete(id) do
+      {:ok, :deleted} -> send_resp(conn, 204, "")
+      {:error, reason} -> NotifyResponse.error(conn, reason)
+    end
+  end
 
   def create_registration(conn, _params) do
     case conn.body_params do
@@ -38,10 +45,6 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
     binding_action(conn, id, &Onboarding.test_delivery/2, 202, &bot_view/1)
   end
 
-  def set_default(conn, %{"id" => id}) do
-    binding_action(conn, id, &Notify.set_default/2, 200, &bot_view/1)
-  end
-
   defp binding_action(conn, id, action, status, presenter) do
     case conn.body_params do
       %{"binding_version" => version} = fields
@@ -60,7 +63,7 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
 
   defp bot_view(bot) do
     fields =
-      Map.take(bot, [:id, :name, :state, :default, :binding_version, :test_id, :error_code])
+      Map.take(bot, [:id, :name, :state, :binding_version, :test_id, :error_code])
 
     challenge_expires_at =
       if bot.challenge_digest && DateTime.after?(bot.challenge_expires_at, Notify.now()),

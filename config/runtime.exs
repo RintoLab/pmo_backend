@@ -1,5 +1,11 @@
 import Config
 
+config :rinto_pmo, :event_links, %{
+  "document" => System.get_env("RINTO_BUS_DOCUMENT_LINK_PREFIX"),
+  "issue" => System.get_env("RINTO_BUS_ISSUE_LINK_PREFIX"),
+  "chat" => System.get_env("RINTO_BUS_CHAT_LINK_PREFIX")
+}
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration
@@ -319,42 +325,9 @@ if config_env() == :prod do
 end
 
 if config_env() != :test do
-  relay_origins =
-    System.get_env("RINTO_NOTIFY_LINK_ORIGINS", "")
-    |> String.split(",", trim: true)
-    |> Enum.map(fn origin ->
-      text = String.trim(origin)
-
-      case URI.new(text) do
-        {:ok,
-         %URI{
-           scheme: "https",
-           host: host,
-           userinfo: nil,
-           port: port,
-           path: path,
-           query: nil,
-           fragment: nil
-         }}
-        when is_binary(host) and host != "" and port in 1..65535 and path in [nil, "", "/"] ->
-          {String.downcase(host), port}
-
-        _invalid ->
-          raise "RINTO_NOTIFY_LINK_ORIGINS must contain HTTPS origins"
-      end
-    end)
-
-  rate_limit =
-    case Integer.parse(System.get_env("RINTO_NOTIFY_RATE_LIMIT", "5")) do
-      {value, ""} when value > 0 -> value
-      _invalid -> raise "RINTO_NOTIFY_RATE_LIMIT must be a positive integer"
-    end
-
   config :rinto_pmo, RintoPMO.Notify,
     enabled: System.get_env("RINTO_NOTIFY_ENABLED") in ["1", "true"],
     key_file: System.get_env("RINTO_NOTIFY_KEY_FILE"),
-    link_origins: relay_origins,
-    rate_limit: rate_limit,
     tenant_key: System.get_env("RINTO_NOTIFY_TENANT_KEY"),
     operator_email: System.get_env("RINTO_NOTIFY_OPERATOR_EMAIL")
 end

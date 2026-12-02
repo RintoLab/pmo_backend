@@ -10,9 +10,9 @@ defmodule RintoPMOWeb.Router do
     plug RintoPMOWeb.Plugs.ActorToken
   end
 
-  scope "/notify", RintoPMOWeb do
-    post "/", NotifyController, :create
-    get "/:id", NotifyController, :show
+  scope "/", RintoPMOWeb do
+    post "/webhook", WebhookController, :create
+    get "/notify/:id", NotifyController, :show
   end
 
   scope "/api/v1", RintoPMOWeb.V1 do
@@ -30,10 +30,22 @@ defmodule RintoPMOWeb.Router do
     get "/notify/registrations/:id", NotifyAdminController, :registration
     get "/notify/bots", NotifyAdminController, :index
     get "/notify/bots/:id", NotifyAdminController, :show
+    delete "/notify/bots/:id", NotifyAdminController, :delete
     post "/notify/bots/:id/binding", NotifyAdminController, :challenge
     post "/notify/bots/:id/revoke-binding", NotifyAdminController, :revoke
     post "/notify/bots/:id/test", NotifyAdminController, :test_delivery
-    put "/notify/bots/:id/default", NotifyAdminController, :set_default
+    get "/notifications/events", NotificationController, :events
+    get "/notifications/targets", NotificationController, :targets
+    post "/notifications/targets", NotificationController, :register
+    put "/notifications/targets/:id", NotificationController, :edit_target
+    post "/notifications/targets/:id/test", NotificationController, :test_target
+    get "/notifications/rules", NotificationController, :rules
+    post "/notifications/rules", NotificationController, :create
+    put "/notifications/rules/:id", NotificationController, :update
+    patch "/notifications/rules/:id", NotificationController, :toggle
+    get "/notifications/rules/:id/history", NotificationController, :history
+    post "/notifications/rules/:id/deliveries/:delivery_id/retry", NotificationController, :retry
+    get "/notifications/receipts/:id", NotificationController, :receipt
 
     get "/confirmation-session", KnowledgeController, :confirmation_configuration
     post "/confirmation-session", KnowledgeController, :confirmation_session

@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.NotifyControllerTest do
 
   import ExUnit.CaptureLog
 
+  alias RintoPMO.LegacyRelay
   alias RintoPMO.{Notify, Repo}
   alias RintoPMO.Notify.{Bot, Vault}
 
@@ -30,7 +31,7 @@ defmodule RintoPMOWeb.NotifyControllerTest do
     :ok
   end
 
-  test "internal backup can submit, replay or fetch a delivered Feishu receipt without a token" do
+  test "in-flight legacy deliveries still retry and remain queryable" do
     {:ok, encrypted} = Vault.seal("fixture-secret", "http-bot")
 
     Repo.insert!(%Bot{
@@ -72,21 +73,20 @@ defmodule RintoPMOWeb.NotifyControllerTest do
       body: "归档未完成，请检查备份任务。"
     }
 
-    accepted = post_json("/notify", body)
+    # Seed a delivery admitted before the endpoint was retired.
+    {:ok, {delivery, false}} =
+      LegacyRelay.submit(Map.new(body, fn {k, v} -> {Atom.to_string(k), v} end))
 
-    assert %{"id" => id, "status" => "queued", "duplicate" => false} =
-             json_response(accepted, 202)
-
-    assert [location] = get_resp_header(accepted, "location")
-    assert location == "/notify/#{id}"
+    id = delivery.id
+    location = "/notify/#{id}"
     assert %{failure: 1} = Oban.drain_queue(queue: :notify)
 
     assert %{
              "id" => ^id,
              "status" => "retry_wait",
              "attempts" => 1,
-             "next_attempt_at" => next,
-             "error_code" => "feishu_rate_limited"
+             "error_code" => "feishu_rate_limited",
+             "next_attempt_at" => next
            } = build_conn() |> get(location) |> json_response(200)
 
     assert {:ok, cutoff, 0} = DateTime.from_iso8601(next)
@@ -98,25 +98,11 @@ defmodule RintoPMOWeb.NotifyControllerTest do
              build_conn() |> get(location) |> json_response(200)
 
     assert is_binary(sent_at)
-    assert %{"id" => ^id, "duplicate" => true} = post_json("/notify", body) |> json_response(200)
-    assert %{success: 0} = Oban.drain_queue(queue: :notify, with_scheduled: true)
     assert Agent.get(calls, & &1) == 2
-
-    assert %{"error" => %{"code" => "idempotency_conflict", "request_id" => request_id}} =
-             post_json("/notify", %{body | body: "内容变更"}) |> json_response(409)
-
-    assert is_binary(request_id)
   end
 
-  test "uses the relay error envelope for malformed JSON, invalid fields and missing IDs" do
-    assert %{"error" => %{"code" => "invalid_json"}} =
-             build_conn()
-             |> put_req_header("content-type", "application/json")
-             |> post("/notify", "{")
-             |> json_response(400)
-
-    assert %{"error" => %{"code" => "invalid_fields"}} =
-             post_json("/notify", %{agent_id: "unexpected"}) |> json_response(422)
+  test "old POST is not routed; old receipt IDs remain queryable" do
+    assert post_json("/notify", %{}).status == 404
 
     assert %{"error" => %{"code" => "not_found"}} =
              build_conn() |> get("/notify/missing") |> json_response(404)

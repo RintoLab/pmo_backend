@@ -5,6 +5,7 @@ defmodule RintoPMO.EventBus.Channel do
   immutable destination identities, not addresses supplied by the envelope.
   An adapter must check any channel-specific authorization before use.
   """
+  @type result :: :ok | {:error, :rejected | :temporary | :unknown}
   @callback send_event(target_id :: binary(), delivery_id :: binary(), envelope :: map()) ::
-              :ok | {:error, :rejected | :temporary | :unknown}
+              result() | {:observed, result(), map()}
 end

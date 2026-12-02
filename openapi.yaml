@@ -6,7 +6,7 @@ info:
 
 
     Endpoints under /api/v1 require the actor token as `Authorization: Bearer <token>`.
-    The /notify relay endpoints use the deployment's trusted internal ingress.
+    POST /webhook and legacy GET /notify/{id} use trusted internal ingress only.
 
 
     The token is configuration, not something this API issues: one value agreed
@@ -105,32 +105,24 @@ tags:
 - name: Knowledge Library
   description: Habits, published skill provenance and project facts.
 paths:
-  /notify:
+  /webhook:
     post:
-      tags: [Notify Relay]
-      operationId: submitNotification
-      summary: Accept a notification for the default Feishu bot
+      tags: [Notifications]
+      operationId: submitBusinessEvent
+      summary: Accept a declared external event; does not confirm delivery
       servers: [{url: '/'}]
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/NotificationInput'}
+            schema: {$ref: '#/components/schemas/ConversationEvent'}
       responses:
         '202': {$ref: '#/components/responses/NotificationAccepted'}
         '200': {$ref: '#/components/responses/NotificationAccepted'}
         '400': {$ref: '#/components/responses/NotifyError'}
         '409': {$ref: '#/components/responses/NotifyError'}
         '422': {$ref: '#/components/responses/NotifyError'}
-        '429':
-          description: The rolling recipient quota is full
-          headers:
-            Retry-After:
-              schema: {type: integer, minimum: 1}
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/NotifyError'}
         '503': {$ref: '#/components/responses/NotifyError'}
   /notify/{id}:
     get:
@@ -209,6 +201,33 @@ paths:
         '404': {$ref: '#/components/responses/NotifyError'}
         '401':
           description: The request does not have a valid PMO actor token
+    delete:
+      tags: [Notify Relay]
+      operationId: deleteNotifyBot
+      summary: Remove a bot from PMO while preserving delivery history
+      description: Does not delete the Feishu application or change any rule.
+      parameters: [{$ref: '#/components/parameters/NotifyID'}]
+      responses:
+        '204':
+          description: Bot removed from PMO
+        '401':
+          description: The request does not have a valid PMO actor token
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '409':
+          description: An enabled or disabled rule references the bot, or a delivery is in flight
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyBotDeleteConflict'}
+              example:
+                error:
+                  code: bot_in_use
+                  message: The bot is still referenced by notification rules.
+                  request_id: request-fixture
+                  details:
+                    rules:
+                      - {id: 24527b9b-dc78-401c-8190-7242a761b11e, name: Ops, enabled: false}
+                    in_flight: false
+        '503': {$ref: '#/components/responses/NotifyError'}
   /notify/bots/{id}/binding:
     post:
       tags: [Notify Relay]
@@ -275,28 +294,206 @@ paths:
         '409': {$ref: '#/components/responses/NotifyError'}
         '401':
           description: The request does not have a valid PMO actor token
-  /notify/bots/{id}/default:
-    put:
-      tags: [Notify Relay]
-      operationId: setDefaultNotifyBot
-      parameters: [{$ref: '#/components/parameters/NotifyID'}]
+  /notifications/events:
+    get:
+      tags: [Notifications]
+      operationId: getNotificationEvents
+      summary: Read predefined event keys and normalized sources
+      responses:
+        '200':
+          description: Read predefined event keys and normalized sources
+          content:
+            application/json:
+              schema: {type: object, required: [events], properties: {events: {type: array, items: {type: object, required: [source, type], properties: {source: {type: string}, type: {type: string}}}}}}
+        '401': {$ref: '#/components/responses/NotifyError'}
+  /notifications/targets:
+    get:
+      tags: [Notifications]
+      operationId: listNotificationTargets
+      summary: List target versions and readiness without address secrets
+      responses:
+        '200':
+          description: List target versions and readiness without address secrets
+          content:
+            application/json:
+              schema: {type: object, required: [targets], properties: {targets: {type: array, items: {$ref: '#/components/schemas/BusTarget'}}}}
+        '401': {$ref: '#/components/responses/NotifyError'}
+    post:
+      tags: [Notifications]
+      operationId: registerNotificationTarget
+      summary: Register webhook or ready bot binding
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/NotifyBindingAction'}
+            schema: {$ref: '#/components/schemas/BusTargetInput'}
       responses:
-        '200':
-          description: Operation completed
+        '201':
+          description: Register webhook or ready bot binding
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/NotifyBot'}
+              schema: {$ref: '#/components/schemas/BusTarget'}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '409': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/NotifyError'}
         '503': {$ref: '#/components/responses/NotifyError'}
+  /notifications/targets/{id}:
+    put:
+      tags: [Notifications]
+      operationId: editNotificationWebhook
+      summary: Rename or replace address for future routing
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string}, destination_url: {type: string, format: uri, writeOnly: true}}}
+      responses:
+        '200':
+          description: Rename or replace address for future routing
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BusTarget'}
+        '401': {$ref: '#/components/responses/NotifyError'}
         '404': {$ref: '#/components/responses/NotifyError'}
         '422': {$ref: '#/components/responses/NotifyError'}
+        '503': {$ref: '#/components/responses/NotifyError'}
+  /notifications/targets/{id}/test:
+    post:
+      tags: [Notifications]
+      operationId: testNotificationWebhook
+      summary: Post a probe without generating business history
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      responses:
+        '200':
+          description: Post a probe without generating business history
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BusProbe'}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+  /notifications/rules:
+    get:
+      tags: [Notifications]
+      operationId: listNotificationRules
+      summary: List named rules with latest trigger summary
+      responses:
+        '200':
+          description: List named rules with latest trigger summary
+          content:
+            application/json:
+              schema: {type: object, required: [rules], properties: {rules: {type: array, items: {$ref: '#/components/schemas/BusRule'}}}}
+        '401': {$ref: '#/components/responses/NotifyError'}
+    post:
+      tags: [Notifications]
+      operationId: createNotificationRule
+      summary: Create a named multi-event multi-target rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BusRuleInput'}
+      responses:
+        '201':
+          description: Create a named multi-event multi-target rule
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BusRule'}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/NotifyError'}
+  /notifications/rules/{id}:
+    put:
+      tags: [Notifications]
+      operationId: updateNotificationRule
+      summary: Replace this rule only
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BusRuleInput'}
+      responses:
+        '200':
+          description: Replace this rule only
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BusRule'}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/NotifyError'}
+    patch:
+      tags: [Notifications]
+      operationId: toggleNotificationRule
+      summary: Enable or disable this rule without deleting history
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}
+      responses:
+        '200':
+          description: Enable or disable this rule without deleting history
+          content:
+            application/json:
+              schema: {type: object, required: [id, enabled], properties: {id: {type: string, format: uuid}, enabled: {type: boolean}}}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/NotifyError'}
+  /notifications/rules/{id}/history:
+    get:
+      tags: [Notifications]
+      operationId: getNotificationRuleHistory
+      summary: Read up to 50 triggers newest first with per-target attempts
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Read up to 50 triggers newest first with per-target attempts
+          content:
+            application/json:
+              schema: {type: object, required: [triggers, offset], properties: {triggers: {type: array, items: {$ref: '#/components/schemas/BusTrigger'}}, offset: {type: integer}}}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/NotifyError'}
+  /notifications/rules/{id}/deliveries/{delivery_id}/retry:
+    post:
+      tags: [Notifications]
+      operationId: retryNotificationDelivery
+      summary: Retry only this failed delivery with the same version and delivery ID
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+        - {in: path, name: delivery_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202':
+          description: Retry only this failed delivery with the same version and delivery ID
+          content:
+            application/json:
+              schema: {type: object, required: [delivery_id, state], properties: {delivery_id: {type: string, format: uuid}, state: {type: string}}}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
         '409': {$ref: '#/components/responses/NotifyError'}
-        '401':
-          description: The request does not have a valid PMO actor token
+  /notifications/receipts/{id}:
+    get:
+      tags: [Notifications]
+      operationId: getBusReceipt
+      summary: Read routing and per-target results
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      responses:
+        '200':
+          description: Read routing and per-target results
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BusReport'}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
   /confirmation-session:
     get:
       tags: ["Knowledge Library"]
@@ -5392,19 +5589,13 @@ components:
                   id: {type: string, format: uuid}
                   status: {type: string, enum: [queued]}
     NotificationAccepted:
-      description: New notification (202) or replay of the original (200)
+      description: Stored (202) or identical replay (200); not a delivery report
       headers:
         Location:
-          schema: {type: string, example: /notify/51a4736c-1aaf-4d8d-8bc1-0874ab9cc6b9}
+          schema: {type: string, example: /api/v1/notifications/receipts/51a4736c-1aaf-4d8d-8bc1-0874ab9cc6b9}
       content:
         application/json:
-          schema:
-            type: object
-            required: [id, status, duplicate]
-            properties:
-              id: {type: string, format: uuid}
-              status: {$ref: '#/components/schemas/NotificationStatus'}
-              duplicate: {type: boolean}
+          schema: {type: object, required: [receipt_id, duplicate], properties: {receipt_id: {type: string, format: uuid}, duplicate: {type: boolean}}}
     NotifyError:
       description: Notification relay refusal
       content:
@@ -5644,24 +5835,131 @@ components:
           type: array
           minItems: 1
           items: {type: string, format: uuid}
-    NotificationInput:
+    ConversationEvent:
       type: object
       additionalProperties: false
-      required: [source, event_id, category, title, body]
+      required: [source, event_id, type, payload]
       properties:
-        source: {type: string, pattern: '^[a-z0-9._-]{1,64}$'}
-        event_id: {type: string, minLength: 1, maxLength: 160}
-        category: {type: string, pattern: '^[a-z0-9._-]{1,64}$'}
-        title: {type: string, minLength: 1, maxLength: 60}
-        body: {type: string, minLength: 1, maxLength: 160}
-        urgency: {type: string, enum: [normal, urgent], default: normal}
-        link:
+        source: {type: string, minLength: 1, description: Nonblank declaration; not an authenticated identity}
+        event_id: {type: string, minLength: 1, description: Sender key (up to 512 UTF-8 bytes)}
+        type: {type: string, enum: [conversation.stage_completed]}
+        payload:
           type: object
           additionalProperties: false
-          required: [label, url]
+          required: [context, agent_id]
           properties:
-            label: {type: string, minLength: 1, maxLength: 30}
-            url: {type: string, format: uri, maxLength: 2048, description: Configured HTTPS origin}
+            context:
+              type: object
+              additionalProperties: false
+              required: [type, id]
+              properties:
+                type: {type: string, enum: [issue, chat]}
+                id: {type: string, minLength: 1}
+            agent_id: {type: string, minLength: 1}
+            summary: {type: string}
+    BusTargetInput:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [channel, name, destination_url]
+          properties:
+            channel: {type: string, enum: [webhook]}
+            name: {type: string}
+            destination_url: {type: string, format: uri, writeOnly: true}
+        - type: object
+          additionalProperties: false
+          required: [channel, bot_id]
+          properties:
+            channel: {type: string, enum: [feishu]}
+            bot_id: {type: string, format: uuid}
+    BusProbe:
+      type: object
+      nullable: true
+      required: [at, succeeded]
+      properties:
+        at: {type: string, format: date-time}
+        succeeded: {type: boolean}
+        http_status: {type: integer}
+        reason: {type: string}
+    BusTarget:
+      type: object
+      required: [id, version_id, name, ready, channel, enabled, host, bot_id, binding_version, last_test]
+      properties:
+        id: {type: string, format: uuid}
+        version_id: {type: string, format: uuid}
+        channel: {type: string}
+        name: {type: string, nullable: true}
+        ready: {type: boolean}
+        rule_count: {type: integer, description: Present when listing targets; counts distinct named rules}
+        enabled: {type: boolean}
+        host: {type: string, nullable: true}
+        bot_id: {type: string, format: uuid, nullable: true}
+        binding_version: {type: integer, nullable: true}
+        last_test: {$ref: '#/components/schemas/BusProbe'}
+    BusRuleInput:
+      type: object
+      required: [name, enabled, events, target_ids]
+      properties:
+        name: {type: string, minLength: 1}
+        enabled: {type: boolean}
+        events: {type: array, minItems: 1, items: {type: string, enum: [conversation.stage_completed, document.created, document.published]}}
+        target_ids: {type: array, minItems: 1, items: {type: string, format: uuid}}
+    BusRule:
+      allOf:
+        - {$ref: '#/components/schemas/BusRuleInput'}
+        - type: object
+          required: [id]
+          properties:
+            id: {type: string, format: uuid}
+            latest: {$ref: '#/components/schemas/BusTrigger'}
+    BusTrigger:
+      type: object
+      nullable: true
+      properties:
+        rule_id: {type: string, format: uuid}
+        instance_id: {type: string, format: uuid}
+        triggered_at: {type: string, format: date-time}
+        receipt_id: {type: string, format: uuid}
+        source: {type: string}
+        type: {type: string}
+        event_id: {type: string}
+        state: {type: string, enum: [processing, succeeded, failed, partial_failure]}
+        total: {type: integer}
+        succeeded: {type: integer}
+        deliveries: {type: array, items: {$ref: '#/components/schemas/BusDelivery'}}
+    BusAttempt:
+      type: object
+      properties:
+        delivery_id: {type: string, format: uuid}
+        number: {type: integer}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time, nullable: true}
+        state: {type: string}
+        reason: {type: string, nullable: true}
+        detail: {type: object, nullable: true, properties: {http_status: {type: integer}, message_id: {type: string}}}
+    BusDelivery:
+      type: object
+      required: [rule_id, delivery_id, target_id, version_id, channel, state, attempts, reason, uncertain, next_attempt_at]
+      properties:
+        rule_id: {type: string, format: uuid, nullable: true}
+        delivery_id: {type: string, format: uuid}
+        target_id: {type: string, format: uuid}
+        version_id: {type: string, format: uuid}
+        channel: {type: string}
+        state: {type: string}
+        attempts: {type: integer}
+        reason: {type: string, nullable: true}
+        uncertain: {type: boolean}
+        next_attempt_at: {type: string, format: date-time, nullable: true}
+        attempt_log: {type: array, items: {$ref: '#/components/schemas/BusAttempt'}}
+    BusReport:
+      type: object
+      required: [receipt_id, accepted_at, processing, deliveries]
+      properties:
+        receipt_id: {type: string, format: uuid}
+        accepted_at: {type: string, format: date-time}
+        processing: {type: object, required: [state, reason, next_attempt_at], properties: {state: {type: string}, reason: {type: string, nullable: true}, next_attempt_at: {type: string, format: date-time, nullable: true}}}
+        deliveries: {type: array, items: {$ref: '#/components/schemas/BusDelivery'}}
     NotificationStatus:
       type: string
       enum: [queued, sending, retry_wait, sent, failed, unknown]
@@ -5710,6 +6008,32 @@ components:
             code: {type: string}
             message: {type: string}
             request_id: {type: string}
+    NotifyBotDeleteConflict:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id, details]
+          properties:
+            code: {type: string, enum: [bot_in_use, bot_delivery_in_flight]}
+            message: {type: string}
+            request_id: {type: string}
+            details:
+              type: object
+              required: [rules, in_flight]
+              properties:
+                rules:
+                  type: array
+                  description: Referencing rules, including disabled rules
+                  items:
+                    type: object
+                    required: [id, name, enabled]
+                    properties:
+                      id: {type: string, format: uuid}
+                      name: {type: string}
+                      enabled: {type: boolean}
+                in_flight: {type: boolean, description: A bot test or business delivery is non-terminal or has an active job}
     NotifyRegistrationInput:
       type: object
       additionalProperties: false
@@ -5758,12 +6082,11 @@ components:
           items: {$ref: '#/components/schemas/NotifyBot'}
     NotifyBot:
       type: object
-      required: [id, name, state, default, binding_version, test_id, error_code, challenge_expires_at]
+      required: [id, name, state, binding_version, test_id, error_code, challenge_expires_at]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
         state: {type: string, enum: [needs_binding, testing, blocked, ready]}
-        default: {type: boolean}
         binding_version: {type: integer, minimum: 0}
         test_id: {type: string, format: uuid, nullable: true}
         error_code:

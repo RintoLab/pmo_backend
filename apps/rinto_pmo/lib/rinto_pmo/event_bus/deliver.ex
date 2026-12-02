@@ -2,12 +2,12 @@ defmodule RintoPMO.EventBus.Deliver do
   @moduledoc "Executes just one target, using the scheduling budget of its original job."
   use Oban.Worker, queue: :default, max_attempts: 5
   import Ecto.Query
-  alias RintoPMO.EventBus.{Delivery, Instance, Receipt, Target}
+  alias RintoPMO.EventBus.{Attempt, Delivery, Instance, Receipt, Target}
   alias RintoPMO.Repo
 
   @impl true
   def perform(%Oban.Job{args: %{"delivery_id" => id}} = job) do
-    case Repo.transact(fn -> prepare(id, job.attempt) end) do
+    case Repo.transact(fn -> prepare(id, job) end) do
       {:ok, :skip} ->
         :ok
 
@@ -20,10 +20,13 @@ defmodule RintoPMO.EventBus.Deliver do
     end
   end
 
-  defp prepare(id, attempt) do
+  defp prepare(id, job) do
     delivery = Repo.one!(from d in Delivery, where: d.id == ^id, lock: "FOR UPDATE")
 
-    if delivery.outcome in ["succeeded", "failed", "unconfirmed"] or delivery.attempts >= attempt do
+    attempt = delivery.attempt_offset + job.attempt
+
+    if job.id != delivery.job_id or delivery.outcome in ["succeeded", "failed", "unconfirmed"] or
+         delivery.attempts >= attempt do
       {:ok, :skip}
     else
       authorize(delivery, attempt)
@@ -45,6 +48,7 @@ defmodule RintoPMO.EventBus.Deliver do
             select: map(r, [:source, :event_id, :type, :payload])
         )
 
+      log_attempt(d, attempt, "sending", nil)
       # Commit before I/O. A crash before recording the reply is not evidence of refusal.
       Repo.update!(
         Ecto.Changeset.change(d,
@@ -63,6 +67,8 @@ defmodule RintoPMO.EventBus.Deliver do
   end
 
   defp stop(d, attempt, reason) do
+    log_attempt(d, attempt, terminal(d.uncertain), reason)
+
     Repo.update!(
       Ecto.Changeset.change(d, attempts: attempt, outcome: terminal(d.uncertain), reason: reason)
     )
@@ -71,14 +77,48 @@ defmodule RintoPMO.EventBus.Deliver do
   end
 
   defp finish(d, job, result, previously_uncertain) do
+    {result, detail} = observation(result)
     {attrs, reply} = outcome(result, job, previously_uncertain)
-    # A stale attempt cannot overwrite a newer result.
-    Repo.update_all(
-      from(row in Delivery, where: row.id == ^d.id and row.attempts == ^job.attempt),
-      set: attrs
-    )
+    number = d.attempt_offset + job.attempt
+    # Fence the result by both the job and global attempt number.
+    {:ok, _} =
+      Repo.transact(fn ->
+        Repo.update_all(
+          from(row in Delivery,
+            where: row.id == ^d.id and row.job_id == ^job.id and row.attempts == ^number
+          ),
+          set: attrs
+        )
+
+        Repo.update_all(from(a in Attempt, where: a.delivery_id == ^d.id and a.number == ^number),
+          set: [
+            state: attrs[:outcome],
+            reason: attrs[:reason],
+            detail: detail,
+            finished_at: DateTime.utc_now()
+          ]
+        )
+
+        {:ok, :recorded}
+      end)
 
     reply
+  end
+
+  defp observation({:observed, result, detail}), do: {result, detail}
+  defp observation(result), do: {result, nil}
+
+  defp log_attempt(delivery, number, state, reason) do
+    now = DateTime.utc_now()
+
+    Repo.insert!(%Attempt{
+      delivery_id: delivery.id,
+      number: number,
+      started_at: now,
+      finished_at: if(state != "sending", do: now),
+      state: state,
+      reason: reason
+    })
   end
 
   defp outcome(:ok, _, _), do: {[outcome: "succeeded", uncertain: false, reason: nil], :ok}
