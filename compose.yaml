@@ -29,17 +29,14 @@ services:
     image: ${PMO_FRONTEND_IMAGE:?set the frontend image reference}
     depends_on:
       api: {condition: service_healthy}
-    volumes:
-      - type: bind
-        source: ${PMO_RUNTIME_CONFIG:?set the browser runtime-config.js file path}
-        target: /usr/share/nginx/html/runtime-config.js
-        read_only: true
-        bind: {create_host_path: false}
+    env_file:
+      - path: ${PMO_FRONTEND_ENV:?set the frontend KEY=value file path}
+        format: raw
     ports:
       - "127.0.0.1:${PMO_WEB_PORT-8080}:80"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/index.html && wget -q -O /dev/null http://127.0.0.1/runtime-config.js"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/index.html && wget -q -O /dev/null http://127.0.0.1/config.json"]
       interval: 10s
       timeout: 5s
       retries: 6

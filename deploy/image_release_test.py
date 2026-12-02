@@ -111,6 +111,11 @@ fi''',
 esac''',
             "uname": 'test "$*" = -m; echo x86_64',
         }
+        browser_config_inputs = (
+            "src/runtime-config.mjs",
+            "deploy/nginx/write-config.mjs",
+            "deploy/nginx/40-browser-config.sh",
+        )
         for component, (step, expected) in INPUTS.items():
             with self.subTest(component=component), TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -119,6 +124,10 @@ esac''',
                 (root / "deploy/nginx").mkdir(parents=True)
                 for f in (src / "deploy/nginx").glob("*.conf*"):
                     (root / "deploy/nginx" / f.name).write_bytes(f.read_bytes())
+                if component == "frontend":
+                    for name in browser_config_inputs:
+                        (root / name).parent.mkdir(parents=True, exist_ok=True)
+                        (root / name).write_bytes((src / name).read_bytes())
                 (root / ".env").touch()
                 env = self.mock_env(root, scripts)
                 jobs = self.workflows[component]["jobs"]
@@ -134,6 +143,8 @@ esac''',
                         self.assertTrue(artifact.mode & 0o111)
                     else:
                         self.assertIn("context/deploy/nginx/compose-upstream.conf", archive.getnames())
+                        for name in browser_config_inputs:
+                            self.assertIn(f"context/{name}", archive.getnames())
 
     def test_publish_matrix(self):
         # Outcome: push the tag, skip without Docker (None), or reject before Docker (False).
