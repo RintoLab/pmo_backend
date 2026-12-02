@@ -81,18 +81,55 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     for id <- ["bad-id", Ecto.UUID.generate()] do
       assert %{status: 404, body: %{"error" => %{"code" => "not_found"}}} =
-               Req.post!(inbound_url(url, "/webhooks/#{id}?id=#{Path.basename(first)}"),
-                 json: Map.put(body, "id", Path.basename(second))
+               gitea_post(
+                 inbound_url(url, "/webhooks/#{id}?id=#{Path.basename(first)}"),
+                 Map.put(body, "id", Path.basename(second)),
+                 "workflow_run"
                )
     end
 
-    assert %{status: 422} = Req.post!(url, json: body)
-    assert %{status: 204} = Req.post!(inbound_url(url, first), json: event("issue"))
-    assert %{success: 0} = drain()
-    assert Repo.aggregate(RintoPMO.EventBus.Receipt, :count) == 0
+    assert %{status: 422} = gitea_post(url, body, "workflow_run")
+    assert %{status: 422} = Req.post!(inbound_url(url, first), json: event("issue"))
+    assert_no_gitea_notification()
 
     # Identical Gitea run IDs can occur in two configured sources.
-    refute submit(inbound_url(url, first), body) == submit(inbound_url(url, second), body)
+    refute submit_gitea(inbound_url(url, first), body) ==
+             submit_gitea(inbound_url(url, second), body)
+  end
+
+  @tag :tmp_dir
+  test "the native Gitea event header decides whether a valid start body is admitted", %{
+    ingress: ingress,
+    tmp_dir: dir
+  } do
+    configure_bots(dir)
+    stub_feishu()
+    target_id = register(%{channel: "feishu", bot_id: bot("A").id})
+    rule([target_id], [@gitea_started])
+    url = inbound_url(ingress, inbound_webhook())
+    body = gitea_event("in_progress")
+
+    # Check ignored and rejected deliveries before accepting this same run so
+    # deduplication cannot mask an unintended notification.
+    assert %{status: 204} = gitea_post(url, body, "workflow_job")
+    assert_no_gitea_notification()
+
+    assert %{status: 422, body: %{"error" => %{"code" => "invalid_fields"}}} =
+             Req.post!(url, json: body, headers: [{"x-gitea-delivery", "fixture-delivery"}])
+
+    assert_no_gitea_notification()
+
+    assert %{status: 204} =
+             Req.post!(url,
+               json: body,
+               headers: [{"x-gitea-event", "workflow_run"}, {"x-gitea-event", "workflow_run"}]
+             )
+
+    assert_no_gitea_notification()
+
+    id = submit_gitea(url, body)
+    assert Repo.aggregate(RintoPMO.EventBus.Receipt, :count) == 1
+    assert_gitea_delivery(id, target_id, @gitea_started, "已开始")
   end
 
   @tag :tmp_dir
@@ -115,7 +152,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert_gitea_ignored(url)
 
     start = gitea_event("in_progress")
-    id = submit(url, start)
+    id = submit_gitea(url, start)
 
     # Body declarations and changing delivery IDs do not select the source or key.
     replay =
@@ -129,7 +166,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert_gitea_delivery(id, target_id, @gitea_started, "已开始")
 
     finish = gitea_event("completed", "success")
-    done = submit(url, finish)
+    done = submit_gitea(url, finish)
 
     assert %{status: 200, body: %{"duplicate" => true, "receipt_id" => ^done}} =
              gitea_post(url, finish, "workflow_run", "final-redelivery")
@@ -149,7 +186,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
       body =
         put_in(gitea_event("completed", conclusion), ["workflow_run", "run_attempt"], attempt)
 
-      id = submit(url, body)
+      id = submit_gitea(url, body)
       assert_gitea_delivery(id, target_id, @gitea_completed, label)
     end
 
@@ -178,8 +215,10 @@ defmodule RintoPMOWeb.NotificationBusTest do
                gitea_post(url, payload, "workflow_run")
     end
 
-    assert %{success: 0} = drain()
-    assert Repo.aggregate(RintoPMO.EventBus.Receipt, :count) == 0
+    assert %{status: 422, body: %{"error" => %{"code" => "invalid_fields"}}} =
+             Req.post!(url, json: %{"action" => "completed", "workflow_job" => %{}})
+
+    assert_no_gitea_notification()
   end
 
   @tag :tmp_dir
@@ -624,10 +663,11 @@ defmodule RintoPMOWeb.NotificationBusTest do
       assert %{status: 204} = gitea_post(url, %{"action" => "in_progress", event => %{}}, event)
     end
 
-    assert %{status: 204} =
-             Req.post!(url, json: %{"action" => "completed", "workflow_job" => %{}})
+    assert_no_gitea_notification()
+  end
 
-    assert %{success: 0} = drain()
+  defp assert_no_gitea_notification do
+    assert %{success: 0, failure: 0, cancelled: 0} = drain()
     refute_received {:card, _, _, _}
     assert Repo.aggregate(RintoPMO.EventBus.Receipt, :count) == 0
   end
@@ -704,10 +744,11 @@ defmodule RintoPMOWeb.NotificationBusTest do
   defp status(id),
     do: build_conn() |> authenticate() |> get(@base <> "/receipts/" <> id) |> json_response(200)
 
-  defp submit(url, body) do
-    assert %{status: 202, body: %{"receipt_id" => id, "duplicate" => false}} =
-             Req.post!(url, json: body)
+  defp submit(url, body), do: accepted_receipt(Req.post!(url, json: body))
+  defp submit_gitea(url, body), do: accepted_receipt(gitea_post(url, body, "workflow_run"))
 
+  defp accepted_receipt(response) do
+    assert %{status: 202, body: %{"receipt_id" => id, "duplicate" => false}} = response
     id
   end
 

@@ -131,15 +131,16 @@ paths:
       summary: Accept a native event at a configured internal ingress address
       description: >
         The configuration ID selects the source and parser, not the body. This
-        intranet-only endpoint does not authenticate the sender. For Gitea,
-        X-Gitea-Event may identify the event if present; otherwise the native
-        workflow_run member identifies the envelope. Only starts and completed
-        runs with a supported conclusion are accepted as notification events.
+        intranet-only endpoint does not authenticate the sender. Gitea supplies
+        X-Gitea-Event natively. A missing event header returns 422; the body is
+        not used to infer the event type. Only a single workflow_run header
+        value is eligible for admission; other event types are ignored (204).
+        Only starts and completed runs with a supported conclusion are accepted.
       servers: [{url: '/'}]
       security: []
       parameters:
         - {$ref: '#/components/parameters/NotifyID'}
-        - {in: header, name: X-Gitea-Event, schema: {type: string}}
+        - {in: header, name: X-Gitea-Event, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:

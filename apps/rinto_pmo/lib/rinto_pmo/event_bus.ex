@@ -67,17 +67,18 @@ defmodule RintoPMO.EventBus do
 
   def submit_declared(_), do: {:error, :invalid_fields}
 
-  @spec submit_inbound(String.t(), [String.t()], map()) :: admission() | :ignored
-  def submit_inbound(webhook_id, event_headers, body) do
+  @doc "Admits a native event using the saved source. Headers are only used during parsing."
+  @spec submit_inbound(String.t(), [{String.t(), String.t()}], map()) :: admission() | :ignored
+  def submit_inbound(webhook_id, headers, body) do
     with {:ok, webhook} <- InboundWebhooks.fetch(webhook_id) do
-      submit_inbound_event(webhook, event_headers, body)
+      submit_inbound_event(webhook, headers, body)
     end
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :admission_unavailable}
   end
 
-  defp submit_inbound_event(%InboundWebhook{source: "gitea", id: id}, event_headers, body) do
-    with {:ok, event} <- Gitea.parse(event_headers, body) do
+  defp submit_inbound_event(%InboundWebhook{source: "gitea", id: id}, headers, body) do
+    with {:ok, event} <- Gitea.parse(headers, body) do
       # Keep the ingress UUID out of downstream envelopes and history.
       key = :sha256 |> :crypto.hash("#{id}:#{event.key}") |> Base.encode16(case: :lower)
       admit("external/gitea", key, event.type, event.payload)

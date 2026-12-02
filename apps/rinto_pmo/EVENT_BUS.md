@@ -80,9 +80,9 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
    curl -fsS "${auth[@]}" "$api/rules/$rule/history"
    ```
 
-仅在可信内网放行 `POST /webhooks/:id`；地址用于选择配置，**不是身份证明**。未知地址返回 404，不会发通知。配置的 `source` 决定解析方式，原生 `X-Gitea-Event`（如果存在）仅区分事件类型；正文里的 `source` 不参与。不同地址独立去重；现有规则按事件类型订阅所有此来源的入站配置，不按地址隔离。不要给同一事件源重复订阅两条地址。
+仅在可信内网放行 `POST /webhooks/:id`；地址用于选择配置，**不是身份证明**。未知地址返回 404，不会发通知。配置的 `source` 决定解析方式，正文里的 `source` 不参与。Gitea 自带的 `X-Gitea-Event` 仅区分事件类型，不需要配置自定义头。如果代理丢掉这个头，PMO 返回 422，不会按正文猜事件类型，也不会建回执或发通知。不同地址独立去重；现有规则按事件类型订阅所有此来源的入站配置，不按地址隔离。不要给同一事件源重复订阅两条地址。
 
-以 [Gitea 1.27.1 载荷](https://github.com/go-gitea/gitea/blob/v1.27.1/modules/structs/hook.go)为准：排队 `requested`（也接受 `queued` / `waiting`）和 job/step 返回 204，不建回执；`in_progress` 通知开始，`completed` 按 `success`、`failure`、`cancelled`、`skipped` 通知结果。以地址、Gitea 运行 ID、重跑序号和阶段去重，不依赖投递头；漏掉开始不拦截完成。相同规范化事件重放返回 200 和原回执；同一阶段出现冲突内容返回 409，不重发。首次持久接收返回 202，随后通过 `Location` 查回执。支持的通知事件缺少必需字段或结论不受支持时返回 422。
+以 [Gitea 1.27.1 载荷](https://github.com/go-gitea/gitea/blob/v1.27.1/modules/structs/hook.go)为准：只有单个 `X-Gitea-Event: workflow_run` 才会进入运行事件解析。明确为 job/step 等非订阅事件时，即使正文看起来是运行事件，也返回 204。排队 `requested`（也接受 `queued` / `waiting`）同样返回 204；这两类情况均不建回执、不发通知。`in_progress` 通知开始，`completed` 按 `success`、`failure`、`cancelled`、`skipped` 通知结果。以地址、Gitea 运行 ID、重跑序号和阶段去重，不依赖投递头；漏掉开始不拦截完成。相同规范化事件重放返回 200 和原回执；同一阶段出现冲突内容返回 409，不重发。首次持久接收返回 202，随后通过 `Location` 查回执。支持的通知事件缺少必需字段或结论不受支持时返回 422。
 
 不接真实 Gitea/飞书也可验证：[构造样本](../rinto_pmo_web/test/fixtures/gitea_workflow_run.json)发到本地地址：
 
@@ -92,7 +92,7 @@ curl -i "$PMO$path" -H 'Content-Type: application/json' \
   --data-binary @apps/rinto_pmo_web/test/fixtures/gitea_workflow_run.json
 ```
 
-下方的 `notification_bus_test.exs` 会用测试接收端覆盖开始、结果、重投、两条地址、未收开始、规则转发及旧会话入口。不要对生产仓库或真实群执行试验。
+下方的 `notification_bus_test.exs` 会用测试接收端覆盖同一份开始正文的三种事件头情形（`workflow_run` → 202、`workflow_job` → 204、缺头 → 422），以及结果、重投、两条地址、未收开始、规则转发和旧会话入口。不要对生产仓库或真实群执行试验。
 
 ## Reproduce locally
 

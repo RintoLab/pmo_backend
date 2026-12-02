@@ -7,17 +7,19 @@ defmodule RintoPMO.EventBus.Gitea do
 
   def event_types, do: [@started, @completed]
 
-  @spec parse([String.t()], map()) ::
+  @spec parse([{String.t(), String.t()}], map()) ::
           {:ok, %{type: String.t(), key: String.t(), payload: map()}}
           | :ignored
           | {:error, :invalid_fields}
-  def parse(["workflow_run"], body), do: workflow_run(body)
+  def parse(headers, body) do
+    event_types = for {"x-gitea-event", value} <- headers, do: value
 
-  # The Gitea event header is native, but the source is selected by the saved
-  # ingress configuration. The workflow_run member also identifies the native
-  # envelope when the header is absent.
-  def parse([], %{"workflow_run" => _} = body), do: workflow_run(body)
-  def parse(_, _), do: :ignored
+    case event_types do
+      ["workflow_run"] -> workflow_run(body)
+      [] -> {:error, :invalid_fields}
+      _ -> :ignored
+    end
+  end
 
   defp workflow_run(%{"action" => "in_progress"} = body),
     do: normalize(body, @started, "in_progress")

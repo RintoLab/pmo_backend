@@ -5,9 +5,8 @@ defmodule RintoPMOWeb.WebhookController do
 
   def create(conn, _params), do: respond(conn, EventBus.submit_declared(conn.body_params))
 
-  def inbound(conn, %{"id" => id}) do
-    event_headers = get_req_header(conn, "x-gitea-event")
-    respond(conn, EventBus.submit_inbound(id, event_headers, conn.body_params))
+  def inbound(%Plug.Conn{path_params: %{"id" => id}} = conn, _params) do
+    respond(conn, EventBus.submit_inbound(id, conn.req_headers, conn.body_params))
   end
 
   defp respond(conn, {:ok, receipt}) do
