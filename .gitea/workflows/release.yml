@@ -15,52 +15,149 @@ defaults:
     shell: bash
 
 jobs:
-  build:
+  compile:
     if: ${{ !github.event.deleted }}
-    runs-on: pmo-docker
+    runs-on: elixir-1.20.2-erlang-29.0.4-debain-trixie-slim
+    container: gitea.kenton.wang/rinto/elixir@sha256:2c2f0e72ce70d90b822345110a6c2ce93bd4a7eccf98620de2c0a52f93d1fc2b
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Build, publish and record the registry digest
-        env:
-          REGISTRY_USER: ${{ secrets.PMO_REGISTRY_USER }}
-          REGISTRY_TOKEN: ${{ secrets.PMO_REGISTRY_PUSH_TOKEN }}
+      - name: Check VERSION and determine the image tag
+        id: version
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           version="$(tr -d '[:space:]' < VERSION)"
           bash deploy/validate_version.sh "$version"
           case "$GITHUB_REF" in
-            refs/heads/main)
-              tag=latest
-              # A queued or retried run must not replace a newer main image.
-              tip="$(git ls-remote --exit-code origin refs/heads/main)"
-              if [[ "${tip%%$'\t'*}" != "$GITHUB_SHA" ]]; then
-                echo 'Skipping superseded main commit; latest was not changed.'
-                exit 0
-              fi
-              ;;
+            refs/heads/main) tag=latest ;;
             "refs/tags/v$version") tag="v$version" ;;
             *) echo 'Expected main or a release tag v<VERSION> matching VERSION.' >&2; exit 1 ;;
           esac
+          printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Compile the Linux release and archive packaging inputs
+        env:
+          MIX_ENV: prod
+          ERL_FLAGS: '+S 4:4'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          npm --prefix apps/rinto_pmo/priv/notify ci --omit=dev --ignore-scripts
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get --only prod --check-locked
+          mix deps.compile
+          mix compile --warnings-as-errors
+          mix release pmo_backend
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -p "$work/context" "$work/compiled/src/_build/prod/rel"
+          cp Dockerfile "$work/context/"
+          mv _build/prod/rel/pmo_backend "$work/compiled/src/_build/prod/rel/"
+          tar --create --file image-input.tar --directory "$work" context compiled
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-input
+          path: image-input.tar
+          if-no-files-found: error
+          retention-days: 3
+
+  build:
+    needs: compile
+    runs-on: image-builder
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image-input
+          path: handoff
+
+      - name: Assemble the image without compiling or pushing
+        env:
+          VERSION: ${{ needs.compile.outputs.version }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          builder="pmo-backend-${GITHUB_RUN_ID}-${BASHPID}"
+          export DOCKER_CONFIG="$work/docker"
+          mkdir -p "$DOCKER_CONFIG" "$work/input" image-output
+          trap 'docker buildx rm "$builder" || true; rm -rf -- "$work"' EXIT
+          tar --extract --file handoff/image-input.tar --directory "$work/input" --no-same-owner
+          docker buildx create --name "$builder" --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          docker buildx build --builder "$builder" --platform linux/amd64 --provenance=false \
+            --build-context "build=$work/input/compiled" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --output type=oci,dest=image-output/image.tar \
+            --metadata-file image-output/metadata.json "$work/input/context"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built-image
+          path: image-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    needs: [compile, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: built-image
+          path: image-output
+
+      - name: Install the registry client (no Docker daemon)
+        run: |
+          set -euo pipefail
+          if ! command -v skopeo >/dev/null; then
+            apt=(apt-get)
+            if (( EUID != 0 )); then apt=(sudo apt-get); fi
+            "${apt[@]}" update -qq
+            "${apt[@]}" install -y --no-install-recommends skopeo
+          fi
+
+      - name: Publish the OCI image and record its digest
+        env:
+          REGISTRY_USER: ${{ secrets.PMO_REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.PMO_REGISTRY_PUSH_TOKEN }}
+          TAG: ${{ needs.compile.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$TAG" == latest ]]; then
+            # A queued or retried run must not replace a newer main image.
+            tip="$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main)"
+            if [[ "${tip%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+              echo 'Skipping superseded main commit; latest was not changed.'
+              exit 0
+            fi
+          fi
+          expected="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' image-output/metadata.json)" ||
+            { echo 'Missing or invalid Buildx image digest.' >&2; exit 1; }
+          archived="$(tar -xOf image-output/image.tar index.json | jq -er '.manifests | select(length == 1) | .[0].digest')" ||
+            { echo 'Expected a single manifest in the OCI archive.' >&2; exit 1; }
+          [[ "$archived" == "$expected" ]] || { echo 'OCI archive does not match build metadata.' >&2; exit 1; }
           : "${REGISTRY_USER:?set PMO_REGISTRY_USER}"
           : "${REGISTRY_TOKEN:?set PMO_REGISTRY_PUSH_TOKEN}"
           umask 077
           work="$(mktemp -d)"
           trap 'rm -rf -- "$work"' EXIT
-          export DOCKER_CONFIG="$work/docker"
-          mkdir "$DOCKER_CONFIG"
           registry=gitea.kenton.wang
           image="$registry/rinto/pmo_backend"
-
-          printf '%s' "$REGISTRY_TOKEN" | docker login "$registry" --username "$REGISTRY_USER" --password-stdin
-          docker buildx build --push --tag "$image:$tag" \
-            --label "org.opencontainers.image.version=$version" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --metadata-file "$work/metadata.json" .
-
-          digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$work/metadata.json")"
-          printf 'Published %s:%s\nDeploy image: %s@%s\n' "$image" "$tag" "$image" "$digest"
+          printf '%s' "$REGISTRY_TOKEN" | skopeo login --authfile "$work/auth.json" --username "$REGISTRY_USER" --password-stdin "$registry"
+          skopeo copy --preserve-digests --dest-authfile "$work/auth.json" --digestfile "$work/digest" \
+            "oci-archive:image-output/image.tar" "docker://$image:$TAG"
+          digest="$(< "$work/digest")"
+          [[ "$digest" == "$expected" ]] || { echo 'Published digest does not match build metadata.' >&2; exit 1; }
+          printf 'Published %s:%s\nDeploy image: %s@%s\n' "$image" "$TAG" "$image" "$digest"

@@ -1,4 +1,6 @@
-FROM gitea.kenton.wang/rinto/node@sha256:0fb0869210bff943c4f72e66bdeac3ef7552ee0870f0191c0cad4e458f123961 AS listener
+FROM gitea.kenton.wang/rinto/node@sha256:0fb0869210bff943c4f72e66bdeac3ef7552ee0870f0191c0cad4e458f123961 AS node-runtime
+
+FROM node-runtime AS listener
 WORKDIR /listener
 COPY apps/rinto_pmo/priv/notify/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts
@@ -20,7 +22,7 @@ RUN mix compile --warnings-as-errors && mix release pmo_backend
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libstdc++6 libncurses6 libssl3t64 \
     && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home pmo
-COPY --from=listener /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY --from=build /src/_build/prod/rel/pmo_backend/ ./
 ENV LANG=C.UTF-8 RELEASE_TMP=/tmp SHELL=/bin/sh
