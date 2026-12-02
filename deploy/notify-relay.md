@@ -4,12 +4,27 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 
 ## 启用与开通
 
-- 先执行常规数据库迁移。将 `RINTO_NOTIFY_KEY_FILE` 指向服务进程可读、权限为 `0600` 的文件。文件内容是 32 个随机字节的 Base64，例如在受保护的部署目录执行 `(umask 077 && openssl rand -base64 32 > notify.key)`。密钥文件随受保护的部署备份保存。更换密钥前需要为已有记录重新加密。
-- 在代理层将 `/webhook`、`/webhooks/*`、历史回执 `/notify/*` 和管理 API 限于可信内网；不得从公网直接访问后端或通过代理访问这两个入站路径。`RINTO_NOTIFY_ENABLED=true` 启用飞书渠道（不控制总线入站）；开通和绑定仍须 PMO actor token。
-- 业务卡片链接由部署配置生成，不接受发送方 URL，详见[统一通知契约](../apps/rinto_pmo/EVENT_BUS.md)。旧 `POST /notify` 的 `RINTO_NOTIFY_RATE_LIMIT` 和 `RINTO_NOTIFY_LINK_ORIGINS` 已退役；即使仍留在旧环境文件中，也不会生效或阻止启动，可直接删除。
-- 可选的 `RINTO_NOTIFY_TENANT_KEY` 与 `RINTO_NOTIFY_OPERATOR_EMAIL` 用于比对服务端可取得的扫码信息。
+- 新库只需常规数据库迁移。不用挂载密钥文件，不用预设租户或操作人；扫码得到的应用和收件人信息保存在 PG，绑定测试成功后即可在规则里选该 bot。
+- 在代理层将 `/webhook`、`/webhooks/*`、历史回执 `/notify/*` 和管理 API 限于可信内网；不得从公网直接访问后端或通过代理访问入站路径。开通和绑定仍须 PMO actor token。
+- 业务卡片不带跳转按钮，也不接受发送方 URL，详见[统一通知契约](../apps/rinto_pmo/EVENT_BUS.md)。原 `POST /notify` 及其配置已退役。
 - 缺少扫码 open_id 时，在飞书应用配置中启用长连接订阅 `im.message.receive_v1` 并授予接收单聊权限。备用监听器需 Node.js 和已锁定的官方 SDK。对应用的 `priv/notify` 目录运行 `npm ci --omit=dev --ignore-scripts`。源代码中的目录为 `apps/rinto_pmo/priv/notify`，release 中为 `lib/rinto_pmo-*/priv/notify`。应用密钥经监听器 stdin 传入。监听器就绪后才签发口令。
 - 扫码注册本身失败时保留错误状态，可发起新会话。持续失败、当前租户禁用一键注册或需改用手工配置时，回 RINTO-23 决定后续开通方式。已登记应用的权限或可用范围修正后，直接重试测试私信。
+
+## 已有飞书凭据升级与回退 (RINTO-75)
+
+只有飞书 bot 的应用密钥和扫码期间的短期设备码改为明文写入 PG；设备码在注册结束后清除。应用密钥和设备码不会经管理 API 返回。扫码需用的验证链接仍只发给已认证的调用者。不要打印数据库绑定参数、导出凭据列、启用请求正文/凭据的跟踪或向工单上传密钥、备份。授权读取数据库、备份或实际存储介质的用户能读取明文，须限制相应访问。出站 webhook 的加密不变。
+
+1. 只在授权的维护窗口操作：先停旧/新 PMO API、注册轮询和所有 worker 并保持停写。备份 PG、原 0600 Base64 飞书密钥和旧 release/配置；先在隔离副本验证可恢复。不要改动、轮换或删除原密钥。
+2. 在停写时使用**新** release 执行常规迁移，增加格式标记；这一步不解密数据。然后仍在停写窗口执行以下一次性命令，参数是原文件**路径**，不是密钥。容器部署只给该命令临时只读挂载，服务运行不挂载。以 Compose 为例（`dc` 为部署指南中的 Compose 命令；确保容器运行 UID 可读文件）：
+
+   ```sh
+   dc run --rm --no-deps -T -v /secure/path/to/original.key:/run/legacy-feishu.key:ro api \
+     bin/pmo_backend eval 'RintoPMO.Release.convert_feishu_credentials(:to_plaintext, "/run/legacy-feishu.key")'
+   ```
+
+   不使用 Compose 时直接运行同一个 release `eval` 命令，传本地文件路径。新库可以跳过转换；也可传 `nil` 验证没有待转换记录。命令只输出转换计数，不输出任何凭据。缺文件、权限错误、错误钥匙或密文校验失败时必须停止；凭据转换全事务回滚。不要将旧密文当作明文或手工标记已转换。
+3. 保持停写、第二次运行同一转换（可传 `nil`），应显示 `0 bots, 0 sessions converted`。核对已有 bot ID、绑定版本、规则目标及规则引用，与迁移前一致。启动新 release 后、对外开放前，沿用一个已有绑定和规则，用获准测试事件核对消息和回执，无需重绑；检查用户在途扫码是否仍有效。无密钥挂载的新安装另行测试首次扫码、测试私信和规则投递。
+4. 回退时先停新旧 API/worker，另存当前快照。在停写窗口用**新** release 和**同一份原密钥**执行上面的命令，将 `:to_plaintext` 换成 `:to_legacy`；该操作也会加密切换后新建的 bot 和未完成的设备码。完成并复跑确认剩余转换数为 0 后，再恢复旧 release、它原来的密钥挂载和全部旧配置。通常保留格式标记列即可，旧版忽略新增列；切勿只换镜像或先删标记列。无法找回原钥或转换失败时不要启动旧版，按预先验证的停写快照和旧配置恢复；恢复前由数据负责人处理切换后的增量写入。保留原钥至回退期结束并经管理员确认。
 
 ## RINTO-25 界面接入
 
@@ -42,7 +57,7 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 | `registration_denied`、`registration_expired` | 显示拒绝或过期，提供新建扫码会话入口。 |
 | `registration_unavailable` | 提供重新开通入口。若持续失败，请部署方检查飞书注册服务。 |
 | `app_already_registered` | 提示应用已登记，引导查看已有 bot。 |
-| `credentials_unavailable` | 请部署方检查中继密钥文件，再发起新会话。 |
+| `credentials_unavailable` | 历史会话可能保留此诊断；请先确认旧凭据已完成离线转换，再发起新会话。 |
 
 | 投递回执和 bot 的 `error_code` | 指引 |
 | --- | --- |
@@ -50,7 +65,7 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 | `feishu_recipient_unavailable` | 检查应用的使用范围是否包含收件人。 |
 | `feishu_permission_denied` | 检查消息权限及租户审批，修正后重跑测试私信。 |
 | `feishu_rejected` | 查看已知请求或应用配置，核对通道后重跑测试私信。 |
-| `credentials_unavailable`、`feishu_token_invalid` | 请部署方检查中继密钥、应用凭据和应用状态。 |
+| `credentials_unavailable`、`feishu_token_invalid` | 请部署方检查凭据转换是否完成、应用凭据及应用状态。 |
 | `feishu_rate_limited`、`feishu_token_unavailable`、`feishu_transport`、`feishu_unavailable`、`feishu_unconfirmed`、`feishu_duplicate_unconfirmed` | 回执为 `retry_wait` 且有 `next_attempt_at` 时显示下次重试时间。终态为 `failed` 时，在通道恢复后可重新测试。终态为 `unknown` 时先在手机核对。 |
 | `attempt_budget_exhausted`、`retry_window_expired` | 已停止自动试发。按终态处理，`unknown` 先核对手机。 |
 | `binding_revoked` | 收件人绑定已撤销，检查当前绑定后再发新的测试消息。 |

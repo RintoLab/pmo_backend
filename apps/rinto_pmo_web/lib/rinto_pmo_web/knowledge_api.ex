@@ -140,7 +140,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:habit_show, attrs, _audit, _transport), do: Habits.show(attrs.id)
   defp execute(:habit_skill_read, _attrs, _audit, transport), do: temporary_skill(transport)
   defp execute(:habit_archive, attrs, audit, _transport), do: Habits.archive(attrs, audit)
-  defp execute(:habit_confirm, attrs, actor, :http), do: Habits.confirm(attrs.id, actor)
+  defp execute(:habit_confirm, attrs, _audit, :http), do: Habits.confirm(attrs.id)
   defp execute(:skill_record, attrs, audit, _transport), do: Habits.record_skill(attrs, audit)
   defp execute(:skill_list, _attrs, _audit, _transport), do: {:ok, Habits.list_skills()}
   defp execute(:skill_show, attrs, _audit, _transport), do: Habits.show_skill(attrs.id)
@@ -153,8 +153,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:fact_propose_correction, attrs, audit, _transport),
     do: Facts.propose(attrs, audit)
 
-  defp execute(:fact_confirm, attrs, actor, :http), do: Facts.confirm(attrs, actor)
-  defp execute(:fact_archive, attrs, actor, :http), do: Facts.archive(attrs, actor)
+  defp execute(:fact_confirm, attrs, _audit, :http), do: Facts.confirm(attrs)
+  defp execute(:fact_archive, attrs, _audit, :http), do: Facts.archive(attrs)
   defp execute(:fact_retry_embedding, attrs, _audit, :http), do: Facts.retry_embedding(attrs)
 
   defp temporary_skill(transport) do

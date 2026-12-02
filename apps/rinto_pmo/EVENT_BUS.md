@@ -21,7 +21,7 @@ The selected webhook receives `Content-Type: application/json`, a stable per-tar
 {"source":"external/multica","event_id":"turn-42","type":"conversation.stage_completed","payload":{"context":{"type":"issue","id":"issue-9"},"agent_id":"agent-2"}}
 ```
 
-For a selected Feishu bot, the channel renders a private interactive card with plain text and one URL button (no callback/value). Document cards identify the document and, for publication, the result. Conversation cards identify kind, ID and agent, plus summary if present. Configure trusted HTTPS **link prefixes** for this installation; append the encoded ID as a single component. `RINTO_BUS_DOCUMENT_LINK_PREFIX` points to the PMO document page (e.g. `https://pmo.example/documents/`); `RINTO_BUS_ISSUE_LINK_PREFIX` and `RINTO_BUS_CHAT_LINK_PREFIX` point to the respective original Multica workspace pages. Include any required workspace path and delimiter. Verify these prefixes against the installed UIs. Missing/invalid prefixes fail the bot delivery rather than generating a broken or caller-supplied URL. Buttons only navigate; they never post a message, create a session or wake an agent.
+A selected Feishu bot receives a private interactive card with plain text and no action buttons. Document cards identify the document and, for publication, the result. Conversation cards identify the issue or chat, agent and summary if present. Gitea cards identify the repository, workflow, run number and status. Cards neither require link configuration nor use caller-supplied URLs.
 
 ## Configure, then observe
 
@@ -57,7 +57,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
 
 ## 接入 Gitea Actions (RINTO-69)
 
-1. 应用数据库迁移，按[开通指南](../../deploy/notify-relay.md)准备一个已就绪的飞书绑定。为 PMO 设置 `RINTO_BUS_GITEA_BASE_URL=https://gitea.example/git`（可信 Gitea Web 基地址，允许其子路径），使飞书卡片生成可点击的运行链接；请求里的 `html_url` 不作为卡片链接。一期每个 PMO 部署配置一个 Gitea Web 基地址。
+1. 应用数据库迁移，按[开通指南](../../deploy/notify-relay.md)准备一个已就绪的飞书绑定。卡片不依赖跳转地址；请求里的 `html_url` 不作为卡片链接。
 2. 用已有 PMO actor token 创建入站地址，再把返回的 `path` 拼到 **内网 PMO** 基地址。重复创建会给同一个 `source` 分配不同的地址。这不是出站通知目标：
 
    ```sh

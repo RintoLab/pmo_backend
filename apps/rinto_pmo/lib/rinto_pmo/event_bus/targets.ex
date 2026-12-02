@@ -50,15 +50,14 @@ defmodule RintoPMO.EventBus.Targets do
   end
 
   defp available do
-    bots_enabled = Notify.config(:enabled, false)
-
     from t in Target,
       left_join: b in Bot,
       on: b.id == t.bot_id,
       where: t.current and t.enabled,
       where:
         (t.channel == "webhook" and not is_nil(t.destination)) or
-          (t.channel == "feishu" and ^bots_enabled and is_nil(b.deleted_at) and b.state == "ready" and
+          (t.channel == "feishu" and is_nil(b.deleted_at) and b.secret_plaintext and
+             b.state == "ready" and
              b.binding_version == t.binding_version)
   end
 
@@ -71,9 +70,8 @@ defmodule RintoPMO.EventBus.Targets do
 
   def register(%{"channel" => "feishu", "bot_id" => id} = p) when map_size(p) == 2 do
     Repo.transact(fn ->
-      with true <- Notify.config(:enabled, false),
-           {:ok, bot} <- Notify.lock_bot(id),
-           true <- bot.state == "ready" do
+      with {:ok, bot} <- Notify.lock_bot(id),
+           true <- bot.secret_plaintext and bot.state == "ready" do
         register_binding(bot)
       else
         false -> {:error, :bot_not_ready}
@@ -167,7 +165,7 @@ defmodule RintoPMO.EventBus.Targets do
       t.enabled and
         if(bot,
           do:
-            Notify.config(:enabled, false) and bot.state == "ready" and
+            bot.secret_plaintext and bot.state == "ready" and
               bot.binding_version == t.binding_version,
           else: is_binary(t.destination)
         )

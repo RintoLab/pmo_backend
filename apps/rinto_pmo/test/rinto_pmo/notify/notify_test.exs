@@ -11,24 +11,17 @@ defmodule RintoPMO.NotifyTest do
     Delivery,
     Dispatch,
     DispatchWorker,
-    Onboarding,
-    Vault
+    Onboarding
   }
 
   @moduletag :notify
 
   setup do
-    key_file = Path.join(System.tmp_dir!(), "rinto-notify-#{Ecto.UUID.generate()}")
-    File.write!(key_file, Base.encode64(:crypto.strong_rand_bytes(32)))
-    File.chmod!(key_file, 0o600)
     clock = start_supervised!({Agent, fn -> DateTime.utc_now() end})
     previous = Application.get_env(:rinto_pmo, Notify, [])
 
     Application.put_env(:rinto_pmo, Notify,
       clock: fn -> Agent.get(clock, & &1) end,
-      enabled: true,
-      key_file: key_file,
-      tenant_key: "tenant-fixture",
       link_origins: [{"business.example", 443}],
       req_options: [plug: {Req.Test, __MODULE__}]
     )
@@ -37,7 +30,6 @@ defmodule RintoPMO.NotifyTest do
 
     on_exit(fn ->
       Application.put_env(:rinto_pmo, Notify, previous)
-      File.rm!(key_file)
     end)
 
     %{clock: clock}
@@ -97,7 +89,10 @@ defmodule RintoPMO.NotifyTest do
       query["addons"] |> Base.url_decode64!(padding: false) |> :zlib.gunzip() |> Jason.decode!()
 
     assert addons["scopes"]["tenant"] == ["im:message:send_as_bot"]
-    refute session.device_code == "opaque-device"
+
+    assert %Notify.Registration{device_code: "opaque-device", device_code_plaintext: true} =
+             Repo.get!(Notify.Registration, session.id)
+
     assert {:ok, ^session} = Onboarding.registration(session.id)
     assert :ok = Onboarding.poll(session.id)
     refute_received :poll
@@ -114,8 +109,8 @@ defmodule RintoPMO.NotifyTest do
 
         Req.Test.json(conn, %{
           client_id: "app-scan-fixture",
-          client_secret: "encrypted-fixture-secret",
-          user_info: %{open_id: "ou-scanner", tenant_brand: "feishu"}
+          client_secret: "scan-fixture-secret",
+          user_info: %{open_id: "ou-scanner", tenant_brand: "feishu", tenant_key: "scan-tenant"}
         })
 
       conn ->
@@ -131,10 +126,11 @@ defmodule RintoPMO.NotifyTest do
     assert {:ok, %{state: "registered", bot_id: bot_id, device_code: nil, verification_url: nil}} =
              Onboarding.registration(session.id)
 
-    assert {:ok, %{state: "testing", test_id: test_id, default: false, secret: ciphertext}} =
+    assert {:ok,
+            %Bot{state: "testing", test_id: test_id, default: false, tenant_key: "scan-tenant"}} =
              Notify.bot(bot_id)
 
-    refute ciphertext == "encrypted-fixture-secret"
+    assert %Bot{secret: "scan-fixture-secret", secret_plaintext: true} = Repo.get!(Bot, bot_id)
 
     assert {:error, :bot_not_ready} =
              Targets.register(%{"channel" => "feishu", "bot_id" => bot_id})
@@ -699,12 +695,11 @@ defmodule RintoPMO.NotifyTest do
   defp success(conn), do: Req.Test.json(conn, %{code: 0, data: %{message_id: "om-fixture"}})
 
   defp insert_bot(app_id, open_id, default \\ false) do
-    {:ok, secret} = Vault.seal("app-fixture-secret", app_id)
-
     Repo.insert!(%Bot{
       name: app_id,
       app_id: app_id,
-      secret: secret,
+      secret: "app-fixture-secret",
+      secret_plaintext: true,
       brand: "feishu",
       tenant_key: "tenant-fixture",
       open_id: open_id,

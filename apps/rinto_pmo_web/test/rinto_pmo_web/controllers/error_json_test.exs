@@ -137,10 +137,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     webhook_delivery_not_failed: {409, "Only failed webhook deliveries can be retried.", %{}},
     webhook_rule_unavailable:
       {409, "The webhook rule is no longer available for this retry.", %{}},
-    confirmation_required: {403, "A valid human confirmation session is required.", %{}},
-    confirmation_rate_limited:
-      {429, "Too many confirmation credential attempts. Try again shortly.",
-       %{retry_after_seconds: 60}},
     fact_index_updating:
       {503, "The project's current fact index is updating. Try again shortly.", %{}},
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},

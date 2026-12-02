@@ -49,8 +49,6 @@ defmodule RintoPMOWeb.Router do
     post "/notifications/rules/:id/deliveries/:delivery_id/retry", NotificationController, :retry
     get "/notifications/receipts/:id", NotificationController, :receipt
 
-    get "/confirmation-session", KnowledgeController, :confirmation_configuration
-    post "/confirmation-session", KnowledgeController, :confirmation_session
     get "/habits/temporary-skill", KnowledgeController, :habit_skill_read
     post "/habits/archive", KnowledgeController, :habit_archive
     get "/habits", KnowledgeController, :habit_list

@@ -3,7 +3,7 @@ defmodule RintoPMO.Notify.BindingListener do
   use GenServer, restart: :temporary
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Binding, Vault}
+  alias RintoPMO.Notify.{Binding, Bot}
 
   @startup_timeout 8_000
   @connection_lifetime 601_000
@@ -129,7 +129,7 @@ defmodule RintoPMO.Notify.BindingListener do
     with executable when is_binary(executable) <- System.find_executable("node"),
          true <- File.regular?(script),
          {:ok, bot} <- Notify.bot(bot_id),
-         {:ok, secret} <- Vault.open(bot.secret, bot.app_id) do
+         {:ok, secret} <- Bot.credential(bot) do
       port =
         Port.open({:spawn_executable, executable}, [
           :binary,

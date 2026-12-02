@@ -5,7 +5,6 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
   alias RintoPMO.Notify.{Binding, Onboarding, Retirement}
   alias RintoPMOWeb.NotifyResponse
 
-  plug :relay_enabled
   plug :no_cache
 
   def index(conn, _params), do: json(conn, %{bots: Enum.map(Notify.bots(), &bot_view/1)})
@@ -79,6 +78,5 @@ defmodule RintoPMOWeb.V1.NotifyAdminController do
     |> Map.put(:poll_after, if(session.state == "pending", do: session.poll_after))
   end
 
-  defp relay_enabled(conn, opts), do: NotifyResponse.enabled(conn, opts)
   defp no_cache(conn, _opts), do: put_resp_header(conn, "cache-control", "no-store")
 end

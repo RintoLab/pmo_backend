@@ -79,10 +79,10 @@ dc config -q &&
 ## 配置、密钥与磁盘
 
 1. 将 `deploy/compose/deploy.env.example` 复制为部署目录中的 `deploy.env`，填写两个**已验证且不可变**的镜像引用（推荐 `registry/path@sha256:…`）。记录成对的前后端 Git SHA、镜像 digest、配置版本和备份位置。正常应用不需要访问镜像仓库的凭据。
-2. `PMO_BACKEND_ENV` 是主机上的受限文件（部署用户可读、0600），不是构建参数。从当前受保护的配置源（原生部署为 `/etc/pmo_backend/env`）交付 `KEY=value`，无 `export`、引号或 shell 展开；美元符号按字面保留。保留 `DATABASE_URL`、`SECRET_KEY_BASE`、`RINTO_TOKEN`；如果原来设置了 `RINTO_WEBHOOK_SECRET_KEY_BASE`，沿用原值。保持 PHX_HOST 为 API/MCP 域名、BROWSER_ORIGINS 为允许的浏览器 origin。核对原有 AI、Multica、webhook、知识库、连接池、通知和确认会话等配置，见 `config/runtime.exs`、`deploy/nacos-config.example.env`。不要打印 `docker compose config` 渲染结果、容器 env 或将其附在工单中；Docker 管理员可以读取容器凭据。
-3. `DATABASE_URL` 必须**从容器内可达**，不能沿用指向容器自身的 `localhost`；检查 DNS、TLS、pg_hba 和角色权限。数据库须预先存在并能使用所需扩展。`PMO_ATTACHMENTS` 填原 `RINTO_STORAGE_ROOT` 对应的绝对目录，不要新建空目录替代存量数据。容器内路径固定为 `/var/lib/pmo/attachments`。`PMO_UID`/`PMO_GID` 应匹配原服务账户的数值 ID 或授予等价的最小读写权限；不要给附件或密钥目录全局写权限。
-4. `PMO_KEYS_DIR` 是专用主机目录，即使未启用文件密钥也须存在（可空）。启用飞书时，将原 0600 通知密钥放入，所有者为后端运行 UID，设置 `RINTO_NOTIFY_KEY_FILE=/run/pmo-keys/notify.key`；它只读挂载，不轮换。镜像已带 Node 和锁定的监听器 SDK。先按 `deploy/notify-relay.md` 验证外部拒绝访问通知路径，再开放可信入口。若启用确认会话，核对 `RINTO_CONFIRMATION_PROXY_IP` 是实际可信直接代理地址（必要时为代理配置固定私网地址）；不要为解决代理地址变化放开校验。
-5. `PMO_RUNTIME_CONFIG` 是单独的**浏览器可读** JS 文件。可以复用当前正式前端 `current/runtime-config.js` 的经核对副本；或在前端 checkout 的干净工作目录中用 `node scripts/generate-runtime-config.mjs --mode production` 从前端专用 env 生成 `public/runtime-config.js`。配置 `API_BASE_URL=/api/v1`、`SOCKET_URL=/socket`、现有 `RESOURCE_LINK_ALLOWED_HOSTS` 与 `API_TOKEN`。后者是现行产品提供给受信浏览器的共享令牌，**不是浏览器端秘密**；沿用原有入口访问控制。不得把数据库、Multica、AI、确认凭据或通知密钥放入这个文件。主机父目录限制访问，文件本身须可被 nginx worker 读取。文件替换（rename）后重建 web 以重新绑定；更新后台 env 后重建 api 而不是 `restart`。
+2. `PMO_BACKEND_ENV` 是主机上的受限文件（部署用户可读、0600），不是构建参数。从当前受保护的配置源（原生部署为 `/etc/pmo_backend/env`）交付 `KEY=value`，无 `export`、引号或 shell 展开；美元符号按字面保留。保留 `DATABASE_URL`、`SECRET_KEY_BASE`、`RINTO_TOKEN`；如果原来设置了 `RINTO_WEBHOOK_SECRET_KEY_BASE`，沿用原值。保持 PHX_HOST 为 API/MCP 域名、BROWSER_ORIGINS 为允许的浏览器 origin。核对原有 AI、Multica、webhook 与连接池等配置，见 `config/runtime.exs`、`deploy/nacos-config.example.env`。不要打印 `docker compose config` 渲染结果、容器 env 或将其附在工单中；Docker 管理员可以读取容器凭据。
+3. `DATABASE_URL` 必须**从容器内可达**，不能沿用指向容器自身的 `localhost`；检查 DNS、TLS、pg_hba 和角色权限。数据库须预先存在并能使用所需扩展。`PMO_ATTACHMENTS` 填原 `RINTO_STORAGE_ROOT` 对应的绝对目录，不要新建空目录替代存量数据。容器内路径固定为 `/var/lib/pmo/attachments`。`PMO_UID`/`PMO_GID` 应匹配原服务账户的数值 ID 或授予等价的最小读写权限；不要给附件目录全局写权限。
+4. 新部署不挂载飞书密钥。若库里已有旧 bot 或扫码会话，在常规数据库准备后、启动应用前，执行[飞书凭据离线转换及验证](../notify-relay.md#已有飞书凭据升级与回退-rinto-75)。原密钥只在一次性命令中挂载，留存受限备份。镜像已带 Node 和锁定的监听器 SDK。开放可信入口前确认外部不能访问通知路径。
+5. `PMO_RUNTIME_CONFIG` 是单独的**浏览器可读** JS 文件。可以复用当前正式前端 `current/runtime-config.js` 的经核对副本；或在前端 checkout 的干净工作目录中用 `node scripts/generate-runtime-config.mjs --mode production` 从前端专用 env 生成 `public/runtime-config.js`。配置 `API_BASE_URL=/api/v1`、`SOCKET_URL=/socket`、现有 `RESOURCE_LINK_ALLOWED_HOSTS` 与 `API_TOKEN`。后者是现行产品提供给受信浏览器的共享令牌，**不是浏览器端秘密**；沿用原有入口访问控制。不得把数据库、Multica、AI 或通知凭据放入这个文件。主机父目录限制访问，文件本身须可被 nginx worker 读取。文件替换（rename）后重建 web 以重新绑定；更新后台 env 后重建 api 而不是 `restart`。
 
 ## 已获授权的切换窗口
 
@@ -99,8 +99,13 @@ dc config -q &&
      dc pull &&
      bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN &&
      dc run --rm --no-deps -T api sh -ec 'test -r "$RINTO_STORAGE_ROOT" && test -w "$RINTO_STORAGE_ROOT" && test -x "$RINTO_STORAGE_ROOT"' &&
-     dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh &&
-     dc up -d --pull never --wait --wait-timeout 600 &&
+     dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh
+   ```
+
+   确认上述命令成功。若存在旧飞书凭据，在这里完成前述一次性离线转换，验证后再继续。
+
+   ```bash
+   dc up -d --pull never --wait --wait-timeout 600 &&
      dc ps
    ```
 

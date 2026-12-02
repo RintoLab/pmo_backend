@@ -9,6 +9,7 @@ defmodule RintoPMO.Notify.Registration do
     field :state, :string
     field :brand, :string
     field :device_code, :binary, redact: true
+    field :device_code_plaintext, :boolean, default: false
     field :verification_url, :string, redact: true
     field :expires_at, :utc_datetime_usec
     field :poll_after, :utc_datetime_usec

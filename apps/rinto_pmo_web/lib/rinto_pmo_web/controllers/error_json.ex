@@ -31,9 +31,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     # `task_already_claimed` because they answer differently -- losing a race
     # means pick another task, and this means the id was wrong or the work was
     # never yours to move.
-    confirmation_required: {403, "A valid human confirmation session is required."},
-    confirmation_rate_limited:
-      {429, "Too many confirmation credential attempts. Try again shortly."},
     fact_index_updating:
       {503, "The project's current fact index is updating. Try again shortly."},
     request_id_conflict: {409, "This request ID is already used with different parameters."},

@@ -4,7 +4,7 @@ defmodule RintoPMO.Notify.Onboarding do
   import Ecto.Query
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Binding, Bot, Feishu, Payload, Registration, RegistrationWorker, Vault}
+  alias RintoPMO.Notify.{Binding, Bot, Feishu, Payload, Registration, RegistrationWorker}
   alias RintoPMO.Repo
 
   @poll_lease 20
@@ -18,13 +18,8 @@ defmodule RintoPMO.Notify.Onboarding do
   end
 
   defp start_session(name) do
-    with true <- Vault.configured?(),
-         {:ok, code, url, interval, ttl} <- Feishu.begin_registration(name),
-         {:ok, device_code} <- Vault.seal(code, "device_code") do
-      store_session(name, device_code, url, interval, ttl)
-    else
-      false -> {:error, :credentials_unavailable}
-      {:error, _reason} = error -> error
+    with {:ok, code, url, interval, ttl} <- Feishu.begin_registration(name) do
+      store_session(name, code, url, interval, ttl)
     end
   end
 
@@ -37,6 +32,7 @@ defmodule RintoPMO.Notify.Onboarding do
       state: "pending",
       brand: "feishu",
       device_code: device_code,
+      device_code_plaintext: true,
       verification_url: url,
       expires_at: expires_at,
       interval: interval,
@@ -77,6 +73,9 @@ defmodule RintoPMO.Notify.Onboarding do
     end
   end
 
+  defp claim_pending(%Registration{device_code_plaintext: false}, _now),
+    do: {:error, :credentials_unavailable}
+
   defp claim_pending(session, now) do
     cond do
       not DateTime.after?(session.expires_at, now) ->
@@ -94,11 +93,7 @@ defmodule RintoPMO.Notify.Onboarding do
   end
 
   defp poll_feishu(session) do
-    result =
-      case Vault.open(session.device_code, "device_code") do
-        {:ok, code} -> Feishu.poll_registration(session.brand, code)
-        {:error, _reason} -> {:error, "credentials_unavailable"}
-      end
+    result = Feishu.poll_registration(session.brand, session.device_code)
 
     case Repo.transact(fn -> apply_poll(session, result) end) do
       {:ok, _updated} -> :ok
@@ -118,8 +113,7 @@ defmodule RintoPMO.Notify.Onboarding do
   end
 
   defp persist_poll(session, {:registered, app_id, secret, info}) do
-    with {:ok, encrypted} <- Vault.seal(secret, app_id),
-         {:ok, bot} <- insert_bot(session, app_id, encrypted, info),
+    with {:ok, bot} <- insert_bot(session, app_id, secret, info),
          {:ok, _bot} <- start_initial_test(bot) do
       Notify.update(session,
         bot_id: bot.id,
@@ -174,35 +168,24 @@ defmodule RintoPMO.Notify.Onboarding do
     )
   end
 
-  defp insert_bot(session, app_id, encrypted, info) do
-    expected_tenant = Notify.config(:tenant_key)
-    reported_tenant = nonempty(info["tenant_key"])
-    expected_email = Notify.config(:operator_email)
-    reported_email = nonempty(info["email"])
-
-    open_id =
-      if compatible?(expected_tenant, reported_tenant) and
-           compatible?(expected_email, reported_email) do
-        nonempty(info["open_id"])
-      end
+  defp insert_bot(session, app_id, secret, info) do
+    open_id = nonempty(info["open_id"])
 
     %Bot{
       name: session.name,
       app_id: app_id,
-      secret: encrypted,
+      secret: secret,
+      secret_plaintext: true,
       brand: session.brand,
-      tenant_key: expected_tenant || reported_tenant,
+      tenant_key: nonempty(info["tenant_key"]),
       open_id: open_id,
       binding_version: if(open_id, do: 1, else: 0),
       state: if(open_id, do: "testing", else: "needs_binding")
     }
     |> Ecto.Changeset.change()
     |> Ecto.Changeset.unique_constraint(:app_id)
-    |> Repo.insert(mode: :savepoint)
+    |> Repo.insert(mode: :savepoint, log: false)
   end
-
-  defp compatible?(expected, reported),
-    do: is_nil(expected) or is_nil(reported) or expected == reported
 
   defp start_initial_test(%Bot{open_id: nil} = bot), do: {:ok, bot}
   defp start_initial_test(bot), do: enqueue_test(bot, Notify.now())

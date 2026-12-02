@@ -18,6 +18,7 @@ defmodule RintoPMO.Release do
   service when it fails.
   """
 
+  alias RintoPMO.Notify.CredentialMigration
   alias RintoPMO.PromptShortcuts.Presets
 
   @app :rinto_pmo
@@ -100,6 +101,32 @@ defmodule RintoPMO.Release do
       end)
 
     :ok
+  end
+
+  @doc """
+  One-off Feishu credential conversion with the service stopped. The argument
+  is the path of the original restricted key file, not the key itself.
+  """
+  @spec convert_feishu_credentials(CredentialMigration.direction(), Path.t() | nil) :: :ok
+  def convert_feishu_credentials(direction, key_file) do
+    load_app()
+
+    {:ok, result, _apps} =
+      Ecto.Migrator.with_repo(RintoPMO.Repo, fn _repo ->
+        CredentialMigration.run(direction, key_file)
+      end)
+
+    case result do
+      {:ok, %{bots: bots, registrations: sessions}} ->
+        IO.puts(
+          "Verified Feishu credential format (#{bots} bots, #{sessions} sessions converted)."
+        )
+
+        :ok
+
+      {:error, reason} ->
+        raise "Feishu credential conversion aborted: #{reason}"
+    end
   end
 
   defp repos do
