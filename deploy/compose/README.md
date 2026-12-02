@@ -15,16 +15,14 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 
 冒烟使用随机 project、私网、合成凭据、临时附件目录和一次性 pgvector 卷，不发布端口。它执行与发布相同的迁移和初始化，经 web 代理上传 PNG，删除并重建服务及网络，核对原附件 ID 和下载字节；退出仅清理该测试实例。不要将该测试的 DB overlay 或 `down -v` 用于正式部署。
 
-## Gitea Actions：发布镜像、部署已确认的镜像对
+## Gitea Actions：只构建和推送镜像
 
 合入两仓改造前请由操作员冻结旧的原生工作流，确认没有仍在执行或排队的原生发布。新 build 默认不推送；由 Kenton 确认镜像仓库及首次发布的版本后，再在两仓设置 `PMO_IMAGE_PUBLISH_ENABLED=true` 启用自动发布。请保护 `main` 与发版 Git tag，只从已包含新工作流的提交打发版 tag，勿移动已发布的 Git tag。**生产部署仍逐次由 Kenton 确认目标环境、前后端版本/digest 和 Compose SHA，不由 build 触发。**
 
 1. 前后端分别在 `main` 有推送（含合并 PR）时构建对应提交并更新 Gitea 容器包 `rinto/pmo_backend` / `rinto/pmo_frontend` 的 `latest`；不是定时 nightly。通过 Git 推送 `vX.Y.Z` 发版 tag 时，构建 tag 指向的提交并推送同名镜像 `vX.Y.Z`，不更新 `latest`。发版 tag 必须匹配该提交的 `VERSION`；前端还校验 `package.json` 并先跑原有测试。沿用 RINTO-57 Dockerfile，后端 Elixir/OTP 仍由固定的编译镜像 digest 决定。
-2. `latest` 是移动标签：成功推送后改指向新镜像，不删除旧镜像，也不改变已经运行或已固定 digest 的容器。旧镜像若没有其他 tag，之后可能被 Gitea 清理；不要以 `latest` 或其历史作为回退记录。将两次正式版本构建日志的 `Deploy image: …@sha256:…` 连同源提交和版本记入发布记录。**Deploy 只消费已批准的 digest 对，不重新构建，也不通过 tag 重新解析版本。** 将仍可回退的正式版本 tag/digest 排除在包清理规则之外。
-3. 首次切换依照下文的停写、备份和迁移步骤操作；不要用 deploy 工作流直接替换仍在运行的原生服务。后续升级同样先按变更评估数据库兼容性；有数据库变更时在批准的维护窗口停写、备份，并用**这次批准的后端镜像**显式执行 `prepare-db.sh`，按同样的 project、Compose 版本和主机配置运行。不要把 `target_ready` 当作迁移开关：工作流不执行数据库迁移，也不会改宿主机 env、密钥、systemd 或入口代理。
-4. 目标已准备好后，在后端运行 `Deploy approved PMO images with Compose`，选择 `main`，填写实际批准的 `target_host`、后端 `compose_sha` 和 `backend_image` / `frontend_image`，勾选 `target_ready`。目标机以同一 `pmo` project 检查 Compose、拉取两枚 digest，再 `up --pull never --wait`；等待 API 鉴权与 Web 静态健康检查，并经 Nginx 代理执行一次鉴权 API 探针。最后再按下文第 4 步核对入口及集成。失败时不继续切流；Compose 可能已替换部分容器，不会不加判断地回退数据库或二进制。
+2. `latest` 是移动标签：成功推送后改指向新镜像，不改变已经运行或已固定 digest 的容器。旧镜像若没有其他 tag，之后可能被 Gitea 清理；不要以 `latest` 或其历史作为回退记录。将两次正式版本构建日志的 `Deploy image: …@sha256:…` 连同源提交和版本记入发布记录，交给现有的 Compose 管理流程。实际部署与回退均用已批准的 digest 对，不重新构建或通过 tag 重新解析。将仍可回退的正式版本 tag/digest 排除在包清理规则之外。
 
-构建和部署工作流不发送通知。PMO 接管运行通知前，请在 Gitea Actions 的运行历史与日志中查看结果。
+Actions 不连目标机、不执行部署或数据库迁移，也不发送通知。PMO 接管运行通知前，请在 Gitea Actions 的运行历史与日志中查看结果。
 
 ### Actions 和目标机配置（只列名称）
 
@@ -32,17 +30,36 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 |---|---|---|
 | 两仓 Actions variable | `PMO_IMAGE_PUBLISH_ENABLED` | 仅值为 `true` 时允许自动构建和推送；未设置时跳过 |
 | 两仓 Actions secrets | `PMO_REGISTRY_USER`、`PMO_REGISTRY_PUSH_TOKEN` | 向 Gitea 的对应容器包写入并读取所需的私有基础镜像，优先用最小权限服务帐号 |
-| 后端 Actions secrets | `DEPLOY_PRIVATE_KEY`、`DEPLOY_KNOWN_HOSTS` | 非 root 部署帐号的 SSH 私钥及经独立渠道核验的主机公钥（非 22 端口用 `[host]:port` 格式）；任何一项缺失都拒绝连接 |
-| 后端 Actions variables | `DEPLOY_HOST`、`DEPLOY_USER`（缺省 `deploy`）、`DEPLOY_SSH_PORT`（缺省 `22`） | 明确目标机与帐号；`target_host` 必须匹配 |
 | 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端运行环境文件、浏览器配置、密钥和附件路径 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
 
-两仓管理员将固定标签 `pmo-docker` 指向仅供受信任工作流使用的 Linux runner；预装 Bash、Git、Node（checkout action）、Docker CLI 和全局 Buildx 插件、`jq`，以及 deploy 所用的 OpenSSH 客户端与 `tar`。Runner 要有可用的 Docker daemon（构建架构须匹配目标机）和受信任的 Gitea TLS；deploy 要能访问配置的 SSH 地址。前端测试继续使用 `node-24.10`。目标机需要 Linux 的 Bash、`tar`、`flock`、GNU coreutils、Docker 和 Compose ≥2.30；部署帐号需可写 `/etc/pmo-compose`、可读配置并可管理 Docker（该权限等同高权限，应限制帐号访问）。只允许经授权的操作员启用镜像发布、打发版 tag 或触发部署，不能将这个 runner 暴露给不受信任的 PR。旧原生 R-Nacos 版本标记不再控制发布，也不会被新流程改写；运行时配置仍可从现有受保护的配置源交付到主机。
+两仓管理员将固定标签 `pmo-docker` 指向仅供受信任工作流使用的 Linux runner，预装 Bash、Git、Node（checkout action）、Docker CLI、全局 Buildx 插件和 `jq`。Runner 要有可用的 Docker daemon（构建架构须匹配目标机）和受信任的 Gitea TLS。前端测试继续使用 `node-24.10`。不要把 runner 暴露给不受信任的 PR，也不要为 Actions 配置到目标机的 SSH 凭据。目标机继续由管理员使用现有 Compose 管理入口（Compose ≥2.30）。
 
-### 已切换 Compose 后的回退
+### 现有 Compose 管理入口：更新与回退
 
-- 目标机在 `/etc/pmo-compose/releases/` 保留每次候选的 `compose.yaml` 和 `images.env`。`current` 只在两项 Compose 健康检查和经 Web 的鉴权探针全部通过后原子更新；部署日志记录了候选和前一健康目录。`current` 是**最近一次通过检查的记录**，不是失败后的实际容器状态。保留上次可用目录及配套主机配置/备份版本。不要在部署或回退中清理这些目录。
-- 无不兼容的数据库或配置变化时，先核对上一健康版本的 `images.env`、还原与它配套的受保护配置，再从经核对的后端 checkout 运行 `bash deploy/compose/apply-release.sh /etc/pmo-compose '<上一后端完整 digest 引用>' '<上一前端完整 digest 引用>' '/etc/pmo-compose/releases/<上一健康目录>/compose.yaml'`，用同一锁、project、拉取与检查流程重新应用已知可用的组合。手工停写、准备和恢复期间先禁用 deploy 调度并确认无在途运行。核对容器与入口后再放流。
-- 已执行不兼容迁移、或回退将改变新写入的数据时，先停写，不执行镜像回退命令。按下文「回退」中的数据处置恢复相匹配的数据库、附件、密钥及配置，再由数据负责人决定恢复旧 Compose 组合或原生服务。首次切换如果没有上一健康 Compose 版本，使用原生回退步骤。
+模板是仓库根目录的 `compose.yaml` 和 `deploy/compose/deploy.env.example`。把模板交给现有 Compose 管理入口；不要把目标机或部署命令交给 Actions。首次使用需要完成下文的配置、数据库准备和入口切换。有数据库变更时，先在批准的维护窗口停写、备份，再用**这次批准的后端镜像**完成显式迁移；镜像启动不自动迁移。
+
+已切换后的更新使用同一个 Compose project。以本机命令行为例，先备份当前镜像对及匹配的配置，再将获批的两个 digest 选入 `deploy.env`。从模板所在目录执行：
+
+```bash
+dc() (
+  unset PMO_BACKEND_IMAGE PMO_FRONTEND_IMAGE
+  docker compose --env-file /etc/pmo-compose/deploy.env -p pmo -f compose.yaml "$@"
+)
+dc config -q
+dc pull
+dc up -d --pull never --wait --wait-timeout 120
+dc ps
+```
+
+任一步失败即停；Compose 可能已替换部分容器。继续用受限入口核对 SPA、经 Web 代理的鉴权 API 和所用集成，确认后才记录为当前健康版本、开放流量。数据库和配置能安全回退时，用同一个 project 重新应用上一健康的 Compose 配置及配套的 digest 对。若已执行不兼容迁移或可能影响新写入数据，按下文「回退」处理，不能只换镜像。
+
+### R-Nacos 配置的位置
+
+旧流程读取 `PMO_BE/.env` 和 `PMO_FE/.env` 来配置**运行环境**，不是容器编译依赖。保留 R-Nacos 作为配置源时，由有权限的操作员在受管环境读取：可复用 `bash deploy/nacos.sh get .env`，分别设 `NACOS_GROUP=PMO_BE` / `PMO_FE` 及对应的 `NACOS_NAMESPACE`（实际 tenant ID），通过受保护环境提供 `NACOS_URL`、`NACOS_USER`、`NACOS_PASS`。不要把返回正文输出到日志。
+
+- 后端 `PMO_BE/.env` 用作主机 `PMO_BACKEND_ENV`；写入受限临时文件，校验后交由目标机使用。不要送入构建上下文、镜像或制品。
+- 前端 `PMO_FE/.env` 只用于在受管环境生成独立挂载的 `runtime-config.js`；只保留浏览器配置字段。Compose 中 Nginx 固定用服务名 `api:4000`，不读取旧的 `BACKEND_UPSTREAM`。
+- `SERVER_VERSION`、`SERVER_COMMIT` 和 `PMO_FE/.deployment` 是旧发布的部署完成记录；镜像构建不读取它们作为门禁，也不会写它们来表示已部署。
 
 ## 配置、密钥与磁盘
 
@@ -61,14 +78,14 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 3. 从后端仓库根目录使用**同一 project 名与配置文件**：
 
    ```bash
-   dc() { docker compose --env-file /etc/pmo-compose/deploy.env -p pmo -f compose.yaml "$@"; }
+   # 使用上文定义的 dc，保持同一个 Compose project。
    dc config -q
    dc pull                     # 仅从镜像仓库部署时执行；使用本地镜像演练时跳过
    # 先校验部署时的原始 env（路径替换为 PMO_BACKEND_ENV）
    bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN
    dc run --rm --no-deps -T api sh -ec 'test -r "$RINTO_STORAGE_ROOT" && test -w "$RINTO_STORAGE_ROOT" && test -x "$RINTO_STORAGE_ROOT"'
    dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh
-   dc up -d --wait --wait-timeout 120
+   dc up -d --pull never --wait --wait-timeout 120
    dc ps
    ```
 
