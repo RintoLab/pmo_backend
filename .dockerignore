@@ -1,0 +1,13 @@
+**
+!VERSION
+!mix.exs
+!mix.lock
+!config/*.exs
+!apps/*/mix.exs
+!apps/*/lib/**
+!apps/*/priv/**
+!skills/*/*/*.md
+**/node_modules
+**/.env*
+**/*.secret.exs
+**/.git

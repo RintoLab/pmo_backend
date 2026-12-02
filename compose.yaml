@@ -1,0 +1,51 @@
+# Production: the existing PostgreSQL/pgvector service stays outside this project.
+services:
+  api:
+    image: ${PMO_BACKEND_IMAGE:?set the backend image reference}
+    user: "${PMO_UID:-10001}:${PMO_GID:-10001}"
+    env_file:
+      - path: ${PMO_BACKEND_ENV:?set the backend KEY=value file path}
+        format: raw
+    environment:
+      PORT: "4000"
+      RINTO_STORAGE_ROOT: /var/lib/pmo/attachments
+      RELEASE_DISTRIBUTION: none
+    volumes:
+      - type: bind
+        source: ${PMO_ATTACHMENTS:?set the existing attachments directory}
+        target: /var/lib/pmo/attachments
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PMO_KEYS_DIR:?set a dedicated backend-only key directory}
+        target: /run/pmo-keys
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "127.0.0.1:${PMO_API_PORT-4000}:4000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", 'curl -fsS --max-time 4 -o /dev/null -H "Authorization: Bearer $$RINTO_TOKEN" http://127.0.0.1:4000/api/v1/actors/me']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  web:
+    image: ${PMO_FRONTEND_IMAGE:?set the frontend image reference}
+    depends_on:
+      api: {condition: service_healthy}
+    volumes:
+      - type: bind
+        source: ${PMO_RUNTIME_CONFIG:?set the browser runtime-config.js file path}
+        target: /usr/share/nginx/html/runtime-config.js
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - "127.0.0.1:${PMO_WEB_PORT-8080}:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/index.html && wget -q -O /dev/null http://127.0.0.1/runtime-config.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
