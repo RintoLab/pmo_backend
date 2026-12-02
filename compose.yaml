@@ -15,11 +15,6 @@ services:
         source: ${PMO_ATTACHMENTS:?set the existing attachments directory}
         target: /var/lib/pmo/attachments
         bind: {create_host_path: false}
-      - type: bind
-        source: ${PMO_KEYS_DIR:?set a dedicated backend-only key directory}
-        target: /run/pmo-keys
-        read_only: true
-        bind: {create_host_path: false}
     ports:
       - "127.0.0.1:${PMO_API_PORT-4000}:4000"
     restart: unless-stopped

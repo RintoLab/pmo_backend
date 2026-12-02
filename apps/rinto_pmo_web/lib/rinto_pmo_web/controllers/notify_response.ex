@@ -24,9 +24,7 @@ defmodule RintoPMOWeb.NotifyResponse do
     invalid_challenge: {409, "The binding challenge is no longer active."},
     binding_in_progress: {409, "A binding challenge is already active for this bot."},
     binding_helper_unavailable: {503, "The Feishu binding listener is unavailable."},
-    credentials_unavailable: {503, "The relay credential store is unavailable."},
-    registration_unavailable: {503, "Feishu registration is unavailable. Try a new session."},
-    relay_disabled: {503, "The notification relay is disabled on this deployment."}
+    registration_unavailable: {503, "Feishu registration is unavailable. Try a new session."}
   }
 
   def error(conn, {code, details}) do
@@ -53,11 +51,5 @@ defmodule RintoPMOWeb.NotifyResponse do
 
   def receipt(delivery) do
     Map.take(delivery, [:id, :status, :attempts, :next_attempt_at, :sent_at, :error_code])
-  end
-
-  def enabled(conn, _opts) do
-    if RintoPMO.Notify.config(:enabled, false),
-      do: conn,
-      else: conn |> error(:relay_disabled) |> halt()
   end
 end

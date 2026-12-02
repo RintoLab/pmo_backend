@@ -20,8 +20,8 @@ info:
     This system assumes a single person operating it, so one token is all of
     authentication: it says a request may be answered, and who it is answered
     as is the human actor this installation was set up for
-    (`mix rinto.actors.setup_human`). Habit and fact confirmation and fact
-    archival additionally require the short-lived human confirmation session.
+    (`mix rinto.actors.setup_human`). The three knowledge confirmation and fact
+    archival actions require this ordinary Bearer token but do not assign a person.
 
 
     The token also supplies human attribution. `POST /attachments`,
@@ -555,41 +555,6 @@ paths:
               schema: {$ref: '#/components/schemas/BusReport'}
         '401': {$ref: '#/components/responses/NotifyError'}
         '404': {$ref: '#/components/responses/NotifyError'}
-  /confirmation-session:
-    get:
-      tags: ["Knowledge Library"]
-      operationId: "getConfirmationConfiguration"
-      summary: "Read whether human confirmation is configured"
-      description: "Requires the standard API Bearer token, not an Origin header, human session cookie or CSRF token. Reports configuration only; it does not create a session or authorize a write."
-      responses:
-        "200":
-          description: "Human confirmation configuration status"
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeConfirmationConfiguration"}}}
-          headers:
-            Cache-Control:
-              schema: {"type": "string", "enum": ["no-store"]}
-        "401": {"$ref": "#/components/responses/Unauthorized"}
-    post:
-      tags: ["Knowledge Library"]
-      operationId: "createConfirmationSession"
-      summary: "Exchange an independent human credential"
-      description: "Requires HTTPS and the configured browser origin. Store csrf_token in memory and send it with the cookie when confirming or archiving facts."
-      parameters: [{"$ref": "#/components/parameters/KnowledgeOrigin"}]
-      requestBody:
-        required: true
-        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeConfirmationCredential"}}}
-      responses:
-        "200":
-          description: "Result"
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeConfirmationSession"}}}
-          headers:
-            Set-Cookie:
-              description: "Host-only Secure, HttpOnly, SameSite=Strict confirmation cookie. Path /api/v1 and max age 900 seconds."
-              schema: {"type": "string"}
-        "401": {"$ref": "#/components/responses/Unauthorized"}
-        "403": {"$ref": "#/components/responses/HumanConfirmationRequired"}
-        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
-        "429": {"$ref": "#/components/responses/ConfirmationRateLimited"}
   /habits:
     get:
       tags: ["Knowledge Library"]
@@ -623,7 +588,7 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "readTemporarySkill"
       summary: "Read one complete Markdown snapshot"
-      description: "Confirmed, unarchived bodies in confirmation order. The UTF-8 length is for the markdown field. The byte budget applies to the serialized response."
+      description: "Confirmed, unarchived bodies in confirmation order. The UTF-8 length is for the markdown field. The 65536-byte budget applies to the serialized response."
       responses:
         "200":
           description: "Result"
@@ -665,15 +630,14 @@ paths:
     post:
       tags: ["Knowledge Library"]
       operationId: "confirmHabit"
-      summary: "Confirm a habit as the verified human"
-      parameters: [{"$ref": "#/components/parameters/KnowledgeRecordId"}, {"$ref": "#/components/parameters/KnowledgeOrigin"}, {"$ref": "#/components/parameters/KnowledgeCSRF"}]
-      security: [{"ActorToken": [], "KnowledgeConfirmationCookie": []}]
+      summary: "Confirm a habit"
+      description: "Confirms the habit once. New confirmations leave confirmed_by null. Previously recorded attribution is preserved."
+      parameters: [{"$ref": "#/components/parameters/KnowledgeRecordId"}]
       responses:
         "200":
           description: "Result"
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabit"}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
-        "403": {"$ref": "#/components/responses/HumanConfirmationRequired"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /skills:
@@ -763,9 +727,9 @@ paths:
     post:
       tags: ["Knowledge Library"]
       operationId: "archiveProjectFacts"
-      summary: "Archive a batch of facts as the verified human"
-      parameters: [{"$ref": "#/components/parameters/KnowledgeProjectId"}, {"$ref": "#/components/parameters/KnowledgeOrigin"}, {"$ref": "#/components/parameters/KnowledgeCSRF"}]
-      security: [{"ActorToken": [], "KnowledgeConfirmationCookie": []}]
+      summary: "Archive a batch of facts"
+      description: "Archives the batch once. New archives leave archived_by null and record only the HTTP channel in archived_via. Previously recorded attribution is preserved."
+      parameters: [{"$ref": "#/components/parameters/KnowledgeProjectId"}]
       requestBody:
         required: true
         content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactArchive"}}}
@@ -774,7 +738,6 @@ paths:
           description: "Result"
           content: {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeFactArchiveState"}}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
-        "403": {"$ref": "#/components/responses/HumanConfirmationRequired"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /projects/{project_id}/facts/{id}:
@@ -813,9 +776,9 @@ paths:
     post:
       tags: ["Knowledge Library"]
       operationId: "confirmFactRevision"
-      summary: "Confirm a specific fact revision as the verified human"
-      parameters: [{"$ref": "#/components/parameters/KnowledgeProjectId"}, {"$ref": "#/components/parameters/KnowledgeRecordId"}, {"$ref": "#/components/parameters/KnowledgeRevisionId"}, {"$ref": "#/components/parameters/KnowledgeOrigin"}, {"$ref": "#/components/parameters/KnowledgeCSRF"}]
-      security: [{"ActorToken": [], "KnowledgeConfirmationCookie": []}]
+      summary: "Confirm a specific fact revision"
+      description: "Initial confirmation requires expected_current_revision_id null. Later confirmations require the current revision ID. New confirmations leave confirmed_by null. Previously recorded attribution is preserved."
+      parameters: [{"$ref": "#/components/parameters/KnowledgeProjectId"}, {"$ref": "#/components/parameters/KnowledgeRecordId"}, {"$ref": "#/components/parameters/KnowledgeRevisionId"}]
       requestBody:
         required: true
         content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactConfirmationInput"}}}
@@ -824,7 +787,6 @@ paths:
           description: "Result"
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactConfirmation"}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
-        "403": {"$ref": "#/components/responses/HumanConfirmationRequired"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
           description: "fact_revision_conflict or fact_archived"
@@ -5293,11 +5255,6 @@ paths:
                 $ref: "#/components/schemas/APIError"
 components:
   securitySchemes:
-    KnowledgeConfirmationCookie:
-      type: apiKey
-      in: cookie
-      name: __Secure-rinto_confirmation
-      description: Short-lived cookie returned by the confirmation-session endpoint.
     ActorToken:
       type: http
       scheme: bearer
@@ -5396,20 +5353,6 @@ components:
       name: id
       required: true
       schema: {type: string, format: uuid}
-    KnowledgeOrigin:
-      name: "Origin"
-      in: "header"
-      required: true
-      schema:
-        type: "string"
-        description: "Configured HTTPS browser origin."
-    KnowledgeCSRF:
-      name: "X-CSRF-Token"
-      in: "header"
-      required: true
-      schema:
-        type: "string"
-        description: "In-memory token returned by confirmation-session."
     KnowledgeProjectId:
       name: "project_id"
       in: "path"
@@ -5681,12 +5624,6 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/APIError'}
-    HumanConfirmationRequired:
-      description: "confirmation_required: the human credential or session check failed, or the feature is unconfigured."
-      content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
-    ConfirmationRateLimited:
-      description: "confirmation_rate_limited: too many credential attempts; details.retry_after_seconds is the maximum wait."
-      content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
     KnowledgeValidationError:
       description: "validation_error: request fields are invalid. Temporary skill additionally returns skill_too_large with details.required_bytes and details.available_bytes."
       content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
@@ -6163,38 +6100,15 @@ components:
         topic_id: {"type": "string", "nullable": true}
         source: {"type": "string", "nullable": true}
       required: ["channel", "actor_id"]
-    KnowledgeConfirmationConfiguration:
-      type: "object"
-      properties:
-        configured:
-          type: "boolean"
-          description: "True when a valid HTTPS origin, credential verifier, and enabled human actor are configured."
-      required: ["configured"]
-      additionalProperties: false
-    KnowledgeConfirmationCredential:
-      type: "object"
-      properties:
-        confirmation_token:
-          type: "string"
-          format: "password"
-          pattern: "^[0-9a-fA-F]{64}$"
-      required: ["confirmation_token"]
-      additionalProperties: false
-    KnowledgeConfirmationSession:
-      type: "object"
-      properties:
-        csrf_token: {"type": "string"}
-        expires_in: {"type": "integer", "enum": [900]}
-      required: ["csrf_token", "expires_in"]
     KnowledgeHabitInput:
       type: "object"
       properties:
         body:
           type: "string"
-          description: "Nonblank Markdown; defaults to an 8192-byte limit."
+          description: "Nonblank Markdown; maximum 8192 UTF-8 bytes."
         reference:
           type: "string"
-          description: "Reference material; defaults to a 32768-byte limit."
+          description: "Reference material; maximum 32768 UTF-8 bytes."
           nullable: true
         request_id:
           type: "string"
@@ -6348,7 +6262,7 @@ components:
         fact_id: {"type": "string", "format": "uuid"}
         current_revision_id: {"type": "string", "format": "uuid"}
         confirmed_at: {"type": "string", "format": "date-time"}
-        confirmed_by: {"type": "string", "format": "uuid"}
+        confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
       required: ["fact_id", "current_revision_id", "confirmed_at", "confirmed_by"]
     KnowledgeCorrectionInput:
       type: "object"

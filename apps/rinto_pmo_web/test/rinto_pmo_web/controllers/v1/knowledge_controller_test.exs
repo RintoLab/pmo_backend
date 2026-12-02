@@ -4,29 +4,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   alias RintoPMO.AIMock
   alias RintoPMO.Knowledge.{FactIndex, FactRevision}
   alias RintoPMO.Repo
-  alias RintoPMOWeb.{ConfirmationSession, KnowledgeAPI}
-
-  @origin "https://pmo.example.test"
-  @cookie "__Secure-rinto_confirmation"
-  @credential String.duplicate("01", 32)
-
-  setup %{current_actor: actor} do
-    # A separately configured person proves that the bearer owner is never
-    # used as the human confirmation identity.
-    human = insert(:actor, kind: :human)
-    digest = :crypto.hash(:sha256, @credential) |> Base.encode16()
-
-    put_config(:rinto_pmo_web, ConfirmationSession,
-      actor_id: human.id,
-      origin: @origin,
-      credential_sha256: digest
-    )
-
-    %{human: human, token_owner: actor}
-  end
+  alias RintoPMOWeb.KnowledgeAPI
 
   test "H1, H2 and H6: registration, replay and the independent archive axis", %{
-    token_owner: owner
+    current_actor: owner
   } do
     input = %{
       body: "Attach acceptance evidence to PRs.",
@@ -58,148 +39,99 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              get(shared(), "/api/v1/habits?archived=true&confirmed=false") |> json_response(200)
   end
 
-  test "H3 and H4: sharing the bearer, origin or cookie alone cannot confirm a habit", %{
-    human: human
-  } do
-    %{"habit_id" => id} = register_habit(%{body: "规则", reference: "SCENE-42", request_id: "h3"})
-    path = "/api/v1/habits/#{id}/confirm"
-
-    assert %{"markdown" => "", "count" => 0, "byte_length" => 0} = skill()
-    assert %{"error" => "unauthorized"} = post(build_conn(), path, %{}) |> json_response(401)
-
-    assert %{"error" => "confirmation_required"} =
-             browser_post(browser(), path, %{}) |> json_response(403)
-
-    {cookie, csrf} = session()
-    no_csrf = put_req_cookie(browser(), @cookie, cookie)
-
-    wrong_origin =
-      session_conn({cookie, csrf}) |> put_req_header("origin", "https://elsewhere.example")
-
-    insecure_conn = %{session_conn({cookie, csrf}) | scheme: :http}
-    wrong_csrf = session_conn({cookie, "wrong"})
-    forged_cookie = session_conn({cookie <> "tampered", csrf})
-
-    for conn <- [no_csrf, wrong_origin, insecure_conn, wrong_csrf, forged_cookie] do
-      assert %{"error" => "confirmation_required"} =
-               browser_post(conn, path, %{}) |> json_response(403)
-    end
-
-    assert %{"markdown" => ""} = skill()
-
-    assert %{"confirmed_by" => confirmed_by, "confirmed_at" => confirmed_at} =
-             confirm_habit(id, {cookie, csrf})
-
-    assert confirmed_by == human.id
-
-    assert %{"confirmed_at" => ^confirmed_at} = confirm_habit(id, {cookie, csrf})
-    assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
-  end
-
-  test "configuration status requires API authentication, not browser or session headers" do
-    path = "/api/v1/confirmation-session"
-    wrong_token = put_req_header(build_conn(), "authorization", "Bearer wrong-token")
-
-    for conn <- [build_conn(), wrong_token] do
-      denied = get(conn, path)
-      assert %{"error" => "unauthorized"} = body = json_response(denied, 401)
-      refute Map.has_key?(body, "configured")
-    end
-
-    for _request <- 1..5 do
-      conn = get(shared(), path)
-      assert_confirmation_configuration(conn, true)
-    end
-
-    # Reading the configuration never consumes an attempt on the write gate.
-    session()
-  end
-
-  test "configuration status treats missing or invalid settings as unconfigured" do
-    path = "/api/v1/confirmation-session"
-    config = Application.fetch_env!(:rinto_pmo_web, ConfirmationSession)
-    disabled_human = insert(:actor, kind: :human, enabled: false)
-    ai = insert(:actor, kind: :ai)
-
-    for invalid <- [
-          [],
-          Keyword.put(config, :origin, "http://pmo.example.test"),
-          Keyword.put(config, :origin, "https://"),
-          Keyword.put(config, :origin, "https://pmo.example.test:invalid"),
-          Keyword.delete(config, :credential_sha256),
-          Keyword.put(config, :credential_sha256, "bad-digest"),
-          Keyword.put(config, :actor_id, "bad-id"),
-          Keyword.put(config, :actor_id, Ecto.UUID.generate()),
-          Keyword.put(config, :actor_id, disabled_human.id),
-          Keyword.put(config, :actor_id, ai.id)
-        ] do
-      Application.put_env(:rinto_pmo_web, ConfirmationSession, invalid)
-      assert_confirmation_configuration(get(shared(), path), false)
-    end
-
-    Application.delete_env(:rinto_pmo_web, ConfirmationSession)
-    %{"habit_id" => habit} = register_habit(%{body: "Still readable", request_id: "read-only"})
+  test "all three knowledge actions use ordinary API authentication only" do
+    %{"habit_id" => habit} = register_habit(%{body: "规则", request_id: "http-confirm"})
     project = insert(:project).id
-    {fact, revision} = register_fact(project, "read-only")
-    fact_path = "/api/v1/projects/#{project}/facts/#{fact}"
+    {fact, revision} = register_fact(project, "http-confirm")
 
-    assert %{"id" => ^habit} = get(shared(), "/api/v1/habits/#{habit}") |> json_response(200)
-    assert %{"id" => ^fact} = get(shared(), fact_path) |> json_response(200)
+    habit_path = "/api/v1/habits/#{habit}/confirm"
+    confirm_path = revision_url(project, fact, revision) <> "/confirm"
+    archive_path = "/api/v1/projects/#{project}/facts/archive"
 
-    for {write_path, body} <- [
-          {"/api/v1/habits/#{habit}/confirm", %{}},
-          {"#{fact_path}/revisions/#{revision}/confirm", %{expected_current_revision_id: nil}},
-          {"/api/v1/projects/#{project}/facts/archive", %{ids: [fact]}}
-        ] do
-      assert %{"error" => "confirmation_required"} =
-               browser_post(browser(), write_path, body) |> json_response(403)
+    actions = [
+      {habit_path, %{}},
+      {confirm_path, %{expected_current_revision_id: nil}},
+      {archive_path, %{ids: [fact]}}
+    ]
+
+    assert %{"markdown" => "", "count" => 0} = skill()
+
+    invalid = put_req_header(build_conn(), "authorization", "Bearer invalid")
+
+    for {path, body} <- actions, conn <- [build_conn(), invalid] do
+      assert %{"error" => "unauthorized"} = post(conn, path, body) |> json_response(401)
     end
+
+    assert %{"markdown" => "", "count" => 0} = skill()
+    response = post(shared(), habit_path, %{})
+    assert get_resp_header(response, "set-cookie") == []
+    assert get_resp_header(response, "cache-control") == ["no-store"]
+
+    assert %{"confirmed" => true, "confirmed_by" => nil, "confirmed_at" => confirmed_at} =
+             json_response(response, 200)
+
+    assert %{"confirmed_at" => ^confirmed_at} = confirm_habit(habit)
+    assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
+
+    assert %{"error" => "validation_error"} =
+             post(shared(), confirm_path, %{}) |> json_response(422)
+
+    assert %{"current_revision_id" => ^revision, "confirmed_by" => nil} =
+             confirm_fact(project, fact, revision, nil)
+
+    assert [%{"id" => ^fact, "archived_by" => nil}] =
+             post(shared(), archive_path, %{ids: [fact]}) |> json_response(200)
+
+    assert get(shared(), "/api/v1/confirmation-session").status == 404
+    assert post(shared(), "/api/v1/confirmation-session", %{}).status == 404
   end
 
-  test "the independent credential is disabled when unconfigured, expires and is rate limited" do
-    {cookie, csrf} = session()
-    path = "/api/v1/confirmation-session"
+  test "new confirmations and archives preserve legacy attribution", %{current_actor: actor} do
+    %{"habit_id" => habit_id} = register_habit(%{body: "historical", request_id: "legacy"})
+    project = insert(:project).id
+    {fact_id, first_revision} = register_fact(project, "legacy")
+    confirmed_at = DateTime.utc_now()
 
-    assert {:ok, payload} =
-             Phoenix.Token.decrypt(@endpoint, "rinto-pmo knowledge confirmation", cookie,
-               max_age: 900
-             )
+    Repo.get!(RintoPMO.Knowledge.Habit, habit_id)
+    |> Ecto.Changeset.change(confirmed_at: confirmed_at, confirmed_by: actor.id)
+    |> Repo.update!()
 
-    expired =
-      Phoenix.Token.encrypt(@endpoint, "rinto-pmo knowledge confirmation", payload,
-        signed_at: System.system_time(:second) - 901
-      )
+    confirm_fact(project, fact_id, first_revision, nil)
 
-    %{"habit_id" => id} = register_habit(%{body: "Rule", request_id: "expire"})
+    Repo.get!(FactRevision, first_revision)
+    |> Ecto.Changeset.change(confirmed_at: confirmed_at, confirmed_by: actor.id)
+    |> Repo.update!()
 
-    assert %{"error" => "confirmation_required"} =
-             browser_post(session_conn({expired, csrf}), "/api/v1/habits/#{id}/confirm", %{})
-             |> json_response(403)
+    actor_id = actor.id
+    assert %{"confirmed_by" => ^actor_id} = confirm_habit(habit_id)
+    assert %{"confirmed_by" => ^actor_id} = confirm_fact(project, fact_id, first_revision, nil)
+    second = correction(project, fact_id, first_revision, "B")
+    assert %{"confirmed_by" => nil} = confirm_fact(project, fact_id, second, first_revision)
 
-    for _attempt <- 1..4 do
-      assert %{"error" => "confirmation_required"} =
-               browser_post(browser(), path, %{confirmation_token: String.duplicate("ff", 32)})
-               |> json_response(403)
-    end
+    audit = %{"channel" => "pmo_ui", "actor_id" => actor_id}
 
-    assert %{"error" => "confirmation_rate_limited"} =
-             browser_post(browser(), path, %{confirmation_token: @credential})
-             |> json_response(429)
+    Repo.get!(RintoPMO.Knowledge.Fact, fact_id)
+    |> Ecto.Changeset.change(
+      archived_at: confirmed_at,
+      archived_by: actor_id,
+      archived_via: audit
+    )
+    |> Repo.update!()
 
-    Application.delete_env(:rinto_pmo_web, ConfirmationSession)
+    assert [%{"archived_by" => ^actor_id, "archived_via" => ^audit}] =
+             post(shared(), "/api/v1/projects/#{project}/facts/archive", %{ids: [fact_id]})
+             |> json_response(200)
 
-    assert %{"error" => "confirmation_required"} =
-             browser_post(browser(), path, %{confirmation_token: @credential})
-             |> json_response(403)
+    assert %{"history" => [%{"id" => ^first_revision, "confirmed_by" => ^actor_id}]} =
+             fact(project, fact_id)
   end
 
   test "H3 and H5: ordering, exclusion after archive and complete response budget" do
     %{"habit_id" => first} = register_habit(%{body: "first", request_id: "h1"})
     %{"habit_id" => second} = register_habit(%{body: "second\nwith \"quotes\"", request_id: "h2"})
-    human = session()
 
-    confirm_habit(second, human)
-    confirm_habit(first, human)
+    confirm_habit(second)
+    confirm_habit(first)
     assert %{"markdown" => "second\nwith \"quotes\"\n\nfirst", "count" => 2} = skill()
 
     archive_habits([second])
@@ -208,7 +140,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"archived" => true, "body" => "second\nwith \"quotes\""} =
              get(shared(), "/api/v1/habits/#{second}") |> json_response(200)
 
-    confirm_habit(second, human)
+    confirm_habit(second)
     assert %{"markdown" => "first"} = skill()
     config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
     put_config(:rinto_pmo_web, KnowledgeAPI, Keyword.put(config, :skill_client_bytes, 8))
@@ -227,15 +159,65 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              post(shared(), "/api/v1/habits", too_long) |> json_response(422)
   end
 
+  test "fixed UTF-8 habit limits accept exact boundaries and reject one extra byte" do
+    input = %{
+      body: String.duplicate("é", 4_096),
+      reference: String.duplicate("é", 16_384),
+      request_id: "exact"
+    }
+
+    assert %{"habit_id" => _} = register_habit(input)
+
+    for field <- [:body, :reference] do
+      invalid =
+        input |> Map.update!(field, &(&1 <> "x")) |> Map.put(:request_id, to_string(field))
+
+      assert %{"error" => "validation_error"} =
+               post(shared(), "/api/v1/habits", invalid) |> json_response(422)
+    end
+  end
+
+  test "temporary skill accepts exactly 65536 serialized bytes but never truncates" do
+    assert [skill_server_bytes: 65_536, skill_client_bytes: 65_536] =
+             Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
+             |> Keyword.take([:skill_server_bytes, :skill_client_bytes])
+
+    # Include the escaped separators and a five-digit placeholder for byte_length.
+    envelope =
+      JSON.encode!(%{count: 8, markdown: String.duplicate("\n\n", 7), byte_length: 65_000})
+      |> byte_size()
+
+    last = 65_536 - envelope - 7 * 8_192
+
+    for {size, index} <- Enum.with_index(List.duplicate(8_192, 7) ++ [last]) do
+      %{"habit_id" => id} =
+        register_habit(%{body: String.duplicate("x", size), request_id: "b#{index}"})
+
+      confirm_habit(id)
+    end
+
+    resp = get(shared(), "/api/v1/habits/temporary-skill")
+    assert %{"count" => 8, "markdown" => body, "byte_length" => length} = json_response(resp, 200)
+    assert length == byte_size(body)
+    assert byte_size(resp.resp_body) == 65_536
+
+    %{"habit_id" => id} = register_habit(%{body: "x", request_id: "overflow"})
+    confirm_habit(id)
+
+    assert %{
+             "error" => "skill_too_large",
+             "details" => %{"required_bytes" => 65_541, "available_bytes" => 65_536}
+           } = get(shared(), "/api/v1/habits/temporary-skill") |> json_response(422)
+  end
+
   test "S: skill recording is idempotent, additive and independent of atomic batch archiving" do
     %{"habit_id" => first} =
       register_habit(%{body: "one", reference: "original reference", request_id: "s1"})
 
     %{"habit_id" => second} = register_habit(%{body: "two", request_id: "s2"})
     %{"habit_id" => unlinked} = register_habit(%{body: "three", request_id: "s3"})
-    human = session()
-    confirm_habit(first, human)
-    confirm_habit(second, human)
+    confirm_habit(first)
+    confirm_habit(second)
 
     ref = "multica://workspace/test/skills/review"
     %{"skill_id" => skill_id} = record_skill(ref, "Review", [first, first])
@@ -273,15 +255,14 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     q = insert(:project).id
     {fact_p, a} = register_fact(p, "p")
     {fact_q, q_revision} = register_fact(q, "q")
-    human = session()
-    confirm_fact(q, fact_q, q_revision, nil, human)
+    confirm_fact(q, fact_q, q_revision, nil)
     seed_vector(q_revision, vector(1))
     assert [] = search(p, "Who gives the merge go-ahead?")
 
     assert %{"error" => "not_found"} =
              get(shared(), fact_url(p, fact_q)) |> json_response(404)
 
-    confirm_fact(p, fact_p, a, nil, human)
+    confirm_fact(p, fact_p, a, nil)
     seed_vector(a, vector(2))
     expect_search("Who gives the merge go-ahead?", ["Merge approver\n\nrelease 0.8.5\n\nA"])
 
@@ -302,8 +283,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     project = insert(:project).id
     {id, a} = register_fact(project, "facts")
     {^id, ^a} = register_fact(project, "facts")
-    human = session()
-    confirm_fact(project, id, a, nil, human)
+    confirm_fact(project, id, a, nil)
     seed_vector(a, vector(1))
 
     b = correction(project, id, a, "B")
@@ -330,12 +310,12 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert [%{"revision_id" => ^a, "statement" => "A"}] = search(project, "who")
 
     assert %{"current_revision_id" => ^b, "confirmed_at" => confirmed_at} =
-             confirm_fact(project, id, b, a, human)
+             confirm_fact(project, id, b, a)
 
-    assert %{"confirmed_at" => ^confirmed_at} = confirm_fact(project, id, b, a, human)
+    assert %{"confirmed_at" => ^confirmed_at} = confirm_fact(project, id, b, a)
 
     assert %{"error" => "fact_revision_conflict", "details" => %{"current_revision_id" => ^b}} =
-             browser_post(session_conn(human), revision_url(project, id, c) <> "/confirm", %{
+             post(shared(), revision_url(project, id, c) <> "/confirm", %{
                expected_current_revision_id: a
              })
              |> json_response(409)
@@ -384,43 +364,36 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert [%{"revision_id" => ^b}] = search(project, "who")
   end
 
-  test "F1 archive: requires verified human, preserves history and excludes the fact from search",
-       %{human: human_actor} do
+  test "F1 archive: preserves history, project scoping and excludes the fact from search" do
     p = insert(:project).id
     q = insert(:project).id
     {id, a} = register_fact(p, "archive")
     {other, other_revision} = register_fact(q, "other")
-    human = session()
-    confirm_fact(p, id, a, nil, human)
-    confirm_fact(q, other, other_revision, nil, human)
+    confirm_fact(p, id, a, nil)
+    confirm_fact(q, other, other_revision, nil)
     for revision <- [a, other_revision], do: seed_vector(revision, vector(1))
     b = correction(p, id, a, "B")
     path = "/api/v1/projects/#{p}/facts/archive"
 
-    assert %{"error" => "confirmation_required"} =
-             browser_post(browser(), path, %{ids: [id]}) |> json_response(403)
-
     assert %{"error" => "not_found"} =
-             browser_post(session_conn(human), path, %{ids: [id, other]}) |> json_response(404)
+             post(shared(), path, %{ids: [id, other]}) |> json_response(404)
 
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
     assert [%{"revision_id" => ^a}] = search(p, "who")
 
-    assert [%{"id" => ^id, "archived_by" => actor_id, "archived_at" => archived_at}] =
-             browser_post(session_conn(human), path, %{ids: [id, id]}) |> json_response(200)
-
-    assert actor_id == human_actor.id
+    assert [%{"id" => ^id, "archived_by" => nil, "archived_at" => archived_at}] =
+             post(shared(), path, %{ids: [id, id]}) |> json_response(200)
 
     assert [%{"archived_at" => ^archived_at}] =
-             browser_post(session_conn(human), path, %{ids: [id]}) |> json_response(200)
+             post(shared(), path, %{ids: [id]}) |> json_response(200)
 
     assert [] = search(p, "who")
 
-    assert %{"current" => %{"id" => ^a}, "history" => [%{"id" => ^b}], "archived_by" => ^actor_id} =
+    assert %{"current" => %{"id" => ^a}, "history" => [%{"id" => ^b}], "archived_by" => nil} =
              fact(p, id)
 
     assert %{"error" => "fact_archived"} =
-             browser_post(session_conn(human), revision_url(p, id, b) <> "/confirm", %{
+             post(shared(), revision_url(p, id, b) <> "/confirm", %{
                expected_current_revision_id: a
              })
              |> json_response(409)
@@ -434,8 +407,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   test "N5: a failed current index backs off, is visible, and can be retried directly" do
     p = insert(:project).id
     {id, a} = register_fact(p, "retry")
-    human = session()
-    confirm_fact(p, id, a, nil, human)
+    confirm_fact(p, id, a, nil)
 
     expect(AIMock, :embed_documents, fn [_text] -> {:error, :not_configured} end)
     assert %{"error" => "ai_unavailable"} = search(p, "who", 503)
@@ -448,7 +420,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              fact(p, id)
 
     assert {:ok, retry_at, 0} = DateTime.from_iso8601(time)
-    assert DateTime.compare(retry_at, DateTime.utc_now()) == :gt
+    assert DateTime.diff(retry_at, DateTime.utc_now(), :second) in 28..30
     assert :empty = FactIndex.fill()
     assert %{"error" => "ai_unavailable"} = search(p, "who", 503)
 
@@ -461,13 +433,60 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert [%{"revision_id" => ^a}] = search(p, "who")
   end
 
+  test "fact retries double from 30 seconds and cap at 3600" do
+    project = insert(:project).id
+    {id, rev} = register_fact(project, "retry-cap")
+    confirm_fact(project, id, rev, nil)
+
+    for {failures, delay} <- [{1, 60}, {7, 3_600}] do
+      Repo.get!(FactRevision, rev)
+      |> Ecto.Changeset.change(
+        embedding_failures: failures,
+        embedding_retry_at: DateTime.add(DateTime.utc_now(), -5)
+      )
+      |> Repo.update!()
+
+      expect(AIMock, :embed_documents, fn [_] -> {:error, :not_configured} end)
+      assert {:failed, :fact_embedding_unavailable} = FactIndex.fill()
+      index = Repo.get!(FactRevision, rev)
+      assert index.embedding_failures == failures + 1
+
+      assert DateTime.diff(index.embedding_retry_at, DateTime.utc_now(), :second) in (delay - 2)..delay
+    end
+  end
+
+  test "fact search does not backfill a third row synchronously" do
+    project = insert(:project).id
+
+    revisions =
+      for i <- 1..3 do
+        {id, rev} = register_fact(project, "sync-#{i}", "statement #{i}")
+        confirm_fact(project, id, rev, nil)
+        rev
+      end
+
+    # No inference mock should be touched with three missing rows.
+    assert %{"error" => "fact_index_updating"} = search(project, "who", 503)
+    seed_vector(hd(revisions), vector(1))
+
+    expect(AIMock, :embed_documents, 2, fn [_] -> {:ok, [vector(1)]} end)
+    expect(AIMock, :embed_query, fn "who" -> {:ok, vector(1)} end)
+
+    expect(AIMock, :rerank, fn "who", texts ->
+      assert length(texts) == 3
+      {:ok, Enum.map(0..2, &%{index: &1, score: 1.0})}
+    end)
+
+    assert Enum.sort(Enum.map(search(project, "who"), & &1["revision_id"])) ==
+             Enum.sort(revisions)
+  end
+
   test "one failed revision does not prevent the worker from filling another" do
     project = insert(:project).id
     {bad_id, bad} = register_fact(project, "worker-failed", "Unembeddable")
     {good_id, good} = register_fact(project, "worker-ready", "Usable")
-    human = session()
-    confirm_fact(project, bad_id, bad, nil, human)
-    confirm_fact(project, good_id, good, nil, human)
+    confirm_fact(project, bad_id, bad, nil)
+    confirm_fact(project, good_id, good, nil)
 
     expect(AIMock, :embed_documents, 2, fn
       ["Merge approver\n\nrelease 0.8.5\n\nUnembeddable"] -> {:error, :not_configured}
@@ -483,15 +502,14 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   test "revalidates candidate revisions after reranking" do
     project = insert(:project).id
     {id, a} = register_fact(project, "race")
-    human = session()
-    confirm_fact(project, id, a, nil, human)
+    confirm_fact(project, id, a, nil)
     seed_vector(a, vector(1))
     b = correction(project, id, a, "B")
 
     expect(AIMock, :embed_query, fn "who" -> {:ok, vector(1)} end)
 
     expect(AIMock, :rerank, fn "who", ["Merge approver\n\nrelease 0.8.5\n\nA"] ->
-      confirm_fact(project, id, b, a, human)
+      confirm_fact(project, id, b, a)
       seed_vector(b, vector(1))
       {:ok, [%{index: 0, score: 1.0}]}
     end)
@@ -506,10 +524,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   test "returns index updating when synchronous inference exceeds the request budget" do
     project = insert(:project).id
     {id, a} = register_fact(project, "timeout")
-    confirm_fact(project, id, a, nil, session())
+    confirm_fact(project, id, a, nil)
 
-    config = Application.fetch_env!(:rinto_pmo, FactIndex)
-    put_config(:rinto_pmo, FactIndex, Keyword.replace!(config, :sync_ms, 50))
+    assert Keyword.fetch!(Application.fetch_env!(:rinto_pmo, FactIndex), :sync_ms) == 1_500
 
     expect(AIMock, :embed_documents, fn [_text] ->
       receive do
@@ -529,8 +546,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     |> json_response(200)
   end
 
-  defp confirm_habit(id, human) do
-    browser_post(session_conn(human), "/api/v1/habits/#{id}/confirm", %{}) |> json_response(200)
+  defp confirm_habit(id) do
+    post(shared(), "/api/v1/habits/#{id}/confirm", %{}) |> json_response(200)
   end
 
   defp record_skill(ref, name, habit_ids) do
@@ -569,8 +586,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     revision
   end
 
-  defp confirm_fact(project, id, revision, expected, human) do
-    browser_post(session_conn(human), revision_url(project, id, revision) <> "/confirm", %{
+  defp confirm_fact(project, id, revision, expected) do
+    post(shared(), revision_url(project, id, revision) <> "/confirm", %{
       expected_current_revision_id: expected
     })
     |> json_response(200)
@@ -597,39 +614,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     |> Repo.update!()
   end
 
-  defp assert_confirmation_configuration(conn, configured) do
-    assert json_response(conn, 200) == %{"configured" => configured}
-    assert get_resp_header(conn, "cache-control") == ["no-store"]
-    assert get_resp_header(conn, "set-cookie") == []
-  end
-
   defp shared, do: authenticate(build_conn())
-
-  defp browser do
-    %{shared() | scheme: :https} |> put_req_header("origin", @origin)
-  end
-
-  defp browser_post(conn, path, params) do
-    post(conn, "#{conn.scheme}://www.example.com" <> path, params)
-  end
-
-  defp session do
-    conn =
-      browser_post(browser(), "/api/v1/confirmation-session", %{confirmation_token: @credential})
-
-    assert %{"csrf_token" => csrf, "expires_in" => 900} = json_response(conn, 200)
-
-    assert %{value: cookie, http_only: true, secure: true, same_site: "Strict", max_age: 900} =
-             conn.resp_cookies[@cookie]
-
-    {cookie, csrf}
-  end
-
-  defp session_conn({cookie, csrf}) do
-    browser()
-    |> put_req_cookie(@cookie, cookie)
-    |> put_req_header("x-csrf-token", csrf)
-  end
 
   defp put_config(app, key, config) do
     previous = Application.fetch_env(app, key)

@@ -5,39 +5,30 @@ defmodule RintoPMOWeb.NotifyControllerTest do
 
   alias RintoPMO.LegacyRelay
   alias RintoPMO.{Notify, Repo}
-  alias RintoPMO.Notify.{Bot, Vault}
+  alias RintoPMO.Notify.Bot
 
   @moduletag :notify
 
   setup do
-    key_file = Path.join(System.tmp_dir!(), "rinto-notify-web-#{Ecto.UUID.generate()}")
-    File.write!(key_file, Base.encode64(:crypto.strong_rand_bytes(32)))
-    File.chmod!(key_file, 0o600)
     previous = Application.get_env(:rinto_pmo, Notify, [])
 
-    Application.put_env(:rinto_pmo, Notify,
-      enabled: true,
-      key_file: key_file,
-      req_options: [plug: {Req.Test, __MODULE__}]
-    )
+    Application.put_env(:rinto_pmo, Notify, req_options: [plug: {Req.Test, __MODULE__}])
 
     Req.Test.set_req_test_to_shared()
 
     on_exit(fn ->
       Application.put_env(:rinto_pmo, Notify, previous)
-      File.rm!(key_file)
     end)
 
     :ok
   end
 
   test "in-flight legacy deliveries still retry and remain queryable" do
-    {:ok, encrypted} = Vault.seal("fixture-secret", "http-bot")
-
     Repo.insert!(%Bot{
       app_id: "http-bot",
       name: "HTTP bot",
-      secret: encrypted,
+      secret: "fixture-secret",
+      secret_plaintext: true,
       brand: "feishu",
       open_id: "ou-backup",
       binding_version: 1,

@@ -14,12 +14,13 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
     skill_record: {"Record a published skill and its source habits", false},
     skill_list: {"List published skill records", true},
     skill_show: {"Read a published skill record and its source habits", true},
-    fact_register: {"Register a project fact for human confirmation", false},
+    fact_register: {"Register a project fact for confirmation in the PMO interface", false},
     fact_list: {"List project facts, including the pending confirmation queue", true},
     fact_show:
       {"Read a project fact, its current revision, pending candidates and history", true},
     fact_search: {"Find current facts by meaning within one PMO project", true},
-    fact_propose_correction: {"Propose a correction with evidence for human confirmation", false}
+    fact_propose_correction:
+      {"Propose a correction with evidence for confirmation in the PMO interface", false}
   ]
 
   def register(server, toolset) do

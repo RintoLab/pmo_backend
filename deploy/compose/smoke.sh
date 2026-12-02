@@ -6,7 +6,7 @@ export PMO_BACKEND_IMAGE=${1:?pass backend image} PMO_FRONTEND_IMAGE=${2:?pass f
 umask 077
 sandbox=$(mktemp -d)
 project="pmo-smoke-$(openssl rand -hex 8)"
-export PMO_BACKEND_ENV=$sandbox/backend.env PMO_KEYS_DIR=$sandbox/keys
+export PMO_BACKEND_ENV=$sandbox/backend.env
 export PMO_RUNTIME_CONFIG=$sandbox/runtime-config.js PMO_ATTACHMENTS=$sandbox/attachments
 export PMO_UID=$(id -u) PMO_GID=$(id -g) PMO_API_PORT='' PMO_WEB_PORT=''
 export SMOKE_DB_PASSWORD=$(openssl rand -hex 16)
@@ -17,7 +17,7 @@ cleanup() {
   rm -rf -- "$sandbox"
 }
 trap cleanup EXIT
-mkdir "$PMO_KEYS_DIR" "$PMO_ATTACHMENTS"
+mkdir "$PMO_ATTACHMENTS"
 printf 'DATABASE_URL=ecto://postgres:%s@db/smoke\nSECRET_KEY_BASE=%s\nRINTO_TOKEN=%s\nRINTO_OWNER_NAME=Smoke\n' \
   "$SMOKE_DB_PASSWORD" "$(openssl rand -hex 64)" "$token" > "$PMO_BACKEND_ENV"
 printf 'globalThis.__RINTO_CONFIG__={"apiBaseUrl":"/api/v1","socketUrl":"/socket","apiToken":"%s","resourceLinkAllowedHosts":[]}\n' "$token" > "$PMO_RUNTIME_CONFIG"

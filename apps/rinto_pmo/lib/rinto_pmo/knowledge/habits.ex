@@ -2,7 +2,6 @@ defmodule RintoPMO.Knowledge.Habits do
   @moduledoc "Habit lifecycle and the provenance of published skills."
   use RintoPMO, :context
 
-  alias RintoPMO.Actors.Actor
   alias RintoPMO.Knowledge.{Habit, Request, Skill}
 
   def register(attrs, audit) do
@@ -50,11 +49,10 @@ defmodule RintoPMO.Knowledge.Habits do
     %{markdown: markdown, count: length(bodies), byte_length: byte_size(markdown)}
   end
 
-  def confirm(id, %Actor{kind: :human, id: actor_id}) do
+  def confirm(id) do
     Repo.transact(fn ->
       with {:ok, [habit]} <- lock_habits([id]) do
-        habit =
-          set_once(habit, :confirmed_at, confirmed_at: DateTime.utc_now(), confirmed_by: actor_id)
+        habit = set_once(habit, :confirmed_at, confirmed_at: DateTime.utc_now())
 
         {:ok, habit_view(habit)}
       end

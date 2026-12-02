@@ -2,7 +2,6 @@ defmodule RintoPMO.Knowledge.Facts do
   @moduledoc "Project facts and their immutable candidate revisions."
   use RintoPMO, :context
 
-  alias RintoPMO.Actors.Actor
   alias RintoPMO.Knowledge.{Fact, FactIndex, FactRevision, Request}
   alias RintoPMO.Projects.Project
 
@@ -41,24 +40,21 @@ defmodule RintoPMO.Knowledge.Facts do
     end)
   end
 
-  def confirm(
-        %{
-          project_id: project_id,
-          id: id,
-          revision_id: revision_id,
-          expected_current_revision_id: expected
-        },
-        %Actor{kind: :human, id: actor_id}
-      ) do
+  def confirm(%{
+        project_id: project_id,
+        id: id,
+        revision_id: revision_id,
+        expected_current_revision_id: expected
+      }) do
     Repo.transact(fn ->
       with {:ok, fact} <- lock_fact(project_id, id),
            {:ok, revision} <- find_revision(fact, revision_id) do
-        confirm_revision(fact, revision, expected, actor_id)
+        confirm_revision(fact, revision, expected)
       end
     end)
   end
 
-  def archive(%{project_id: project_id, ids: ids}, %Actor{kind: :human, id: actor_id}) do
+  def archive(%{project_id: project_id, ids: ids}) do
     Repo.transact(fn ->
       facts =
         Repo.all(
@@ -69,7 +65,7 @@ defmodule RintoPMO.Knowledge.Facts do
         )
 
       if length(facts) == length(ids) do
-        {:ok, Enum.map(facts, &archive_fact(&1, actor_id, DateTime.utc_now()))}
+        {:ok, Enum.map(facts, &archive_fact(&1, DateTime.utc_now()))}
       else
         {:error, :not_found}
       end
@@ -124,18 +120,18 @@ defmodule RintoPMO.Knowledge.Facts do
     })
   end
 
-  defp confirm_revision(%Fact{current_revision_id: id} = fact, %{id: id} = revision, _, _) do
+  defp confirm_revision(%Fact{current_revision_id: id} = fact, %{id: id} = revision, _) do
     {:ok, confirmation_view(fact, revision)}
   end
 
-  defp confirm_revision(fact, revision, expected, actor_id) do
+  defp confirm_revision(fact, revision, expected) do
     with :ok <- active(fact),
          :ok <- check_current(fact, expected),
          :ok <- check_current(fact, revision.base_revision_id),
          :ok <- unconfirmed(revision) do
       revision =
         revision
-        |> Ecto.Changeset.change(confirmed_at: DateTime.utc_now(), confirmed_by: actor_id)
+        |> Ecto.Changeset.change(confirmed_at: DateTime.utc_now())
         |> Repo.update!()
 
       fact = fact |> Ecto.Changeset.change(current_revision_id: revision.id) |> Repo.update!()
@@ -151,18 +147,14 @@ defmodule RintoPMO.Knowledge.Facts do
     |> Map.merge(%{fact_id: fact.id, current_revision_id: revision.id})
   end
 
-  defp archive_fact(%{archived_at: nil} = fact, actor_id, now) do
+  defp archive_fact(%{archived_at: nil} = fact, now) do
     fact
-    |> Ecto.Changeset.change(
-      archived_at: now,
-      archived_by: actor_id,
-      archived_via: %{channel: "pmo_ui", actor_id: actor_id}
-    )
+    |> Ecto.Changeset.change(archived_at: now, archived_via: %{channel: "http_api"})
     |> Repo.update!()
     |> archive_view()
   end
 
-  defp archive_fact(fact, _actor_id, _now), do: archive_view(fact)
+  defp archive_fact(fact, _now), do: archive_view(fact)
 
   defp archive_view(fact), do: Map.take(fact, [:id, :archived_at, :archived_by, :archived_via])
 

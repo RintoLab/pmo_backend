@@ -1,9 +1,11 @@
 defmodule RintoPMOWeb.NotificationBusTest do
   use RintoPMOWeb.ConnCase, async: false
 
+  import ExUnit.CaptureLog
+
   alias RintoPMO.{Documents, Notify, Repo}
   alias RintoPMO.EventBus.Delivery
-  alias RintoPMO.Notify.{Bot, Vault}
+  alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
 
   @base "/api/v1/notifications"
   @type_name "conversation.stage_completed"
@@ -97,12 +99,10 @@ defmodule RintoPMOWeb.NotificationBusTest do
              submit_gitea(inbound_url(url, second), body)
   end
 
-  @tag :tmp_dir
   test "the native Gitea event header decides whether a valid start body is admitted", %{
-    ingress: ingress,
-    tmp_dir: dir
+    ingress: ingress
   } do
-    configure_bots(dir)
+    configure_bots()
     stub_feishu()
     target_id = register(%{channel: "feishu", bot_id: bot("A").id})
     rule([target_id], [@gitea_started])
@@ -132,12 +132,10 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert_gitea_delivery(id, target_id, @gitea_started, "已开始")
   end
 
-  @tag :tmp_dir
   test "native Gitea lifecycle is routed and receipted once per phase and attempt", %{
-    ingress: ingress,
-    tmp_dir: dir
+    ingress: ingress
   } do
-    configure_bots(dir)
+    configure_bots()
     stub_feishu()
     target_id = register(%{channel: "feishu", bot_id: bot("A").id})
     rule_id = rule([target_id], [@gitea_started, @gitea_completed])
@@ -221,16 +219,14 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert_no_gitea_notification()
   end
 
-  @tag :tmp_dir
   test "registered webhook and two bot bindings have independent receipts and retries", %{
-    ingress: url,
-    tmp_dir: dir
+    ingress: url
   } do
     receiver = receiver()
-    configure_bots(dir)
+    configure_bots()
     webhook = register(%{channel: "webhook", name: "Relay", destination_url: receiver})
-    bot_a = register(%{channel: "feishu", bot_id: bot("A").id})
-    bot_b = register(%{channel: "feishu", bot_id: bot("B").id})
+    bot_a = register(%{channel: "feishu", bot_id: scan_bot("A")})
+    bot_b = register(%{channel: "feishu", bot_id: scan_bot("B")})
     stub_feishu()
     first = rule([webhook])
     issue = event("issue")
@@ -253,7 +249,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert_receive {:hook, %{"type" => @type_name}, _}
     assert_receive {:card, "A", _, card}
     assert_receive {:card, "B", uuid, ^card}
-    assert_url(card, "https://multica.example/chat/ctx-1")
+    assert card_text(card, "阶段性对话完成") == "chat ctx-1 · agent-1 本轮说完了"
     toggle(first, false)
     assert %{success: 1} = Oban.drain_queue(queue: :default, with_scheduled: true)
     assert_receive {:card, "B", ^uuid, ^card}
@@ -271,16 +267,55 @@ defmodule RintoPMOWeb.NotificationBusTest do
     refute_received {:hook, _, _}
 
     rule([bot_a])
-    submit(url, %{issue | "event_id" => "another-issue"})
-    drain()
+    rule([bot_b])
+    issue = put_in(issue, ["payload", "summary"], "结论已记录")
+    receipt = submit(url, %{issue | "event_id" => "another-issue"})
+    assert %{success: 3} = drain()
     assert_receive {:card, "A", _, card}
-    assert_url(card, "https://multica.example/issue/ctx-1")
+    assert_receive {:card, "B", _, ^card}
+    assert card_text(card, "阶段性对话完成") == "issue ctx-1 · agent-1 本轮说完了\n结论已记录"
+
+    assert Enum.sort(Enum.map(status(receipt)["deliveries"], & &1["target_id"])) ==
+             Enum.sort([bot_a, bot_b])
+
+    refute_received {:hook, _, _}
   end
 
   @tag :tmp_dir
+  test "a converted bot sends on its original binding and rule without the original key", %{
+    ingress: url,
+    tmp_dir: dir
+  } do
+    configure_bots()
+    stub_feishu()
+    bot = bot("A")
+    target_id = register(%{channel: "feishu", bot_id: bot.id})
+    rule_id = rule([target_id])
+    key = :crypto.strong_rand_bytes(32)
+    path = Path.join(dir, "legacy.key")
+    File.write!(path, Base.encode64(key))
+    File.chmod!(path, 0o600)
+
+    # Build the pre-upgrade fixture with an already-saved rule and a legacy credential.
+    assert {:ok, %{bots: 1, registrations: 0}} = CredentialMigration.run(:to_legacy, path)
+    assert {:error, :credentials_unavailable} = Bot.credential(Repo.get!(Bot, bot.id))
+
+    assert {:ok, %{bots: 1, registrations: 0}} = CredentialMigration.run(:to_plaintext, path)
+    File.rm!(path)
+    assert {:ok, %{bots: 0, registrations: 0}} = CredentialMigration.run(:to_plaintext, nil)
+    assert Repo.get!(Bot, bot.id) == bot
+
+    receipt = submit(url, event("issue"))
+    assert %{success: 2} = drain()
+    assert_receive {:card, "A", _, card}
+    assert card_text(card, "阶段性对话完成") =~ "issue ctx-1"
+    assert [%{"target_id" => ^target_id, "state" => "succeeded"}] = status(receipt)["deliveries"]
+    assert [%{"state" => "succeeded"}] = history(rule_id)
+  end
+
   test "two matching rules send to the same binding twice; manual retry preserves the failed delivery",
-       %{ingress: url, tmp_dir: dir} do
-    configure_bots(dir)
+       %{ingress: url} do
+    configure_bots()
     # The first bot send is definitely refused. Automatic retries do not run for 403.
     stub_feishu(403)
     b = register(%{channel: "feishu", bot_id: bot("B").id})
@@ -325,9 +360,8 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert %{success: 0} = drain()
   end
 
-  @tag :tmp_dir
-  test "bot deletion reports distinct enabled and disabled rule references", %{tmp_dir: dir} do
-    configure_bots(dir)
+  test "bot deletion reports distinct enabled and disabled rule references" do
+    configure_bots()
     a = bot("A")
     target = register(%{channel: "feishu", bot_id: a.id})
     webhook = register(%{channel: "webhook", name: "Relay", destination_url: receiver()})
@@ -355,10 +389,9 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert {:ok, %Bot{state: "ready", open_id: "A", binding_version: 1}} = Notify.bot(a.id)
   end
 
-  @tag :tmp_dir
   test "retirement refuses active bus work, then keeps terminal history without making the bot usable",
-       %{ingress: ingress, tmp_dir: dir} do
-    configure_bots(dir)
+       %{ingress: ingress} do
+    configure_bots()
     stub_feishu(403)
     a = bot("A")
     b = bot("B")
@@ -406,11 +439,8 @@ defmodule RintoPMOWeb.NotificationBusTest do
     refute_received {:card, _, _, _}
   end
 
-  @tag :tmp_dir
-  test "a queued bot test prevents retirement; its receipt remains after deletion", %{
-    tmp_dir: dir
-  } do
-    configure_bots(dir)
+  test "a queued bot test prevents retirement; its receipt remains after deletion" do
+    configure_bots()
     stub_feishu()
     a = bot("A")
     path = bot_path(a.id)
@@ -488,15 +518,13 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert length(history(rid)) == 2
   end
 
-  @tag :tmp_dir
   test "empty draft, first version with text and both publication outcomes", %{
-    current_actor: actor,
-    tmp_dir: dir
+    current_actor: actor
   } do
     stub_with(RintoPMO.ActorsMock, RintoPMO.Actors)
     insert(:actor, kind: :ai, default: true)
     stub_with(RintoPMO.AnnotationsMock, RintoPMO.Annotations)
-    configure_bots(dir)
+    configure_bots()
     stub_feishu()
     hook = register(%{channel: "webhook", name: "Relay", destination_url: receiver()})
     bot = register(%{channel: "feishu", bot_id: bot("A").id})
@@ -514,14 +542,13 @@ defmodule RintoPMOWeb.NotificationBusTest do
                       %{"type" => "document.created", "payload" => %{"document_id" => ^id}}, _}
     end
 
-    for _ <- 1..2 do
-      assert_receive {:card, "A", _, card}
+    created =
+      for _ <- 1..2 do
+        assert_receive {:card, "A", _, card}
+        card_text(card, "文档已创建")
+      end
 
-      assert card_url(card) in Enum.map(
-               [doc, empty],
-               &("https://pmo.example/documents/" <> &1.id)
-             )
-    end
+    assert Enum.sort(created) == Enum.sort([doc.id, empty.id])
 
     refute_received {:hook, _, _}
     base = doc.latest_revision.id
@@ -567,7 +594,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
                         }, _}
 
         assert_receive {:card, "A", _, card}
-        assert_url(card, "https://pmo.example/documents/" <> doc.id)
+        assert card_text(card, "文档发布操作完成") == "#{doc.id} · #{result}"
         id
       end
 
@@ -675,11 +702,9 @@ defmodule RintoPMOWeb.NotificationBusTest do
   defp assert_gitea_delivery(id, target_id, type, label) do
     assert %{success: 2} = drain()
     assert_receive {:card, "A", delivery_id, card}
-    assert get_in(card, ["header", "title", "content"]) == "Gitea Actions · #{label}"
 
-    assert [%{"text" => %{"content" => "仓库：rinto/example\n工作流：CI"}} | _] = card["elements"]
-
-    assert_url(card, "https://gitea.example/git/rinto/example/actions/runs/271")
+    assert card_text(card, "Gitea Actions · #{label}") ==
+             "仓库：rinto/example\n工作流：CI\n运行：271"
 
     assert %{
              "processing" => %{"state" => "matched"},
@@ -780,44 +805,106 @@ defmodule RintoPMOWeb.NotificationBusTest do
     "http://127.0.0.1:#{port}/recv"
   end
 
-  defp configure_bots(dir) do
-    key = Path.join(dir, "key")
-    File.write!(key, Base.encode64(:crypto.strong_rand_bytes(32)))
-    File.chmod!(key, 0o600)
+  defp configure_bots do
     old = Application.get_env(:rinto_pmo, Notify, [])
-    links = Application.fetch_env!(:rinto_pmo, :event_links)
-
-    Application.put_env(:rinto_pmo, :event_links, %{
-      "document" => "https://pmo.example/documents/",
-      "chat" => "https://multica.example/chat/",
-      "issue" => "https://multica.example/issue/",
-      "gitea" => "https://gitea.example/git/"
-    })
-
-    Application.put_env(:rinto_pmo, Notify,
-      enabled: true,
-      key_file: key,
-      req_options: [plug: {Req.Test, __MODULE__}]
-    )
-
-    on_exit(fn ->
-      Application.put_env(:rinto_pmo, Notify, old)
-      Application.put_env(:rinto_pmo, :event_links, links)
-    end)
+    Application.put_env(:rinto_pmo, Notify, req_options: [plug: {Req.Test, __MODULE__}])
+    on_exit(fn -> Application.put_env(:rinto_pmo, Notify, old) end)
+    Req.Test.set_req_test_to_shared()
   end
 
   defp bot(name) do
-    {:ok, secret} = Vault.seal("fixture", name)
-
     Repo.insert!(%Bot{
       name: name,
       app_id: name,
-      secret: secret,
+      secret: "fixture",
+      secret_plaintext: true,
       open_id: name,
       brand: "feishu",
       state: "ready",
       binding_version: 1
     })
+  end
+
+  defp scan_bot(name) do
+    Req.Test.stub(__MODULE__, fn conn -> scan_request(conn, name) end)
+
+    response =
+      build_conn()
+      |> authenticate()
+      |> post("/api/v1/notify/registrations", %{name: name})
+
+    assert %{"id" => session_id, "state" => "pending"} = json_response(response, 201)
+    refute response.resp_body =~ "device-#{name}"
+
+    Repo.get!(Registration, session_id)
+    |> Ecto.Changeset.change(poll_after: DateTime.add(Notify.now(), -1))
+    |> Repo.update!()
+
+    log_level = Logger.level()
+
+    log =
+      try do
+        Logger.configure(level: :debug)
+
+        capture_log(fn ->
+          assert %{success: 1} = Oban.drain_queue(queue: :default, with_scheduled: true)
+          assert %{success: 1} = Oban.drain_queue(queue: :notify, with_recursion: true)
+        end)
+      after
+        Logger.configure(level: log_level)
+      end
+
+    refute log =~ "secret-#{name}"
+    refute log =~ "device-#{name}"
+
+    assert {:ok, %Registration{bot_id: bot_id, device_code: nil}} =
+             Onboarding.registration(session_id)
+
+    response = build_conn() |> authenticate() |> get(bot_path(bot_id))
+    assert %{"state" => "ready", "binding_version" => 1} = json_response(response, 200)
+    refute response.resp_body =~ "secret-#{name}"
+    refute Map.has_key?(json_response(response, 200), "secret")
+    bot_id
+  end
+
+  defp scan_request(%{request_path: "/oauth/v1/app/registration"} = conn, name) do
+    {:ok, form, conn} = Plug.Conn.read_body(conn)
+
+    case URI.decode_query(form) do
+      %{"action" => "begin"} ->
+        Req.Test.json(conn, %{
+          device_code: "device-#{name}",
+          verification_uri_complete: "https://accounts.feishu.cn/page/launcher?user_code=fake",
+          interval: 5,
+          expires_in: 3600
+        })
+
+      %{"action" => "poll", "device_code" => code} ->
+        assert code == "device-#{name}"
+
+        Req.Test.json(conn, %{
+          client_id: name,
+          client_secret: "secret-#{name}",
+          user_info: %{open_id: name, tenant_brand: "feishu", tenant_key: "tenant-#{name}"}
+        })
+    end
+  end
+
+  defp scan_request(
+         %{request_path: "/open-apis/auth/v3/tenant_access_token/internal"} = conn,
+         name
+       ) do
+    {:ok, body, conn} = Plug.Conn.read_body(conn)
+    assert %{"app_id" => ^name, "app_secret" => secret} = Jason.decode!(body)
+    assert secret == "secret-#{name}"
+    Req.Test.json(conn, %{code: 0, tenant_access_token: "binding-#{name}", expire: 3600})
+  end
+
+  defp scan_request(%{request_path: "/open-apis/im/v1/messages"} = conn, name) do
+    {:ok, body, conn} = Plug.Conn.read_body(conn)
+    assert %{"receive_id" => ^name} = Jason.decode!(body)
+    assert get_req_header(conn, "authorization") == ["Bearer binding-#{name}"]
+    Req.Test.json(conn, %{code: 0, data: %{message_id: "om-test"}})
   end
 
   defp stub_feishu(failure \\ 429) do
@@ -846,11 +933,14 @@ defmodule RintoPMOWeb.NotificationBusTest do
       else: Req.Test.json(conn, %{code: 0, data: %{message_id: "om-fake"}})
   end
 
-  defp assert_url(card, url), do: assert(card_url(card) == url)
+  defp card_text(card, title) do
+    assert %{
+             "header" => %{"title" => %{"tag" => "plain_text", "content" => ^title}},
+             "elements" => [
+               %{"tag" => "div", "text" => %{"tag" => "plain_text", "content" => body}}
+             ]
+           } = card
 
-  defp card_url(card) do
-    [%{"tag" => "div"}, %{"tag" => "action", "actions" => [button]}] = card["elements"]
-    assert Enum.sort(Map.keys(button)) == ~w(tag text url)
-    button["url"]
+    body
   end
 end

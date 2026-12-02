@@ -3,7 +3,7 @@ defmodule RintoPMO.Notify.Tokens do
   use GenServer
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Feishu, Vault}
+  alias RintoPMO.Notify.{Bot, Feishu}
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -53,7 +53,7 @@ defmodule RintoPMO.Notify.Tokens do
     :ets.delete(__MODULE__, bot_id)
 
     with {:ok, bot} <- Notify.bot(bot_id),
-         {:ok, secret} <- Vault.open(bot.secret, bot.app_id),
+         {:ok, secret} <- Bot.credential(bot),
          {:ok, token, ttl} <- Feishu.tenant_token(bot, secret) do
       expiry = System.monotonic_time(:second) + max(0, ttl - min(60, div(ttl, 2)))
       :ets.insert(__MODULE__, {bot_id, token, rejected_fingerprint(token), expiry})

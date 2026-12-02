@@ -8,6 +8,7 @@ defmodule RintoPMO.Notify.Bot do
     field :name, :string
     field :app_id, :string
     field :secret, :binary, redact: true
+    field :secret_plaintext, :boolean, default: false
     field :brand, :string
     field :tenant_key, :string, redact: true
     field :open_id, :string, redact: true
@@ -21,4 +22,10 @@ defmodule RintoPMO.Notify.Bot do
     field :challenge_expires_at, :utc_datetime_usec
     timestamps(type: :utc_datetime_usec)
   end
+
+  def credential(%__MODULE__{secret_plaintext: true, secret: secret})
+      when is_binary(secret) and byte_size(secret) > 0,
+      do: {:ok, secret}
+
+  def credential(_bot), do: {:error, :credentials_unavailable}
 end

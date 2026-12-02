@@ -2,11 +2,10 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Knowledge.Input
-  alias RintoPMOWeb.{ConfirmationSession, KnowledgeAPI}
+  alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.Plugs.ActorToken
 
-  @human_actions [:habit_confirm, :fact_confirm, :fact_archive]
-  @no_store_actions [:confirmation_configuration, :confirmation_session | @human_actions]
+  @no_store_actions [:habit_confirm, :fact_confirm, :fact_archive]
   @create_actions [:habit_register, :fact_register, :fact_propose_correction, :skill_record]
 
   # Phoenix assigns the routed action. Each action is dispatched through the
@@ -24,33 +23,15 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
     dispatch(operation, conn)
   end
 
-  defp dispatch(:confirmation_configuration, conn) do
-    json(conn, %{configured: ConfirmationSession.configured?()})
-  end
-
-  defp dispatch(:confirmation_session, conn) do
-    with {:ok, %{"confirmation_token" => token}} <-
-           Input.parse(conn.body_params, [{"confirmation_token", {:nonblank, 128}}]),
-         {:ok, conn, result} <- ConfirmationSession.create(conn, token) do
-      json(conn, result)
-    end
-  end
-
   defp dispatch(operation, conn) do
-    with {:ok, audit} <- audit(operation, conn),
-         {:ok, params} <- params(conn),
+    audit = %{actor_id: ActorToken.current_actor!(conn).id, channel: "http_api"}
+
+    with {:ok, params} <- params(conn),
          {:ok, result} <- KnowledgeAPI.call(operation, params, audit, :http) do
       conn
       |> put_status(if(operation in @create_actions, do: :created, else: :ok))
       |> json(result)
     end
-  end
-
-  defp audit(operation, conn) when operation in @human_actions,
-    do: ConfirmationSession.authorize(conn)
-
-  defp audit(_operation, conn) do
-    {:ok, %{actor_id: ActorToken.current_actor!(conn).id, channel: "http_api"}}
   end
 
   defp params(%{method: "GET"} = conn),

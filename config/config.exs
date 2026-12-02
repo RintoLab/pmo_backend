@@ -110,6 +110,18 @@ config :rinto_pmo, :ai,
 # deployment.
 config :rinto_pmo, RintoPMO.Repo, types: RintoPMO.PostgrexTypes
 
+config :rinto_pmo_web, RintoPMOWeb.KnowledgeAPI,
+  habit_body_bytes: 8_192,
+  habit_reference_bytes: 32_768,
+  skill_server_bytes: 65_536,
+  skill_client_bytes: 65_536
+
+config :rinto_pmo, RintoPMO.Knowledge.FactIndex,
+  sync_rows: 2,
+  sync_ms: 1_500,
+  retry_initial_seconds: 30,
+  retry_max_seconds: 3_600
+
 config :rinto_pmo, RintoPMO.Links,
   # Characters of a source's body carried in a backlink row. Shorter than a
   # hover card's: a backlink panel is a list of many, and a preview long enough

@@ -1,12 +1,5 @@
 import Config
 
-config :rinto_pmo, :event_links, %{
-  "document" => System.get_env("RINTO_BUS_DOCUMENT_LINK_PREFIX"),
-  "issue" => System.get_env("RINTO_BUS_ISSUE_LINK_PREFIX"),
-  "chat" => System.get_env("RINTO_BUS_CHAT_LINK_PREFIX"),
-  "gitea" => System.get_env("RINTO_BUS_GITEA_BASE_URL")
-}
-
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration
@@ -53,43 +46,6 @@ end
 # quietly become what the suite authenticates with.
 if config_env() != :test do
   config :rinto_pmo, RintoPMO.Actors, token: System.get_env("RINTO_TOKEN")
-end
-
-# Knowledge-library limits. Empty values retain defaults. Use positive byte/time
-# limits, or zero for sync rows to leave all fact embedding to the worker.
-knowledge_limit = fn name, default, minimum ->
-  case Integer.parse(System.get_env(name, "")) do
-    {value, ""} when value >= minimum -> value
-    _ -> default
-  end
-end
-
-config :rinto_pmo_web, RintoPMOWeb.KnowledgeAPI,
-  habit_body_bytes: knowledge_limit.("RINTO_HABIT_BODY_BYTES", 8_192, 1),
-  habit_reference_bytes: knowledge_limit.("RINTO_HABIT_REFERENCE_BYTES", 32_768, 1),
-  skill_server_bytes: knowledge_limit.("RINTO_SKILL_SERVER_BYTES", 65_536, 1),
-  skill_client_bytes: knowledge_limit.("RINTO_SKILL_CLIENT_BYTES", 65_536, 1)
-
-config :rinto_pmo, RintoPMO.Knowledge.FactIndex,
-  sync_rows: knowledge_limit.("RINTO_FACT_SYNC_ROWS", 2, 0),
-  sync_ms: knowledge_limit.("RINTO_FACT_SYNC_MS", 1_500, 1),
-  retry_initial_seconds: knowledge_limit.("RINTO_FACT_RETRY_INITIAL_SECONDS", 30, 1),
-  retry_max_seconds: knowledge_limit.("RINTO_FACT_RETRY_MAX_SECONDS", 3_600, 1)
-
-if config_env() != :test do
-  trusted_proxy =
-    case :inet.parse_address(
-           String.to_charlist(System.get_env("RINTO_CONFIRMATION_PROXY_IP", ""))
-         ) do
-      {:ok, address} -> address
-      {:error, _} -> nil
-    end
-
-  config :rinto_pmo_web, RintoPMOWeb.ConfirmationSession,
-    origin: System.get_env("RINTO_CONFIRMATION_ORIGIN"),
-    actor_id: System.get_env("RINTO_CONFIRMATION_ACTOR_ID"),
-    credential_sha256: System.get_env("RINTO_CONFIRMATION_TOKEN_SHA256"),
-    trusted_proxy_ip: trusted_proxy
 end
 
 # The credential for the inference service in `config/config.exs`. Read here
@@ -323,12 +279,4 @@ if config_env() == :prod do
   # Check `Plug.SSL` for all available options in `force_ssl`.
 
   config :rinto_pmo, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
-end
-
-if config_env() != :test do
-  config :rinto_pmo, RintoPMO.Notify,
-    enabled: System.get_env("RINTO_NOTIFY_ENABLED") in ["1", "true"],
-    key_file: System.get_env("RINTO_NOTIFY_KEY_FILE"),
-    tenant_key: System.get_env("RINTO_NOTIFY_TENANT_KEY"),
-    operator_email: System.get_env("RINTO_NOTIFY_OPERATOR_EMAIL")
 end
