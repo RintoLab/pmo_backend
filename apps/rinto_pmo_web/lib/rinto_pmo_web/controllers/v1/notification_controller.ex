@@ -1,10 +1,27 @@
 defmodule RintoPMOWeb.V1.NotificationController do
   use RintoPMOWeb, :controller
   alias RintoPMO.EventBus
-  alias RintoPMO.EventBus.{History, Routing, Targets}
+  alias RintoPMO.EventBus.{History, InboundWebhooks, Routing, Targets}
   alias RintoPMOWeb.NotifyResponse
 
   def events(conn, _), do: json(conn, %{events: Routing.events()})
+
+  def create_inbound_webhook(conn, _) do
+    conn = put_resp_header(conn, "cache-control", "no-store")
+
+    case InboundWebhooks.create(conn.body_params) do
+      {:ok, webhook} ->
+        respond(
+          conn,
+          {:ok, %{id: webhook.id, source: webhook.source, path: "/webhooks/#{webhook.id}"}},
+          201
+        )
+
+      {:error, reason} ->
+        NotifyResponse.error(conn, reason)
+    end
+  end
+
   def targets(conn, _), do: json(conn, %{targets: Targets.list()})
   def register(conn, _), do: respond(conn, Targets.register(conn.body_params), 201)
 

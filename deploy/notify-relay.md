@@ -5,7 +5,7 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 ## 启用与开通
 
 - 先执行常规数据库迁移。将 `RINTO_NOTIFY_KEY_FILE` 指向服务进程可读、权限为 `0600` 的文件。文件内容是 32 个随机字节的 Base64，例如在受保护的部署目录执行 `(umask 077 && openssl rand -base64 32 > notify.key)`。密钥文件随受保护的部署备份保存。更换密钥前需要为已有记录重新加密。
-- 在代理层将 `/webhook`、历史回执 `/notify/*` 和管理 API 限于可信内网。`RINTO_NOTIFY_ENABLED=true` 启用飞书渠道（不控制总线入站）；开通和绑定仍须 PMO actor token。
+- 在代理层将 `/webhook`、`/webhooks/*`、历史回执 `/notify/*` 和管理 API 限于可信内网；不得从公网直接访问后端或通过代理访问这两个入站路径。`RINTO_NOTIFY_ENABLED=true` 启用飞书渠道（不控制总线入站）；开通和绑定仍须 PMO actor token。
 - 业务卡片链接由部署配置生成，不接受发送方 URL，详见[统一通知契约](../apps/rinto_pmo/EVENT_BUS.md)。旧 `POST /notify` 的 `RINTO_NOTIFY_RATE_LIMIT` 和 `RINTO_NOTIFY_LINK_ORIGINS` 已退役；即使仍留在旧环境文件中，也不会生效或阻止启动，可直接删除。
 - 可选的 `RINTO_NOTIFY_TENANT_KEY` 与 `RINTO_NOTIFY_OPERATOR_EMAIL` 用于比对服务端可取得的扫码信息。
 - 缺少扫码 open_id 时，在飞书应用配置中启用长连接订阅 `im.message.receive_v1` 并授予接收单聊权限。备用监听器需 Node.js 和已锁定的官方 SDK。对应用的 `priv/notify` 目录运行 `npm ci --omit=dev --ignore-scripts`。源代码中的目录为 `apps/rinto_pmo/priv/notify`，release 中为 `lib/rinto_pmo-*/priv/notify`。应用密钥经监听器 stdin 传入。监听器就绪后才签发口令。
@@ -66,4 +66,4 @@ mix test --only notify
 mix check
 ```
 
-业务发送方请按[统一通知的最小 JSON、配置及复跑说明](../apps/rinto_pmo/EVENT_BUS.md)切换到 `POST /webhook`。原 `POST /notify` 已删除；旧回执、扫码和测试仍可查询。
+会话事件发送方使用 `POST /webhook`；Gitea Actions 按[统一通知的配置及复跑说明](../apps/rinto_pmo/EVENT_BUS.md#接入-gitea-actions-rinto-69)使用逐条创建的 `POST /webhooks/:id`。原 `POST /notify` 已删除；旧回执、扫码和测试仍可查询。

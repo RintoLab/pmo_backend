@@ -12,6 +12,7 @@ defmodule RintoPMOWeb.Router do
 
   scope "/", RintoPMOWeb do
     post "/webhook", WebhookController, :create
+    post "/webhooks/:id", WebhookController, :inbound
     get "/notify/:id", NotifyController, :show
   end
 
@@ -35,6 +36,7 @@ defmodule RintoPMOWeb.Router do
     post "/notify/bots/:id/revoke-binding", NotifyAdminController, :revoke
     post "/notify/bots/:id/test", NotifyAdminController, :test_delivery
     get "/notifications/events", NotificationController, :events
+    post "/notifications/inbound-webhooks", NotificationController, :create_inbound_webhook
     get "/notifications/targets", NotificationController, :targets
     post "/notifications/targets", NotificationController, :register
     put "/notifications/targets/:id", NotificationController, :edit_target

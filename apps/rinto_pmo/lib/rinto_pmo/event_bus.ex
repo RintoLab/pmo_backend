@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus do
   @moduledoc """
   Event admission. A receipt acknowledges storage, not routing or delivery.
-  The intranet webhook uses a declared (not authenticated) external namespace.
+  Intranet webhooks use either a legacy declaration or a saved inbound source.
 
   An authenticated external adapter supplies its verified source separately.
   Configure `:external_events` under this module as a map from {source, type}
@@ -9,7 +9,17 @@ defmodule RintoPMO.EventBus do
   default. Validators receive JSON objects (binary keys).
   """
   import Ecto.Query
-  alias RintoPMO.EventBus.{Conversation, ProcessEvent, Receipt, Status}
+
+  alias RintoPMO.EventBus.{
+    Conversation,
+    Gitea,
+    InboundWebhook,
+    InboundWebhooks,
+    ProcessEvent,
+    Receipt,
+    Status
+  }
+
   alias RintoPMO.Repo
 
   @type admission :: {:ok, %{receipt_id: Ecto.UUID.t(), duplicate: boolean()}} | {:error, atom()}
@@ -56,6 +66,23 @@ defmodule RintoPMO.EventBus do
   end
 
   def submit_declared(_), do: {:error, :invalid_fields}
+
+  @spec submit_inbound(String.t(), [String.t()], map()) :: admission() | :ignored
+  def submit_inbound(webhook_id, event_headers, body) do
+    with {:ok, webhook} <- InboundWebhooks.fetch(webhook_id) do
+      submit_inbound_event(webhook, event_headers, body)
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :admission_unavailable}
+  end
+
+  defp submit_inbound_event(%InboundWebhook{source: "gitea", id: id}, event_headers, body) do
+    with {:ok, event} <- Gitea.parse(event_headers, body) do
+      # Keep the ingress UUID out of downstream envelopes and history.
+      key = :sha256 |> :crypto.hash("#{id}:#{event.key}") |> Base.encode16(case: :lower)
+      admit("external/gitea", key, event.type, event.payload)
+    end
+  end
 
   defdelegate lookup(key), to: Status
 

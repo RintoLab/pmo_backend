@@ -1,14 +1,17 @@
 defmodule RintoPMO.EventBus.Routing do
   @moduledoc "The predefined event catalog and named, independently editable routing rules."
   import Ecto.Query
-  alias RintoPMO.EventBus.{History, NotificationRule, Rule, Targets}
+  alias RintoPMO.EventBus.{Gitea, History, NotificationRule, Rule, Targets}
   alias RintoPMO.Repo
 
-  @sources %{
-    "document.created" => "pmo",
-    "document.published" => "pmo",
-    "conversation.stage_completed" => "external/multica"
-  }
+  @sources Map.merge(
+             %{
+               "document.created" => "pmo",
+               "document.published" => "pmo",
+               "conversation.stage_completed" => "external/multica"
+             },
+             Map.new(Gitea.event_types(), &{&1, "external/gitea"})
+           )
   def events, do: Enum.map(@sources, fn {type, source} -> %{source: source, type: type} end)
 
   def rules do

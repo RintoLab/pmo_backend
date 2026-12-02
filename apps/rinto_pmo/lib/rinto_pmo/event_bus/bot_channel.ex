@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus.BotChannel do
   @moduledoc "Sends a navigation-only card to the registered bot binding, never a fallback."
   @behaviour RintoPMO.EventBus.Channel
-  alias RintoPMO.EventBus.Target
+  alias RintoPMO.EventBus.{Gitea, Target}
   alias RintoPMO.Notify
   alias RintoPMO.Notify.{Feishu, Tokens}
   alias RintoPMO.Repo
@@ -55,7 +55,39 @@ defmodule RintoPMO.EventBus.BotChannel do
     navigation("阶段性对话完成", body, "打开原会话", kind, id)
   end
 
+  defp card(%{type: type, payload: p})
+       when type in ["gitea.workflow_run.started", "gitea.workflow_run.completed"] do
+    with {:ok, url} <- gitea_run_url(p) do
+      status = gitea_status(p["status"])
+
+      {:ok,
+       %{
+         "title" => "Gitea Actions · #{status}",
+         "body" => "仓库：#{p["repository"]}\n工作流：#{p["workflow"]}",
+         "link" => %{"label" => "打开运行", "url" => url}
+       }}
+    end
+  end
+
   defp card(_), do: {:error, :unknown_type}
+
+  defp gitea_status("in_progress"), do: "已开始"
+  defp gitea_status("success"), do: "成功"
+  defp gitea_status("failure"), do: "失败"
+  defp gitea_status("cancelled"), do: "已取消"
+  defp gitea_status("skipped"), do: "已跳过"
+
+  defp gitea_run_url(%{"repository" => repo, "run_id" => id}) do
+    with {:ok, parts} <- Gitea.repository_parts(repo),
+         base when is_binary(base) <- Application.fetch_env!(:rinto_pmo, :event_links)["gitea"],
+         {:ok, %URI{scheme: "https", host: host, userinfo: nil, query: nil, fragment: nil}}
+         when is_binary(host) and host != "" <- URI.new(base) do
+      slug = Enum.map_join(parts, "/", &URI.encode(&1, fn c -> URI.char_unreserved?(c) end))
+      {:ok, "#{String.trim_trailing(base, "/")}/#{slug}/actions/runs/#{id}"}
+    else
+      _ -> {:error, :link_unconfigured}
+    end
+  end
 
   defp navigation(title, body, label, kind, id) do
     with prefix when is_binary(prefix) <- Application.fetch_env!(:rinto_pmo, :event_links)[kind],
