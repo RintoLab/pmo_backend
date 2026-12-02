@@ -35,7 +35,7 @@ Actions 不连目标机、不执行部署或数据库迁移，也不发送通知
 | 两仓 Actions secrets | `PMO_REGISTRY_USER`、`PMO_REGISTRY_PUSH_TOKEN` | 向 Gitea 的对应容器包写入并读取所需的私有基础镜像，优先用最小权限服务帐号 |
 | 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端运行环境文件、浏览器配置、密钥和附件路径 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
 
-两仓管理员将固定标签 `pmo-docker` 指向仅供受信任工作流使用的 Linux runner，预装 Bash、Git、Node（checkout action）、Docker CLI、全局 Buildx 插件和 `jq`。Runner 要有可用的 Docker daemon（构建架构须匹配目标机）和受信任的 Gitea TLS。前端测试继续使用 `node-24.10`。执行 `actions/checkout@v4` 的 runner 需要能访问 Gitea 实例 `DEFAULT_ACTIONS_URL` 配置的 action 下载源（默认 GitHub）。`latest` 在推送前用 `git ls-remote` 检查 `main` 是否已前进；当前两仓须允许 runner 匿名读取 `main`。若改为私有，应先为这项检查配置受限的只读认证，否则 `latest` 会停止更新（不会误推）。不要把 runner 暴露给不受信任的 PR，也不要为 Actions 配置到目标机的 SSH 凭据。目标机继续由管理员使用现有 Compose 管理入口（Compose ≥2.30）。
+两仓镜像发布任务复用现有 `image-builder` 标签。该 Linux runner 使用宿主机 Docker，仅用于受信任的工作流；PMO 只在此构建和推送镜像，不在 runner 上部署，也不连接目标机。发布任务需要 Bash、Git、Node（checkout action）、Docker CLI、全局 Buildx 插件、`jq`、可用的 Docker daemon（构建架构须匹配目标机）和受信任的 Gitea TLS。前端测试继续使用 `node-24.10`；前后端编译版本仍由各自 `Dockerfile` 中固定的基础镜像 digest 决定。执行 `actions/checkout@v4` 的 runner 需要能访问 Gitea 实例 `DEFAULT_ACTIONS_URL` 配置的 action 下载源（默认 GitHub）。`latest` 在推送前用 `git ls-remote` 检查 `main` 是否已前进；当前两仓须允许 runner 匿名读取 `main`。若改为私有，应先为这项检查配置受限的只读认证，否则 `latest` 会停止更新（不会误推）。不要把 runner 暴露给不受信任的 PR，也不要为 Actions 配置到目标机的 SSH 凭据。目标机继续由管理员使用现有 Compose 管理入口（Compose ≥2.30）。
 
 从后端仓库根目录运行 `python3 deploy/image_release_test.py ../pmo_frontend`，可用 Bash、Node、jq 和 Python 3（需 PyYAML）在本机验证两仓发布规则；测试使用命令替身，不会登录镜像仓库或推送镜像。
 
