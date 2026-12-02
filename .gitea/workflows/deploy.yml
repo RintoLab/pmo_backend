@@ -61,21 +61,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Start Feishu deployment card
-        id: lark
-        continue-on-error: true
-        env:
-          LARK_APP_ID: ${{ secrets.LARK_APP_ID }}
-          LARK_APP_SECRET: ${{ secrets.LARK_APP_SECRET }}
-          LARK_CHAT_ID: ${{ secrets.LARK_CHAT_ID }}
-          LARK_API_BASE: ${{ vars.LARK_API_BASE || 'https://open.feishu.cn' }}
-          LARK_KEYWORD: ${{ vars.LARK_KEYWORD || 'Rinto 发布' }}
-        run: |
-          set -euo pipefail
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          id="$(bash deploy/lark_notify.sh start Compose '前后端镜像 digest' "$GITHUB_REF" "$GITHUB_SHA" "应用已确认的镜像对" "$run_url")"
-          printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
-
       - name: Apply Compose on the approved host
         env:
           KEY: ${{ secrets.DEPLOY_PRIVATE_KEY }}
@@ -99,26 +84,3 @@ jobs:
               "set -eu; umask 077; stage=\$(mktemp -d); trap 'rm -rf -- \"\$stage\"' EXIT;
                tar -xf - -C \"\$stage\";
                bash \"\$stage/deploy/compose/apply-release.sh\" /etc/pmo-compose '$BACKEND_IMAGE' '$FRONTEND_IMAGE' \"\$stage/compose.yaml\""
-
-      - name: Finish Feishu deployment card
-        if: ${{ always() && steps.lark.outputs.id != '' }}
-        continue-on-error: true
-        env:
-          MESSAGE_ID: ${{ steps.lark.outputs.id }}
-          JOB_STATUS: ${{ job.status }}
-          LARK_APP_ID: ${{ secrets.LARK_APP_ID }}
-          LARK_APP_SECRET: ${{ secrets.LARK_APP_SECRET }}
-          LARK_CHAT_ID: ${{ secrets.LARK_CHAT_ID }}
-          LARK_API_BASE: ${{ vars.LARK_API_BASE || 'https://open.feishu.cn' }}
-          LARK_KEYWORD: ${{ vars.LARK_KEYWORD || 'Rinto 发布' }}
-        run: |
-          set -euo pipefail
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          result=failure
-          reason='部署未完成，请查看 Gitea 日志'
-          if [[ "$JOB_STATUS" == success ]]; then
-            result=success
-            reason='Compose 服务健康，且 API 经前端代理鉴权成功'
-          fi
-          bash deploy/lark_notify.sh finish "$MESSAGE_ID" Compose "$result" '前后端镜像 digest' \
-            "$GITHUB_REF" "$GITHUB_SHA" "$reason" "$run_url"

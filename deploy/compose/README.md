@@ -24,6 +24,8 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 3. 首次切换依照下文的停写、备份和迁移步骤操作；不要用 deploy 工作流直接替换仍在运行的原生服务。后续升级同样先按变更评估数据库兼容性；有数据库变更时在批准的维护窗口停写、备份，并用**这次批准的后端镜像**显式执行 `prepare-db.sh`，按同样的 project、Compose 版本和主机配置运行。不要把 `target_ready` 当作迁移开关：工作流不执行数据库迁移，也不会改宿主机 env、密钥、systemd 或入口代理。
 4. 目标已准备好后，在后端运行 `Deploy approved PMO images with Compose`，选择 `main`，填写实际批准的 `target_host`、后端 `compose_sha` 和 `backend_image` / `frontend_image`，勾选 `target_ready`。目标机以同一 `pmo` project 检查 Compose、拉取两枚 digest，再 `up --pull never --wait`；等待 API 鉴权与 Web 静态健康检查，并经 Nginx 代理执行一次鉴权 API 探针。最后再按下文第 4 步核对入口及集成。失败时不继续切流；Compose 可能已替换部分容器，不会不加判断地回退数据库或二进制。
 
+构建和部署工作流不发送通知。PMO 接管运行通知前，请在 Gitea Actions 的运行历史与日志中查看结果。
+
 ### Actions 和目标机配置（只列名称）
 
 | 位置 | 配置 | 用途 |
@@ -32,7 +34,6 @@ deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 | 两仓 Actions secrets | `PMO_REGISTRY_USER`、`PMO_REGISTRY_PUSH_TOKEN` | 向 Gitea 的对应容器包写入并读取所需的私有基础镜像，优先用最小权限服务帐号 |
 | 后端 Actions secrets | `DEPLOY_PRIVATE_KEY`、`DEPLOY_KNOWN_HOSTS` | 非 root 部署帐号的 SSH 私钥及经独立渠道核验的主机公钥（非 22 端口用 `[host]:port` 格式）；任何一项缺失都拒绝连接 |
 | 后端 Actions variables | `DEPLOY_HOST`、`DEPLOY_USER`（缺省 `deploy`）、`DEPLOY_SSH_PORT`（缺省 `22`） | 明确目标机与帐号；`target_host` 必须匹配 |
-| 后端可选通知 | secrets `LARK_APP_ID`、`LARK_APP_SECRET`、`LARK_CHAT_ID`；variables `LARK_API_BASE`、`LARK_KEYWORD` | 一张 Compose 部署卡片；通知失败不改变部署结果 |
 | 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端运行环境文件、浏览器配置、密钥和附件路径 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
 
 两仓管理员将固定标签 `pmo-docker` 指向仅供受信任工作流使用的 Linux runner；预装 Bash、Git、Node（checkout action）、Docker CLI 和全局 Buildx 插件、`jq`，以及 deploy 所用的 OpenSSH 客户端与 `tar`。Runner 要有可用的 Docker daemon（构建架构须匹配目标机）和受信任的 Gitea TLS；deploy 要能访问配置的 SSH 地址。前端测试继续使用 `node-24.10`。目标机需要 Linux 的 Bash、`tar`、`flock`、GNU coreutils、Docker 和 Compose ≥2.30；部署帐号需可写 `/etc/pmo-compose`、可读配置并可管理 Docker（该权限等同高权限，应限制帐号访问）。只允许经授权的操作员启用镜像发布、打发版 tag 或触发部署，不能将这个 runner 暴露给不受信任的 PR。旧原生 R-Nacos 版本标记不再控制发布，也不会被新流程改写；运行时配置仍可从现有受保护的配置源交付到主机。
