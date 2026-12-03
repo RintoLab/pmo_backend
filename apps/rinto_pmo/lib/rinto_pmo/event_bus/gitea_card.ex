@@ -98,9 +98,9 @@ defmodule RintoPMO.EventBus.GiteaCard do
     %{tag: "markdown", content: content <> closing}
   end
 
-  # Feishu rich-text literal escaping uses numeric HTML entities. Only rows
-  # with a validated destination ever enter Markdown; markup and URL syntax
-  # from the event cannot become a second destination or mention.
+  # Feishu rich-text literal escaping uses numeric HTML entities so that event
+  # text cannot become markup or a mention. Destinations are the intranet Gitea
+  # `html_url` values used as-is by decision (RINTO-115); they are not validated.
   defp literal(value) do
     Regex.replace(~r/[[:punct:][:cntrl:]]/u, value, fn char ->
       <<codepoint::utf8>> = char
