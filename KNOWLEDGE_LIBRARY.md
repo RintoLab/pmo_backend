@@ -17,7 +17,7 @@
 - `GET /api/v1/knowledge-library?tab=habit|fact|skill` → `{tab, records, labels}`。Habit 和 Fact 支持 `label_id`、`confirmed=true|false`、`archived=true|false` 交集；不传为不限。返回标签目录；Fact 以 current revision 是否存在判断确认，与 pending 候选独立。管理页 Skill 同时展示已通过与待审。
 - 加 `id=<uuid>` → `{tab, detail, labels, changes}`。此处是直接绑定标签；`changes` 记录 `action, version, performed_at, operator_id, channel, channel_subject`。Skill 候选返回确切 `body` 与 `sources`（`habit_id,content_seq,fully_covered,latest_content_seq,review_needed`）。
 - `POST /api/v1/habits/{id}/confirm` 与 `/skills/{id}/confirm`：`{"expected_content_seq":7}`。 `POST /api/v1/facts/{id}/confirm`：`{"revision_id":"…","expected_current_revision_id":null}`；更正时传所见 current ID。
-- 按钮携带渲染时的版本，不先刷成最新版再提交。200 的 `status` 区分 `confirmed` 和 `already_confirmed`；409 表示内容已变更（提示刷新后重审）或遗留制品未核验。不要从 Actor 或 project 推导授权和标签。不放开编辑、归档或标签写。
+- 按钮携带渲染时的版本，不先刷成最新版再提交。200 的 `status` 区分 `confirmed` 和 `already_confirmed`；409 表示所见版本已失效或事实已归档；重读状态后再决定是否确认。不要从 Actor 或 project 推导授权和标签。不放开编辑、归档或标签写。
 
 ## Feishu 服务端回调适配
 
