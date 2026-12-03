@@ -103,6 +103,63 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
   end
 
+  test "MCP-saved Sketchbook designs reach the web reader and the previous draft remains readable",
+       %{
+         base: base,
+         current_actor: human
+       } do
+    keys = ~w(workset_create workset_document_create workset_document_show
+              workset_document_update workset_document_revisions workset_document_revision)
+
+    {_id, token} = issue(base, human, Enum.map(keys, &"tool:#{&1}"))
+
+    %{"id" => book} = value(call(base, token, "workset_create", %{title: "Prototype review"}))
+
+    original = """
+    # Workspace
+
+    ```html title="A · Checklist"
+    <button onclick="this.textContent = 'Done'">Review copy</button>
+    ```
+
+    ```html title="B · Board"
+    <div>To do</div><div>Done</div>
+    ```
+    """
+
+    assert %{"id" => doc, "version" => 1, "markdown" => ^original} =
+             value(
+               call(base, token, "workset_document_create", %{
+                 workset_id: book,
+                 title: "Today's workspace",
+                 markdown: original
+               })
+             )
+
+    ids = %{workset_id: book, document_id: doc}
+    assert %{"version" => 1} = value(call(base, token, "workset_document_show", ids))
+
+    edited = String.replace(original, "Review copy", "Review text")
+    update = Map.merge(ids, %{base_version: 1, markdown: edited})
+    assert %{"version" => 2} = value(call(base, token, "workset_document_update", update))
+
+    assert %{body: %{"result" => %{"isError" => true, "content" => [%{"text" => error}]}}} =
+             call(base, token, "workset_document_update", %{update | markdown: "stale write"})
+
+    assert error =~ "stale_review_document"
+
+    assert %{status: 200, body: %{"data" => %{"version" => 2, "markdown" => ^edited}}} =
+             web(base, :get, "/api/v1/worksets/#{book}/documents/#{doc}")
+
+    assert %{"revisions" => [%{"version" => 2}, %{"version" => 1, "id" => rev}]} =
+             value(call(base, token, "workset_document_revisions", ids))
+
+    assert %{"version" => 1, "markdown" => ^original} =
+             value(
+               call(base, token, "workset_document_revision", Map.put(ids, :revision_id, rev))
+             )
+  end
+
   test "management is human-only, strict, one-time, and private in storage and app logs", %{
     base: base,
     current_actor: human
