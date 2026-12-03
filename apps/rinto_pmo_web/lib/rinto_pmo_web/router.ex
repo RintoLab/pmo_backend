@@ -79,6 +79,8 @@ defmodule RintoPMOWeb.Router do
     post "/skills", KnowledgeController, :skill_record
     get "/skills/:id", KnowledgeController, :skill_show
 
+    get "/facts", KnowledgeController, :fact_library_list
+
     scope "/projects/:project_id/facts" do
       get "/", KnowledgeController, :fact_list
       post "/", KnowledgeController, :fact_register
