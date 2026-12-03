@@ -28,7 +28,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
       receipt = Repo.one!(from r in Receipt, where: r.id == ^id, lock: "FOR UPDATE")
 
       unless receipt.failed or Repo.exists?(from i in Instance, where: i.receipt_id == ^id) do
-        targets = receipt |> targets() |> keep_active_bots()
+        targets = receipt |> targets() |> keep_active_bots() |> reserve_targets()
 
         instance =
           Repo.insert!(%Instance{
@@ -81,6 +81,34 @@ defmodule RintoPMO.EventBus.ProcessEvent do
       _ ->
         true
     end)
+  end
+
+  # A snapshot can contain a rule or version concurrently deleted before it is
+  # referenced by a delivery. Reserve the actual FK parents, in order, before
+  # materializing jobs. Once reserved, deletion must see the committed delivery.
+  defp reserve_targets([]), do: []
+
+  defp reserve_targets(targets) do
+    rule_ids = for {id, _} <- targets, not is_nil(id), do: id
+    rules = lock_existing(NotificationRule, rule_ids)
+    versions = lock_existing(Target, Enum.map(targets, fn {_, target} -> target.id end))
+
+    Enum.filter(targets, fn {rule_id, target} ->
+      (is_nil(rule_id) or MapSet.member?(rules, rule_id)) and MapSet.member?(versions, target.id)
+    end)
+  end
+
+  defp lock_existing(_schema, []), do: MapSet.new()
+
+  defp lock_existing(schema, ids) do
+    Repo.all(
+      from row in schema,
+        where: row.id in ^ids,
+        order_by: row.id,
+        lock: "FOR KEY SHARE",
+        select: row.id
+    )
+    |> MapSet.new()
   end
 
   defp enqueue(instance_id, {rule_id, target}, insert_job) do

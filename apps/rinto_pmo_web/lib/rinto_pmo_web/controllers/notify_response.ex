@@ -17,6 +17,7 @@ defmodule RintoPMOWeb.NotifyResponse do
     admission_unavailable:
       {503, "The notification could not be accepted. Retry with the same key."},
     rate_limited: {429, "The recipient's rolling notification quota is full."},
+    notification_in_use: {409, "The notification resource still has references or history."},
     bot_in_use: {409, "The bot is still referenced by notification rules."},
     bot_delivery_in_flight: {409, "The bot has deliveries in flight."},
     bot_not_ready: {409, "The binding has changed or the Feishu bot is not ready."},
