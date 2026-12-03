@@ -9,11 +9,7 @@ defmodule RintoPMOWeb.Application do
   def start(_type, _args) do
     children = [
       RintoPMOWeb.Telemetry,
-      # One server per MCP toolset, before the endpoint, which forwards the
-      # `/mcp/<toolset>` paths to them.
-      RintoPMOWeb.MCP.Servers.Architect,
-      RintoPMOWeb.MCP.Servers.ProductManager,
-      RintoPMOWeb.MCP.Servers.Developer,
+      # Start the combined server before the endpoint that serves it at /mcp.
       RintoPMOWeb.MCP.Servers.All,
       # Start to serve requests, typically the last entry
       RintoPMOWeb.Endpoint

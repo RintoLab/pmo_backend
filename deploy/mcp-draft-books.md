@@ -18,7 +18,7 @@
 | Find saved revisions | `workset_document_revisions` | `workset_id`, `document_id`; returns `revisions` newest first, with `version` and `id`, no bodies. |
 | Read historical source | `workset_document_revision` | Same IDs plus `revision_id` (the revision's `id`, **not** its `version`); returns the snapshot including Markdown. |
 
-Use any of `/mcp/architect`, `/mcp/pm`, `/mcp/dev`, `/mcp/all` with a [scoped MCP credential](mcp-credentials.md) issued for the caller and granted the required `tool:workset_…` keys. Check availability with `tools/list`; a server registering a tool does not grant access to it. Do not use or share the PMO web Bearer for MCP. The examples below are tool names and argument objects, not HTTP API routes.
+Connect to `/mcp` with a [scoped MCP credential](mcp-credentials.md) issued for the caller and granted the required `tool:workset_…` keys. Check availability with `tools/list`; a server registering a tool does not grant access to it. Do not use or share the PMO web Bearer for MCP. The examples below are tool names and argument objects, not HTTP API routes.
 
 ### Compatibility and limits
 
@@ -63,6 +63,6 @@ Compare the checklist with the board.
 
 ## Repeat the end-to-end check in a disposable instance
 
-1. Use the backend's [isolated dev pairing](dev/README.md) and the frontend's `deploy/sketchbook/README.md` for the PMO frontend and its separate local preview origin. Use the RINTO-110 implementation or later. Issue a test MCP token for the workset tools above, distinct from the token used by the web frontend, and connect the MCP client to the disposable backend's `/mcp/all`.
+1. Use the backend's [isolated dev pairing](dev/README.md) and the frontend's `deploy/sketchbook/README.md` for the PMO frontend and its separate local preview origin. Use the RINTO-110 implementation or later. Issue a test MCP token for the workset tools above, distinct from the token used by the web frontend, and connect the MCP client to the disposable backend's `/mcp`.
 2. Write through MCP as in steps 1–3, not by pasting the draft into the browser. You can use the RINTO-108 acceptance draft from frontend `scripts/fixtures/workset-preview-demo.md` instead (A · 清单视图, B · 看板视图); it exercises the same behaviors. Read back the exact source and verify both the current version and the original revision. Resend a stale update and check that it is refused and does not change the current source.
 3. Open the handed-off document URL with an authorized browser. Verify A's action, B's action and A's reset as above, in the same URL. Close and verify the preview disappears. Without the preview origin, verify that designs are disabled instead of running on the main site. Remove the disposable instance after testing; do not write a test draft in production.

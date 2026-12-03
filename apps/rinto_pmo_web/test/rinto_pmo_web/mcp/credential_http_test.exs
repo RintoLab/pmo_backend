@@ -27,6 +27,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {:ok, base: "http://localhost:#{port}"}
   end
 
+  test "retired and unknown MCP subpaths return 404 even with a valid token", %{base: base} do
+    agent = insert(:multica_agent)
+    {_id, token} = issue(base, agent, ["tool:project_list"])
+
+    for path <- ~w(/mcp/all /mcp/architect /mcp/pm /mcp/dev /mcp/unknown) do
+      assert %{status: 404} = mcp(base, token, "tools/list", %{}, path: path)
+    end
+  end
+
   test "two credentials on one URL have independent discovery and dispatch; revoke invalidates the original session",
        %{base: base} do
     a = insert(:multica_agent)
@@ -47,7 +56,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 200, body: %{"result" => discovery}} = mcp(base, a_token, "server/discover")
     refute Map.has_key?(discovery["capabilities"], "resources")
     assert discovery["instructions"] =~ "Your credential decides"
-    assert names(mcp(base, a_token, "tools/list", %{}, path: "/mcp/dev")) == ["project_list"]
 
     assert %{"projects" => found} = value(call(base, a_token, "project_list"))
     assert Enum.sort(Enum.map(found, & &1["id"])) == Enum.sort(Enum.map(projects, & &1.id))
@@ -507,9 +515,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {headers, envelope} = protocol(headers, envelope, version)
     headers = if opts[:session], do: [{"mcp-session-id", opts[:session]} | headers], else: headers
 
-    Req.post!(base <> Keyword.get(opts, :path, "/mcp/all"),
+    Req.post!(base <> Keyword.get(opts, :path, "/mcp"),
       json: envelope,
       headers: headers ++ Keyword.get(opts, :extra_headers, []),
+      redirect: false,
       retry: false
     )
   end

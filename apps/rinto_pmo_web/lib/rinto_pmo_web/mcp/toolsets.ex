@@ -1,16 +1,14 @@
 defmodule RintoPMOWeb.MCP.Toolsets do
   @moduledoc """
-  Which tools each MCP server offers.
+  Tool registry for the combined MCP server and its constituent toolsets.
 
-  A toolset is focus, not permission: every server intersects its registry
-  with the caller's own credential grants. `/mcp/all` is the combined registry.
+  Only the combined registry is served over HTTP, at `/mcp`. A toolset is
+  focus, not permission: the caller's credential grants still filter the
+  registered tools.
 
-  This table is the single place an assignment is written down. Each tool's
-  definition lives beside the code that implements it; which servers register
-  it is decided here, so `RintoPMOWeb.MCP.Guides` can also say which tools a
-  guide's server actually has. A test checks that every defined tool appears
-  here and that every name here has a definition, because a tool missing from
-  this table would be invisible on every server and nothing else would notice.
+  Each tool's definition lives beside its implementation. This table keeps
+  tool membership and the guide text in sync. Tests check that every defined
+  tool appears here and that every name here has a definition.
   """
 
   @toolsets [:architect, :pm, :dev, :all]
@@ -91,10 +89,6 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @doc "Whether any server offers a tool with this name."
   @spec known?(String.t()) :: boolean()
   def known?(name), do: name in names(:all)
-
-  @doc "The path the server for `toolset` answers on."
-  @spec path(atom()) :: String.t()
-  def path(toolset), do: "/mcp/#{toolset}"
 
   @doc "The server module for `toolset`."
   @spec server(atom()) :: module()

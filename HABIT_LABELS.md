@@ -4,7 +4,7 @@ Habits, facts and skills share one label catalogue. Each case-sensitive `(name, 
 
 ## MCP operations
 
-Use an MCP credential with the specific tool grants on `/mcp/architect`, `/mcp/pm`, `/mcp/dev` or `/mcp/all`. Discover the available tools with `tools/list`. Replace angle-bracket placeholders with the actual UUIDs.
+Use an MCP credential with the specific tool grants on `/mcp`. Discover the available tools with `tools/list`. Replace angle-bracket placeholders with the actual UUIDs.
 
 | Tool | Example arguments |
 | --- | --- |
