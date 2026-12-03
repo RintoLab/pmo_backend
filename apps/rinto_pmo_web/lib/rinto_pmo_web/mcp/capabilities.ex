@@ -1,10 +1,14 @@
 defmodule RintoPMOWeb.MCP.Capabilities do
   @moduledoc "Canonical grant keys and the web management view of the combined MCP registration."
 
-  alias FastestMCP.Components.{Resource, ResourceTemplate, Tool}
-  alias RintoPMOWeb.MCP.{ReviewTools, Servers}
+  alias FastestMCP.Components.{Prompt, Resource, ResourceTemplate, Tool}
+  alias RintoPMOWeb.MCP.{HabitPrompts, ReviewTools, Servers}
 
-  @doc "Hides ungranted components from both discovery and resolution, before handlers run."
+  @doc "Filters business components by grant; preserves authenticated, text-only RINTO-91 guidance."
+  def filter(%Prompt{name: name} = prompt, %{context: %{auth: %{credential_id: _}}}, _aliases) do
+    if HabitPrompts.guidance?(name), do: prompt
+  end
+
   def filter(component, %{context: context}, aliases) do
     with key when is_binary(key) <- key(component, aliases),
          true <- key in context.capabilities do
