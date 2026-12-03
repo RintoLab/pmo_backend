@@ -111,7 +111,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     other = register_fact("fact2", "pending new fact", "private")
     archived = register_fact("archive", "archived", "private")
 
-    refute Repo.get!(Fact, id).project_id
+    refute Map.has_key?(Repo.get!(Fact, id), :project_id)
 
     assert {:ok, %{id: label}} =
              call(All, "label_create", %{"name" => "topic", "value" => "release"})

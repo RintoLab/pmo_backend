@@ -198,6 +198,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
 
     habit =
       Repo.insert!(%Habit{
+        actor_id: insert(:multica_agent).id,
         body: text,
         registered_at: now,
         registered_via: %{},
@@ -212,7 +213,14 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
 
   defp stored(:fact, text, label, vec) do
     now = DateTime.utc_now()
-    fact = Repo.insert!(%Fact{subject: "Example", registered_at: now, registered_via: %{}})
+
+    fact =
+      Repo.insert!(%Fact{
+        actor_id: insert(:multica_agent).id,
+        subject: "Example",
+        registered_at: now,
+        registered_via: %{}
+      })
 
     revision =
       Repo.insert!(%FactRevision{

@@ -151,7 +151,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     knowledge_agent_required: {403, "Creation requires an eligible agent's MCP credential.", %{}},
     skill_artifact_conflict:
       {409, "The artifact is already registered with different sources.", %{}},
-    skill_artifact_unverified: {409, "Submit the exact skill content before confirming it.", %{}},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly.", %{}},
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
     fact_revision_conflict:

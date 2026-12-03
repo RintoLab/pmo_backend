@@ -4,8 +4,7 @@ defmodule RintoPMO.Knowledge.Fact do
 
   alias RintoPMO.Knowledge.FactRevision
 
-  schema "project_facts" do
-    field :project_id, UUIDv7
+  schema "facts" do
     field :actor_id, UUIDv7
     field :subject, :string
     field :applies_to, :string

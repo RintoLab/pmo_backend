@@ -12,8 +12,11 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
   test "two independent DB transactions approve the same generation only once" do
     {agent, habit} =
       db(fn ->
-        {insert(:multica_agent),
+        agent = insert(:multica_agent)
+
+        {agent,
          Repo.insert!(%Habit{
+           actor_id: agent.id,
            body: "One candidate",
            registered_at: DateTime.utc_now(),
            registered_via: %{}

@@ -1,14 +1,17 @@
 defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
-  use RintoPMOWeb.ConnCase, async: false
+  use RintoPMOWeb.MCPHelpers, async: false
 
+  import RintoPMOWeb.MCPHelpers
+
+  alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
-  alias RintoPMO.Knowledge.{FactIndex, FactLabel, FactRevision, Label, Labels}
+  alias RintoPMO.Knowledge.{FactIndex, FactRevision}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
+  alias RintoPMOWeb.MCP.Servers.All
 
-  test "H1, H2 and H6: registration, replay and the independent archive axis", %{
-    current_actor: owner
-  } do
+  test "MCP registration is idempotent and Web projects the independent archive and confirmation axes",
+       %{current_actor: agent} do
     input = %{
       body: "Attach acceptance evidence to PRs.",
       reference: "SCENE-42",
@@ -19,121 +22,101 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"habit_id" => id, "confirmed" => false, "archived" => false} = register_habit(input)
     assert %{"habit_id" => ^id} = register_habit(input)
 
-    conflict = post(shared(), "/api/v1/habits", %{input | body: "Other words"})
-    assert %{"error" => "request_id_conflict"} = json_response(conflict, 409)
+    assert refusal!(call(All, "habit_register", stringify(%{input | body: "Other words"}))) =~
+             "request_id_conflict"
 
-    invalid = post(shared(), "/api/v1/habits", Map.put(input, :confirmed_by, owner.id))
-    assert %{"error" => "validation_error"} = json_response(invalid, 422)
+    assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+             call(All, "habit_register", stringify(Map.put(input, :confirmed_by, agent.id)))
+
     assert [%{"id" => ^id, "confirmed" => false}] = archive_habits([id, id])
 
-    assert %{
-             "body" => "Attach acceptance evidence to PRs.",
-             "reference" => "SCENE-42",
-             "registered_via" => %{"channel" => "http_api", "source" => "RINTO-27"},
-             "archived_via" => %{"channel" => "http_api"},
-             "archived" => true,
-             "confirmed" => false
-           } = get(shared(), "/api/v1/habits/#{id}") |> json_response(200)
+    creator = agent.id
 
-    assert [%{"id" => ^id}] =
-             get(shared(), "/api/v1/habits?archived=true&confirmed=false") |> json_response(200)
+    assert %{
+             "detail" => %{
+               "actor_id" => ^creator,
+               "body" => "Attach acceptance evidence to PRs.",
+               "reference" => "SCENE-42",
+               "registered_via" => %{"channel" => "mcp", "source" => "RINTO-27"},
+               "archived_via" => %{"channel" => "mcp"},
+               "archived" => true,
+               "confirmed" => false
+             }
+           } = get(shared(), library("habit", id: id)) |> json_response(200)
+
+    assert %{"records" => [%{"id" => ^id}]} =
+             get(shared(), library("habit", archived: true, confirmed: false))
+             |> json_response(200)
   end
 
-  test "web confirmations and archive require ordinary API authentication", %{
-    current_actor: actor
+  test "all three Web confirmations require authenticated, explicit versions", %{
+    human_actor: human
   } do
-    actor_id = actor.id
+    human_id = human.id
     %{"habit_id" => habit} = register_habit(%{body: "规则", request_id: "http-confirm"})
-    project = insert(:project).id
-    {fact, revision} = register_fact(project, "http-confirm")
-
-    habit_path = "/api/v1/habits/#{habit}/confirm"
-    confirm_path = revision_url(project, fact, revision) <> "/confirm"
-    archive_path = "/api/v1/projects/#{project}/facts/archive"
+    {fact, revision} = register_fact("http-confirm")
+    skill = submit_skill([], "Web confirmation")
 
     actions = [
-      {habit_path, %{expected_content_seq: 1}},
-      {confirm_path, %{expected_current_revision_id: nil}},
-      {archive_path, %{ids: [fact]}}
+      {"/api/v1/habits/#{habit}/confirm", %{expected_content_seq: 1}},
+      {fact_confirmation(fact), %{revision_id: revision, expected_current_revision_id: nil}},
+      {"/api/v1/skills/#{skill}/confirm", %{expected_content_seq: 1}}
     ]
-
-    assert %{"markdown" => "", "count" => 0} = skill()
 
     invalid = put_req_header(build_conn(), "authorization", "Bearer invalid")
 
-    for {path, body} <- actions, conn <- [build_conn(), invalid] do
-      assert %{"error" => "unauthorized"} = post(conn, path, body) |> json_response(401)
+    for {path, body} <- actions do
+      for conn <- [build_conn(), invalid] do
+        assert %{"error" => "unauthorized"} = post(conn, path, body) |> json_response(401)
+      end
+
+      assert %{"error" => "validation_error"} = post(shared(), path, %{}) |> json_response(422)
+      response = post(shared(), path, body)
+      assert %{"status" => "confirmed"} = json_response(response, 200)
+      assert get_resp_header(response, "set-cookie") == []
+      assert get_resp_header(response, "cache-control") == ["no-store"]
     end
 
-    assert %{"markdown" => "", "count" => 0} = skill()
+    assert %{"status" => "already_confirmed", "confirmed_by" => ^human_id} = confirm_habit(habit)
 
-    assert %{"error" => "validation_error"} =
-             post(shared(), habit_path, %{}) |> json_response(422)
+    assert %{"status" => "already_confirmed", "confirmed_by" => ^human_id} =
+             confirm_fact(fact, revision, nil)
 
-    response = post(shared(), habit_path, %{expected_content_seq: 1})
-    assert get_resp_header(response, "set-cookie") == []
-    assert get_resp_header(response, "cache-control") == ["no-store"]
-
-    assert %{"confirmed" => true, "confirmed_by" => ^actor_id, "confirmed_at" => confirmed_at} =
-             json_response(response, 200)
-
-    assert %{"confirmed_at" => ^confirmed_at} = confirm_habit(habit)
     assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
-
-    assert %{"error" => "validation_error"} =
-             post(shared(), confirm_path, %{}) |> json_response(422)
-
-    assert %{"current_revision_id" => ^revision, "confirmed_by" => ^actor_id} =
-             confirm_fact(project, fact, revision, nil)
-
-    assert [%{"id" => ^fact, "archived_by" => ^actor_id}] =
-             post(shared(), archive_path, %{ids: [fact]}) |> json_response(200)
-
-    assert get(shared(), "/api/v1/confirmation-session").status == 404
-    assert post(shared(), "/api/v1/confirmation-session", %{}).status == 404
   end
 
-  test "new confirmations and archives preserve legacy attribution", %{current_actor: actor} do
-    %{"habit_id" => habit_id} = register_habit(%{body: "historical", request_id: "legacy"})
-    project = insert(:project).id
-    {fact_id, first_revision} = register_fact(project, "legacy")
-    confirmed_at = DateTime.utc_now()
+  test "the cutover removes generic REST and former project-scoped fact routes" do
+    id = UUIDv7.generate()
 
-    Repo.get!(RintoPMO.Knowledge.Habit, habit_id)
-    |> Ecto.Changeset.change(confirmed_at: confirmed_at, confirmed_by: actor.id)
-    |> Repo.update!()
+    paths = [
+      {:get, "/api/v1/habits"},
+      {:post, "/api/v1/habits"},
+      {:get, "/api/v1/habits/temporary-skill"},
+      {:post, "/api/v1/habits/archive"},
+      {:get, "/api/v1/habits/#{id}"},
+      {:get, "/api/v1/habits/#{id}/labels"},
+      {:post, "/api/v1/habits/#{id}/labels"},
+      {:delete, "/api/v1/habits/#{id}/labels/#{id}"},
+      {:get, "/api/v1/labels"},
+      {:get, "/api/v1/skills"},
+      {:post, "/api/v1/skills"},
+      {:get, "/api/v1/skills/#{id}"},
+      {:get, "/api/v1/facts"},
+      {:get, "/api/v1/projects/#{id}/facts"},
+      {:post, "/api/v1/projects/#{id}/facts"},
+      {:get, "/api/v1/projects/#{id}/facts/search"},
+      {:get, "/api/v1/projects/#{id}/facts/#{id}"},
+      {:post, "/api/v1/projects/#{id}/facts/#{id}/revisions/#{id}/confirm"},
+      {:get, "/api/v1/confirmation-session"},
+      {:post, "/api/v1/confirmation-session"}
+    ]
 
-    confirm_fact(project, fact_id, first_revision, nil)
-
-    Repo.get!(FactRevision, first_revision)
-    |> Ecto.Changeset.change(confirmed_at: confirmed_at, confirmed_by: actor.id)
-    |> Repo.update!()
-
-    actor_id = actor.id
-    assert %{"confirmed_by" => ^actor_id} = confirm_habit(habit_id)
-    assert %{"confirmed_by" => ^actor_id} = confirm_fact(project, fact_id, first_revision, nil)
-    second = correction(project, fact_id, first_revision, "B")
-    assert %{"confirmed_by" => ^actor_id} = confirm_fact(project, fact_id, second, first_revision)
-
-    audit = %{"channel" => "pmo_ui", "actor_id" => actor_id}
-
-    Repo.get!(RintoPMO.Knowledge.Fact, fact_id)
-    |> Ecto.Changeset.change(
-      archived_at: confirmed_at,
-      archived_by: actor_id,
-      archived_via: audit
-    )
-    |> Repo.update!()
-
-    assert [%{"archived_by" => ^actor_id, "archived_via" => ^audit}] =
-             post(shared(), "/api/v1/projects/#{project}/facts/archive", %{ids: [fact_id]})
-             |> json_response(200)
-
-    assert %{"history" => [%{"id" => ^first_revision, "confirmed_by" => ^actor_id}]} =
-             fact(project, fact_id)
+    for {method, path} <- paths do
+      assert recycle_and_dispatch(method, path).status == 404
+    end
   end
 
-  test "H3 and H5: ordering, exclusion after archive and complete response budget" do
+  test "habit consumption follows confirmation order and excludes archived entries" do
     %{"habit_id" => first} = register_habit(%{body: "first", request_id: "h1"})
     %{"habit_id" => second} = register_habit(%{body: "second\nwith \"quotes\"", request_id: "h2"})
 
@@ -144,26 +127,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     archive_habits([second])
     assert %{"markdown" => "first", "count" => 1} = skill()
 
-    assert %{"archived" => true, "body" => "second\nwith \"quotes\""} =
-             get(shared(), "/api/v1/habits/#{second}") |> json_response(200)
+    assert %{"detail" => %{"archived" => true, "body" => "second\nwith \"quotes\""}} =
+             get(shared(), library("habit", id: second)) |> json_response(200)
 
     confirm_habit(second)
     assert %{"markdown" => "first"} = skill()
-    config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
-    put_config(:rinto_pmo_web, KnowledgeAPI, Keyword.put(config, :skill_client_bytes, 8))
-
-    assert %{
-             "error" => "skill_too_large",
-             "details" => %{"available_bytes" => 8, "required_bytes" => required}
-           } =
-             get(shared(), "/api/v1/habits/temporary-skill") |> json_response(422)
-
-    assert required > 8
-
-    too_long = %{request_id: "limit", body: String.duplicate("x", config[:habit_body_bytes] + 1)}
-
-    assert %{"error" => "validation_error"} =
-             post(shared(), "/api/v1/habits", too_long) |> json_response(422)
   end
 
   test "fixed UTF-8 habit limits accept exact boundaries and reject one extra byte" do
@@ -179,245 +147,177 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       invalid =
         input |> Map.update!(field, &(&1 <> "x")) |> Map.put(:request_id, to_string(field))
 
-      assert %{"error" => "validation_error"} =
-               post(shared(), "/api/v1/habits", invalid) |> json_response(422)
+      assert refusal!(call(All, "habit_register", stringify(invalid))) =~ "validation_error"
     end
   end
 
-  test "temporary skill accepts exactly 65536 serialized bytes but never truncates" do
-    assert [skill_server_bytes: 65_536, skill_client_bytes: 65_536] =
-             Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
-             |> Keyword.take([:skill_server_bytes, :skill_client_bytes])
-
-    # Include the escaped separators and a five-digit placeholder for byte_length.
-    envelope =
-      JSON.encode!(%{count: 8, markdown: String.duplicate("\n\n", 7), byte_length: 65_000})
-      |> byte_size()
-
-    last = 65_536 - envelope - 7 * 8_192
-
-    for {size, index} <- Enum.with_index(List.duplicate(8_192, 7) ++ [last]) do
+  test "MCP prompt accepts an exact encoded budget and never truncates subsequent results" do
+    for index <- 1..3 do
       %{"habit_id" => id} =
-        register_habit(%{body: String.duplicate("x", size), request_id: "b#{index}"})
+        register_habit(%{body: String.duplicate("x", 8_192), request_id: "b#{index}"})
 
       confirm_habit(id)
     end
 
-    resp = get(shared(), "/api/v1/habits/temporary-skill")
-    assert %{"count" => 8, "markdown" => body, "byte_length" => length} = json_response(resp, 200)
+    assert {:ok, %{count: 3, markdown: body, byte_length: length} = result} =
+             call(All, "habit_skill_read", %{})
+
     assert length == byte_size(body)
-    assert byte_size(resp.resp_body) == 65_536
+    budget = result |> Serializer.tool_result() |> JSON.encode_to_iodata!() |> IO.iodata_length()
 
-    %{"habit_id" => id} = register_habit(%{body: "x", request_id: "overflow"})
-    confirm_habit(id)
+    config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
+    put_config(:rinto_pmo_web, KnowledgeAPI, Keyword.put(config, :skill_client_bytes, budget))
+    assert {:ok, ^result} = call(All, "habit_skill_read", %{})
 
-    assert %{
-             "error" => "skill_too_large",
-             "details" => %{"required_bytes" => 65_541, "available_bytes" => 65_536}
-           } = get(shared(), "/api/v1/habits/temporary-skill") |> json_response(422)
+    %{"habit_id" => overflow} = register_habit(%{body: "x", request_id: "overflow"})
+    confirm_habit(overflow)
+    error = refusal!(call(All, "habit_skill_read", %{}))
+    assert error =~ "skill_too_large"
+    assert error =~ "available_bytes: #{budget}"
   end
 
-  test "legacy skill registration is idempotent and additive but is not approved coverage" do
-    %{"habit_id" => first} =
-      register_habit(%{body: "one", reference: "original reference", request_id: "s1"})
+  test "batch archiving requires approved, complete coverage and keeps provenance" do
+    %{"habit_id" => habit} = register_habit(%{body: "one", reference: "source", request_id: "s1"})
+    %{"habit_id" => other} = register_habit(%{body: "two", request_id: "s2"})
+    confirm_habit(habit)
+    confirm_habit(other)
+    skill = submit_skill([%{habit_id: habit, content_seq: 1, fully_covered: true}], "Coverage")
 
-    %{"habit_id" => second} = register_habit(%{body: "two", request_id: "s2"})
-    %{"habit_id" => unlinked} = register_habit(%{body: "three", request_id: "s3"})
-    confirm_habit(first)
-    confirm_habit(second)
+    assert ^skill =
+             submit_skill([%{habit_id: habit, content_seq: 1, fully_covered: true}], "Coverage")
 
-    ref = "multica://workspace/test/skills/review"
-    %{"skill_id" => skill_id} = record_skill(ref, "Review", [first, first])
+    assert refusal!(call(All, "habit_archive", %{"ids" => [habit], "skill_id" => skill})) =~
+             "skill_source_conflict"
 
-    assert %{"skill_id" => ^skill_id} =
-             record_skill(" " <> ref, "Ignored rename", [second, first])
-
-    assert [%{"id" => ^skill_id}] = get(shared(), "/api/v1/skills") |> json_response(200)
-
-    assert %{"error" => "validation_error"} =
-             get(shared(), "/api/v1/skills?label_id=#{UUIDv7.generate()}") |> json_response(422)
-
-    assert %{"count" => 2} = skill()
-
-    assert %{"error" => "skill_source_conflict"} =
-             post(shared(), "/api/v1/habits/archive", %{
-               ids: [first, unlinked],
-               skill_id: skill_id
-             })
-             |> json_response(409)
-
-    assert %{"count" => 2} = skill()
-
-    assert %{"error" => "skill_artifact_unverified"} =
-             post(shared(), "/api/v1/skills/#{skill_id}/confirm", %{expected_content_seq: 1})
-             |> json_response(409)
-
-    assert %{"error" => "skill_source_conflict"} =
-             post(shared(), "/api/v1/habits/archive", %{ids: [first, second], skill_id: skill_id})
-             |> json_response(409)
-
-    assert %{"count" => 2} = skill()
-
-    assert %{"name" => "Review", "habits" => sources} =
-             get(shared(), "/api/v1/skills/#{skill_id}") |> json_response(200)
-
-    assert Enum.map(sources, & &1["id"]) |> Enum.sort() == Enum.sort([first, second])
-    assert Enum.find(sources, &(&1["id"] == first))["reference"] == "original reference"
-
-    assert %{"skills" => [%{"id" => ^skill_id}]} =
-             get(shared(), "/api/v1/habits/#{first}") |> json_response(200)
-  end
-
-  test "the library lists all projects and filters only on direct fact bindings" do
-    project = insert(:project)
-    other_project = insert(:project)
-    {unbound, _} = register_fact(project.id, "unbound")
-    {bound, initial} = register_fact(other_project.id, "bound")
-    confirm_fact(other_project.id, bound, initial, nil)
-    correction(other_project.id, bound, initial, "second revision")
-
-    label = Repo.insert!(%Label{name: "project", value: project.name})
-    topic = Repo.insert!(%Label{name: "topic", value: "release"})
-    %{"habit_id" => habit} = register_habit(%{body: "Habit only", request_id: "habit-only"})
-    {:ok, %{id: habit_label_id}} = Labels.bind(:habit, habit, {:pair, "topic", "habit only"})
-
-    for selected <- [label, topic] do
-      Repo.insert!(%FactLabel{fact_id: bound, label_id: selected.id})
-    end
-
-    unbound_view = fact(project.id, unbound)
-    bound_view = fact(other_project.id, bound)
-    expected = Enum.sort_by([unbound_view, bound_view], & &1["id"])
-
-    assert ^expected = get(shared(), "/api/v1/facts") |> json_response(200)
-
-    assert [^unbound_view] =
-             get(shared(), "/api/v1/projects/#{project.id}/facts") |> json_response(200)
-
-    assert %{"error" => "not_found"} =
-             get(shared(), fact_url(project.id, bound)) |> json_response(404)
-
-    label_id = label.id
-
-    assert [%{"id" => ^label_id, "name" => "project", "value" => value} | _] =
-             get(shared(), "/api/v1/labels") |> json_response(200)
-
-    assert value == project.name
-
-    for id <- [label_id, topic.id] do
-      assert [^bound_view] = get(shared(), "/api/v1/facts?label_id=#{id}") |> json_response(200)
-    end
-
-    for id <- [habit_label_id, UUIDv7.generate()] do
-      assert [] = get(shared(), "/api/v1/facts?label_id=#{id}") |> json_response(200)
-    end
-  end
-
-  test "archived facts keep their direct labels and protect them from label cleanup" do
-    project = insert(:project).id
-    {id, _} = register_fact(project, "archived-labelled")
-    label = Repo.insert!(%Label{name: "topic", value: "archived fact only"})
-    unused = Repo.insert!(%Label{name: "topic", value: "unbound"})
-    Repo.insert!(%FactLabel{fact_id: id, label_id: label.id})
-
-    assert [%{"id" => ^id}] =
-             post(shared(), "/api/v1/projects/#{project}/facts/archive", %{ids: [id]})
+    assert %{"status" => "confirmed"} =
+             post(shared(), "/api/v1/skills/#{skill}/confirm", %{expected_content_seq: 1})
              |> json_response(200)
 
-    archived = fact(project, id)
-    assert [^archived] = get(shared(), "/api/v1/facts?label_id=#{label.id}") |> json_response(200)
+    assert refusal!(call(All, "habit_archive", %{"ids" => [habit, other], "skill_id" => skill})) =~
+             "skill_source_conflict"
 
-    unused_id = unused.id
-    assert {:ok, %{labels: [%{id: ^unused_id}]}} = Labels.cleanup(false)
-    assert {:ok, %{labels: [%{id: ^unused_id}]}} = Labels.cleanup(true)
-    assert [^archived] = get(shared(), "/api/v1/facts?label_id=#{label.id}") |> json_response(200)
+    assert %{"count" => 2} = skill()
+    assert [%{"id" => ^habit}] = archive_habits([habit], skill)
+    assert %{"count" => 1} = skill()
+
+    assert %{"detail" => %{"approved" => true, "sources" => [%{"habit_id" => ^habit}]}} =
+             get(shared(), library("skill", id: skill)) |> json_response(200)
+
+    assert %{"detail" => %{"skills" => [%{"id" => ^skill}], "reference" => "source"}} =
+             get(shared(), library("habit", id: habit)) |> json_response(200)
   end
 
-  test "the fact library requires bearer auth and rejects invalid list selectors" do
-    assert %{"error" => "unauthorized"} =
-             get(build_conn(), "/api/v1/facts") |> json_response(401)
+  test "fact library filters only by direct labels and validates selectors" do
+    {unbound, _} = register_fact("unbound")
+    {bound, _} = register_fact("bound")
+    label = label("project", "release")
+    %{"habit_id" => habit} = register_habit(%{body: "Habit only", request_id: "habit-only"})
+    habit_label = label("topic", "habit only")
 
-    for query <- ["label_id=invalid", "label_id=", "project_id=#{UUIDv7.generate()}"] do
-      assert %{"error" => "validation_error"} =
-               get(shared(), "/api/v1/facts?#{query}") |> json_response(422)
+    mcp_result("habit_label_bind", %{id: habit, label_id: habit_label})
+    mcp_result("fact_label_bind", %{id: bound, label_id: label})
+
+    {unbound_view, bound_view} = {fact(unbound), fact(bound)}
+    expected = Enum.sort_by([unbound_view, bound_view], & &1["id"])
+    assert %{"records" => ^expected} = get(shared(), library("fact")) |> json_response(200)
+
+    assert %{"records" => [^bound_view]} =
+             get(shared(), library("fact", label_id: label)) |> json_response(200)
+
+    for id <- [habit_label, UUIDv7.generate()] do
+      assert %{"records" => []} =
+               get(shared(), library("fact", label_id: id)) |> json_response(200)
     end
 
-    assert [] = get(shared(), "/api/v1/facts") |> json_response(200)
+    assert %{"error" => "unauthorized"} = get(build_conn(), library("fact")) |> json_response(401)
+
+    for params <- [[label_id: "invalid"], [project_id: UUIDv7.generate()]] do
+      assert %{"error" => "validation_error"} =
+               get(shared(), library("fact", params)) |> json_response(422)
+    end
   end
 
-  test "F1: search scopes recall to current, confirmed revisions in the selected project" do
-    p = insert(:project).id
-    q = insert(:project).id
-    {fact_p, a} = register_fact(p, "p")
-    {fact_q, q_revision} = register_fact(q, "q")
-    confirm_fact(q, fact_q, q_revision, nil)
-    seed_vector(q_revision, vector(1))
-    assert [] = search(p, "Who gives the merge go-ahead?")
+  test "archived facts keep direct labels and protect them from cleanup" do
+    {id, _} = register_fact("archived-labelled")
+    label = label("topic", "archived fact only")
+    unused = label("topic", "unbound")
+    mcp_result("fact_label_bind", %{id: id, label_id: label})
+    assert [%{"id" => ^id}] = mcp_result("fact_archive", %{ids: [id]})
 
-    assert %{"error" => "not_found"} =
-             get(shared(), fact_url(p, fact_q)) |> json_response(404)
+    archived = fact(id)
 
-    confirm_fact(p, fact_p, a, nil)
+    assert %{"records" => [^archived]} =
+             get(shared(), library("fact", label_id: label)) |> json_response(200)
+
+    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label_cleanup", %{})
+    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label_cleanup", %{execute: true})
+
+    assert %{"records" => [^archived]} =
+             get(shared(), library("fact", label_id: label)) |> json_response(200)
+  end
+
+  test "fact search limits recall to directly labeled current confirmed revisions" do
+    label = label("topic", "merge")
+    {bound, a} = register_fact("bound")
+    {unbound, b} = register_fact("unbound")
+    confirm_fact(unbound, b, nil)
+    seed_vector(b, vector(1))
+    mcp_result("fact_label_bind", %{id: bound, label_id: label})
+    assert [] = search("who", label)
+
+    confirm_fact(bound, a, nil)
     seed_vector(a, vector(2))
-    expect_search("Who gives the merge go-ahead?", ["Merge approver\n\nrelease 0.8.5\n\nA"])
+    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
 
     assert [
              %{
-               "fact_id" => ^fact_p,
+               "fact_id" => ^bound,
                "revision_id" => ^a,
-               "evidence" => %{"fact_id" => ^fact_p, "revision_id" => ^a}
+               "evidence" => %{"fact_id" => ^bound, "revision_id" => ^a}
              }
-           ] =
-             search(p, "Who gives the merge go-ahead?")
+           ] = search("who", label)
 
     assert %{"applies_to" => "release 0.8.5", "current" => %{"evidence" => "Initial evidence"}} =
-             fact(p, fact_p)
+             fact(bound)
   end
 
-  test "F2: candidates are immutable, confirmation advances current and history retains evidence" do
-    project = insert(:project).id
-    {id, a} = register_fact(project, "facts")
-    {^id, ^a} = register_fact(project, "facts")
-    confirm_fact(project, id, a, nil)
+  test "immutable fact candidates retain evidence and confirmation advances only the expected revision" do
+    {id, a} = register_fact("facts")
+    assert {^id, ^a} = register_fact("facts")
+    confirm_fact(id, a, nil)
     seed_vector(a, vector(1))
 
-    b = correction(project, id, a, "B")
-    assert ^b = correction(project, id, a, "B")
+    b = correction(id, a, "B")
+    assert ^b = correction(id, a, "B")
 
-    assert %{"error" => "request_id_conflict"} =
-             post(shared(), fact_url(project, id) <> "/corrections", %{
-               base_revision_id: a,
-               statement: "other",
-               evidence: "proof",
-               request_id: "B"
+    assert refusal!(
+             call(All, "fact_propose_correction", %{
+               "id" => id,
+               "base_revision_id" => a,
+               "statement" => "other",
+               "evidence" => "proof",
+               "request_id" => "B"
              })
-             |> json_response(409)
+           ) =~ "request_id_conflict"
 
-    c = correction(project, id, a, "C")
+    c = correction(id, a, "C")
 
-    assert [%{"id" => ^id, "pending" => pending}] =
-             get(shared(), "/api/v1/projects/#{project}/facts?state=pending")
-             |> json_response(200)
-
+    assert %{"pending" => pending} = fact(id)
     assert Enum.sort(Enum.map(pending, & &1["id"])) == Enum.sort([b, c])
 
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
-    assert [%{"revision_id" => ^a, "statement" => "A"}] = search(project, "who")
-
-    assert %{"current_revision_id" => ^b, "confirmed_at" => confirmed_at} =
-             confirm_fact(project, id, b, a)
-
-    assert %{"confirmed_at" => ^confirmed_at} = confirm_fact(project, id, b, a)
+    assert [%{"revision_id" => ^a, "statement" => "A"}] = search("who")
+    assert %{"current_revision_id" => ^b, "confirmed_at" => at} = confirm_fact(id, b, a)
+    assert %{"confirmed_at" => ^at} = confirm_fact(id, b, a)
 
     assert %{"error" => "fact_revision_conflict", "details" => %{"current_revision_id" => ^b}} =
-             post(shared(), revision_url(project, id, c) <> "/confirm", %{
+             post(shared(), fact_confirmation(id), %{
+               revision_id: c,
                expected_current_revision_id: a
              })
              |> json_response(409)
 
     assert %{
-             "subject" => "Merge approver",
-             "applies_to" => "release 0.8.5",
              "pending" => [],
              "current" => %{
                "id" => ^b,
@@ -426,7 +326,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
                "index" => %{"state" => "pending"}
              },
              "history" => history
-           } = fact(project, id)
+           } = fact(id)
 
     assert Enum.any?(
              history,
@@ -435,20 +335,15 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert Enum.any?(history, &match?(%{"id" => ^c, "state" => "stale"}, &1))
 
-    assert [] =
-             get(shared(), "/api/v1/projects/#{project}/facts?state=pending")
-             |> json_response(200)
-
     put_config(
       :rinto_pmo,
       FactIndex,
       Keyword.replace!(Application.fetch_env!(:rinto_pmo, FactIndex), :sync_rows, 0)
     )
 
-    assert %{"error" => "fact_index_updating"} = search(project, "who", 503)
-    # A late write to the former current revision has no impact on visibility.
+    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
     seed_vector(a, vector(2))
-    assert %{"error" => "fact_index_updating"} = search(project, "who", 503)
+    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
 
     expect(AIMock, :embed_documents, fn ["Merge approver\n\nrelease 0.8.5\n\nB"] ->
       {:ok, [vector(1)]}
@@ -456,85 +351,70 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert :done = FactIndex.fill()
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nB"])
-    assert [%{"revision_id" => ^b}] = search(project, "who")
+    assert [%{"revision_id" => ^b}] = search("who")
   end
 
-  test "F1 archive: preserves history, project scoping and excludes the fact from search", %{
-    current_actor: actor
+  test "fact batch archive is atomic, records the actor once and keeps revisions", %{
+    current_actor: agent
   } do
-    actor_id = actor.id
-    p = insert(:project).id
-    q = insert(:project).id
-    {id, a} = register_fact(p, "archive")
-    {other, other_revision} = register_fact(q, "other")
-    confirm_fact(p, id, a, nil)
-    confirm_fact(q, other, other_revision, nil)
-    for revision <- [a, other_revision], do: seed_vector(revision, vector(1))
-    b = correction(p, id, a, "B")
-    path = "/api/v1/projects/#{p}/facts/archive"
+    {id, a} = register_fact("archive")
+    confirm_fact(id, a, nil)
+    seed_vector(a, vector(1))
+    b = correction(id, a, "B")
 
-    assert %{"error" => "not_found"} =
-             post(shared(), path, %{ids: [id, other]}) |> json_response(404)
-
+    assert refusal!(call(All, "fact_archive", %{"ids" => [id, UUIDv7.generate()]})) =~ "not_found"
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
-    assert [%{"revision_id" => ^a}] = search(p, "who")
+    assert [%{"revision_id" => ^a}] = search("who")
 
-    assert [%{"id" => ^id, "archived_by" => ^actor_id, "archived_at" => archived_at}] =
-             post(shared(), path, %{ids: [id, id]}) |> json_response(200)
+    actor = agent.id
 
-    assert [%{"archived_at" => ^archived_at}] =
-             post(shared(), path, %{ids: [id]}) |> json_response(200)
+    assert [%{"id" => ^id, "archived_by" => ^actor, "archived_at" => at}] =
+             mcp_result("fact_archive", %{ids: [id, id]})
 
-    assert [] = search(p, "who")
+    assert [%{"archived_at" => ^at}] = mcp_result("fact_archive", %{ids: [id]})
+    assert [] = search("who")
 
-    assert %{"current" => %{"id" => ^a}, "history" => [%{"id" => ^b}], "archived_by" => ^actor_id} =
-             fact(p, id)
+    assert %{"current" => %{"id" => ^a}, "history" => [%{"id" => ^b}], "archived_by" => ^actor} =
+             fact(id)
 
     assert %{"error" => "fact_archived"} =
-             post(shared(), revision_url(p, id, b) <> "/confirm", %{
+             post(shared(), fact_confirmation(id), %{
+               revision_id: b,
                expected_current_revision_id: a
              })
              |> json_response(409)
-
-    expect(AIMock, :embed_query, fn "who" -> {:error, :not_configured} end)
-    assert %{"error" => "ai_unavailable"} = search(q, "who", 503)
-    assert %{"current" => %{"id" => ^other_revision}} = fact(q, other)
-    assert %{"count" => 0} = skill()
   end
 
   test "N5: a failed current index backs off, is visible, and can be retried directly" do
-    p = insert(:project).id
-    {id, a} = register_fact(p, "retry")
-    confirm_fact(p, id, a, nil)
+    {id, a} = register_fact("retry")
+    confirm_fact(id, a, nil)
 
     expect(AIMock, :embed_documents, fn [_text] -> {:error, :not_configured} end)
-    assert %{"error" => "ai_unavailable"} = search(p, "who", 503)
+    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "ai_unavailable"
 
     assert %{
              "current" => %{
                "index" => %{"state" => "failed", "failures" => 1, "retry_at" => time}
              }
            } =
-             fact(p, id)
+             fact(id)
 
     assert {:ok, retry_at, 0} = DateTime.from_iso8601(time)
     assert DateTime.diff(retry_at, DateTime.utc_now(), :second) in 28..30
     assert :empty = FactIndex.fill()
-    assert %{"error" => "ai_unavailable"} = search(p, "who", 503)
+    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "ai_unavailable"
 
     assert %{"state" => "pending"} =
-             post(shared(), revision_url(p, id, a) <> "/retry-embedding", %{})
-             |> json_response(200)
+             mcp_result("fact_retry_embedding", %{id: id, revision_id: a})
 
     expect(AIMock, :embed_documents, fn [_text] -> {:ok, [vector(1)]} end)
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
-    assert [%{"revision_id" => ^a}] = search(p, "who")
+    assert [%{"revision_id" => ^a}] = search("who")
   end
 
   test "fact retries double from 30 seconds and cap at 3600" do
-    project = insert(:project).id
-    {id, rev} = register_fact(project, "retry-cap")
-    confirm_fact(project, id, rev, nil)
+    {id, rev} = register_fact("retry-cap")
+    confirm_fact(id, rev, nil)
 
     for {failures, delay} <- [{1, 60}, {7, 3_600}] do
       Repo.get!(FactRevision, rev)
@@ -554,17 +434,15 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   end
 
   test "fact search does not backfill a third row synchronously" do
-    project = insert(:project).id
-
     revisions =
       for i <- 1..3 do
-        {id, rev} = register_fact(project, "sync-#{i}", "statement #{i}")
-        confirm_fact(project, id, rev, nil)
+        {id, rev} = register_fact("sync-#{i}", "statement #{i}")
+        confirm_fact(id, rev, nil)
         rev
       end
 
     # No inference mock should be touched with three missing rows.
-    assert %{"error" => "fact_index_updating"} = search(project, "who", 503)
+    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
     seed_vector(hd(revisions), vector(1))
 
     expect(AIMock, :embed_documents, 2, fn [_] -> {:ok, [vector(1)]} end)
@@ -575,16 +453,15 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       {:ok, Enum.map(0..2, &%{index: &1, score: 1.0})}
     end)
 
-    assert Enum.sort(Enum.map(search(project, "who"), & &1["revision_id"])) ==
+    assert Enum.sort(Enum.map(search("who"), & &1["revision_id"])) ==
              Enum.sort(revisions)
   end
 
   test "one failed revision does not prevent the worker from filling another" do
-    project = insert(:project).id
-    {bad_id, bad} = register_fact(project, "worker-failed", "Unembeddable")
-    {good_id, good} = register_fact(project, "worker-ready", "Usable")
-    confirm_fact(project, bad_id, bad, nil)
-    confirm_fact(project, good_id, good, nil)
+    {bad_id, bad} = register_fact("worker-failed", "Unembeddable")
+    {good_id, good} = register_fact("worker-ready", "Usable")
+    confirm_fact(bad_id, bad, nil)
+    confirm_fact(good_id, good, nil)
 
     expect(AIMock, :embed_documents, 2, fn
       ["Merge approver\n\nrelease 0.8.5\n\nUnembeddable"] -> {:error, :not_configured}
@@ -592,22 +469,21 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     end)
 
     assert {:failed, :fact_embedding_unavailable} = FactIndex.fill()
-    assert %{"current" => %{"index" => %{"state" => "failed"}}} = fact(project, bad_id)
-    assert %{"current" => %{"index" => %{"state" => "ready"}}} = fact(project, good_id)
+    assert %{"current" => %{"index" => %{"state" => "failed"}}} = fact(bad_id)
+    assert %{"current" => %{"index" => %{"state" => "ready"}}} = fact(good_id)
     assert :empty = FactIndex.fill()
   end
 
   test "revalidates candidate revisions after reranking" do
-    project = insert(:project).id
-    {id, a} = register_fact(project, "race")
-    confirm_fact(project, id, a, nil)
+    {id, a} = register_fact("race")
+    confirm_fact(id, a, nil)
     seed_vector(a, vector(1))
-    b = correction(project, id, a, "B")
+    b = correction(id, a, "B")
 
     expect(AIMock, :embed_query, fn "who" -> {:ok, vector(1)} end)
 
     expect(AIMock, :rerank, fn "who", ["Merge approver\n\nrelease 0.8.5\n\nA"] ->
-      confirm_fact(project, id, b, a)
+      confirm_fact(id, b, a)
       seed_vector(b, vector(1))
       {:ok, [%{index: 0, score: 1.0}]}
     end)
@@ -616,13 +492,12 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       {:ok, [%{index: 0, score: 1.0}]}
     end)
 
-    assert [%{"revision_id" => ^b, "statement" => "B"}] = search(project, "who")
+    assert [%{"revision_id" => ^b, "statement" => "B"}] = search("who")
   end
 
   test "returns index updating when synchronous inference exceeds the request budget" do
-    project = insert(:project).id
-    {id, a} = register_fact(project, "timeout")
-    confirm_fact(project, id, a, nil)
+    {id, a} = register_fact("timeout")
+    confirm_fact(id, a, nil)
 
     assert Keyword.fetch!(Application.fetch_env!(:rinto_pmo, FactIndex), :sync_ms) == 1_500
 
@@ -632,35 +507,37 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       end
     end)
 
-    assert %{"error" => "fact_index_updating"} = search(project, "who", 503)
-    assert %{"current" => %{"index" => %{"state" => "pending"}}} = fact(project, id)
+    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
+    assert %{"current" => %{"index" => %{"state" => "pending"}}} = fact(id)
   end
 
-  defp register_habit(input), do: post(shared(), "/api/v1/habits", input) |> json_response(201)
-  defp skill, do: get(shared(), "/api/v1/habits/temporary-skill") |> json_response(200)
+  defp register_habit(input), do: mcp_result("habit_register", input)
+  defp skill, do: mcp_result("habit_skill_read", %{})
 
-  defp archive_habits(ids, skill_id \\ nil) do
-    post(shared(), "/api/v1/habits/archive", %{ids: ids, skill_id: skill_id})
-    |> json_response(200)
-  end
+  defp archive_habits(ids, skill_id \\ nil),
+    do: mcp_result("habit_archive", %{ids: ids, skill_id: skill_id})
 
   defp confirm_habit(id) do
     post(shared(), "/api/v1/habits/#{id}/confirm", %{expected_content_seq: 1})
     |> json_response(200)
   end
 
-  defp record_skill(ref, name, habit_ids) do
-    post(shared(), "/api/v1/skills", %{artifact_ref: ref, name: name, habit_ids: habit_ids})
-    |> json_response(201)
+  defp submit_skill(sources, name) do
+    mcp_result("skill_submit", %{
+      name: name,
+      body: "Confirm exact coverage",
+      sources: sources,
+      request_id: name
+    })["skill_id"]
   end
 
-  defp fact_url(project, id), do: "/api/v1/projects/#{project}/facts/#{id}"
-  defp revision_url(project, id, revision), do: fact_url(project, id) <> "/revisions/#{revision}"
-  defp fact(project, id), do: get(shared(), fact_url(project, id)) |> json_response(200)
+  defp label(name, value), do: mcp_result("label_create", %{name: name, value: value})["id"]
+  defp fact_confirmation(id), do: "/api/v1/facts/#{id}/confirm"
+  defp fact(id), do: (get(shared(), library("fact", id: id)) |> json_response(200))["detail"]
 
-  defp register_fact(project, request_id, statement \\ "A") do
-    response =
-      post(shared(), "/api/v1/projects/#{project}/facts", %{
+  defp register_fact(request_id, statement \\ "A") do
+    %{"fact_id" => fact, "pending_revision_id" => revision} =
+      mcp_result("fact_register", %{
         subject: "Merge approver",
         applies_to: "release 0.8.5",
         statement: statement,
@@ -668,34 +545,40 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
         request_id: request_id
       })
 
-    %{"fact_id" => fact, "pending_revision_id" => revision} = json_response(response, 201)
     {fact, revision}
   end
 
-  defp correction(project, id, base, statement) do
-    response =
-      post(shared(), fact_url(project, id) <> "/corrections", %{
-        base_revision_id: base,
-        statement: statement,
-        evidence: "Proof for #{statement}",
-        request_id: statement
-      })
-
-    %{"revision_id" => revision} = json_response(response, 201)
-    revision
+  defp correction(id, base, statement) do
+    mcp_result("fact_propose_correction", %{
+      id: id,
+      base_revision_id: base,
+      statement: statement,
+      evidence: "Proof for #{statement}",
+      request_id: statement
+    })["revision_id"]
   end
 
-  defp confirm_fact(project, id, revision, expected) do
-    post(shared(), revision_url(project, id, revision) <> "/confirm", %{
+  defp confirm_fact(id, revision, expected) do
+    post(shared(), fact_confirmation(id), %{
+      revision_id: revision,
       expected_current_revision_id: expected
     })
     |> json_response(200)
   end
 
-  defp search(project, query, status \\ 200) do
-    get(shared(), "/api/v1/projects/#{project}/facts/search?" <> URI.encode_query(q: query))
-    |> json_response(status)
+  defp search(query, label \\ nil), do: mcp_result("fact_search", %{q: query, label_id: label})
+
+  defp mcp_result(tool, params) do
+    assert {:ok, result} = call(All, tool, stringify(params))
+    stringify(result)
   end
+
+  defp stringify(value), do: value |> JSON.encode!() |> JSON.decode!()
+
+  defp library(tab, params \\ []),
+    do: "/api/v1/knowledge-library?" <> URI.encode_query([{:tab, tab} | params])
+
+  defp recycle_and_dispatch(method, path), do: dispatch(shared(), @endpoint, method, path)
 
   defp expect_search(query, texts) do
     expect(AIMock, :embed_query, fn ^query -> {:ok, vector(1)} end)

@@ -52,20 +52,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
     end)
   end
 
-  def search(project_id, query, limit) do
-    visible = where(current(), [_revision, fact], fact.project_id == ^project_id)
-
-    if Repo.exists?(visible) do
-      with :ok <- complete_index(visible),
-           {:ok, vector} <- query_vector(query) do
-        rank_current(visible, query, vector, limit, 1)
-      end
-    else
-      {:ok, []}
-    end
-  end
-
-  def search_library(label_id, query, limit) do
+  def search(label_id, query, limit) do
     visible = visible_library(label_id)
 
     if Repo.exists?(visible) do

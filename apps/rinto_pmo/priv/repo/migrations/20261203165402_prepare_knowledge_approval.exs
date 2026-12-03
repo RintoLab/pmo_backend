@@ -2,30 +2,13 @@ defmodule RintoPMO.Repo.Migrations.PrepareKnowledgeApproval do
   use Ecto.Migration
 
   def up do
-    for {table, column} <- [
-          {:habits, :registered_via},
-          {:project_facts, :registered_via},
-          {:skill_records, :recorded_via}
-        ] do
+    for table <- [:habits, :project_facts, :skill_records] do
       alter table(table) do
         add :actor_id, references(:actors, type: :binary_id)
       end
-
-      # No inference from the owner, project, later actions, or a caller-provided
-      # source reference. An exact directory match to the server-stamped MCP actor
-      # is the only historical evidence accepted here. Unresolved rows remain NULL.
-      execute """
-      UPDATE #{table} AS resource
-      SET actor_id = actor.id
-      FROM actors AS actor
-      WHERE actor.source = 'multica'
-        AND resource.#{column}->>'channel' = 'mcp'
-        AND resource.#{column}->>'actor_id' = actor.id::text
-      """
     end
 
-    # The old column and indexes stay during application cutover; global facts
-    # always leave it NULL. Do not rewrite the legacy request scopes.
+    # Final cutover removes the old column and validates the new creator fields.
     execute "ALTER TABLE project_facts ALTER COLUMN project_id DROP NOT NULL"
 
     alter table(:habits) do
@@ -34,8 +17,6 @@ defmodule RintoPMO.Repo.Migrations.PrepareKnowledgeApproval do
       add :embedding, :vector, size: 1024
       add :embedding_retry_at, :utc_datetime_usec
     end
-
-    execute "UPDATE habits SET last_confirmed_content_seq = 1 WHERE confirmed_at IS NOT NULL"
 
     create index(:habits, [:embedding_retry_at, :id],
              where: "embedding IS NULL AND confirmed_at IS NOT NULL AND archived_at IS NULL"

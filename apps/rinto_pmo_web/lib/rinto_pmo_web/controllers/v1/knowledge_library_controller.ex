@@ -43,15 +43,13 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
   end
 
   defp list(:habit, filters), do: {:ok, Habits.list(filters)}
-  defp list(:fact, filters), do: Facts.list_for_mcp(filters)
+  defp list(:fact, filters), do: Facts.list(filters)
   defp list(:skill, %{label_id: label_id}), do: {:ok, Skills.list(label_id, true)}
 
   defp record(:habit, id), do: Habits.show(id)
   defp record(:skill, id), do: Skills.show(id, true)
 
-  defp record(:fact, id) do
-    with {:ok, record} <- Facts.show(%{id: id}), do: {:ok, Map.delete(record, :project_id)}
-  end
+  defp record(:fact, id), do: Facts.show(%{id: id})
 
   defp optional(type), do: {:default, {:nullable, type}, nil}
   defp parse_boolean(key, "true") when key in [:confirmed, :archived], do: true

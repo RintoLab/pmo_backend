@@ -111,10 +111,6 @@ defmodule RintoPMO.Knowledge.Skills do
   defp confirm_current(%{approved_at: %DateTime{}} = skill, _audit),
     do: {:ok, confirmation(skill, "already_confirmed")}
 
-  # Legacy rows with an external ref but no exact artifact cannot be approved
-  # until the maintainer submits the content.
-  defp confirm_current(%{body: nil}, _audit), do: {:error, :skill_artifact_unverified}
-
   defp confirm_current(skill, audit) do
     skill =
       skill
@@ -166,7 +162,7 @@ defmodule RintoPMO.Knowledge.Skills do
       join: skill in Skill,
       on: skill.id == src.skill_id,
       where: src.habit_id == ^habit.id,
-      where: is_nil(src.covered_content_seq) or src.covered_content_seq < ^habit.content_seq,
+      where: src.covered_content_seq < ^habit.content_seq,
       select: src.skill_id
     )
     |> Repo.all()

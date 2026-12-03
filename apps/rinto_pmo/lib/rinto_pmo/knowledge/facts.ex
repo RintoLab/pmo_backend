@@ -3,20 +3,8 @@ defmodule RintoPMO.Knowledge.Facts do
   use RintoPMO, :context
 
   alias RintoPMO.Knowledge.{Change, Fact, FactIndex, FactLabel, FactRevision, Request}
-  alias RintoPMO.Projects.Project
 
-  # Old project-scoped requests retain their original namespace and fingerprints.
-  # The project-less namespace must never be confused with any old project ID.
   @library_scope "library"
-
-  def register(%{project_id: project_id, request_id: request_id} = attrs, audit) do
-    input = Map.drop(attrs, [:project_id, :request_id])
-
-    Request.run("fact_register", project_id, request_id, input, fn ->
-      with :ok <- project_exists(project_id),
-           do: create(%Fact{project_id: project_id}, input, audit)
-    end)
-  end
 
   def register(%{request_id: request_id} = attrs, audit) do
     input = Map.delete(attrs, :request_id)
@@ -55,17 +43,16 @@ defmodule RintoPMO.Knowledge.Facts do
   end
 
   def propose(%{id: id, request_id: request_id} = attrs, audit) do
-    project_id = Map.get(attrs, :project_id)
     input = Map.take(attrs, [:base_revision_id, :statement, :evidence])
 
     Repo.transact(fn ->
-      with {:ok, fact} <- lock_fact(project_id, id),
+      with {:ok, fact} <- lock_fact(id),
            do: request_candidate(fact, request_id, input, audit)
     end)
   end
 
   defp request_candidate(fact, request_id, input, audit) do
-    scope = (fact.project_id || @library_scope) <> "/" <> fact.id
+    scope = @library_scope <> "/" <> fact.id
 
     Request.run("fact_propose_correction", scope, request_id, input, fn ->
       with :ok <- active(fact),
@@ -108,23 +95,20 @@ defmodule RintoPMO.Knowledge.Facts do
   end
 
   def confirm(
-        %{id: id, revision_id: revision_id, expected_current_revision_id: expected} = attrs,
+        %{id: id, revision_id: revision_id, expected_current_revision_id: expected},
         audit
       ) do
     Repo.transact(fn ->
-      with {:ok, fact} <- lock_fact(Map.get(attrs, :project_id), id),
+      with {:ok, fact} <- lock_fact(id),
            {:ok, revision} <- find_revision(fact, revision_id) do
         confirm_revision(fact, revision, expected, audit)
       end
     end)
   end
 
-  def archive(%{ids: ids} = attrs, audit) do
+  def archive(%{ids: ids}, audit) do
     Repo.transact(fn ->
-      facts =
-        from(f in Fact, where: f.id in ^ids, order_by: f.id, lock: "FOR UPDATE")
-        |> by_project(Map.get(attrs, :project_id))
-        |> Repo.all()
+      facts = Repo.all(from f in Fact, where: f.id in ^ids, order_by: f.id, lock: "FOR UPDATE")
 
       if length(facts) == length(ids) do
         now = DateTime.utc_now()
@@ -135,18 +119,7 @@ defmodule RintoPMO.Knowledge.Facts do
     end)
   end
 
-  def list(%{project_id: project_id, state: state, archived: archived}) do
-    with :ok <- project_exists(project_id) do
-      from(f in Fact, as: :fact, where: f.project_id == ^project_id)
-      |> by_archive(archived)
-      |> by_state(state)
-      |> list_views()
-    end
-  end
-
-  def list(%{} = filters), do: list_library(filters)
-
-  def list_library(filters) do
+  def list(filters) do
     from(f in Fact, as: :fact)
     |> by_label(Map.get(filters, :label_id))
     |> by_archive(Map.get(filters, :archived))
@@ -154,13 +127,8 @@ defmodule RintoPMO.Knowledge.Facts do
     |> list_views()
   end
 
-  def list_for_mcp(filters) do
-    {:ok, facts} = list_library(filters)
-    {:ok, Enum.map(facts, &Map.delete(&1, :project_id))}
-  end
-
-  def show(%{id: id} = attrs) do
-    query = from(f in Fact, where: f.id == ^id) |> by_project(Map.get(attrs, :project_id))
+  def show(%{id: id}) do
+    query = from f in Fact, where: f.id == ^id
 
     case Repo.one(with_revisions(query)) do
       nil -> {:error, :not_found}
@@ -168,16 +136,12 @@ defmodule RintoPMO.Knowledge.Facts do
     end
   end
 
-  def search(%{project_id: project_id, q: query, limit: limit}) do
-    with :ok <- project_exists(project_id), do: FactIndex.search(project_id, query, limit)
-  end
+  def search(%{q: query, limit: limit, label_id: label_id}),
+    do: FactIndex.search(label_id, query, limit)
 
-  def search(%{q: query, limit: limit} = attrs),
-    do: FactIndex.search_library(Map.get(attrs, :label_id), query, limit)
-
-  def retry_embedding(%{id: id, revision_id: revision_id} = attrs) do
+  def retry_embedding(%{id: id, revision_id: revision_id}) do
     Repo.transact(fn ->
-      with {:ok, fact} <- lock_fact(Map.get(attrs, :project_id), id),
+      with {:ok, fact} <- lock_fact(id),
            :ok <- active(fact),
            {:ok, revision} <- find_revision(fact, revision_id),
            :ok <- check_current(fact, revision.id) do
@@ -263,8 +227,8 @@ defmodule RintoPMO.Knowledge.Facts do
     end
   end
 
-  defp lock_fact(project_id, id) do
-    query = from(f in Fact, where: f.id == ^id, lock: "FOR UPDATE") |> by_project(project_id)
+  defp lock_fact(id) do
+    query = from f in Fact, where: f.id == ^id, lock: "FOR UPDATE"
 
     case Repo.one(query) do
       nil -> {:error, :not_found}
@@ -279,10 +243,6 @@ defmodule RintoPMO.Knowledge.Facts do
 
   defp check_current(%{current_revision_id: current}, _expected),
     do: {:error, {:fact_revision_conflict, current}}
-
-  defp project_exists(id) do
-    if Repo.exists?(where(Project, [p], p.id == ^id)), do: :ok, else: {:error, :not_found}
-  end
 
   defp with_revisions(query) do
     from f in query,
@@ -308,9 +268,6 @@ defmodule RintoPMO.Knowledge.Facts do
     )
   end
 
-  defp by_project(query, nil), do: query
-  defp by_project(query, project_id), do: where(query, [f], f.project_id == ^project_id)
-
   defp by_confirmation(query, nil), do: query
 
   defp by_confirmation(query, true),
@@ -323,35 +280,12 @@ defmodule RintoPMO.Knowledge.Facts do
   defp by_archive(query, true), do: where(query, [f], not is_nil(f.archived_at))
   defp by_archive(query, false), do: where(query, [f], is_nil(f.archived_at))
 
-  defp by_state(query, nil), do: query
-  defp by_state(query, "confirmed"), do: where(query, [f], not is_nil(f.current_revision_id))
-
-  defp by_state(query, "pending") do
-    where(
-      query,
-      [f],
-      is_nil(f.archived_at) and
-        exists(
-          from r in FactRevision,
-            where: r.fact_id == parent_as(:fact).id and is_nil(r.confirmed_at),
-            where:
-              fragment(
-                "? IS NOT DISTINCT FROM ?",
-                r.base_revision_id,
-                parent_as(:fact).current_revision_id
-              ),
-            select: 1
-        )
-    )
-  end
-
   defp fact_view(fact) do
     revisions = Enum.map(fact.revisions, &revision_view(&1, fact))
 
     fact
     |> Map.take([
       :id,
-      :project_id,
       :actor_id,
       :subject,
       :applies_to,

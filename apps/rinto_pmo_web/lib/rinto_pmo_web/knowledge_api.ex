@@ -105,7 +105,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def fields(:fact_retry_embedding), do: @revision
 
   def call(operation, params, audit, transport) do
-    with {:ok, input} <- parse(params, fields(operation, transport)) do
+    with {:ok, input} <- parse(params, fields(operation)) do
       operation |> execute(input, audit, transport) |> error_details()
     end
   end
@@ -134,49 +134,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     do: put_in(schema, ["properties", "execute", "default"], false)
 
   defp constrain_schema(schema, _operation), do: schema
-
-  # Legacy observation and project-scoped routes remain narrow until the
-  # coordinated frontend cutover. They do not define the MCP input contract.
-  defp fields(:habit_label_bind, :http),
-    do: [
-      id: :id,
-      label_id: optional(:id),
-      name: optional(@label_name),
-      value: optional(@label_value)
-    ]
-
-  defp fields(:skill_record, :http),
-    do: [name: {:nonblank, 512}, artifact_ref: {:nonblank, 1_024}, habit_ids: :ids]
-
-  defp fields(:skill_list, :http), do: []
-  defp fields(:skill_show, :http), do: [id: :id]
-
-  defp fields(operation, :http) when operation in [:habit_list, :fact_library_list],
-    do: list_filters()
-
-  defp fields(:legacy_fact_confirm, :http), do: [project_id: :id] ++ fields(:fact_confirm)
-
-  defp fields(:fact_list, :http),
-    do: [
-      project_id: :id,
-      state: optional({:enum, ~w(pending confirmed)}),
-      archived: optional(:boolean)
-    ]
-
-  defp fields(:fact_search, :http),
-    do: [project_id: :id] ++ Keyword.delete(fields(:fact_search), :label_id)
-
-  defp fields(operation, :http)
-       when operation in [
-              :fact_register,
-              :fact_show,
-              :fact_propose_correction,
-              :fact_archive,
-              :fact_retry_embedding
-            ],
-       do: [project_id: :id] ++ fields(operation)
-
-  defp fields(operation, _transport), do: fields(operation)
 
   defp parse(params, specs) do
     known = Map.new(specs, fn {key, _spec} -> {to_string(key), key} end)
@@ -224,8 +181,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp description(:reference), do: "Supporting material kept in the habit detail."
   defp description(:source), do: "Caller-supplied issue or comment reference."
   defp description(:request_id), do: "Client-generated idempotency key."
-  defp description(:artifact_ref), do: "Stable reference to the published artifact."
-  defp description(:project_id), do: "The PMO project UUID."
 
   defp description(:base_revision_id),
     do: "The fact's current revision used as the correction base."
@@ -237,25 +192,17 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp description(:limit), do: "Maximum results. Defaults to 10."
   defp description(:applies_to), do: "Applicable version or condition."
-  defp description(:state), do: "Filter facts by current confirmation or pending revision."
   defp description(key), do: key |> to_string() |> String.replace("_", " ") |> String.capitalize()
 
-  defp execute(:habit_register, attrs, audit, _transport), do: Habits.register(attrs, audit)
-  defp execute(:habit_list, attrs, _audit, :http), do: {:ok, Habits.list(attrs)}
+  defp execute(:habit_register, attrs, audit, :mcp), do: Habits.register(attrs, audit)
   defp execute(:habit_list, attrs, _audit, :mcp), do: list_knowledge(:habit, attrs)
   defp execute(:habit_show, attrs, _audit, _transport), do: Habits.show(attrs.id)
 
-  defp execute(:habit_skill_read, attrs, _audit, transport),
-    do:
-      within_budget(Habits.temporary_skill(attrs.label_id, attrs.q), transport, :skill_too_large)
+  defp execute(:habit_skill_read, attrs, _audit, :mcp),
+    do: within_budget(Habits.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
 
-  defp execute(:fact_skill_read, attrs, _audit, transport),
-    do:
-      within_budget(
-        FactIndex.temporary_skill(attrs.label_id, attrs.q),
-        transport,
-        :skill_too_large
-      )
+  defp execute(:fact_skill_read, attrs, _audit, :mcp),
+    do: within_budget(FactIndex.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
 
   defp execute(:habit_search, attrs, _audit, :mcp), do: Habits.search(attrs)
   defp execute(:habit_update, attrs, audit, :mcp), do: Habits.update(attrs, audit)
@@ -276,48 +223,31 @@ defmodule RintoPMOWeb.KnowledgeAPI do
         Map.put(audit, :request_id, attrs.request_id)
       )
 
-  defp execute(:habit_label_bind, attrs, audit, :http) do
-    with {:ok, selector} <- label_selector(attrs),
-         do: Labels.bind(:habit, attrs.id, selector, audit)
-  end
-
   defp execute(operation, attrs, audit, _transport) when operation in @label_unbinds,
     do: Labels.unbind(label_target(operation), attrs.id, attrs.label_id, audit)
 
   defp execute(:label_cleanup, attrs, _audit, :mcp), do: Labels.cleanup(attrs.execute)
 
-  defp execute(:skill_record, attrs, audit, :http), do: Habits.record_skill(attrs, audit)
   defp execute(:skill_submit, attrs, audit, :mcp), do: Skills.submit(attrs, audit)
   defp execute(:skill_update, attrs, audit, :mcp), do: Skills.update(attrs, audit)
   defp execute(:skill_review_source, attrs, audit, :mcp), do: Skills.review_source(attrs, audit)
   defp execute(:skill_confirm, attrs, audit, _transport), do: Skills.confirm(attrs, audit)
 
-  defp execute(:skill_list, _attrs, _audit, :http), do: {:ok, Skills.list(nil, true)}
-
   defp execute(:skill_list, attrs, _audit, :mcp),
     do: {:ok, Skills.list(attrs.label_id, attrs.include_pending)}
 
-  defp execute(:skill_show, attrs, _audit, :http), do: Habits.show_skill(attrs.id)
   defp execute(:skill_show, attrs, _audit, :mcp), do: Skills.show(attrs.id, attrs.include_pending)
 
-  defp execute(:fact_register, attrs, audit, _transport), do: Facts.register(attrs, audit)
-  defp execute(:fact_list, attrs, _audit, :http), do: Facts.list(attrs)
+  defp execute(:fact_register, attrs, audit, :mcp), do: Facts.register(attrs, audit)
   defp execute(:fact_list, attrs, _audit, :mcp), do: list_knowledge(:fact, attrs)
-  defp execute(:fact_library_list, attrs, _audit, :http), do: Facts.list_library(attrs)
-  defp execute(:fact_show, attrs, _audit, :http), do: Facts.show(attrs)
-
-  defp execute(:fact_show, attrs, _audit, :mcp) do
-    with {:ok, fact} <- Facts.show(attrs), do: {:ok, Map.delete(fact, :project_id)}
-  end
+  defp execute(:fact_show, attrs, _audit, :mcp), do: Facts.show(attrs)
 
   defp execute(:fact_search, attrs, _audit, _transport), do: Facts.search(attrs)
 
   defp execute(:fact_propose_correction, attrs, audit, _transport),
     do: Facts.propose(attrs, audit)
 
-  defp execute(operation, attrs, audit, _transport)
-       when operation in [:fact_confirm, :legacy_fact_confirm],
-       do: Facts.confirm(attrs, audit)
+  defp execute(:fact_confirm, attrs, audit, _transport), do: Facts.confirm(attrs, audit)
 
   defp execute(:fact_archive, attrs, audit, _transport), do: Facts.archive(attrs, audit)
   defp execute(:fact_retry_embedding, attrs, _audit, _transport), do: Facts.retry_embedding(attrs)
@@ -334,16 +264,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
        when operation in [:skill_label_list, :skill_label_bind, :skill_label_unbind],
        do: :skill
 
-  defp label_selector(%{label_id: id, name: nil, value: nil}) when not is_nil(id),
-    do: {:ok, {:id, id}}
-
-  defp label_selector(%{label_id: nil, name: name, value: value})
-       when not is_nil(name) and not is_nil(value),
-       do: {:ok, {:pair, name, value}}
-
-  defp label_selector(_attrs),
-    do: Input.invalid(:fields, "supply either label_id or both name and value")
-
   defp list_knowledge(kind, %{view: view, q: nil} = attrs) when view != "effective",
     do: list_management(kind, attrs)
 
@@ -358,21 +278,21 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp list_knowledge(kind, attrs) do
     with {:ok, rows} <- list_effective(kind, attrs) do
-      within_budget({:ok, %{records: rows}}, :mcp, :knowledge_result_too_large)
+      within_budget({:ok, %{records: rows}}, :knowledge_result_too_large)
     end
   end
 
   defp list_management(:habit, attrs), do: {:ok, Habits.list(attrs)}
-  defp list_management(:fact, attrs), do: Facts.list_for_mcp(attrs)
+  defp list_management(:fact, attrs), do: Facts.list(attrs)
 
   defp list_effective(:habit, %{label_id: label_id, q: q}), do: Habits.list_effective(label_id, q)
 
   defp list_effective(:fact, %{label_id: label_id, q: q}),
     do: FactIndex.list_effective(label_id, q)
 
-  defp within_budget(answer, transport, error) do
+  defp within_budget(answer, error) do
     with {:ok, result} <- answer do
-      required = result |> encoded_result(transport) |> IO.iodata_length()
+      required = result |> encoded_result() |> IO.iodata_length()
       available = min(config(:skill_server_bytes), config(:skill_client_bytes))
 
       if required <= available do
@@ -383,9 +303,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp encoded_result(result, :http), do: Phoenix.json_library().encode_to_iodata!(result)
-
-  defp encoded_result(result, :mcp) do
+  defp encoded_result(result) do
     # The MCP library includes a JSON text fallback in addition to structuredContent.
     result |> Serializer.tool_result() |> JSON.encode_to_iodata!()
   end
