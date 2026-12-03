@@ -269,8 +269,8 @@ defmodule RintoPMOWeb.V1.WorksetPrototypeControllerTest do
              )
   end
 
-  test "limits a workset to twenty separate prototypes", %{conn: conn, base: base} do
-    for n <- 1..20 do
+  test "allows 100 prototypes per workset and rejects the next one", %{conn: conn, base: base} do
+    for n <- 1..100 do
       assert %{"title" => "Prototype " <> _} =
                create!(conn, base, "Prototype #{n}", "index.html", [file("index.html", "")])
     end
@@ -286,7 +286,7 @@ defmodule RintoPMOWeb.V1.WorksetPrototypeControllerTest do
              )
 
     assert %{"data" => data} = json_response(get(conn, base), 200)
-    assert length(data) == 20
+    assert length(data) == 100
   end
 
   defp file(path, bytes), do: %{path: path, content_base64: Base.encode64(bytes)}

@@ -11,7 +11,7 @@ defmodule RintoPMO.WorksetPrototypes do
   alias RintoPMO.WorksetPrototypes.Bundle
   alias RintoPMO.WorksetPrototypes.Prototype
 
-  @max_prototypes 20
+  @max_prototypes 100
 
   def list(workset_id) do
     Repo.get!(Review, workset_id)

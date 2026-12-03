@@ -59,7 +59,7 @@ paths and file/directory conflicts are rejected. Archived worksets are
 readable/previewable but cannot be edited until restored. Access follows the
 existing workset bearer model and is scoped by both workset and prototype ID.
 
-Limits: 20 prototypes per workset; 200 files per prototype; 2 MiB decoded
+Limits: 100 prototypes per workset; 200 files per prototype; 2 MiB decoded
 per file and 5 MiB decoded per prototype across batches. The existing 8 MB
 HTTP JSON parser limit also applies. Paths are case-sensitive UTF-8 (at most
 512 bytes), with forward slashes and no dot segments, empty segments, controls,

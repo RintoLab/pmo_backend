@@ -6160,7 +6160,7 @@ components:
         updated_at: { type: string, format: date-time }
     WorksetPrototypeBundle:
       type: object
-      description: JSON manifest for a single HTML file or a static directory. A workset stores up to 20 prototypes, each with up to 200 files and 5 MiB decoded total across all submissions.
+      description: JSON manifest for a single HTML file or a static directory. A workset stores up to 100 prototypes, each with up to 200 files and 5 MiB decoded total across all submissions.
       required: [files]
       properties:
         files:
