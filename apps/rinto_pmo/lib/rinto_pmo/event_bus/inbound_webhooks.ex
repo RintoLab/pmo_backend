@@ -10,19 +10,13 @@ defmodule RintoPMO.EventBus.InboundWebhooks do
     Repo.all(from w in InboundWebhook, order_by: [asc: w.inserted_at, asc: w.id])
   end
 
-  def supported_events("gitea"), do: Gitea.event_types()
-  def supported_events(_), do: []
+  def supported_events, do: Gitea.event_types()
 
   @spec create(map()) :: {:ok, InboundWebhook.t()} | {:error, :invalid_fields}
-  def create(%{"source" => "gitea", "name" => name} = attrs) when map_size(attrs) == 2 do
+  def create(%{"name" => name} = attrs) when map_size(attrs) == 1 do
     with {:ok, name} <- Routing.name(name) do
-      Repo.insert(%InboundWebhook{source: "gitea", name: name})
+      Repo.insert(%InboundWebhook{name: name})
     end
-  end
-
-  def create(%{"source" => "gitea"} = attrs) when map_size(attrs) == 1 do
-    id = Ecto.UUID.generate()
-    Repo.insert(%InboundWebhook{id: id, source: "gitea", name: "Gitea #{binary_part(id, 0, 8)}"})
   end
 
   def create(_), do: {:error, :invalid_fields}

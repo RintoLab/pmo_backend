@@ -41,7 +41,7 @@ curl -fsS "${auth[@]}" "$api/rules/$rule/history?offset=0"
 | Action | Contract (all paths relative to `/api/v1/notifications`) |
 |---|---|
 | Discover events | `GET /events` → `{events:[{source,type}]}`. The types belong to normalized sources: `pmo` for documents, `external/multica` for stage completion, and `external/gitea` for workflow runs. A declaration from another source cannot match this catalog entry. |
-| Create / list inbound sources | `POST /inbound-webhooks` with `{source:"gitea",name:"Frontend CI"}` → 201; `GET /inbound-webhooks` → `{inbound_webhooks:[...]}`. Both return the same source representation `{id,source,name,path,url,supported_events}` with `Cache-Control: no-store`. `url` is complete and can be copied directly. Supported events are capabilities, not subscriptions. Omitting `name` uses a generated label, as do migrated sources. |
+| Create / list inbound sources | `POST /inbound-webhooks` with `{name:"Frontend CI"}` → 201; `GET /inbound-webhooks` → `{inbound_webhooks:[...]}`. Both return the same source representation `{id,name,path,url,supported_events}` with `Cache-Control: no-store`. `url` is complete and can be copied directly. Supported events are capabilities, not subscriptions. The request header identifies the native provider, not the saved address. |
 | List / create targets | `GET /targets` → `{targets:[{id,version_id,channel,name,ready,enabled,host,bot_id,binding_version,last_test,rule_count}]}`. Use logical `id` in rules. `POST /targets`: webhook `{channel,name,destination_url}` or Feishu `{channel,bot_id}` → 201 target. Registering the same ready bot binding returns the same ID. For a newly tested bot obtain its target ID this way; binding/test details stay under `/api/v1/notify`. |
 | Edit / test a webhook | `PUT /targets/{id}` accepts `{name,destination_url?}`; omitting the URL retains it. Only the host is readable. Changing the URL creates a new immutable version, retaining the logical target and rule subscriptions. Already routed sends/retries keep the original version. `POST /targets/{id}/test` sends **only** `{"test":true,"test_id":"<uuid>"}` to its current URL, returning `{at,succeeded,http_status? ,reason?}`; it creates no business history. No Webhook deletion or signing scheme is introduced. |
 | List / create / edit rules | `GET /rules` → `{rules:[{id,name,enabled,inputs,events,target_ids,latest}]}`; `latest` is null before a trigger, otherwise has trigger summary (no deliveries). `POST /rules` creates, `PUT /rules/{id}` replaces **only this rule**, both with `{name,enabled,inputs:[{source_id,type}],target_ids}`. Both lists must be nonempty. `source_id` is a saved source supporting that type, or `null` for a type-level selector. Requests can send legacy `events` **instead of** `inputs`, but cannot edit a rule that already has concrete inputs that way. Responses always include `inputs`; the response's `events` lists only type-level selectors. `PATCH /rules/{id}` with `{"enabled":false}` stops new matches without erasing history. |
@@ -66,7 +66,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
    api="$PMO/api/v1/notifications"
    auth=(-H "Authorization: Bearer $RINTO_TOKEN" -H 'Content-Type: application/json')
 
-   source=$(curl -fsS "${auth[@]}" "$api/inbound-webhooks" -d '{"source":"gitea","name":"前端 CI"}')
+   source=$(curl -fsS "${auth[@]}" "$api/inbound-webhooks" -d '{"name":"前端 CI"}')
    source_id=$(jq -er .id <<<"$source")
    url=$(jq -er .url <<<"$source")
    printf '%s\n' "$url"
