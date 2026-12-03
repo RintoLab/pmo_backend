@@ -3,7 +3,7 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
 
   alias RintoPMO.Knowledge.Input
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.Plugs.ActorToken
+  alias RintoPMOWeb.Plugs.KnowledgeApprovalCaller
 
   @no_store_actions [
     :habit_confirm,
@@ -30,9 +30,8 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
   end
 
   defp dispatch(operation, conn) do
-    audit = %{actor_id: ActorToken.current_actor!(conn).id, channel: "http_api"}
-
     with {:ok, params} <- params(conn),
+         {:ok, audit} <- KnowledgeApprovalCaller.audit(conn, operation, params),
          {:ok, result} <- KnowledgeAPI.call(operation, params, audit, :http) do
       conn
       |> put_status(if(operation in @create_actions, do: :created, else: :ok))

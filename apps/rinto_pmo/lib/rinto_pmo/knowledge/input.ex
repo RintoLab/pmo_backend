@@ -57,17 +57,7 @@ defmodule RintoPMO.Knowledge.Input do
     fields = skill_source_fields()
     keys = Map.new(fields, fn {key, _} -> {to_string(key), key} end)
 
-    result =
-      Enum.reduce_while(sources, %{}, fn source, result ->
-        with true <- is_map(source),
-             translated = Map.new(source, fn {key, value} -> {Map.get(keys, key, key), value} end),
-             {:ok, source} <- parse(translated, fields),
-             false <- Map.has_key?(result, source.habit_id) do
-          {:cont, Map.put(result, source.habit_id, source)}
-        else
-          _ -> {:halt, :error}
-        end
-      end)
+    result = Enum.reduce_while(sources, %{}, &collect_source(&1, &2, keys, fields))
 
     case result do
       :error -> :error
@@ -86,6 +76,19 @@ defmodule RintoPMO.Knowledge.Input do
   end
 
   defp value(_value, _spec), do: :error
+
+  defp collect_source(source, result, keys, fields) when is_map(source) do
+    translated = Map.new(source, fn {key, value} -> {Map.get(keys, key, key), value} end)
+
+    with {:ok, source} <- parse(translated, fields),
+         false <- Map.has_key?(result, source.habit_id) do
+      {:cont, Map.put(result, source.habit_id, source)}
+    else
+      _ -> {:halt, :error}
+    end
+  end
+
+  defp collect_source(_source, _result, _keys, _fields), do: {:halt, :error}
 
   defp collect_id(id, {:ok, ids}) do
     case value({:ok, id}, :id) do

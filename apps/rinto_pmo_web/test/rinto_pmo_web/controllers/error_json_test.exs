@@ -143,14 +143,23 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     webhook_delivery_not_failed: {409, "Only failed webhook deliveries can be retried.", %{}},
     webhook_rule_unavailable:
       {409, "The webhook rule is no longer available for this retry.", %{}},
-    fact_index_updating:
-      {503, "The project's current fact index is updating. Try again shortly.", %{}},
+    fact_index_updating: {503, "The current fact index is updating. Try again shortly.", %{}},
+    habit_index_updating: {503, "The current habit index is updating. Try again shortly.", %{}},
+    knowledge_content_conflict:
+      {409, "The content has changed. Read the current version and retry.",
+       %{current_content_seq: 2}},
+    knowledge_agent_required: {403, "Creation requires an eligible agent's MCP credential.", %{}},
+    skill_artifact_conflict:
+      {409, "The artifact is already registered with different sources.", %{}},
+    skill_artifact_unverified: {409, "Submit the exact skill content before confirming it.", %{}},
+    admission_unavailable: {503, "The change could not be recorded. Try again shortly.", %{}},
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
     fact_revision_conflict:
       {409, "The fact no longer has the expected current revision.",
        %{current_revision_id: "rev-2"}},
     fact_archived: {409, "The fact has been archived.", %{}},
-    skill_source_conflict: {409, "Some habits are not recorded as sources of that skill.", %{}},
+    skill_source_conflict:
+      {409, "The skill's source versions or confirmed coverage do not match.", %{}},
     skill_too_large:
       {422, "The complete temporary skill exceeds the transfer budget.",
        %{required_bytes: 96, available_bytes: 64}},

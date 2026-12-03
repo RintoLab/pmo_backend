@@ -16,30 +16,31 @@ defmodule RintoPMO.Knowledge.Habits do
   def register(attrs, audit) do
     {request_id, input} = Map.pop!(attrs, :request_id)
 
-    Request.run("habit_register", "", request_id, input, fn ->
+    Repo.transact(fn ->
       with {:ok, actor_id} <- registration_actor(audit) do
-        habit =
-          %Habit{
-            actor_id: actor_id,
-            body: input.body,
-            reference: input.reference,
-            registered_at: DateTime.utc_now(),
-            registered_via: Map.put(audit, :source, input.source)
-          }
-          |> Repo.insert!()
-
-        with :ok <-
-               Change.record(:habit, habit.id, "created", version(habit), audit, approval(habit)) do
-          {:ok,
-           %{
-             "habit_id" => habit.id,
-             "confirmed" => false,
-             "archived" => false,
-             "content_seq" => 1
-           }}
-        end
+        request_registration(actor_id, request_id, input, audit)
       end
     end)
+  end
+
+  defp request_registration(actor_id, request_id, input, audit) do
+    Request.run("habit_register", "", request_id, input, fn -> create(actor_id, input, audit) end)
+  end
+
+  defp create(actor_id, input, audit) do
+    habit =
+      Repo.insert!(%Habit{
+        actor_id: actor_id,
+        body: input.body,
+        reference: input.reference,
+        registered_at: DateTime.utc_now(),
+        registered_via: Map.put(audit, :source, input.source)
+      })
+
+    with :ok <- Change.record(:habit, habit.id, "created", version(habit), audit, approval(habit)) do
+      {:ok,
+       %{"habit_id" => habit.id, "confirmed" => false, "archived" => false, "content_seq" => 1}}
+    end
   end
 
   # Temporary adapter while clients cut over, never a source of an agent binding.
@@ -126,7 +127,7 @@ defmodule RintoPMO.Knowledge.Habits do
   end
 
   defp confirm_current(%{confirmed_at: %DateTime{}} = habit, _audit),
-    do: {:ok, Map.put(habit_view(habit), :status, "already_confirmed")}
+    do: {:ok, confirmation_view(habit, "already_confirmed")}
 
   defp confirm_current(habit, audit) do
     habit =
@@ -140,8 +141,15 @@ defmodule RintoPMO.Knowledge.Habits do
 
     with :ok <- Change.record(:habit, habit.id, "confirmed", version(habit), audit),
          :ok <- Skills.source_confirmed(habit) do
-      {:ok, Map.put(habit_view(habit), :status, "confirmed")}
+      {:ok, confirmation_view(habit, "confirmed")}
     end
+  end
+
+  defp confirmation_view(habit, status) do
+    habit
+    |> habit_view()
+    |> Map.take([:id, :content_seq, :confirmed, :confirmed_at, :confirmed_by, :archived])
+    |> Map.put(:status, status)
   end
 
   defp check_seq(%{content_seq: seq}, seq), do: :ok
@@ -155,39 +163,35 @@ defmodule RintoPMO.Knowledge.Habits do
   def archive(%{ids: ids, skill_id: skill_id}, audit) do
     Repo.transact(fn ->
       with {:ok, habits} <- lock_habits(ids),
-           :ok <- verify_sources(habits, skill_id, audit) do
+           :ok <- verify_sources(habits, skill_id) do
         attrs = [
           archived_at: DateTime.utc_now(),
           archived_by: audit.actor_id,
           archived_via: audit
         ]
 
-        Enum.reduce_while(habits, {:ok, []}, fn habit, {:ok, archived} ->
-          if habit.archived_at do
-            {:cont, {:ok, [habit_view(habit) | archived]}}
-          else
-            updated = habit |> Ecto.Changeset.change(attrs) |> Repo.update!()
-
-            case Change.record(:habit, habit.id, "archived", version(habit), audit) do
-              :ok -> {:cont, {:ok, [habit_view(updated) | archived]}}
-              error -> {:halt, error}
-            end
-          end
-        end)
-        |> case do
-          {:ok, archived} -> {:ok, Enum.reverse(archived)}
-          error -> error
-        end
+        Change.map_all(habits, &archive_habit(&1, attrs, audit))
       end
     end)
   end
 
-  def record_skill(%{name: name, artifact_ref: reference, habit_ids: ids}, audit) do
-    Repo.transact(fn ->
-      with {:ok, _habits} <- lock_habits(ids) do
-        now = DateTime.utc_now()
+  defp archive_habit(%{archived_at: %DateTime{}} = habit, _attrs, _audit),
+    do: {:ok, habit_view(habit)}
 
-        artifact_ref = String.trim(reference)
+  defp archive_habit(habit, attrs, audit) do
+    updated = habit |> Ecto.Changeset.change(attrs) |> Repo.update!()
+
+    with :ok <- Change.record(:habit, habit.id, "archived", version(habit), audit),
+         do: {:ok, habit_view(updated)}
+  end
+
+  def record_skill(%{name: name, artifact_ref: reference, habit_ids: ids}, audit) do
+    artifact_ref = String.trim(reference)
+
+    Repo.transact(fn ->
+      with :ok <- legacy_artifact_ref(artifact_ref),
+           {:ok, _habits} <- lock_habits(ids) do
+        now = DateTime.utc_now()
 
         Repo.insert!(
           %Skill{
@@ -207,6 +211,11 @@ defmodule RintoPMO.Knowledge.Habits do
       end
     end)
   end
+
+  # The temporary legacy registrar must never bypass review by adding sources
+  # to an immutable inline artifact.
+  defp legacy_artifact_ref("sha256:" <> _digest), do: {:error, :skill_artifact_conflict}
+  defp legacy_artifact_ref(_reference), do: :ok
 
   @spec list_skills(String.t() | nil) :: [map()]
   def list_skills(label_id \\ nil) do
@@ -245,8 +254,8 @@ defmodule RintoPMO.Knowledge.Habits do
     if length(habits) == length(ids), do: {:ok, habits}, else: {:error, :not_found}
   end
 
-  defp verify_sources(_habits, nil, _audit), do: :ok
-  defp verify_sources(habits, skill_id, _audit), do: Skills.verify_archive(habits, skill_id)
+  defp verify_sources(_habits, nil), do: :ok
+  defp verify_sources(habits, skill_id), do: Skills.verify_archive(habits, skill_id)
 
   defp by_state(query, _field, nil), do: query
   defp by_state(query, field, true), do: where(query, [h], not is_nil(field(h, ^field)))

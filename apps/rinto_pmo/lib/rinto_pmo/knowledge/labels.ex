@@ -70,35 +70,35 @@ defmodule RintoPMO.Knowledge.Labels do
 
     Repo.transact(fn ->
       with {:ok, row} <- lock_resource(resource, id),
-           {:ok, label} <- resolve_label(selector) do
-        {count, _} =
-          Repo.insert_all(binding, [%{key => id, label_id: label.id}],
-            conflict_target: [key, :label_id],
-            on_conflict: :nothing
-          )
-
-        with :ok <- record(count, target, row, "label_bound", label.id, audit) do
-          {:ok, Label.view(label)}
-        end
+           {:ok, label} <- resolve_label(selector),
+           {count, _} <- insert_binding(binding, key, id, label.id),
+           :ok <- record(count, target, row, "label_bound", label.id, audit) do
+        {:ok, Label.view(label)}
       end
     end)
+  end
+
+  defp insert_binding(binding, key, id, label_id) do
+    Repo.insert_all(binding, [%{key => id, label_id: label_id}],
+      conflict_target: [key, :label_id],
+      on_conflict: :nothing
+    )
   end
 
   def unbind(target, id, label_id, audit \\ nil) do
     {resource, binding, key} = schemas(target)
 
     Repo.transact(fn ->
-      with {:ok, row} <- lock_resource(resource, id) do
-        {count, _} =
-          Repo.delete_all(
-            from b in binding, where: field(b, ^key) == ^id and b.label_id == ^label_id
-          )
-
-        with :ok <- record(count, target, row, "label_unbound", label_id, audit) do
-          {:ok, %{unbound: count == 1}}
-        end
+      with {:ok, row} <- lock_resource(resource, id),
+           {count, _} <- delete_binding(binding, key, id, label_id),
+           :ok <- record(count, target, row, "label_unbound", label_id, audit) do
+        {:ok, %{unbound: count == 1}}
       end
     end)
+  end
+
+  defp delete_binding(binding, key, id, label_id) do
+    Repo.delete_all(from b in binding, where: field(b, ^key) == ^id and b.label_id == ^label_id)
   end
 
   @spec cleanup(boolean()) :: {:ok, %{execute: boolean(), labels: [label()]}}

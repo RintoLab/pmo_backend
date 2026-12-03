@@ -62,14 +62,23 @@ defmodule RintoPMO.Repo.Migrations.PrepareKnowledgeApproval do
       add :performed_at, :utc_datetime_usec, null: false
       add :operator_id, references(:actors, type: :binary_id)
       add :channel, :text, null: false
+      add :channel_subject, :text
     end
 
     create index(:knowledge_changes, [:resource_type, :resource_id, :performed_at, :id])
   end
 
   def down do
-    # Raising if project-free facts already exist is intentional: do not delete
-    # them or invent a project to make a rollback succeed.
+    execute """
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM knowledge_changes) THEN
+        RAISE EXCEPTION 'Refusing to drop knowledge history and content versions';
+      END IF;
+    END $$;
+    """
+
+    # Refuse rollback rather than deleting project-free facts or inventing a project.
     execute "ALTER TABLE project_facts ALTER COLUMN project_id SET NOT NULL"
     drop table(:knowledge_changes)
 

@@ -689,15 +689,21 @@ paths:
     post:
       tags: ["Knowledge Library"]
       operationId: "confirmHabit"
-      summary: "Confirm a habit"
-      description: "Confirms the habit once. New confirmations leave confirmed_by null. Previously recorded attribution is preserved."
+      summary: "Confirm the exact habit version displayed"
+      security: [{ActorToken: []}, {KnowledgeBotProof: []}]
       parameters: [{"$ref": "#/components/parameters/KnowledgeRecordId"}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeContentConfirmationInput"}}}
       responses:
         "200":
-          description: "Result"
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabit"}}}
+          description: "Confirmed or already confirmed; replay preserves attribution and time."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitConfirmation"}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Stale version or an unverified artifact."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /labels:
     get:
@@ -806,6 +812,65 @@ paths:
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /skills/{id}/confirm:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "confirmSkill"
+      summary: "Confirm the exact skill version displayed"
+      security: [{ActorToken: []}, {KnowledgeBotProof: []}]
+      parameters: [{"$ref": "#/components/parameters/KnowledgeRecordId"}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeContentConfirmationInput"}}}
+      responses:
+        "200":
+          description: "Confirmed or already confirmed; replay preserves attribution and time."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeSkillConfirmation"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Stale version or an unverified artifact."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /facts/{id}/confirm:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "confirmFact"
+      summary: "Confirm the exact fact version displayed"
+      security: [{ActorToken: []}, {KnowledgeBotProof: []}]
+      parameters: [{"$ref": "#/components/parameters/KnowledgeRecordId"}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeLibraryFactConfirmationInput"}}}
+      responses:
+        "200":
+          description: "Confirmed or already confirmed; replay preserves attribution and time."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactConfirmation"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Stale version or an unverified artifact."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /knowledge-library:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: "readKnowledgeLibraryPage"
+      summary: "Read the authenticated knowledge-library page projection"
+      description: "A list returns the label catalogue; a detail returns direct labels, review content and change history. No writes."
+      parameters:
+        - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
+        - {in: query, name: id, schema: {type: string, format: uuid}}
+        - {in: query, name: label_id, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/KnowledgeConfirmed'}
+        - {$ref: '#/components/parameters/KnowledgeArchived'}
+      responses:
+        "200":
+          description: "Page or record projection; the tab identifies the record type."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeLibraryProjection"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /facts:
     get:
       tags: ["Knowledge Library"]
@@ -815,8 +880,11 @@ paths:
         Lists facts across projects, including archived facts, with no default label filter.
         With label_id, only facts directly bound to that label match; project is an ordinary
         label name. Use GET /labels for the shared catalogue, which can include labels with
-        no matching facts. Each result retains project_id for the existing detail links.
+        no matching facts. Legacy results retain project_id for existing detail links; new facts have null.
+        Fact confirmation means a current confirmed revision exists, even with a pending correction.
       parameters:
+        - {$ref: '#/components/parameters/KnowledgeConfirmed'}
+        - {$ref: '#/components/parameters/KnowledgeArchived'}
         - in: query
           name: label_id
           description: A label UUID from GET /labels. An unknown UUID matches no facts.
@@ -5526,6 +5594,15 @@ components:
         Only the `Bearer` scheme is read: a bare token in the header, or one in
         the query string, would end up in access logs and in the shell history
         of anyone who copied the URL.
+    KnowledgeBotProof:
+      type: apiKey
+      in: header
+      name: X-Rinto-Approval-Signature
+      description: >
+        Server-only Feishu adapter proof. Also requires X-Rinto-Approval-Delivery,
+        X-Rinto-Approval-Message and X-Rinto-Approval-Timestamp. The proof is
+        verified against the persisted delivery and exact version. Never put a
+        bearer, bot secret or signature in a card or browser.
   requestBodies:
     ProjectCreate:
       required: true
@@ -6520,11 +6597,14 @@ components:
         habit_id: {"type": "string", "format": "uuid"}
         confirmed: {"type": "boolean"}
         archived: {"type": "boolean"}
-      required: ["habit_id", "confirmed", "archived"]
+        content_seq: {"type": "integer", "minimum": 1}
+      required: ["habit_id", "confirmed", "archived", "content_seq"]
     KnowledgeHabit:
       type: "object"
       properties:
         id: {"type": "string", "format": "uuid"}
+        actor_id: {"type": "string", "format": "uuid", "nullable": true}
+        content_seq: {"type": "integer", "minimum": 1}
         body: {"type": "string"}
         reference: {"type": "string", "nullable": true}
         registered_at: {"type": "string", "format": "date-time"}
@@ -6547,6 +6627,8 @@ components:
       type: "object"
       properties:
         id: {"type": "string", "format": "uuid"}
+        actor_id: {"type": "string", "format": "uuid", "nullable": true}
+        content_seq: {"type": "integer", "minimum": 1}
         body: {"type": "string"}
         reference: {"type": "string", "nullable": true}
         registered_at: {"type": "string", "format": "date-time"}
@@ -6584,6 +6666,11 @@ components:
       type: "object"
       properties:
         id: {"type": "string", "format": "uuid"}
+        actor_id: {"type": "string", "format": "uuid", "nullable": true}
+        content_seq: {"type": "integer", "minimum": 1}
+        approved: {"type": "boolean"}
+        approved_at: {"type": "string", "format": "date-time", "nullable": true}
+        approved_by: {"type": "string", "format": "uuid", "nullable": true}
         name: {"type": "string"}
         artifact_ref: {"type": "string"}
         recorded_at: {"type": "string", "format": "date-time"}
@@ -6593,6 +6680,11 @@ components:
       type: "object"
       properties:
         id: {"type": "string", "format": "uuid"}
+        actor_id: {"type": "string", "format": "uuid", "nullable": true}
+        content_seq: {"type": "integer", "minimum": 1}
+        approved: {"type": "boolean"}
+        approved_at: {"type": "string", "format": "date-time", "nullable": true}
+        approved_by: {"type": "string", "format": "uuid", "nullable": true}
         name: {"type": "string"}
         artifact_ref: {"type": "string"}
         recorded_at: {"type": "string", "format": "date-time"}
@@ -6645,6 +6737,83 @@ components:
             topic_id: {"type": "string", "format": "uuid", "nullable": true}
           nullable: true
       required: ["id", "archived_at", "archived_by", "archived_via"]
+    KnowledgeContentConfirmationInput:
+      type: "object"
+      properties:
+        expected_content_seq: {"type": "integer", "minimum": 1}
+      required: ["expected_content_seq"]
+      additionalProperties: false
+    KnowledgeConfirmationStatus:
+      type: "string"
+      enum: ["confirmed", "already_confirmed"]
+    KnowledgeHabitConfirmation:
+      type: "object"
+      properties:
+        id: {"type": "string", "format": "uuid"}
+        content_seq: {"type": "integer", "minimum": 1}
+        confirmed: {"type": "boolean"}
+        confirmed_at: {"type": "string", "format": "date-time"}
+        confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
+        archived: {"type": "boolean"}
+        status: {"$ref": "#/components/schemas/KnowledgeConfirmationStatus"}
+      required: ["id", "content_seq", "confirmed", "confirmed_at", "confirmed_by", "archived", "status"]
+    KnowledgeSkillConfirmation:
+      type: "object"
+      properties:
+        skill_id: {"type": "string", "format": "uuid"}
+        content_seq: {"type": "integer", "minimum": 1}
+        approved_at: {"type": "string", "format": "date-time"}
+        approved_by: {"type": "string", "format": "uuid", "nullable": true}
+        status: {"$ref": "#/components/schemas/KnowledgeConfirmationStatus"}
+      required: ["skill_id", "content_seq", "approved_at", "approved_by", "status"]
+    KnowledgeLibraryFactConfirmationInput:
+      type: "object"
+      properties:
+        revision_id: {"type": "string", "format": "uuid"}
+        expected_current_revision_id: {"type": "string", "format": "uuid", "nullable": true}
+      required: ["revision_id", "expected_current_revision_id"]
+      additionalProperties: false
+    KnowledgeChange:
+      type: "object"
+      properties:
+        action: {"type": "string"}
+        version: {"type": "object"}
+        performed_at: {"type": "string", "format": "date-time"}
+        operator_id: {"type": "string", "format": "uuid", "nullable": true}
+        channel: {"type": "string", "enum": ["http_api", "mcp", "feishu_bot"]}
+        channel_subject: {"type": "string", "nullable": true}
+      required: ["action", "version", "performed_at", "operator_id", "channel", "channel_subject"]
+    KnowledgeLibraryProjection:
+      type: "object"
+      properties:
+        tab: {"type": "string", "enum": ["habit", "fact", "skill"]}
+        records: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeLibraryRecord"}}
+        detail: {"$ref": "#/components/schemas/KnowledgeLibraryRecord"}
+        labels: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeLabel"}}
+        changes: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeChange"}}
+      required: ["tab", "labels"]
+    KnowledgeLibraryRecord:
+      anyOf:
+        - $ref: "#/components/schemas/KnowledgeHabit"
+        - $ref: "#/components/schemas/KnowledgeFact"
+        - $ref: "#/components/schemas/KnowledgeSkillObservation"
+    KnowledgeSkillObservation:
+      allOf:
+        - $ref: "#/components/schemas/KnowledgeSkill"
+        - type: "object"
+          properties:
+            body: {"type": "string", "nullable": true}
+            sources:
+              type: "array"
+              items:
+                type: "object"
+                properties:
+                  habit_id: {"type": "string", "format": "uuid"}
+                  content_seq: {"type": "integer", "minimum": 1, "nullable": true}
+                  fully_covered: {"type": "boolean"}
+                  latest_content_seq: {"type": "integer", "minimum": 1}
+                  review_needed: {"type": "boolean"}
+                required: ["habit_id", "content_seq", "fully_covered", "latest_content_seq", "review_needed"]
     KnowledgeFactConfirmationInput:
       type: "object"
       properties:
@@ -6658,7 +6827,8 @@ components:
         current_revision_id: {"type": "string", "format": "uuid"}
         confirmed_at: {"type": "string", "format": "date-time"}
         confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
-      required: ["fact_id", "current_revision_id", "confirmed_at", "confirmed_by"]
+        status: {"$ref": "#/components/schemas/KnowledgeConfirmationStatus"}
+      required: ["fact_id", "current_revision_id", "confirmed_at", "confirmed_by", "status"]
     KnowledgeCorrectionInput:
       type: "object"
       properties:
@@ -6695,7 +6865,8 @@ components:
       type: "object"
       properties:
         id: {"type": "string", "format": "uuid"}
-        project_id: {"type": "string", "format": "uuid"}
+        actor_id: {"type": "string", "format": "uuid", "nullable": true}
+        project_id: {"type": "string", "format": "uuid", "nullable": true}
         subject: {"type": "string"}
         applies_to: {"type": "string", "nullable": true}
         registered_at: {"type": "string", "format": "date-time"}
@@ -6718,7 +6889,7 @@ components:
             enum: [null]
         pending: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeFactRevision"}}
         history: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeFactRevision"}}
-      required: ["id", "project_id", "subject", "applies_to", "registered_at", "registered_via", "current_revision_id", "archived_at", "archived_by", "archived_via", "current", "pending", "history"]
+      required: ["id", "subject", "applies_to", "registered_at", "registered_via", "current_revision_id", "archived_at", "archived_by", "archived_via", "current", "pending", "history"]
     KnowledgeFactHit:
       type: "object"
       properties:

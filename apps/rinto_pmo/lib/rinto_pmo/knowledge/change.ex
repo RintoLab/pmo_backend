@@ -38,7 +38,8 @@ defmodule RintoPMO.Knowledge.Change do
           version: version,
           performed_at: DateTime.utc_now(),
           operator_id: dump_operator(audit[:actor_id]),
-          channel: audit.channel
+          channel: audit.channel,
+          channel_subject: audit[:channel_subject]
         }
       ])
 
@@ -46,6 +47,36 @@ defmodule RintoPMO.Knowledge.Change do
     payload = %{"resource_id" => id, "change" => action}
     payload = if confirmation, do: Map.put(payload, "confirmation", confirmation), else: payload
     EventBus.record_knowledge(event_id, "#{type}.#{suffix}", payload)
+  end
+
+  def list(type, resource_id) do
+    wire_id = Ecto.UUID.dump!(resource_id)
+
+    Repo.all(
+      from c in "knowledge_changes",
+        where: c.resource_type == ^Atom.to_string(type) and c.resource_id == ^wire_id,
+        order_by: [desc: c.performed_at, desc: c.id],
+        select: %{
+          action: c.action,
+          version: c.version,
+          performed_at: type(c.performed_at, :utc_datetime_usec),
+          operator_id: type(c.operator_id, Ecto.UUID),
+          channel: c.channel,
+          channel_subject: c.channel_subject
+        }
+    )
+  end
+
+  # Batch callers return the first failure to their enclosing transaction.
+  def map_all(rows, fun), do: map_all(rows, fun, [])
+
+  defp map_all([], _fun, result), do: {:ok, Enum.reverse(result)}
+
+  defp map_all([row | rest], fun, result) do
+    case fun.(row) do
+      {:ok, value} -> map_all(rest, fun, [value | result])
+      error -> error
+    end
   end
 
   defp dump_operator(nil), do: nil

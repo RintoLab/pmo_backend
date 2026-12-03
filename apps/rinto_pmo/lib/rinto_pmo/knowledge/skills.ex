@@ -189,16 +189,19 @@ defmodule RintoPMO.Knowledge.Skills do
 
   @doc "An archived-as-covered habit must match approved, complete coverage of that version."
   def verify_archive(habits, id) do
-    with {:ok, %Skill{approved_at: %DateTime{}}} <- lock_skill(id) do
-      sources = Map.new(declarations(id), &{&1.habit_id, &1})
-
-      if Enum.all?(habits, &covered?(sources[&1.id], &1)),
-        do: :ok,
-        else: {:error, :skill_source_conflict}
-    else
+    case lock_skill(id) do
+      {:ok, %Skill{approved_at: %DateTime{}}} -> verify_coverage(habits, id)
       {:ok, _pending} -> {:error, :skill_source_conflict}
       error -> error
     end
+  end
+
+  defp verify_coverage(habits, id) do
+    sources = Map.new(declarations(id), &{&1.habit_id, &1})
+
+    if Enum.all?(habits, &covered?(sources[&1.id], &1)),
+      do: :ok,
+      else: {:error, :skill_source_conflict}
   end
 
   defp covered?(%{fully_covered: true, content_seq: seq}, %{

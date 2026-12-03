@@ -29,7 +29,8 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
     assert [^project] = get(shared(), second_labels) |> json_response(200)
 
     assert %{"confirmed" => true} =
-             post(shared(), "/api/v1/habits/#{first}/confirm", %{}) |> json_response(200)
+             post(shared(), "/api/v1/habits/#{first}/confirm", %{expected_content_seq: 1})
+             |> json_response(200)
 
     assert [%{"id" => ^second, "archived" => true}] =
              post(shared(), "/api/v1/habits/archive", %{ids: [second]}) |> json_response(200)
