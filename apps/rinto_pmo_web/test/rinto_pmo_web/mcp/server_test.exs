@@ -40,7 +40,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       end
 
       tools = Toolsets.names(:all)
-      assert length(tools) == 85
+      assert length(tools) == 99
       refute "requirement_estimate" in tools
       refute "requirement_prioritize" in tools
       assert Toolsets.names(:dev) -- Toolsets.names(:all) == []
@@ -198,7 +198,8 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert guide =~ "review_habit_candidates"
         assert guide =~ "prepare_skill"
         assert guide =~ "`habit_skill_read`"
-        assert guide =~ "`skill_record`"
+        assert guide =~ "`skill_submit`"
+        assert guide =~ "`fact_skill_read`"
         assert guide =~ "`habit_archive`"
 
         server = Toolsets.server(unquote(toolset))

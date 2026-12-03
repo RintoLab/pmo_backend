@@ -21,7 +21,10 @@ defmodule RintoPMO.EventBus.Routing do
                "document.published" => "pmo",
                "conversation.stage_completed" => "external/multica"
              },
-             Map.new(Gitea.event_types(), &{&1, "external/gitea"})
+             Map.new(
+               Enum.map(Gitea.event_types(), &{&1, "external/gitea"}) ++
+                 Enum.map(RintoPMO.EventBus.knowledge_types(), &{&1, "pmo"})
+             )
            )
   def events, do: Enum.map(@sources, fn {type, source} -> %{source: source, type: type} end)
 

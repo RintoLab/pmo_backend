@@ -7,36 +7,54 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
   @tools [
     habit_register: {"Register an unconfirmed habit and its optional reference", false},
     habit_list:
-      {"List habits by independent confirmation and archive states and optional label_id", true},
+      {"List habit records, or use view=effective for complete confirmed, unarchived bodies; optional label and semantic q",
+       true},
     habit_show: {"Read a habit, its reference and the skills that cite it", true},
     label_list:
       {"List all labels, including labels not currently bound to any habit or skill", true},
     habit_label_list: {"List labels bound directly to a habit (id)", true},
-    habit_label_bind:
-      {"Bind an existing label_id or find/create a label by name and value, without duplicate bindings",
-       false},
+    habit_label_bind: {"Bind a catalogue label by ID without creating new labels", false},
     habit_label_unbind: {"Remove only the specified binding, not the label", false},
+    label_create: {"Governance: explicitly register a shared name/value pair", false},
     label_cleanup:
-      {"Preview unbound labels by default; execute=true rechecks and deletes only labels with no habit (including archived) or skill binding",
+      {"Preview unused labels; execute=true rechecks references, including archived resources",
        false},
     habit_skill_read:
-      {"Read all confirmed, unarchived habit bodies as one temporary skill", true},
-    habit_archive: {"Archive habits, optionally verifying their link to a recorded skill", false},
-    skill_record: {"Record a published skill and its source habits", false},
-    skill_list: {"List published skill records, optionally by directly bound label_id", true},
-    skill_show: {"Read a published skill record and its source habits", true},
-    skill_label_list: {"List labels bound directly to a published skill (id)", true},
-    skill_label_bind:
-      {"Bind an existing label_id or find/create a label by name and value, without duplicate bindings",
-       false},
+      {"Deprecated: use habit_list with view=effective. Assemble confirmed, unarchived habit bodies",
+       true},
+    habit_search: {"Find confirmed, unarchived habits by meaning", true},
+    habit_update: {"Edit the specified habit generation and return it to review", false},
+    habit_confirm: {"Confirm the habit generation you reviewed", false},
+    habit_archive: {"Archive habits, optionally verifying approved full skill coverage", false},
+    skill_submit: {"Submit exact skill content with its confirmed source generations", false},
+    skill_update:
+      {"Change exact skill content or declared sources and require review again", false},
+    skill_confirm: {"Confirm the skill artifact generation you reviewed", false},
+    skill_review_source:
+      {"Record that an unchanged skill covers the confirmed habit generation", false},
+    skill_list: {"List approved skills; explicitly include pending records for review", true},
+    skill_show: {"Read an approved artifact or explicitly inspect a candidate for review", true},
+    skill_label_list: {"List labels bound directly to a skill", true},
+    skill_label_bind: {"Bind a catalogue label by ID without creating new labels", false},
     skill_label_unbind: {"Remove only the specified binding, not the label", false},
-    fact_register: {"Register a project fact for confirmation in the PMO interface", false},
-    fact_list: {"List project facts, including the pending confirmation queue", true},
-    fact_show:
-      {"Read a project fact, its current revision, pending candidates and history", true},
-    fact_search: {"Find current facts by meaning within one PMO project", true},
+    fact_register: {"Register a fact candidate without project ownership", false},
+    fact_list:
+      {"List fact records, or use view=effective for complete current statements; optional label and semantic q",
+       true},
+    fact_show: {"Read a fact with its current revision, pending candidates and history", true},
+    fact_search: {"Find current unarchived facts by meaning and optional direct label", true},
+    fact_skill_read:
+      {"Deprecated: use fact_list with view=effective. Assemble current unarchived statements",
+       true},
     fact_propose_correction:
-      {"Propose a correction with evidence for confirmation in the PMO interface", false}
+      {"Propose a correction with evidence against the current revision", false},
+    fact_confirm:
+      {"Confirm the exact fact candidate against its expected current revision", false},
+    fact_archive: {"Archive facts while retaining their revisions and labels", false},
+    fact_retry_embedding: {"Retry indexing the current fact revision", false},
+    fact_label_list: {"List labels bound directly to a fact", true},
+    fact_label_bind: {"Bind a catalogue label by ID without creating new labels", false},
+    fact_label_unbind: {"Remove only the specified binding, not the label", false}
   ]
 
   def register(server, toolset) do

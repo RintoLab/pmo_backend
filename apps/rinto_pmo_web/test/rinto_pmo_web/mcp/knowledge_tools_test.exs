@@ -4,10 +4,10 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   import RintoPMOWeb.MCPHelpers
   alias RintoPMOWeb.MCP.Toolsets
 
-  @read ~w(habit_list habit_show habit_skill_read skill_list skill_show fact_list fact_show fact_search label_list habit_label_list skill_label_list)
-  @write ~w(habit_register habit_archive skill_record fact_register fact_propose_correction habit_label_bind habit_label_unbind skill_label_bind skill_label_unbind label_cleanup)
+  @read ~w(habit_list habit_show habit_skill_read habit_search skill_list skill_show fact_list fact_show fact_search fact_skill_read label_list habit_label_list skill_label_list fact_label_list)
+  @write ~w(habit_register habit_archive habit_confirm habit_update skill_submit skill_update skill_confirm skill_review_source fact_register fact_propose_correction fact_confirm fact_archive fact_retry_embedding habit_label_bind habit_label_unbind skill_label_bind skill_label_unbind fact_label_bind fact_label_unbind label_create label_cleanup)
 
-  test "all four surfaces advertise strict schemas and no human governance tools" do
+  test "all four surfaces advertise strict schemas and separate approval tools" do
     for toolset <- Toolsets.toolsets() do
       server = Toolsets.server(toolset)
       tools = server.server([]).tools |> Map.new(&{&1.name, &1})
@@ -18,10 +18,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
         assert tool.input_schema["additionalProperties"] == false
       end
 
-      for name <-
-            ~w(habit_confirm fact_confirm fact_archive fact_retry_embedding confirmation_session) do
-        refute Map.has_key?(tools, name)
-      end
+      refute Map.has_key?(tools, "confirmation_session")
     end
   end
 
@@ -31,26 +28,14 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     assert {:ok, %{"habit_id" => habit}} =
              call(server, "habit_register", %{"body" => "rule", "request_id" => "labels"})
 
-    assert {:ok, %{id: keep_id} = keep} =
-             call(server, "habit_label_bind", %{
-               "id" => habit,
-               "name" => "project",
-               "value" => "pmo"
-             })
+    %{id: keep_id} = keep = create_label(server, "project", "pmo")
+    %{id: unused_id} = unused = create_label(server, "topic", "unused")
+    %{id: rebound_id} = rebound = create_label(server, "topic", "rebound")
 
-    assert {:ok, %{id: unused_id} = unused} =
-             call(server, "habit_label_bind", %{
-               "id" => habit,
-               "name" => "topic",
-               "value" => "unused"
-             })
-
-    assert {:ok, %{id: rebound_id} = rebound} =
-             call(server, "habit_label_bind", %{
-               "id" => habit,
-               "name" => "topic",
-               "value" => "rebound"
-             })
+    for label <- [keep, unused, rebound] do
+      assert {:ok, ^label} =
+               call(server, "habit_label_bind", %{"id" => habit, "label_id" => label.id})
+    end
 
     for label_id <- [unused_id, rebound_id] do
       assert {:ok, %{unbound: true}} =
@@ -105,24 +90,21 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     assert {:ok, %{"habit_id" => habit}} =
              call(server, "habit_register", %{"body" => "rule", "request_id" => "skill-label"})
 
-    pair = %{"name" => "topic", "value" => "release"}
+    %{id: label_id} = label = create_label(server, "topic", "release")
 
-    assert {:ok, %{id: label_id} = label} =
-             call(server, "habit_label_bind", Map.put(pair, "id", habit))
+    assert {:ok, ^label} =
+             call(server, "habit_label_bind", %{"id" => habit, "label_id" => label_id})
 
-    assert {:ok, %{skill_id: skill}} =
-             call(server, "skill_record", %{
-               "name" => "Release workflow",
-               "artifact_ref" => "skills/release",
-               "habit_ids" => [habit]
-             })
+    assert {:ok, %{confirmed: true}} =
+             call(server, "habit_confirm", %{"id" => habit, "expected_content_seq" => 1})
 
-    assert {:ok, %{skill_id: other}} =
-             call(server, "skill_record", %{
-               "name" => "Another workflow",
-               "artifact_ref" => "skills/other",
-               "habit_ids" => [habit]
-             })
+    skill = submit_skill(server, "Release workflow", [habit])
+    other = submit_skill(server, "Another workflow", [habit])
+
+    for id <- [skill, other] do
+      assert {:ok, %{status: "confirmed"}} =
+               call(server, "skill_confirm", %{"id" => id, "expected_content_seq" => 1})
+    end
 
     assert {:ok, []} = call(server, "skill_label_list", %{"id" => skill})
     assert {:ok, []} = call(server, "skill_list", %{"label_id" => label_id})
@@ -130,12 +112,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     bind_by_id = %{"id" => skill, "label_id" => label_id}
     assert {:ok, ^label} = call(server, "skill_label_bind", bind_by_id)
 
-    assert {:ok, ^label} =
-             call(
-               server,
-               "skill_label_bind",
-               %{pair | "value" => " release "} |> Map.put("id", skill)
-             )
+    assert ^label = create_label(server, "topic", " release ")
+    assert {:ok, ^label} = call(server, "skill_label_bind", bind_by_id)
 
     assert {:ok, [^label]} = call(server, "skill_label_list", %{"id" => skill})
     assert {:ok, [^label]} = call(server, "label_list", %{})
@@ -163,22 +141,14 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
 
     assert {:ok, []} = call(server, "skill_list", %{"label_id" => label_id})
     assert {:ok, ^all} = call(server, "skill_list", %{})
-    assert {:ok, %{habits: [%{id: ^habit}]}} = call(server, "skill_show", %{"id" => skill})
+    assert {:ok, %{sources: [%{habit_id: ^habit}]}} = call(server, "skill_show", %{"id" => skill})
   end
 
   test "skill label tools retain the habit selector, refusal and authentication contracts" do
     server = Toolsets.server(:dev)
     unknown = UUIDv7.generate()
 
-    assert {:ok, %{"habit_id" => habit}} =
-             call(server, "habit_register", %{"body" => "rule", "request_id" => "validation"})
-
-    assert {:ok, %{skill_id: skill}} =
-             call(server, "skill_record", %{
-               "name" => "Published skill",
-               "artifact_ref" => "skills/published",
-               "habit_ids" => [habit]
-             })
+    skill = submit_skill(server, "Candidate skill", [])
 
     by_pair = %{"id" => skill, "name" => "topic", "value" => "release"}
 
@@ -190,14 +160,16 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
                call(server, "skill_label_bind", args)
     end
 
-    for args <- [%{by_pair | "value" => "  "}, %{"id" => skill, "label_id" => "bad-uuid"}] do
-      assert refusal!(call(server, "skill_label_bind", args)) =~ "422 (validation_error)"
-    end
+    assert refusal!(call(server, "label_create", %{"name" => "topic", "value" => "  "})) =~
+             "422 (validation_error)"
+
+    assert refusal!(call(server, "skill_label_bind", %{"id" => skill, "label_id" => "bad-uuid"})) =~
+             "422 (validation_error)"
 
     for {name, args} <- [
           {"skill_label_list", %{"id" => unknown}},
           {"skill_label_unbind", %{"id" => unknown, "label_id" => unknown}},
-          {"skill_label_bind", %{by_pair | "id" => unknown}},
+          {"skill_label_bind", %{"id" => unknown, "label_id" => unknown}},
           {"skill_label_bind", %{"id" => skill, "label_id" => unknown}}
         ] do
       assert refusal!(call(server, name, args)) =~ "404 (not_found)"
@@ -237,5 +209,24 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
 
     assert {:ok, %{count: 0, markdown: "", byte_length: 0}} =
              call(server, "habit_skill_read", %{})
+  end
+
+  defp create_label(server, name, value) do
+    assert {:ok, label} = call(server, "label_create", %{"name" => name, "value" => value})
+    label
+  end
+
+  defp submit_skill(server, name, habits) do
+    sources = Enum.map(habits, &%{"habit_id" => &1, "content_seq" => 1, "fully_covered" => true})
+
+    assert {:ok, %{"skill_id" => id}} =
+             call(server, "skill_submit", %{
+               "name" => name,
+               "body" => name,
+               "request_id" => name,
+               "sources" => sources
+             })
+
+    id
   end
 end

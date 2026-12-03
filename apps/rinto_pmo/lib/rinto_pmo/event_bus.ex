@@ -30,6 +30,17 @@ defmodule RintoPMO.EventBus do
     admit("pmo", project_id, "project.created", %{"project_id" => project_id})
   end
 
+  # Knowledge writes already own the outer transaction; the receipt and job
+  # are an outbox for that commit, not a second best-effort submission.
+  @knowledge_types ~w(habit.created habit.updated fact.created fact.updated skill.created skill.updated skill.source_review_needed)
+
+  def knowledge_types, do: @knowledge_types
+
+  def record_knowledge(event_id, type, payload) when type in @knowledge_types do
+    true = Repo.in_transaction?()
+    with {:ok, _receipt} <- persist("pmo", event_id, type, payload), do: :ok
+  end
+
   @spec submit_verified(String.t(), map()) :: admission()
   def submit_verified(source, %{"type" => type, "event_id" => id, "payload" => payload}) do
     validators =

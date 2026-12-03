@@ -1,13 +1,30 @@
 defmodule RintoPMO.EventBus.BotChannel do
-  @moduledoc "Sends an informational card to the registered bot binding, never a fallback."
+  @moduledoc "Sends a card to the registered bot binding, never a fallback."
   @behaviour RintoPMO.EventBus.Channel
 
-  alias RintoPMO.EventBus.{GiteaCard, GiteaLinks, Target}
+  alias RintoPMO.EventBus.{GiteaCard, GiteaLinks, KnowledgeCard, Target}
   alias RintoPMO.Notify
   alias RintoPMO.Notify.{Feishu, Tokens}
   alias RintoPMO.Repo
 
+  @knowledge_types RintoPMO.EventBus.knowledge_types()
+
   @impl true
+  def send_event(target_id, delivery_id, %{source: "pmo", type: type} = event)
+      when type in @knowledge_types do
+    with {:ok, card} <- KnowledgeCard.render(event, delivery_id),
+         {:ok, bot} <- ready_binding(target_id),
+         {:ok, token} <- Tokens.get(bot.id),
+         {:ok, bot} <- ready_binding(target_id) do
+      case Feishu.send_card(bot, delivery_id, card, token) do
+        {:token_invalid, _detail} -> refresh(bot, token)
+        {result, _detail} -> outcome(result)
+      end
+    else
+      error -> outcome(error)
+    end
+  end
+
   def send_event(target_id, delivery_id, event) do
     target = Repo.get!(Target, target_id)
 

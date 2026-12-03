@@ -36,13 +36,21 @@ defmodule RintoPMOWeb.ErrorJSON do
     # `task_already_claimed` because they answer differently -- losing a race
     # means pick another task, and this means the id was wrong or the work was
     # never yours to move.
-    fact_index_updating:
-      {503, "The project's current fact index is updating. Try again shortly."},
+    fact_index_updating: {503, "The current fact index is updating. Try again shortly."},
+    habit_index_updating: {503, "The current habit index is updating. Try again shortly."},
+    knowledge_content_conflict:
+      {409, "The content has changed. Read the current version and retry."},
+    knowledge_agent_required: {403, "Creation requires an eligible agent's MCP credential."},
+    skill_artifact_conflict: {409, "The artifact is already registered with different sources."},
+    admission_unavailable: {503, "The change could not be recorded. Try again shortly."},
     request_id_conflict: {409, "This request ID is already used with different parameters."},
     fact_revision_conflict: {409, "The fact no longer has the expected current revision."},
     fact_archived: {409, "The fact has been archived."},
-    skill_source_conflict: {409, "Some habits are not recorded as sources of that skill."},
+    skill_source_conflict:
+      {409, "The skill's source versions or confirmed coverage do not match."},
     skill_too_large: {422, "The complete temporary skill exceeds the transfer budget."},
+    knowledge_result_too_large:
+      {422, "The complete result exceeds the transfer budget. Narrow the filters."},
     task_not_yours: {403, "The task is assigned to someone else."},
     not_found: {404, "The requested resource was not found."},
     # An id that names nothing, or names something in another document. A 404

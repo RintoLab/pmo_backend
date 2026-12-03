@@ -31,6 +31,19 @@ defmodule RintoPMOWeb.Router do
     delete "/:id", MCPTokenController, :delete
   end
 
+  pipeline :knowledge_approval do
+    plug :accepts, ["json"]
+    plug RintoPMOWeb.Plugs.KnowledgeApprovalCaller
+  end
+
+  scope "/api/v1", RintoPMOWeb.V1 do
+    pipe_through :knowledge_approval
+
+    post "/habits/:id/confirm", KnowledgeController, :habit_confirm
+    post "/facts/:id/confirm", KnowledgeController, :fact_confirm
+    post "/skills/:id/confirm", KnowledgeController, :skill_confirm
+  end
+
   scope "/api/v1", RintoPMOWeb.V1 do
     pipe_through :api
 
@@ -68,35 +81,7 @@ defmodule RintoPMOWeb.Router do
     post "/notifications/rules/:id/deliveries/:delivery_id/retry", NotificationController, :retry
     get "/notifications/receipts/:id", NotificationController, :receipt
 
-    get "/habits/temporary-skill", KnowledgeController, :habit_skill_read
-    post "/habits/archive", KnowledgeController, :habit_archive
-    get "/habits", KnowledgeController, :habit_list
-    post "/habits", KnowledgeController, :habit_register
-    get "/habits/:id", KnowledgeController, :habit_show
-    post "/habits/:id/confirm", KnowledgeController, :habit_confirm
-    get "/labels", KnowledgeController, :label_list
-    get "/habits/:id/labels", KnowledgeController, :habit_label_list
-    post "/habits/:id/labels", KnowledgeController, :habit_label_bind
-    delete "/habits/:id/labels/:label_id", KnowledgeController, :habit_label_unbind
-    get "/skills", KnowledgeController, :skill_list
-    post "/skills", KnowledgeController, :skill_record
-    get "/skills/:id", KnowledgeController, :skill_show
-
-    get "/facts", KnowledgeController, :fact_library_list
-
-    scope "/projects/:project_id/facts" do
-      get "/", KnowledgeController, :fact_list
-      post "/", KnowledgeController, :fact_register
-      get "/search", KnowledgeController, :fact_search
-      post "/archive", KnowledgeController, :fact_archive
-      get "/:id", KnowledgeController, :fact_show
-      post "/:id/corrections", KnowledgeController, :fact_propose_correction
-      post "/:id/revisions/:revision_id/confirm", KnowledgeController, :fact_confirm
-
-      post "/:id/revisions/:revision_id/retry-embedding",
-           KnowledgeController,
-           :fact_retry_embedding
-    end
+    get "/knowledge-library", KnowledgeLibraryController, :show
 
     resources "/worksets", WorksetController, only: [:index, :show, :create, :update, :delete]
     post "/worksets/:id/restore", WorksetController, :restore

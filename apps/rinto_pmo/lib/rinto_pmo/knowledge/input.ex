@@ -13,6 +13,10 @@ defmodule RintoPMO.Knowledge.Input do
 
   def invalid(field, message), do: {:error, :validation_error, %{field => [message]}}
 
+  def skill_source_fields do
+    [habit_id: :id, content_seq: {:integer, 1..9_007_199_254_740_991}, fully_covered: :boolean]
+  end
+
   defp collect(fields, params) do
     Enum.reduce_while(fields, {:ok, %{}}, fn {key, spec}, {:ok, result} ->
       case value(Map.fetch(params, key), spec) do
@@ -49,6 +53,18 @@ defmodule RintoPMO.Knowledge.Input do
     end
   end
 
+  defp value({:ok, sources}, :skill_sources) when is_list(sources) do
+    fields = skill_source_fields()
+    keys = Map.new(fields, fn {key, _} -> {to_string(key), key} end)
+
+    result = Enum.reduce_while(sources, %{}, &collect_source(&1, &2, keys, fields))
+
+    case result do
+      :error -> :error
+      sources -> {:ok, sources |> Map.values() |> Enum.sort_by(& &1.habit_id)}
+    end
+  end
+
   defp value({:ok, boolean}, :boolean) when is_boolean(boolean), do: {:ok, boolean}
 
   defp value({:ok, integer}, {:integer, range}) when is_integer(integer) do
@@ -60,6 +76,19 @@ defmodule RintoPMO.Knowledge.Input do
   end
 
   defp value(_value, _spec), do: :error
+
+  defp collect_source(source, result, keys, fields) when is_map(source) do
+    translated = Map.new(source, fn {key, value} -> {Map.get(keys, key, key), value} end)
+
+    with {:ok, source} <- parse(translated, fields),
+         false <- Map.has_key?(result, source.habit_id) do
+      {:cont, Map.put(result, source.habit_id, source)}
+    else
+      _ -> {:halt, :error}
+    end
+  end
+
+  defp collect_source(_source, _result, _keys, _fields), do: {:halt, :error}
 
   defp collect_id(id, {:ok, ids}) do
     case value({:ok, id}, :id) do

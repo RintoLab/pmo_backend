@@ -1,0 +1,313 @@
+defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
+  use RintoPMOWeb.MCPHelpers, async: false
+  import RintoPMOWeb.MCPHelpers
+
+  alias RintoPMO.{EventBus, Notify, Repo}
+  alias RintoPMO.EventBus.{Delivery, Receipt, Routing, Targets}
+  alias RintoPMO.Knowledge.Habits
+  alias RintoPMO.Notify.Bot
+  alias RintoPMOWeb.MCP.Servers.All
+
+  @secret "test-only-bot-secret"
+
+  setup do
+    prior = Application.fetch_env(:rinto_pmo, Notify)
+
+    on_exit(fn ->
+      case prior do
+        {:ok, value} -> Application.put_env(:rinto_pmo, Notify, value)
+        :error -> Application.delete_env(:rinto_pmo, Notify)
+      end
+    end)
+
+    Application.put_env(:rinto_pmo, Notify, req_options: [plug: {Req.Test, __MODULE__}])
+    Req.Test.set_req_test_to_shared()
+    parent = self()
+    Req.Test.stub(__MODULE__, &fake_feishu(&1, parent))
+
+    bot =
+      Repo.insert!(%Bot{
+        name: "Fake knowledge bot",
+        app_id: "test-knowledge",
+        secret: @secret,
+        secret_plaintext: true,
+        open_id: "test-recipient",
+        state: "ready",
+        brand: "feishu",
+        binding_version: 1
+      })
+
+    {:ok, %{id: target}} = Targets.register(%{"channel" => "feishu", "bot_id" => bot.id})
+    events = ~w(habit.created habit.updated fact.created fact.updated skill.created skill.updated)
+    for event <- events, do: assert(%{type: event, source: "pmo"} in Routing.events())
+
+    {:ok, _rule} =
+      Routing.create(%{
+        "name" => "Fake knowledge rule",
+        "target_ids" => [target],
+        "events" => events,
+        "enabled" => true
+      })
+
+    %{bot: bot}
+  end
+
+  for type <- [:habit, :fact, :skill] do
+    @type_under_test type
+    test "#{type}: real bus delivery supplies the exact approval action and a receipt-backed callback",
+         %{bot: bot} do
+      kind = @type_under_test
+      id = register(kind)
+      receipt = get_created(kind)
+      assert receipt.payload["resource_id"] == id
+      assert is_integer(receipt.job_id)
+      assert %{success: 2} = drain()
+      assert_receive {:card, delivery, candidate}
+
+      button = action(candidate)
+      assert button["kind"] == "knowledge_confirm"
+      assert button["operation"] == "#{kind}_confirm"
+      assert button["delivery_id"] == delivery
+      assert button["params"]["id"] == id
+
+      body = Map.delete(button["params"], "id")
+      path = "/api/v1/#{kind}s/#{id}/confirm"
+      timestamp = timestamp()
+      conn = proof(delivery, message(delivery), timestamp, String.duplicate("0", 64))
+      assert %{"error" => "unauthorized"} = post(conn, path, body) |> json_response(401)
+
+      assert %{"error" => "unauthorized"} =
+               post(valid_proof(delivery, "wrong-message"), path, body) |> json_response(401)
+
+      wrong_path = "/api/v1/#{kind}s/#{UUIDv7.generate()}/confirm"
+
+      assert %{"error" => "unauthorized"} =
+               post(valid_proof(delivery), wrong_path, body) |> json_response(401)
+
+      assert Repo.aggregate(Receipt, :count) == 1
+
+      assert %{"status" => "confirmed"} =
+               post(valid_proof(delivery), path, body) |> json_response(200)
+
+      assert %{"status" => "already_confirmed"} =
+               post(valid_proof(delivery), path, body) |> json_response(200)
+
+      assert Repo.aggregate(Receipt, :count) == 2
+
+      query = "/api/v1/knowledge-library?tab=#{kind}&id=#{id}"
+
+      assert %{
+               "changes" => [
+                 %{
+                   "action" => "confirmed",
+                   "channel" => "feishu_bot",
+                   "channel_subject" => bot_id,
+                   "operator_id" => nil
+                 }
+                 | _
+               ]
+             } =
+               get(authenticate(build_conn()), query) |> json_response(200)
+
+      assert bot_id == bot.id
+
+      assert %{success: 2} = drain()
+      assert_receive {:card, _confirmation_delivery, result}
+      refute action(result)
+
+      assert Enum.all?([candidate, result], fn payload ->
+               wire = Jason.encode!(payload)
+
+               not String.contains?(wire, [
+                 @secret,
+                 "sensitive body",
+                 "sensitive evidence",
+                 "tenant-token"
+               ])
+             end)
+    end
+
+    test "#{type}: Node click adapter submits the delivered version to Phoenix" do
+      port = start_loopback_endpoint()
+      register(@type_under_test)
+      drain()
+      assert_receive {:card, delivery, card}
+      button = action(card)
+      assert %{"type" => "error"} = click(port, "other-message", button)
+      assert %{"type" => "success"} = click(port, message(delivery), button)
+      assert %{"type" => "info"} = click(port, message(delivery), button)
+      assert Repo.aggregate(Receipt, :count) == 2
+    end
+  end
+
+  test "clicking a delivered skill card after an edit does not approve its replacement" do
+    port = start_loopback_endpoint()
+    id = register(:skill)
+    drain()
+    assert_receive {:card, delivery, card}
+
+    assert {:ok, %{content_seq: 2, approved: false}} =
+             call(All, "skill_update", %{
+               "id" => id,
+               "name" => "name",
+               "body" => "v2",
+               "sources" => [],
+               "expected_content_seq" => 1
+             })
+
+    assert %{"type" => "warning", "content" => "此版本无法确认，请刷新知识库后重新核对。"} =
+             click(port, message(delivery), action(card))
+
+    assert %{"detail" => %{"approved" => false, "content_seq" => 2}} =
+             get(authenticate(build_conn()), "/api/v1/knowledge-library?tab=skill&id=#{id}")
+             |> json_response(200)
+
+    assert Repo.aggregate(Receipt, :count) == 2
+  end
+
+  defp start_loopback_endpoint do
+    listener =
+      start_supervised!({Bandit, plug: RintoPMOWeb.Endpoint, ip: {127, 0, 0, 1}, port: 0})
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+    port
+  end
+
+  defp click(port, message_id, button) do
+    script = Path.expand("../../../../../../test_support/knowledge_card_click.cjs", __DIR__)
+    {result, 0} = System.cmd("node", [script, to_string(port), message_id, Jason.encode!(button)])
+    Jason.decode!(result)["toast"]
+  end
+
+  test "an explicitly older card cannot confirm newer content" do
+    id = register(:habit)
+    assert %{success: 2} = drain()
+    assert_receive {:card, old, _}
+
+    assert {:ok, %{content_seq: 2}} =
+             call(All, "habit_update", %{"id" => id, "body" => "new", "expected_content_seq" => 1})
+
+    path = "/api/v1/habits/#{id}/confirm"
+
+    assert %{"error" => "knowledge_content_conflict"} =
+             post(valid_proof(old), path, %{expected_content_seq: 1}) |> json_response(409)
+
+    assert %{"error" => "unauthorized"} =
+             post(valid_proof(old), path, %{expected_content_seq: 2}) |> json_response(401)
+
+    assert %{success: 2} = drain()
+    assert_receive {:card, current, card}
+    assert action(card)["params"]["expected_content_seq"] == 2
+
+    assert %{"status" => "confirmed"} =
+             post(authenticate(build_conn()), path, %{expected_content_seq: 2})
+             |> json_response(200)
+
+    assert %{"status" => "already_confirmed"} =
+             post(valid_proof(current), path, %{expected_content_seq: 2}) |> json_response(200)
+  end
+
+  test "an aborted write and a disabled rule cannot produce cards", %{current_actor: agent} do
+    assert {:error, :abort} =
+             Repo.transact(fn ->
+               assert {:ok, %{"habit_id" => _}} =
+                        Habits.register(
+                          %{
+                            body: "uncommitted",
+                            request_id: "habit",
+                            reference: nil,
+                            source: nil
+                          },
+                          %{actor_id: agent.id, channel: "mcp"}
+                        )
+
+               {:error, :abort}
+             end)
+
+    refute Repo.exists?(Receipt)
+    refute Repo.exists?(Oban.Job)
+
+    assert [%{id: rule}] = Routing.rules()
+    assert {:ok, _} = Routing.toggle(rule, %{"enabled" => false})
+    register(:habit)
+    receipt = get_created(:habit)
+    assert %{success: 1} = drain()
+    assert {:ok, %{processing: %{state: "no_match"}}} = EventBus.lookup({"pmo", receipt.event_id})
+    refute Repo.exists?(Delivery)
+    refute_received {:card, _, _}
+  end
+
+  defp register(:habit) do
+    assert {:ok, %{"habit_id" => id}} =
+             call(All, "habit_register", %{"body" => "sensitive body", "request_id" => "habit"})
+
+    id
+  end
+
+  defp register(:skill) do
+    assert {:ok, %{"skill_id" => id}} =
+             call(All, "skill_submit", %{
+               "name" => "name",
+               "body" => "sensitive body",
+               "sources" => [],
+               "request_id" => "skill"
+             })
+
+    id
+  end
+
+  defp register(:fact) do
+    assert {:ok, %{"fact_id" => id}} =
+             call(All, "fact_register", %{
+               "subject" => "Annotation",
+               "statement" => "sensitive body",
+               "evidence" => "sensitive evidence",
+               "request_id" => "fact"
+             })
+
+    id
+  end
+
+  defp fake_feishu(
+         %{request_path: "/open-apis/auth/v3/tenant_access_token/internal"} = conn,
+         _parent
+       ),
+       do: Req.Test.json(conn, %{code: 0, tenant_access_token: "tenant-token", expire: 7_200})
+
+  defp fake_feishu(%{request_path: "/open-apis/im/v1/messages"} = conn, parent) do
+    {:ok, body, conn} = Plug.Conn.read_body(conn)
+    params = Jason.decode!(body)
+    delivery = params["uuid"]
+    assert params["msg_type"] == "interactive"
+    send(parent, {:card, delivery, Jason.decode!(params["content"])})
+    Req.Test.json(conn, %{code: 0, data: %{message_id: message(delivery)}})
+  end
+
+  defp drain, do: Oban.drain_queue(queue: :default, with_recursion: true)
+  defp get_created(kind), do: Repo.get_by!(Receipt, type: "#{kind}.created")
+
+  defp action(card) do
+    Enum.find_value(card["elements"], fn element ->
+      get_in(element, ["actions", Access.at(0), "value"])
+    end)
+  end
+
+  defp message(delivery), do: "msg-" <> delivery
+  defp timestamp, do: System.system_time(:second) |> Integer.to_string()
+
+  defp valid_proof(delivery, message_id \\ nil) do
+    timestamp = timestamp()
+    message_id = message_id || message(delivery)
+    key = :crypto.mac(:hmac, :sha256, @secret, "pmo:feishu:knowledge-approval:v1")
+    mac = :crypto.mac(:hmac, :sha256, key, Jason.encode!([delivery, message_id, timestamp]))
+    proof(delivery, message_id, timestamp, Base.encode16(mac, case: :lower))
+  end
+
+  defp proof(delivery, message, timestamp, mac) do
+    build_conn()
+    |> put_req_header("x-rinto-approval-delivery", delivery)
+    |> put_req_header("x-rinto-approval-message", message)
+    |> put_req_header("x-rinto-approval-timestamp", timestamp)
+    |> put_req_header("x-rinto-approval-signature", mac)
+  end
+end

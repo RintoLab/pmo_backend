@@ -66,11 +66,11 @@ defmodule RintoPMOWeb.MCP.HabitPrompts do
     """
     候选 habit IDs：#{JSON.encode!(ids)}
 
-    逐条用 habit_show 读取正文、参考、确认和归档状态。缺失或不可读取就单列，不猜测。
+    逐条用 habit_show 读取正文、参考、content_seq、确认和归档状态。缺失或不可读取就单列，不猜测。
     用 skill_list / skill_show 核对已有正式 skill、成品及来源；查看这些 habit 的
     habit_label_list 和 label_list 供分类参考。标签相同不是来源或覆盖的证据。
 
-    输出：技能草稿（适用前提、操作步骤及限制）；逐 ID 的覆盖表（完全覆盖、
+    输出：技能草稿（适用前提、操作步骤及限制）；逐 ID 和代次的覆盖表（完全覆盖、
     部分覆盖、未覆盖或无法核实，注明草稿条款和依据）；与已有 habit 或正式 skill
     的重叠和冲突及待人工决定项；建议沿用的现有标签 UUID 和理由。
     未确认条目标为待人工核对，不当成生效规则。标签不自动继承、创建或绑定。

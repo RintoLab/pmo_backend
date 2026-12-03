@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   @moduledoc false
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Fact, FactRevision}
+  alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, SemanticRead}
   alias RintoPMO.{Search, Utils}
 
   @dimensions 1024
@@ -52,8 +52,8 @@ defmodule RintoPMO.Knowledge.FactIndex do
     end)
   end
 
-  def search(project_id, query, limit) do
-    visible = where(current(), [_revision, fact], fact.project_id == ^project_id)
+  def search(label_id, query, limit) do
+    visible = visible_library(label_id)
 
     if Repo.exists?(visible) do
       with :ok <- complete_index(visible),
@@ -63,6 +63,51 @@ defmodule RintoPMO.Knowledge.FactIndex do
     else
       {:ok, []}
     end
+  end
+
+  def temporary_skill(label_id, query),
+    do: effective(label_id) |> SemanticRead.markdown(query, :fact)
+
+  def list_effective(label_id, query) do
+    fields = [:id, :version, :subject, :applies_to, :statement]
+
+    with {:ok, rows} <- SemanticRead.match_all(effective(label_id), query, :fact, fields) do
+      {:ok, Enum.map(rows, &effective_fact/1)}
+    end
+  end
+
+  defp effective_fact(%{version: revision} = row) do
+    row
+    |> Map.delete(:version)
+    |> Map.put(:revision_id, revision)
+  end
+
+  defp effective(label_id) do
+    visible_library(label_id)
+    |> select([revision, fact], %{
+      id: fact.id,
+      version: revision.id,
+      confirmed_at: revision.confirmed_at,
+      embedding: revision.embedding,
+      subject: fact.subject,
+      applies_to: fact.applies_to,
+      statement: revision.statement,
+      text:
+        fragment(
+          "concat_ws(E'\\n\\n', ?, CASE WHEN btrim(?) <> '' THEN ? END, ?)",
+          fact.subject,
+          fact.applies_to,
+          fact.applies_to,
+          revision.statement
+        )
+    })
+  end
+
+  defp visible_library(nil), do: current()
+
+  defp visible_library(label_id) do
+    binds = from b in FactLabel, where: b.label_id == ^label_id, select: b.fact_id
+    where(current(), [_revision, fact], fact.id in subquery(binds))
   end
 
   def status(%{embedding: %Pgvector{}}), do: %{state: "ready"}
