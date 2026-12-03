@@ -9,6 +9,7 @@ defmodule RintoPMO.EventBus.Delivery do
     field :target_id, :binary_id
     field :channel, :string
     field :job_id, :integer
+    field :job_attempt, :integer
     field :attempts, :integer, default: 0
     field :outcome, :string, default: "pending"
     field :reason, :string

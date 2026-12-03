@@ -2,7 +2,7 @@ defmodule RintoPMO.EventBus.BotChannel do
   @moduledoc "Sends an informational card to the registered bot binding, never a fallback."
   @behaviour RintoPMO.EventBus.Channel
 
-  alias RintoPMO.EventBus.Target
+  alias RintoPMO.EventBus.{GiteaCard, GiteaLinks, Target}
   alias RintoPMO.Notify
   alias RintoPMO.Notify.{Feishu, Tokens}
   alias RintoPMO.Repo
@@ -25,6 +25,57 @@ defmodule RintoPMO.EventBus.BotChannel do
       error -> outcome(error)
     end
   end
+
+  def binding_ready?(target_id), do: match?({:ok, _bot}, ready_binding(target_id))
+
+  def deliver_gitea(work) do
+    target_id = work.delivery.target_id
+
+    with {:ok, bot} <- ready_binding(target_id),
+         {:ok, token} <- Tokens.get(bot.id),
+         {:ok, bot} <- ready_binding(target_id) do
+      context = GiteaLinks.recheck(work.context, work.inbound_id, work.browser_base)
+      rendered = GiteaCard.render(work.payload, context)
+
+      result =
+        if work.operation == "patch",
+          do: Feishu.update_card(bot, work.message_id, rendered, token),
+          else: Feishu.send_card(bot, work.delivery.id, rendered, token)
+
+      card_result(result, bot, token)
+    else
+      :revoked -> {:revoked, %{}}
+      {:retry, reason, wait, _} -> {{:retry, reason, wait, false}, %{}}
+      {:failed, reason} -> {{:rejected, reason}, %{}}
+    end
+  end
+
+  defp ready_binding(target_id) do
+    with %Target{channel: "feishu", enabled: true, current: true} = target <-
+           Repo.get(Target, target_id),
+         {:ok, bot} <- Notify.bot(target.bot_id),
+         true <-
+           bot.secret_plaintext and bot.state == "ready" and
+             bot.binding_version == target.binding_version do
+      {:ok, bot}
+    else
+      _unavailable -> :revoked
+    end
+  end
+
+  defp card_result({{:sent, id}, detail}, _bot, _token),
+    do: {:ok, Map.put(detail, "message_id", id)}
+
+  defp card_result({:token_invalid, detail}, bot, token) do
+    case Tokens.get(bot.id, token) do
+      {:ok, _refreshed} -> {{:retry, "feishu_token_refreshed", 0, false}, detail}
+      {:retry, reason, wait, _} -> {{:retry, reason, wait, false}, detail}
+      {:failed, reason} -> {{:rejected, reason}, detail}
+    end
+  end
+
+  defp card_result({{:failed, reason}, detail}, _bot, _token), do: {{:rejected, reason}, detail}
+  defp card_result({{:retry, _, _, _} = retry, detail}, _bot, _token), do: {retry, detail}
 
   defp refresh(bot, token) do
     case Tokens.get(bot.id, token) do

@@ -8,19 +8,27 @@
   },
   "workflow_run": {
     "id": 271,
-    "html_url": "https://upstream.example/git/rinto/example/actions/runs/271",
+    "html_url": "https://gitea.example/git/rinto/example/actions/runs/271",
     "display_title": "Example commit title (not the workflow name)",
     "path": "ci.yml@refs/heads/main",
     "event": "push",
     "run_attempt": 1,
     "run_number": 42,
     "status": "in_progress",
+    "head_sha": "B5088B9089A971765F9FF8A3B92B6A8EE46124EE",
+    "head_branch": "main",
+    "started_at": "2026-12-03T15:14:00Z",
+    "completed_at": "2026-12-03T23:16:34+08:00",
     "previous_attempt_url": null
   },
   "repository": {
     "id": 17,
     "full_name": "rinto/example",
     "html_url": "https://gitea.example/git/rinto/example"
+  },
+  "pull_request": {
+    "number": 35,
+    "html_url": "https://gitea.example/git/rinto/example/pulls/35"
   },
   "sender": {
     "id": 8,

@@ -104,20 +104,64 @@ defmodule RintoPMO.Notify.Feishu do
   end
 
   def send_message(bot, delivery, token) do
-    case request(api_origin(bot.brand), "/open-apis/im/v1/messages",
-           auth: {:bearer, token},
-           params: [receive_id_type: "open_id"],
-           json: %{
-             receive_id: bot.open_id,
-             msg_type: "interactive",
-             uuid: delivery.id,
-             content: Jason.encode!(card(delivery.payload))
-           }
-         ) do
-      {:ok, response} -> classify(response)
-      {:error, _transport} -> {:retry, "feishu_transport", 0, true}
-    end
+    send_card(bot, delivery.id, card(delivery.payload), token)
+    |> elem(0)
   end
+
+  def send_card(bot, id, card, token) do
+    api_origin(bot.brand)
+    |> request("/open-apis/im/v1/messages",
+      auth: {:bearer, token},
+      params: [receive_id_type: "open_id"],
+      json: %{
+        receive_id: bot.open_id,
+        msg_type: "interactive",
+        uuid: id,
+        content: Jason.encode!(card)
+      }
+    )
+    |> observe_message(nil)
+  end
+
+  def update_card(bot, message_id, card, token) do
+    # Keep opaque IDs in a single path segment, including literal dot segments.
+    segment = URI.encode(message_id, &(URI.char_unreserved?(&1) and &1 != ?.))
+
+    api_origin(bot.brand)
+    |> request("/open-apis/im/v1/messages/" <> segment,
+      method: :patch,
+      auth: {:bearer, token},
+      json: %{content: Jason.encode!(card)}
+    )
+    |> observe_message(message_id)
+  end
+
+  defp observe_message({:ok, %Req.Response{status: status, body: %{"code" => 0}}}, id)
+       when status in 200..299 and is_binary(id),
+       do: {{:sent, id}, %{"http_status" => status}}
+
+  defp observe_message({:ok, response}, id),
+    do: {classify_message(response, id), %{"http_status" => response.status}}
+
+  defp observe_message({:error, _transport}, _id),
+    do: {{:retry, "feishu_transport", 0, true}, %{}}
+
+  defp classify_message(%Req.Response{status: 408} = response, id) when is_binary(id),
+    do: {:retry, "feishu_unavailable", retry_after(response), true}
+
+  defp classify_message(%Req.Response{status: 400, body: %{"code" => 230_011}}, id)
+       when is_binary(id),
+       do: {:failed, "feishu_message_recalled"}
+
+  defp classify_message(%Req.Response{status: 400, body: %{"code" => 230_031}}, id)
+       when is_binary(id),
+       do: {:failed, "feishu_message_expired"}
+
+  defp classify_message(%Req.Response{status: 400, body: %{"code" => 230_110}}, id)
+       when is_binary(id),
+       do: {:failed, "feishu_message_deleted"}
+
+  defp classify_message(response, _id), do: classify(response)
 
   defp classify(%Req.Response{status: status} = response) when status >= 500,
     do: {:retry, "feishu_unavailable", retry_after(response), true}
@@ -240,6 +284,7 @@ defmodule RintoPMO.Notify.Feishu do
 
   defp request(origin, path, options) do
     [
+      method: :post,
       url: origin <> path,
       retry: false,
       redirect: false,
@@ -248,7 +293,7 @@ defmodule RintoPMO.Notify.Feishu do
     ]
     |> Keyword.merge(Notify.config(:req_options, []))
     |> Keyword.merge(options)
-    |> Req.post()
+    |> Req.request()
   end
 
   defp positive(value, _default) when is_integer(value) and value > 0, do: value

@@ -29,6 +29,15 @@ if config_env() != :test do
       end
   end
 
+  # Admin-supplied, source-specific browse origins; never take one from the event.
+  case Jason.decode(System.get_env("RINTO_GITEA_BROWSER_BASES", "{}")) do
+    {:ok, bases} when is_map(bases) ->
+      config :rinto_pmo, :gitea_browser_bases, bases
+
+    _invalid ->
+      config :rinto_pmo, :gitea_browser_bases, %{}
+  end
+
   webhook_secret =
     System.get_env("RINTO_WEBHOOK_SECRET_KEY_BASE") || System.get_env("SECRET_KEY_BASE")
 

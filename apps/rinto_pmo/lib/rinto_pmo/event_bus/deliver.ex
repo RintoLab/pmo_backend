@@ -2,7 +2,7 @@ defmodule RintoPMO.EventBus.Deliver do
   @moduledoc "Executes just one target, using the scheduling budget of its original job."
   use Oban.Worker, queue: :default, max_attempts: 5
   import Ecto.Query
-  alias RintoPMO.EventBus.{Attempt, Delivery, Instance, Receipt, Target}
+  alias RintoPMO.EventBus.{Attempt, Delivery, GiteaDelivery, Instance, Receipt, Target}
   alias RintoPMO.Repo
 
   @impl true
@@ -10,6 +10,12 @@ defmodule RintoPMO.EventBus.Deliver do
     case Repo.transact(fn -> prepare(id, job) end) do
       {:ok, :skip} ->
         :ok
+
+      {:ok, {:gitea, work}} ->
+        GiteaDelivery.run(work, job)
+
+      {:ok, {:snooze, _seconds} = reply} ->
+        reply
 
       {:ok, {delivery, adapter, envelope, uncertain}} ->
         result = adapter.send_event(delivery.target_id, id, envelope)
@@ -20,33 +26,60 @@ defmodule RintoPMO.EventBus.Deliver do
     end
   end
 
+  @impl true
+  def backoff(
+        %Oban.Job{
+          unsaved_error: %{
+            reason: %Oban.PerformError{reason: {:error, {:gitea_retry, _, wait, number}}}
+          }
+        } = job
+      ) do
+    # Snoozes count as Oban executions but must not inflate the network backoff.
+    max(wait, super(%{job | attempt: number, max_attempts: 5}))
+  end
+
+  def backoff(job), do: super(job)
+
   defp prepare(id, job) do
     delivery = Repo.one!(from d in Delivery, where: d.id == ^id, lock: "FOR UPDATE")
 
-    attempt = delivery.attempt_offset + job.attempt
-
-    if job.id != delivery.job_id or delivery.outcome in ["succeeded", "failed", "unconfirmed"] or
-         delivery.attempts >= attempt do
+    if job.id != delivery.job_id or delivery.outcome in ["succeeded", "failed", "unconfirmed"] do
       {:ok, :skip}
     else
-      authorize(delivery, attempt)
+      receipt = receipt(delivery.instance_id)
+      prepare_delivery(delivery, job, receipt)
     end
   end
 
-  defp authorize(d, attempt) do
+  defp prepare_delivery(%Delivery{channel: "feishu"} = d, job, %Receipt{card_version: 2} = r)
+       when not is_nil(r.inbound_webhook_id) do
+    if (d.job_attempt || 0) >= job.attempt,
+      do: {:ok, :skip},
+      else: GiteaDelivery.prepare(d, job, r)
+  end
+
+  defp prepare_delivery(d, job, receipt) do
+    attempt = d.attempt_offset + job.attempt
+    if d.attempts >= attempt, do: {:ok, :skip}, else: authorize(d, attempt, receipt)
+  end
+
+  defp receipt(instance_id) do
+    Repo.one!(
+      from i in Instance,
+        join: r in Receipt,
+        on: r.id == i.receipt_id,
+        where: i.id == ^instance_id,
+        select: r
+    )
+  end
+
+  defp authorize(d, attempt, receipt) do
     channels = Keyword.get(Application.get_env(:rinto_pmo, RintoPMO.EventBus, []), :channels, %{})
     target = Repo.get!(Target, d.target_id)
 
     with true <- target.enabled and target.channel == d.channel,
          {:ok, adapter} <- Map.fetch(channels, d.channel) do
-      envelope =
-        Repo.one!(
-          from i in Instance,
-            join: r in Receipt,
-            on: r.id == i.receipt_id,
-            where: i.id == ^d.instance_id,
-            select: map(r, [:source, :event_id, :type, :payload])
-        )
+      envelope = Map.take(receipt, [:source, :event_id, :type, :payload])
 
       log_attempt(d, attempt, "sending", nil)
       # Commit before I/O. A crash before recording the reply is not evidence of refusal.
