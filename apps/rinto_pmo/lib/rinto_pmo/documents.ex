@@ -5,9 +5,11 @@ defmodule RintoPMO.Documents do
   ## Proposals
 
   Each proposal belongs to one document and records the revision it was written
-  against. Submitting never replaces another candidate. A generic assistant
-  actor marks proposed content, not a chat or a verified Agent identity.
-  Review, adoption and publication remain explicit human decisions.
+  against. Submitting never replaces another candidate. The caller names the
+  Multica agent that wrote it (`agent_id`, an available entry of the actor
+  directory); that attribution comes with the installation token rather than a
+  verified agent identity. Review, adoption and publication remain explicit
+  human decisions.
 
   Revisions are produced only by `commit_proposals/2`. That is the one place
   where a new revision, the annotations it settles, and the proposals it
