@@ -126,6 +126,57 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
                ])
              end)
     end
+
+    test "#{type}: Node click adapter submits the delivered version to Phoenix" do
+      port = start_loopback_endpoint()
+      register(@type_under_test)
+      drain()
+      assert_receive {:card, delivery, card}
+      button = action(card)
+      assert %{"type" => "error"} = click(port, "other-message", button)
+      assert %{"type" => "success"} = click(port, message(delivery), button)
+      assert %{"type" => "info"} = click(port, message(delivery), button)
+      assert Repo.aggregate(Receipt, :count) == 2
+    end
+  end
+
+  test "clicking a delivered skill card after an edit does not approve its replacement" do
+    port = start_loopback_endpoint()
+    id = register(:skill)
+    drain()
+    assert_receive {:card, delivery, card}
+
+    assert {:ok, %{content_seq: 2, approved: false}} =
+             call(All, "skill_update", %{
+               "id" => id,
+               "name" => "name",
+               "body" => "v2",
+               "sources" => [],
+               "expected_content_seq" => 1
+             })
+
+    assert %{"type" => "warning", "content" => "此版本无法确认，请刷新知识库后重新核对。"} =
+             click(port, message(delivery), action(card))
+
+    assert %{"detail" => %{"approved" => false, "content_seq" => 2}} =
+             get(authenticate(build_conn()), "/api/v1/knowledge-library?tab=skill&id=#{id}")
+             |> json_response(200)
+
+    assert Repo.aggregate(Receipt, :count) == 2
+  end
+
+  defp start_loopback_endpoint do
+    listener =
+      start_supervised!({Bandit, plug: RintoPMOWeb.Endpoint, ip: {127, 0, 0, 1}, port: 0})
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+    port
+  end
+
+  defp click(port, message_id, button) do
+    script = Path.expand("../../../../../../test_support/knowledge_card_click.cjs", __DIR__)
+    {result, 0} = System.cmd("node", [script, to_string(port), message_id, Jason.encode!(button)])
+    Jason.decode!(result)["toast"]
   end
 
   test "an explicitly older card cannot confirm newer content" do

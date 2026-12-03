@@ -31,7 +31,17 @@
 
 后端查已成功的同一 bot、当前绑定、投递记录和实际消息 ID，从事件 receipt 重新推导唯一合法的操作/目标/版本。签名最多相差 120 秒，未持久化投递成功则不能确认。只记 bot 通道及 bot ID，不冒记点击者为 PMO Actor。适配器对 200、409 和鉴权失败反馈不同结果；日志、回调响应及卡片不得输出签名、长期凭据、正文或证据。前端既不生成也不接收这些头。
 
-**本阶段仅提供卡片与 PMO 收口**：现有 `priv/notify/listener.cjs` 是短时绑定助手，未监听生产卡片交互。TypeScript 适配须验证真实 Feishu 通道、转发并反馈；隔离测试使用假飞书响应与假适配签名，不配置真实 bot。
+**启用点击接收器（由运维在目标环境另行启用）**：短时绑定助手 `priv/notify/listener.cjs` 不变。绑定测试成功后，在该飞书自建应用启用长连接回调 `card.action.trigger`（新版卡片回传交互），并发布应用配置。在同一 PMO 实例的网络命名空间内，以相同 release/数据库与 `PORT` 启动前台进程，每个参与审批的 bot 一个：
+
+```sh
+bin/pmo_backend eval 'RintoPMO.Release.listen_for_knowledge_approvals("<PMO bot UUID>")'
+```
+
+命令从数据库取已有凭据，经私有 stdin 交给 `priv/notify/approval-listener.cjs`；参数不是飞书 app secret，不需要密钥文件、入站 HTTP 地址或 PMO token。镜像已包含 Node 与锁定的 SDK。看到 `Feishu approval listener ready` 表示长连接已就绪，不代表任何卡片已获批准。接收器只向 `127.0.0.1:$PORT`（默认 4000）发请求，不跟随重定向。SDK 从该 bot 主动建立的连接分发事件，同步回传 toast。确认、同版已确认、冲突、无效卡片及结果未知分别提示；超时不自动重试或谎报失败，先查看知识库状态。
+
+此命令需由服务管理器保持运行并在退出时重启；订阅通知规则本身不启动进程。同一 app 不要并跑其他长连接消费者，以免飞书分流点击/绑定事件。重新绑定、退役或更换凭据前先停此进程；新绑定 ready 后再启动。停进程不会撤回已确认的版本；PMO 在每次点击时仍检查当前绑定。此变更不会自行开启服务、真实订阅或回调配置。
+
+隔离验证：`npm --prefix apps/rinto_pmo/priv/notify ci --omit=dev --ignore-scripts` 后执行 `node --test test_support/knowledge_approval.test.cjs`（官方 SDK 事件分发 → 回环假目标）。`mise run check` 的 `KnowledgeApprovalTest` 使用假飞书投递、Node 点击适配器、回环 Phoenix 和隔离数据库验证真实确认事务；不连接真实飞书。
 
 ## 语义、迁移及联调切换
 
