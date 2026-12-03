@@ -70,7 +70,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
 
 ## 接入 Gitea Actions（RINTO-69 / RINTO-88 / RINTO-103）
 
-1. 应用数据库迁移，按[开通指南](../../deploy/notify-relay.md)准备一个已就绪的飞书绑定。卡片不依赖跳转地址；请求里的 `html_url` 不作为卡片链接。
+1. 应用数据库迁移，按[开通指南](../../deploy/notify-relay.md)准备一个已就绪的飞书绑定。卡片可含只读跳转：仅在为该来源配置了 Gitea 浏览基址（见下文 `RINTO_GITEA_BROWSER_BASES`）且原生 `html_url` 通过校验时才生成链接，否则对应入口为纯文本。
 2. 用已有 PMO actor token 创建并命名入站来源，复制返回的完整 `url`。再次复制时调用 GET；规则编辑或读取不会重建地址。每次 POST 会创建一个新实例。这不是出站通知目标。默认 URL 使用 Phoenix endpoint 的配置（生产为 `https://${PHX_HOST}`）；若 Gitea 经独立内网域名、代理或端口访问，服务启动时设置 `RINTO_INBOUND_WEBHOOK_ORIGIN` 为 Gitea 可达且已限制在可信内网的 HTTP(S) origin，不带路径。不会从当前浏览器、请求 Host 或转发头猜测 origin：
 
    ```sh
