@@ -1,5 +1,5 @@
 defmodule RintoPMOWeb.MCP.WorksetTools do
-  @moduledoc "Purpose-driven worksets of temporary documents for human and agent collaboration."
+  @moduledoc "Draft books (worksets) of temporary documents for human and agent collaboration."
 
   alias RintoPMO.Reviews
   alias RintoPMOWeb.MCP.Reply
@@ -23,7 +23,7 @@ defmodule RintoPMOWeb.MCP.WorksetTools do
       tool(
         "workset_list",
         &__MODULE__.workset_list/2,
-        "Find independent worksets by title, description or completion status. Each result includes meta for selecting the relevant workset across sessions. Defaults to open; use status=completed for finished worksets or status=all for both statuses. Archived worksets are listed only when archived=true.",
+        "Find draft books (worksets) by title, description or completion status. Each result includes meta for selecting the relevant book across sessions. Defaults to open; use status=completed for finished books or status=all for both statuses. Archived books are listed only when archived=true.",
         %{
           "status" =>
             Schema.enum(
@@ -52,7 +52,7 @@ defmodule RintoPMOWeb.MCP.WorksetTools do
       tool(
         "workset_create",
         &__MODULE__.workset_create/2,
-        "Create a workset of temporary documents around a purpose, such as planning, investigation, review or execution preparation. Starts open by default; no project or agent is required.",
+        "Create a draft book (workset) of temporary documents around a purpose, such as planning, design, investigation or review. Starts open by default; no project or agent is required.",
         %{
           "title" => Schema.string("Workset title"),
           "status" => Schema.enum("Completion status; defaults to open", ["open", "completed"]),
@@ -114,14 +114,14 @@ defmodule RintoPMOWeb.MCP.WorksetTools do
       tool(
         "workset_document_create",
         &__MODULE__.workset_document_create/2,
-        "Save a Markdown document directly inside one workset. It is immediately readable, never enters the ordinary document library, and requires no proposal, adoption or topic.",
+        "Save a Markdown document directly inside a draft book. It requires no proposal, adoption or topic and does not enter the ordinary document library. For Sketchbook, put each design in its own closed, top-level ```html title=\"Design name\" fence with self-contained HTML/CSS/JS. This tool saves Markdown; it does not validate or run the preview.",
         Map.merge(workset, content),
         ["workset_id", "title"]
       ),
       tool(
         "workset_document_update",
         &__MODULE__.workset_document_update/2,
-        "Directly replace title and/or Markdown and retain history. Requires the version read. On stale_review_document, reread and reconcile; never blindly overwrite. Empty Markdown clears the body. To restore history, save that snapshot against the current version.",
+        "Directly replace the draft book document's title and/or entire Markdown and retain history. To change one Sketchbook design, preserve the other blocks and prose in the replacement. Requires the version read. On stale_review_document, reread and reconcile; never blindly overwrite. Empty Markdown clears the body. To restore history, save that snapshot against the current version.",
         document
         |> Map.merge(content)
         |> Map.put(

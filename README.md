@@ -50,7 +50,11 @@ comma-separated list of exact hostnames or IP literals when an intentional
 private or loopback receiver needs access. URL redirects are disabled.
 Delivery history is cleaned hourly after 30 days in a terminal state.
 
-## Cross-session worksets
+## Cross-session draft books (worksets)
+
+Draft Book is the PMO UI name for a workset; Sketchbook is the interactive view
+for named HTML blocks in a draft book document. See [Draft books and Sketchbook
+via MCP](deploy/mcp-draft-books.md) for the tool mapping and a worked example.
 
 Worksets organize temporary documents around a purpose for people and agents,
 such as planning, investigation, review or execution preparation. They have no
@@ -84,15 +88,14 @@ All existing MCP toolsets (`/mcp/architect`, `/mcp/pm`, `/mcp/dev`, `/mcp/all`)
 offer `workset_list`, `workset_show`, `workset_create`, `workset_update`,
 `workset_archive`, `workset_restore`, `workset_document_list`,
 `workset_document_show`, `workset_document_create`, `workset_document_update`,
-`workset_document_revisions`, and `workset_document_revision`. They use the
-existing bearer token and require no topic header. To restore historical
+`workset_document_revisions`, and `workset_document_revision`. They require a
+[scoped MCP credential](deploy/mcp-credentials.md) and no topic header. To restore historical
 content, read the snapshot and save it against the current document version.
 MCP `workset_list` defaults to `status=open`; use `status=completed` for finished
 worksets or `status=all` for both statuses. The `archived` filter remains independent
 and defaults to `false`, including when `status=all`.
 
-Restart the backend to register the `workset_*` MCP tools. Existing collections,
-documents and history remain in the same storage; this rename needs no data migration.
+The UI rename does not change tool names, storage or history and needs no data migration.
 The legacy `/api/v1/reviews` endpoints and `review_*` MCP tools remain compatible,
 including their `review_id` field and error codes. New clients use `/api/v1/worksets`,
 `workset_*` tools and `workset_id`.

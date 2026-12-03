@@ -109,7 +109,7 @@ defmodule RintoPMOWeb.MCP.Guides do
 
     Proposals belong to a document and name the base revision that was read. They are independent candidates until human review.
 
-    Worksets are independent of projects and use the separate `workset_*` tools. \
+    Draft books (worksets) are independent of projects and use the existing `workset_*` tools. \
     They organize temporary documents around a purpose for people and agents, starting with status `open`. At the user's \
     direction, use `workset_update` to mark `completed` or reopen with `open`; \
     completion permits editing, while archiving separately makes notes read-only. \
@@ -133,9 +133,19 @@ defmodule RintoPMOWeb.MCP.Guides do
     the current value, and null clears it. The server stores this context but does \
     not itself select a workset or start work.
 
-    Cite a workset with `[title](rinto://workset/<id>)`, using the id returned by \
-    its tools. This reference opens the workset; it does not expand all its notes \
-    into a conversation. Archived worksets remain readable through their links.
+    Sketchbook is a view of a draft book document, not a separate MCP resource. Use \
+    `workset_document_create` or `workset_document_update` to save Markdown with \
+    one closed, top-level HTML fence per design, starting with `` ```html title="Design name" ``. \
+    Use self-contained HTML/CSS/JS. Designs are not saved document revisions: each \
+    revision snapshots the entire document. MCP saves the source without running it; \
+    a person opens the current document in PMO and clicks a design when the isolated \
+    preview site is configured.
+
+    Cite a draft book with `[title](rinto://workset/<id>)`, using the id returned by \
+    its tools. This reference opens the book, not a specific design. For a browser \
+    handoff, use the PMO frontend address with `/worksets/<id>/documents/<document_id>` \
+    and tell the reader which design to click. Links do not grant access or \
+    execute a design. Archived books remain readable through their links.
 
     Before following any of the workflows below, call `guide` with its name and \
     follow what it says. The guides carry the rules the tool descriptions do not: \
