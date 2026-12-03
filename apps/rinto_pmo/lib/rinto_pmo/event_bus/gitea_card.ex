@@ -98,9 +98,9 @@ defmodule RintoPMO.EventBus.GiteaCard do
     %{tag: "markdown", content: content <> closing}
   end
 
-  # Feishu rich-text literal escaping uses numeric HTML entities. Only rows
-  # with a validated destination ever enter Markdown; markup and URL syntax
-  # from the event cannot become a second destination or mention.
+  # Feishu rich-text literal escaping uses numeric HTML entities so that event
+  # text cannot become markup or a mention. Destinations are the intranet Gitea
+  # `html_url` values used as-is by decision (RINTO-115); they are not validated.
   defp literal(value) do
     Regex.replace(~r/[[:punct:][:cntrl:]]/u, value, fn char ->
       <<codepoint::utf8>> = char
@@ -109,14 +109,19 @@ defmodule RintoPMO.EventBus.GiteaCard do
   end
 
   defp actions(links) do
-    columns("default", [
-      column([action("查看运行", links["run"], "primary")]),
-      column([action("打开仓库", links["repository"], "default")])
-    ])
-  end
+    buttons =
+      for {label, key, type} <- [
+            {"查看运行", "run", "primary"},
+            {"打开仓库", "repository", "default"}
+          ],
+          url = links[key],
+          do: %{tag: "button", type: type, text: plain(label), url: url}
 
-  defp action(label, nil, _type), do: text(label)
-  defp action(label, url, type), do: %{tag: "button", type: type, text: plain(label), url: url}
+    case buttons do
+      [] -> %{tag: "note", elements: [plain("没有可用的 Gitea 跳转链接")]}
+      _ -> %{tag: "action", actions: buttons}
+    end
+  end
 
   defp columns(background, columns),
     do: %{tag: "column_set", background_style: background, columns: columns}

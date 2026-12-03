@@ -3,7 +3,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
 
   alias RintoPMO.EventBus
   alias RintoPMO.EventBus.{Attempt, Deliver, Delivery, GiteaAssociation, History, Receipt, Target}
-  alias RintoPMO.EventBus.{InboundWebhooks, ProcessEvent, Routing, Targets}
+  alias RintoPMO.EventBus.{GiteaContext, InboundWebhooks, ProcessEvent, Routing, Targets}
   alias RintoPMO.Notify
   alias RintoPMO.Notify.Bot
 
@@ -18,7 +18,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
     old = Application.get_env(:rinto_pmo, Notify, [])
     old_bases = Application.get_env(:rinto_pmo, :gitea_browser_bases, %{})
     Application.put_env(:rinto_pmo, Notify, req_options: [plug: {Req.Test, __MODULE__}])
-    bases(%{ingress => @base})
+    bases(%{})
     Req.Test.set_req_test_to_shared()
 
     on_exit(fn ->
@@ -29,7 +29,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
     %{ingress: ingress}
   end
 
-  test "the same confirmed card is patched with trusted destinations and frozen completion data",
+  test "the same confirmed card is patched with native destinations and frozen completion data",
        %{ingress: id} do
     target = target("A")
     rule([target])
@@ -49,7 +49,6 @@ defmodule RintoPMO.GiteaDeliveryTest do
              %{"查看运行" => @repo <> "/actions/runs/271", "打开仓库" => @repo},
              [
                @repo,
-               @repo <> "/commit/b5088b9089a971765f9ff8a3b92b6a8ee46124ee",
                @repo <> "/pulls/35",
                @repo <> "/actions/runs/271"
              ]
@@ -102,9 +101,9 @@ defmodule RintoPMO.GiteaDeliveryTest do
     receipt = accepted(id, event)
 
     assert %{
-             card_version: 2,
-             card_context: %{"prs" => [1, 2, 5, 8], "links" => %{}},
-             card_browser_base: @base
+             card_version: 3,
+             card_context: %{"prs" => [1, 2, 5, 8], "links" => %{"repository" => @repo}},
+             card_browser_base: nil
            } =
              Repo.get!(Receipt, receipt)
 
@@ -122,7 +121,8 @@ defmodule RintoPMO.GiteaDeliveryTest do
 
     assert %{success: 2} = drain()
     assert_receive {:feishu, "POST", _, _, _, card}
-    assert card_links(card) == {%{}, []}
+    run_url = @repo <> "/actions/runs/271"
+    assert card_links(card) == {%{"查看运行" => run_url, "打开仓库" => @repo}, [@repo, run_url]}
     assert card_json(card) =~ "PR：#1 #2 #5，共 4 个"
     refute card_json(card) =~ "private.example"
   end
@@ -161,6 +161,76 @@ defmodule RintoPMO.GiteaDeliveryTest do
     assert_receive {:feishu, "POST", _, _, _, final}
     assert card_json(final) =~ "✓ 成功"
     assert_receive_nothing()
+  end
+
+  test "historical v2 receipts replay under their snapshot base, not current config", %{
+    ingress: id
+  } do
+    bases(%{id => @base})
+    receipt = submit(id, :start)
+    as_v2(receipt, @base)
+
+    bases(%{id => "https://changed.example/gitea"})
+    assert {:ok, %{receipt_id: ^receipt, duplicate: true}} = inbound_submit(id, body(:start))
+
+    same_run = put_in(body(:start)["workflow_run"]["html_url"], @repo <> "/actions/runs/271")
+    assert {:ok, %{receipt_id: ^receipt, duplicate: true}} = inbound_submit(id, same_run)
+
+    untrusted = put_in(body(:start)["workflow_run"]["html_url"], "https://other.example/run")
+    assert {:error, :idempotency_conflict} = inbound_submit(id, untrusted)
+
+    retitled = put_in(body(:start)["workflow_run"]["display_title"], "new title")
+    assert {:error, :idempotency_conflict} = inbound_submit(id, retitled)
+    assert %{card_version: 2, card_browser_base: @base} = Repo.get!(Receipt, receipt)
+  end
+
+  test "historical v2 receipts without a base keep ignoring links when replayed", %{ingress: id} do
+    receipt = submit(id, :start)
+    refute as_v2(receipt, nil)["links"]
+
+    moved = put_in(body(:start)["workflow_run"]["html_url"], "https://other.example/run")
+    assert {:ok, %{receipt_id: ^receipt, duplicate: true}} = inbound_submit(id, moved)
+
+    assert {:error, :idempotency_conflict} =
+             inbound_submit(id, put_in(body(:start)["workflow_run"]["display_title"], "x"))
+  end
+
+  test "pending v2 deliveries keep the legacy send-time recheck of the base", %{ingress: id} do
+    rule([target("A")])
+    stub(fn conn, "POST", _ -> sent(conn, "om-v2") end)
+
+    bases(%{id => @base})
+    first = submit(id, :start)
+    as_v2(first, @base)
+
+    bases(%{})
+    assert %{success: 2} = drain()
+    assert_receive {:feishu, "POST", _, _, _, revoked}
+    assert card_links(revoked) == {%{}, []}
+    assert %{"tag" => "note"} = List.last(revoked["elements"])
+
+    bases(%{id => @base})
+    rerun = accepted(id, put_in(body(:start)["workflow_run"]["run_attempt"], 2))
+    as_v2(rerun, @base)
+    assert %{success: 2} = drain()
+    assert_receive {:feishu, "POST", _, _, _, kept}
+    run_url = @repo <> "/actions/runs/271"
+
+    assert card_links(kept) ==
+             {%{"查看运行" => run_url, "打开仓库" => @repo},
+              [@repo, @repo <> "/commit/#{commit_sha()}", @repo <> "/pulls/35", run_url]}
+  end
+
+  test "v3 replay compares the destinations supplied by the webhook", %{ingress: id} do
+    receipt = submit(id, :start)
+    assert %{card_version: 3, card_browser_base: nil} = Repo.get!(Receipt, receipt)
+    assert {:ok, %{receipt_id: ^receipt, duplicate: true}} = inbound_submit(id, body(:start))
+
+    moved_run = put_in(body(:start)["workflow_run"]["html_url"], @repo <> "/actions/runs/272")
+    assert {:error, :idempotency_conflict} = inbound_submit(id, moved_run)
+
+    moved_repo = put_in(body(:start)["repository"]["html_url"], "https://gitea.example/git/other")
+    assert {:error, :idempotency_conflict} = inbound_submit(id, moved_repo)
   end
 
   test "original message IDs are independent for attempts, inbound sources, targets and named rules",
@@ -538,10 +608,16 @@ defmodule RintoPMO.GiteaDeliveryTest do
   defp card_json(card), do: Jason.encode!(card)
 
   defp card_links(%{"elements" => elements}) do
-    [%{"columns" => [%{"elements" => rows}]}, %{"columns" => actions}] = Enum.take(elements, -2)
+    [%{"columns" => [%{"elements" => rows}]}, footer] = Enum.take(elements, -2)
+
+    actions =
+      case footer do
+        %{"tag" => "action", "actions" => actions} -> actions
+        %{"tag" => "note"} -> []
+      end
 
     buttons =
-      for %{"elements" => [%{"text" => %{"content" => text}, "url" => url}]} <- actions,
+      for %{"tag" => "button", "text" => %{"content" => text}, "url" => url} <- actions,
           into: %{},
           do: {text, url}
 
@@ -588,6 +664,42 @@ defmodule RintoPMO.GiteaDeliveryTest do
   end
 
   defp bases(bases), do: Application.put_env(:rinto_pmo, :gitea_browser_bases, bases)
+
+  # Rewrite a receipt to the shape the pre-RINTO-115 code stored: validated links
+  # from the configured base, digest over that context, base snapshotted.
+  defp as_v2(receipt_id, base) do
+    receipt = Repo.get!(Receipt, receipt_id)
+    context = GiteaContext.normalize(body(:start), receipt.payload, base)
+
+    digest =
+      :crypto.hash(
+        :sha256,
+        Jason.encode_to_iodata!([2, receipt.type, canonical(receipt.payload), canonical(context)])
+      )
+
+    Repo.update!(
+      change(receipt,
+        card_version: 2,
+        card_context: context,
+        card_browser_base: base,
+        digest: digest
+      )
+    )
+
+    context
+  end
+
+  defp canonical(map) when is_map(map) do
+    map
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {key, value} -> {key, canonical(value)} end)
+    |> Jason.OrderedObject.new()
+  end
+
+  defp canonical(list) when is_list(list), do: Enum.map(list, &canonical/1)
+  defp canonical(value), do: value
+
+  defp commit_sha, do: "b5088b9089a971765f9ff8a3b92b6a8ee46124ee"
 
   defp inbound_submit(id, body),
     do: EventBus.submit_inbound(id, [{"x-gitea-event", "workflow_run"}], body)

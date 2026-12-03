@@ -7,7 +7,21 @@ defmodule RintoPMO.GiteaContextTest do
   @repo @base <> "/Rinto/Build"
   @sha String.duplicate("abcdef1234", 4)
 
-  test "only independent native evidence produces each trusted path" do
+  test "new receipts preserve the supplied destinations without inferring paths" do
+    url = "http://ci.internal:3000/runs/88?view=summary"
+    context = normalize(put_in(body()["workflow_run"]["html_url"], url), :native)
+
+    assert context["links"] == %{
+             "repository" => @repo,
+             "run" => url,
+             "pr" => @repo <> "/pulls/35"
+           }
+
+    context = normalize(put_in(body()["workflow_run"]["html_url"], nil), :native)
+    refute context["links"]["run"]
+  end
+
+  test "legacy v2 replay uses the historical link policy" do
     context = normalize(body())
 
     assert context["links"] == %{
@@ -100,6 +114,36 @@ defmodule RintoPMO.GiteaContextTest do
       json = Jason.encode!(GiteaCard.render(payload(), context))
       if displayed, do: assert(json =~ displayed), else: refute(json =~ "耗时")
     end
+  end
+
+  test "the footer only offers buttons with trusted destinations" do
+    run = @repo <> "/actions/runs/271"
+
+    primary = %{
+      tag: "button",
+      type: "primary",
+      text: %{tag: "plain_text", content: "查看运行"},
+      url: run
+    }
+
+    secondary = %{
+      tag: "button",
+      type: "default",
+      text: %{tag: "plain_text", content: "打开仓库"},
+      url: @repo
+    }
+
+    for {links, expected} <- [
+          {%{"run" => run, "repository" => @repo}, [primary, secondary]},
+          {%{"run" => run}, [primary]},
+          {%{"repository" => @repo}, [secondary]}
+        ] do
+      card = GiteaCard.render(payload(), %{"links" => links})
+      assert List.last(card.elements) == %{tag: "action", actions: expected}
+    end
+
+    card = GiteaCard.render(payload(), %{})
+    assert %{tag: "note", elements: [%{tag: "plain_text"}]} = List.last(card.elements)
   end
 
   test "each state has a distinct label, symbol and native template" do

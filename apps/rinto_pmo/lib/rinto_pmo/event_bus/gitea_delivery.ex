@@ -84,7 +84,8 @@ defmodule RintoPMO.EventBus.GiteaDelivery do
   end
 
   defp begin_io(card, delivery, job, receipt, operation, context) do
-    context = GiteaLinks.recheck(context, receipt.inbound_webhook_id, receipt.card_browser_base)
+    policy = if receipt.card_version == 3, do: :native, else: receipt.card_browser_base
+    context = GiteaLinks.recheck(context, receipt.inbound_webhook_id, policy)
 
     if operation != "start_post" and context != card.terminal_context do
       save(card, terminal_context: context)
@@ -104,7 +105,7 @@ defmodule RintoPMO.EventBus.GiteaDelivery do
         payload: receipt.payload,
         context: context,
         inbound_id: receipt.inbound_webhook_id,
-        browser_base: receipt.card_browser_base
+        browser_base: policy
       }}}
   end
 

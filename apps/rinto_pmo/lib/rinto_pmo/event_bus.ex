@@ -14,7 +14,6 @@ defmodule RintoPMO.EventBus do
     Conversation,
     Gitea,
     GiteaContext,
-    GiteaLinks,
     InboundWebhooks,
     ProcessEvent,
     Receipt,
@@ -96,9 +95,8 @@ defmodule RintoPMO.EventBus do
   defp submit_gitea_event(id, headers, body) do
     with {:ok, event} <- Gitea.parse(headers, body) do
       key = :sha256 |> :crypto.hash("#{id}:#{event.key}") |> Base.encode16(case: :lower)
-      base = GiteaLinks.configured_base(id)
       context = &GiteaContext.normalize(body, event.payload, &1)
-      admit("external/gitea", key, event.type, event.payload, {id, base, context})
+      admit("external/gitea", key, event.type, event.payload, {id, context})
     end
   end
 
@@ -139,14 +137,13 @@ defmodule RintoPMO.EventBus do
 
   defp receipt_attrs(attrs, nil), do: Map.put(attrs, :digest, digest(attrs.type, attrs.payload))
 
-  defp receipt_attrs(attrs, {id, base, normalize}) do
-    context = normalize.(base)
+  defp receipt_attrs(attrs, {id, normalize}) do
+    context = normalize.(:native)
 
     Map.merge(attrs, %{
       inbound_webhook_id: id,
-      card_version: 2,
+      card_version: 3,
       card_context: context,
-      card_browser_base: base,
       digest: card_digest(attrs.type, attrs.payload, context)
     })
   end
@@ -188,10 +185,12 @@ defmodule RintoPMO.EventBus do
     end
   end
 
+  defp replay_digest(%Receipt{card_version: 3}, attrs, _gitea), do: attrs.digest
+
   defp replay_digest(
          %Receipt{card_version: 2, card_browser_base: base},
          attrs,
-         {_, _, normalize}
+         {_, normalize}
        ),
        do: card_digest(attrs.type, attrs.payload, normalize.(base))
 
