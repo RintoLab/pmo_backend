@@ -538,10 +538,16 @@ defmodule RintoPMO.GiteaDeliveryTest do
   defp card_json(card), do: Jason.encode!(card)
 
   defp card_links(%{"elements" => elements}) do
-    [%{"columns" => [%{"elements" => rows}]}, %{"columns" => actions}] = Enum.take(elements, -2)
+    [%{"columns" => [%{"elements" => rows}]}, footer] = Enum.take(elements, -2)
+
+    actions =
+      case footer do
+        %{"tag" => "action", "actions" => actions} -> actions
+        %{"tag" => "note"} -> []
+      end
 
     buttons =
-      for %{"elements" => [%{"text" => %{"content" => text}, "url" => url}]} <- actions,
+      for %{"tag" => "button", "text" => %{"content" => text}, "url" => url} <- actions,
           into: %{},
           do: {text, url}
 

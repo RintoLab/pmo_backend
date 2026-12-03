@@ -102,6 +102,36 @@ defmodule RintoPMO.GiteaContextTest do
     end
   end
 
+  test "the footer only offers buttons with trusted destinations" do
+    run = @repo <> "/actions/runs/271"
+
+    primary = %{
+      tag: "button",
+      type: "primary",
+      text: %{tag: "plain_text", content: "查看运行"},
+      url: run
+    }
+
+    secondary = %{
+      tag: "button",
+      type: "default",
+      text: %{tag: "plain_text", content: "打开仓库"},
+      url: @repo
+    }
+
+    for {links, expected} <- [
+          {%{"run" => run, "repository" => @repo}, [primary, secondary]},
+          {%{"run" => run}, [primary]},
+          {%{"repository" => @repo}, [secondary]}
+        ] do
+      card = GiteaCard.render(payload(), %{"links" => links})
+      assert List.last(card.elements) == %{tag: "action", actions: expected}
+    end
+
+    card = GiteaCard.render(payload(), %{})
+    assert %{tag: "note", elements: [%{tag: "plain_text"}]} = List.last(card.elements)
+  end
+
   test "each state has a distinct label, symbol and native template" do
     for {status, title, color} <- [
           {"in_progress", "◷ 已开始", "blue"},

@@ -108,7 +108,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
 RINTO_GITEA_BROWSER_BASES='{"11111111-2222-4333-8444-555555555555":"https://gitea.example/git"}'
 ```
 
-仓库、运行、根 PR 各自验证原生 `html_url` 与配置和身份的完整路径是否吻合；只使用本地构造的规范化目标。运行使用全局 ID（例如 `/git/rinto/example/actions/runs/271`，不是显示编号 `#42`）；commit 依赖已验证的仓库地址与完整 SHA；列表 PR 只显示号码，不使用 API `url`。配置缺失、非法或撤销时对应入口为纯文本。查看运行、打开仓库、commit 和 PR 均不携带凭据、不执行写操作。显示时间固定为 UTC+08:00，仅在有效且非倒置的时间对下展示实际耗时。
+仓库、运行、根 PR 各自验证原生 `html_url` 与配置和身份的完整路径是否吻合；只使用本地构造的规范化目标。运行使用全局 ID（例如 `/git/rinto/example/actions/runs/271`，不是显示编号 `#42`）；commit 依赖已验证的仓库地址与完整 SHA；列表 PR 只显示号码，不使用 API `url`。配置缺失、非法或撤销时，详情行保留纯文本，底部不显示无目标的按钮；两个目标都不可用时显示提示。生产 Compose 的 `PMO_BACKEND_ENV` 使用 raw 格式，JSON 值不要加外层单引号，例如 `RINTO_GITEA_BROWSER_BASES={"11111111-2222-4333-8444-555555555555":"https://gitea.example/git"}`。查看运行、打开仓库、commit 和 PR 均不携带凭据、不执行写操作。显示时间固定为 UTC+08:00，仅在有效且非倒置的时间对下展示实际耗时。
 
 对于同一入口、仓库、运行 ID、重跑序号、规则（包括 legacy 桶）和目标绑定版本，开始卡的飞书 `message_id` 随成功记录一起持久化；正常完成 PATCH 原卡而不重发。各阶段仍各自匹配规则，不跨规则或绑定更新；完成先到时独立建终态并抑制后来匹配的开始卡。在途开始结算后再决定更新或新建。没有可用开始卡，或已确认更新未执行（确定拒绝或明确临时失败的预算耗尽）且原绑定仍允许发送，才用同一完成 delivery UUID 独立发送一次终态投递意图。超时、连接中断、5xx 等未知结果只重试原 ID；最后仍未知为 `unconfirmed`，不补发、不准手动重试。PATCH 和独立 POST 各最多五次自动尝试，使用连续的同一投递历史；只允许确定失败沿持久模式在原绑定重试。普通 webhook 和其他卡片不调用 PATCH。
 
