@@ -4,16 +4,15 @@ defmodule RintoPMO.Actors do
 
   ## Who is calling
 
-  `authenticate/1` decides whether a request is answered at all, and is the
-  only way anything upstream learns who is making one. It is deliberately
-  small: this system has one person in it, so there is no session to establish
-  and nothing to expire.
+  `authenticate/1` resolves the human REST and WebSocket identity. The same
+  check is used to manage MCP tokens over HTTP. Business MCP resolves
+  a separate per-credential identity in `RintoPMO.MCPCredentials`.
 
   ## The token is configuration, not data
 
   One token, agreed in advance, given to the server as `RINTO_TOKEN` and
   written by hand into the configuration of everything that calls it -- the
-  MCP client, the editor, the browser. Nothing here issues, stores, or hands one out.
+  editor or browser. Nothing here issues, stores, or hands one out.
 
   That is what the shape of this system actually is. A token cannot be
   *distributed* from here: every client keeps its own copy in its own config

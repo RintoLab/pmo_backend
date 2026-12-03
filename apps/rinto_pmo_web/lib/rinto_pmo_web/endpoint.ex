@@ -1,6 +1,8 @@
 defmodule RintoPMOWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :rinto_pmo_web
 
+  alias RintoPMOWeb.Plugs.CredentialIngress
+
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.
@@ -52,7 +54,8 @@ defmodule RintoPMOWeb.Endpoint do
   end
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+  plug RintoPMOWeb.Plugs.CredentialIngress
+  plug :instrument_request
 
   plug RintoPMOWeb.Plugs.NotifyRequest
 
@@ -65,4 +68,15 @@ defmodule RintoPMOWeb.Endpoint do
   plug Plug.Head
   plug Plug.Session, @session_options
   plug RintoPMOWeb.Router
+
+  # Plug.Telemetry observes resp_body before the adapter sends it. The signing
+  # response must never be published as event metadata.
+  @request_telemetry Plug.Telemetry.init(event_prefix: [:phoenix, :endpoint])
+  defp instrument_request(conn, _opts) do
+    if CredentialIngress.surface(conn) == :management do
+      conn
+    else
+      Plug.Telemetry.call(conn, @request_telemetry)
+    end
+  end
 end

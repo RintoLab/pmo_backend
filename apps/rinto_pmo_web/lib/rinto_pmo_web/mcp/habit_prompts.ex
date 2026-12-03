@@ -4,15 +4,21 @@ defmodule RintoPMOWeb.MCP.HabitPrompts do
   alias FastestMCP.Error
   alias RintoPMO.Knowledge.Input
 
+  @review "review_habit_candidates"
+  @prepare "prepare_skill"
+
+  @doc "RINTO-91's authenticated guidance templates; neither reads nor writes PMO data."
+  def guidance?(name), do: name in [@review, @prepare]
+
   def register(server) do
     server
-    |> FastestMCP.add_prompt("review_habit_candidates", &review/1,
+    |> FastestMCP.add_prompt(@review, &review/1,
       description: "Review a retrospective source for evidenced, non-duplicate habit candidates.",
       arguments: [
         {"source", "Stable reference to the retrospective issue, comment or document.", true}
       ]
     )
-    |> FastestMCP.add_prompt("prepare_skill", &prepare/1,
+    |> FastestMCP.add_prompt(@prepare, &prepare/1,
       description: "Draft a skill from selected habit IDs; do not publish it.",
       arguments: [{"habit_ids", "Comma-separated UUIDs of the candidate habits.", true}]
     )

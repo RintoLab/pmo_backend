@@ -53,7 +53,7 @@ if System.get_env("SHELL") in [nil, ""] do
   System.put_env("SHELL", "/bin/sh")
 end
 
-# The token every request carries. It is agreed in advance rather than issued:
+# The human REST/WS token. It is agreed in advance rather than issued:
 # the same value goes here and into the configuration of each thing that calls
 # this API, because there is no way to distribute it from here -- every client
 # reads its own copy from its own file. See `RintoPMO.Actors`.

@@ -25,7 +25,7 @@
 
 ## 提出修改
 
-`doc_propose` 使用文档 ID 和刚才实际阅读的 `base_revision_id` 提交独立候选。待审提案不会因下一次提交被自动替换；按文档和提案 ID 进行人工审阅。不能临提交时仅查新 revision 来替换旧值。传 `agent_id` 为你自己的 Multica agent ID，可用 `actor_list` 查已同步且可用（`source: multica`、`enabled: true`）的记录；无法确认时不要猜测或冒用别人的 ID。
+`doc_propose` 使用文档 ID 和刚才实际阅读的 `base_revision_id` 提交独立候选。待审提案不会因下一次提交被自动替换；按文档和提案 ID 进行人工审阅。不能临提交时仅查新 revision 来替换旧值。提案以当前 MCP 凭据所属的 Multica agent 署名。无需传 `agent_id`；旧客户端若传，必须与凭据归属一致，不可代其他 agent 署名。
 
 每次只选一种输入：
 

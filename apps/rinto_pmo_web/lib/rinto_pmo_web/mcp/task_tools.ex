@@ -173,7 +173,8 @@ defmodule RintoPMOWeb.MCP.TaskTools do
         title: "Update a task",
         description:
           "Changes the fields a task write may change. Absent fields are left alone and " <>
-            "an explicit null clears. Status moves only through start, complete, cancel and " <>
+            "an explicit null clears. This includes changing `assignee_id`. " <>
+            "Status moves only through start, complete, cancel and " <>
             "reopen; `priority` and `requirement_id` are not writable.",
         input_schema: object(Map.put(@writable_properties, "task_id", @task_id), ["task_id"])
       ),

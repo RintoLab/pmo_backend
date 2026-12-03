@@ -1,5 +1,5 @@
 defmodule RintoPMOWeb.MCP.ServerTest do
-  use RintoPMOWeb.ConnCase, async: true
+  use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
 
@@ -138,7 +138,11 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert Enum.sort(Enum.map(tools, & &1["name"])) == Toolsets.names(toolset)
 
         conn =
-          mcp_request(build_conn() |> authenticate(), Toolsets.path(toolset), "server/discover")
+          mcp_request(
+            build_conn() |> mcp_authenticate(),
+            Toolsets.path(toolset),
+            "server/discover"
+          )
 
         assert %{"result" => result} = json_response(conn, 200)
         instructions = result["instructions"]
@@ -267,7 +271,6 @@ defmodule RintoPMOWeb.MCP.ServerTest do
           "arguments" => %{
             "document_id" => UUIDv7.generate(),
             "base_revision_id" => UUIDv7.generate(),
-            "agent_id" => UUIDv7.generate(),
             "title" => "New",
             "body" => "x"
           }

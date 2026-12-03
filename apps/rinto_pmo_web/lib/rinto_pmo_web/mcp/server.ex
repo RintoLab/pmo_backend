@@ -23,6 +23,7 @@ defmodule RintoPMOWeb.MCP.Server do
 
   alias RintoPMOWeb.MCP.ActorTools
   alias RintoPMOWeb.MCP.Caller
+  alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.Guides
   alias RintoPMOWeb.MCP.HabitPrompts
@@ -40,6 +41,8 @@ defmodule RintoPMOWeb.MCP.Server do
   @doc "The definition of the server a `RintoPMOWeb.MCP.ToolsetServer` module serves."
   @spec build(module(), atom(), keyword()) :: FastestMCP.Server.t()
   def build(module, toolset, opts) do
+    aliases = ReviewTools.aliases()
+
     opts
     |> Keyword.put_new(:metadata, %{
       title: "Rinto (#{Toolsets.label(toolset)})",
@@ -52,6 +55,8 @@ defmodule RintoPMOWeb.MCP.Server do
     |> Keyword.put_new(:mask_error_details, true)
     |> module.base_server()
     |> FastestMCP.add_auth(&Caller.authenticate/2)
+    |> FastestMCP.add_transform(&Capabilities.filter(&1, &2, aliases))
+    |> FastestMCP.add_middleware(&Capabilities.describe_registry/2)
     |> Guides.register(toolset)
     |> HabitPrompts.register()
     |> ActorTools.register(toolset)

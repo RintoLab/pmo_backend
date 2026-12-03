@@ -13,8 +13,9 @@ info:
     in advance, given to the server as `RINTO_TOKEN` and written by hand into
     the configuration of each client that calls it. Nothing hands it out and
     nothing rotates it -- rotating means changing the agreed value and
-    restarting what holds it. There is correspondingly no endpoint that returns
-    or replaces a token.
+    restarting what holds it. No endpoint returns or replaces the REST token.
+    MCP token management uses the same human REST Bearer without an additional source IP restriction.
+    The per-actor MCP credentials issued through it do not authenticate to REST.
 
 
     This system assumes a single person operating it, so one token is all of
@@ -1903,6 +1904,105 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "404":
           "$ref": "#/components/responses/NotFound"
+  /mcp-tokens/catalog:
+    get:
+      tags: [MCP Tokens]
+      operationId: getMcpTokenCatalog
+      summary: List eligible human and agent actors and the current MCP capability catalog
+      description: Requires the existing human REST Bearer token; no source IP allowlist is required.
+      responses:
+        "200":
+          description: Catalog; unregistered protocol collections are empty arrays
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [actors, tools, resources, resource_templates]
+                properties:
+                  actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
+                  tools: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
+                  resources: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
+                  resource_templates: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/McpTokenUnavailable"}
+  /mcp-tokens:
+    get:
+      tags: [MCP Tokens]
+      operationId: listMcpTokens
+      summary: List public credential metadata, including revoked credentials
+      responses:
+        "200":
+          description: Public metadata only
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens]
+                properties:
+                  tokens: {type: array, items: {$ref: "#/components/schemas/McpTokenCredential"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/McpTokenUnavailable"}
+    post:
+      tags: [MCP Tokens]
+      operationId: issueMcpToken
+      summary: Issue a credential with an explicit, immutable grant set
+      description: Do not auto-retry. If the response is lost, locate and revoke the public ID before reissuing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [actor_id, capability_keys]
+              properties:
+                actor_id:
+                  type: string
+                  format: uuid
+                  description: Enabled, unarchived human owner or synchronized Multica agent from the catalog.
+                capability_keys:
+                  type: array
+                  uniqueItems: true
+                  items: {type: string}
+                  description: Canonical keys from the catalog, never an alias or wildcard. Empty grants nothing.
+      responses:
+        "201":
+          description: A one-time secret; never returned by another request
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credential, token]
+                properties:
+                  credential: {$ref: "#/components/schemas/McpTokenCredential"}
+                  token: {type: string}
+        "400":
+          description: Malformed JSON
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+        "503": {$ref: "#/components/responses/McpTokenUnavailable"}
+  /mcp-tokens/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    delete:
+      tags: [MCP Tokens]
+      operationId: revokeMcpToken
+      summary: Permanently revoke an issued credential by public ID
+      responses:
+        "204":
+          description: Revoked; the next MCP request using this credential is rejected
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/McpTokenUnavailable"}
   /actors:
     get:
       tags: [Actors]
@@ -5669,6 +5769,11 @@ components:
         type: string
         format: uuid
   responses:
+    McpTokenUnavailable:
+      description: MCP credential management is temporarily unavailable
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/APIError"}
     PublishWebhookRule:
       description: Rule metadata with the destination host
       content:
@@ -5818,6 +5923,38 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
   schemas:
+    McpTokenActor:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+    McpTokenEligibleActor:
+      allOf:
+        - $ref: "#/components/schemas/McpTokenActor"
+        - type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [human, agent]}
+    McpCapability:
+      type: object
+      required: [key, kind, name, description, aliases]
+      properties:
+        key: {type: string}
+        kind: {type: string, enum: [tool, resource, resource_template]}
+        name: {type: string}
+        description: {type: string}
+        aliases: {type: array, items: {type: string}}
+    McpTokenCredential:
+      type: object
+      required: [id, actor, capability_keys, status, issued_at, revoked_at]
+      properties:
+        id: {type: string, format: uuid}
+        actor: {$ref: "#/components/schemas/McpTokenActor"}
+        capability_keys: {type: array, items: {type: string}}
+        status: {type: string, enum: [active, actor_unavailable, revoked]}
+        issued_at: {type: string, format: date-time}
+        revoked_at: {type: string, format: date-time, nullable: true}
     PublishWebhookRuleInput:
       type: object
       properties:

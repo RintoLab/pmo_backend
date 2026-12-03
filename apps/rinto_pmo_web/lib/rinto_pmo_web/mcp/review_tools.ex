@@ -6,9 +6,15 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
 
   def register(server, toolset), do: Tool.register(server, tools(), toolset)
 
+  def aliases do
+    Map.new(WorksetTools.tools(), fn tool -> {alias_name(tool.name), tool.name} end)
+  end
+
+  defp alias_name(name), do: String.replace_prefix(name, "workset_", "review_")
+
   def tools do
     Enum.map(WorksetTools.tools(), fn tool ->
-      name = String.replace_prefix(tool.name, "workset_", "review_")
+      name = alias_name(tool.name)
 
       opts =
         tool.opts

@@ -1,34 +1,45 @@
 defmodule RintoPMOWeb.MCP.Caller do
-  @moduledoc """
-  The authenticated PMO actor for an MCP request.
+  @moduledoc "Turns the current request's grant record into the MCP actor and credential principal."
 
-  The token is the one `/api/v1` takes, checked the same way
-  (`RintoPMO.Actors.authenticate/1`). It is not a plug in a pipeline because a plug that halts
-  hides the `WWW-Authenticate` challenge MCP clients expect; FastestMCP answers
-  the 401 itself when this refuses.
-
-  """
-
-  alias RintoPMO.Actors
-  @type t :: %{actor: Actors.Actor.t()}
+  alias RintoPMO.{Actors, MCPCredentials}
 
   @doc false
-  def authenticate(input, _ctx) do
-    with "Bearer " <> token <- Map.get(input, "authorization") || "",
-         {:ok, actor} <- Actors.authenticate(String.trim(token)) do
-      {:ok,
-       %{
-         principal: %{"sub" => actor.id},
-         auth: %{actor: actor}
-       }}
-    else
-      {:error, code} when code in [:token_not_configured, :human_actor_missing] ->
-        {:error, {:unauthorized, RintoPMOWeb.ErrorJSON.render("401.json", %{code: code}).message}}
-
-      _missing_or_wrong ->
-        {:error, :unauthorized}
+  def authenticate(input, _context) do
+    case input do
+      %{"assigns" => %{"mcp_authorization" => authorization}} -> result(authorization)
+      %{"authorization" => header} -> header |> lookup() |> result()
+      _no_credentials -> {:error, :unauthorized}
     end
   end
+
+  @doc false
+  def lookup(header) do
+    header
+    |> bearer()
+    |> MCPCredentials.authenticate()
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :unavailable}
+  end
+
+  defp bearer(<<scheme::binary-size(6), " ", token::binary>>) do
+    if String.downcase(scheme, :ascii) == "bearer", do: token
+  end
+
+  defp bearer(_header), do: nil
+
+  defp result({:ok, grant}) do
+    {:ok,
+     %{
+       principal: %{"sub" => grant.credential_id},
+       auth: %{actor: grant.actor, credential_id: grant.credential_id},
+       capabilities: grant.capability_keys
+     }}
+  end
+
+  defp result({:error, :unauthorized}), do: {:error, :unauthorized}
+
+  defp result({:error, :unavailable}),
+    do: {:error, {:internal_error, "MCP authentication is temporarily unavailable"}}
 
   @doc "The actor the request's token names."
   @spec actor(FastestMCP.Context.t()) :: Actors.Actor.t()

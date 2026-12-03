@@ -1,5 +1,5 @@
 defmodule RintoPMOWeb.MCP.RequirementToolsTest do
-  use RintoPMOWeb.ConnCase, async: true
+  use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
 
