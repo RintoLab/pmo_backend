@@ -14,7 +14,10 @@ defmodule RintoPMOWeb.PrototypePreview.Listener do
       {:ok, %Settings{port: port} = settings} ->
         [
           {Bandit,
-           plug: {__MODULE__, settings}, ip: {127, 0, 0, 1}, port: port, startup_log: false}
+           plug: {__MODULE__, settings},
+           ip: Settings.bind_ip!(settings),
+           port: port,
+           startup_log: false}
         ]
 
       _ ->

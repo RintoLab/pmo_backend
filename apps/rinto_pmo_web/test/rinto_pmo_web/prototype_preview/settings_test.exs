@@ -25,6 +25,37 @@ defmodule RintoPMOWeb.PrototypePreview.SettingsTest do
              Settings.build!(local)
   end
 
+  test "only the opted-in development instance can use paired hosts under the dev wildcard" do
+    paired = [
+      origin: "https://sample-preview.dev.kenton.wang",
+      frame_origin: "https://sample.dev.kenton.wang",
+      api_host: "sample.dev.kenton.wang",
+      port: 4101
+    ]
+
+    assert_raise RuntimeError, ~r/must not share a cookie domain/, fn ->
+      Settings.build!(paired)
+    end
+
+    dev = Keyword.put(paired, :dev_instance, "sample")
+
+    assert %Settings{dev_instance: "sample", host: "sample-preview.dev.kenton.wang"} =
+             Settings.build!(dev)
+
+    for invalid <- [
+          [origin: "https://sample.dev.kenton.wang"],
+          [origin: "https://another-preview.dev.kenton.wang"],
+          [origin: "https://sample-preview.dev.kenton.wang:9443"],
+          [frame_origin: "https://other.dev.kenton.wang"],
+          [api_host: "sample-preview.dev.kenton.wang"],
+          [api_host: "api.kenton.wang"]
+        ] do
+      assert_raise RuntimeError, ~r/needs the HTTPS frame and preview hosts/, fn ->
+        Settings.build!(Keyword.merge(dev, invalid))
+      end
+    end
+  end
+
   test "wrong schemes or paths and PMO cookie domains cannot enable the listener" do
     for origin <- ["http://preview.test", "https://preview.test/path", "https://preview.test?q=1"] do
       assert_raise RuntimeError, ~r/RINTO_PROTOTYPE_PREVIEW_ORIGIN/, fn ->

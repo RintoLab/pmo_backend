@@ -1,6 +1,6 @@
 # Isolated backend development pairing
 
-Use this on a **trusted Docker host** with Docker Compose (`up --build --wait`) and Git. It does not replace `mise run dev` or any production deployment. Use a unique Compose project and instance for every backend. Never attach this dev API or its Tidewave routes to public preview ingress; a business preview must not forward Tidewave paths. Tidewave can execute code as the dev server process. Loopback is not a multi-tenant authorization boundary; if the host is not trusted, stop and arrange an authorized private environment rather than opening a port.
+Use this on a **trusted Docker host** with Docker Compose (`up --build --wait`) and Git. It does not replace `mise run dev` or any production deployment. Use a unique Compose project and instance for every backend. Never expose the development API or Tidewave on preview ingress; in the optional prototype overlay only the static listener may bind its ingress interface. Tidewave can execute code as the dev server process. Loopback is not a multi-tenant authorization boundary; if the host is not trusted, stop and arrange an authorized private environment rather than opening a port.
 
 ## Agree on the pairing
 
@@ -39,6 +39,32 @@ docker compose -p pmo-be-task17-main -f deploy/dev/compose.dev.yaml \
 ```
 
 Confirm exactly one running, healthy API container and one `127.0.0.1:<port>` mapping (port in 1–65535). With the same `-p`, `-f` and `--env-file`, get the generation from `docker compose … ps -q api` (first 12 characters of its container ID). If any result is absent, ambiguous or unhealthy, stop. The provider records the Compose project, instance ID, source SHA, generation, private MCP URL, one distinguishing result from a real tool call, and the cleanup owner in the consuming task's handoff. Do not give a source-only caller Docker access or business credentials. When the service must outlive the provider's run, record how it is supervised, where to find its logs (`docker compose … logs api`), and how to stop only that project. Detached Compose survives the shell exit; do not promise survival across a host or Docker restart.
+
+## Optional: workset prototype previews through Traefik
+
+On the trusted development host, add the optional overlay after the base file:
+
+```sh
+docker compose -p pmo-be-task17-main -f deploy/dev/compose.dev.yaml \
+  -f deploy/dev/compose.preview.yaml --env-file .env.compose.task17-main up --build --wait
+```
+
+Use the same two files for rebuild and cleanup. For this overlay the instance
+ID may contain up to 55 characters, so the `-preview` hostname label fits.
+The template sets the allowed embedding origin to
+`https://<instance>.dev.kenton.wang`; run the matching frontend there. It
+registers only `https://<instance>-preview.dev.kenton.wang/p/…` with the
+existing Traefik `preview` entrypoint. The wildcard DNS and trusted HTTPS
+termination must already be provisioned. There is no host port for `4101`.
+
+The API/Tidewave listener still binds only the instance's pairing address in
+this overlay. The static listener binds only the ingress interface; it does
+not route API or Tidewave requests. The grant signing key is fresh on restart.
+PMO credentials must be host-only: a cookie scoped to the shared parent can
+reach both hostnames, so verify actual browser requests when doing integration
+tests. The development exception requires two distinct HTTPS hostnames for the
+same instance and does not apply in production. Do not log grant paths at the
+outer HTTPS proxy.
 
 ## Register Tidewave in your MCP client (private HTTP)
 

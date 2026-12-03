@@ -1,0 +1,29 @@
+# Optional overlay for the trusted *.dev.kenton.wang Traefik host.
+# Start with -f compose.dev.yaml -f compose.preview.yaml.
+services:
+  api:
+    environment:
+      RINTO_PROTOTYPE_DEV_INSTANCE: "${PMO_DEV_INSTANCE:?set a distinct sandbox instance ID}"
+      RINTO_PROTOTYPE_FRAME_ORIGIN: "https://${PMO_DEV_INSTANCE}.dev.kenton.wang"
+      RINTO_PROTOTYPE_PREVIEW_ORIGIN: "https://${PMO_DEV_INSTANCE}-preview.dev.kenton.wang"
+    networks:
+      pairing:
+        # The existing loopback mapping for port 4000 still goes to pairing.
+        gw_priority: 1
+      preview-ingress:
+        aliases: ["preview-${PMO_DEV_INSTANCE}"]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=preview-ingress"
+      - "traefik.http.routers.pmo-${PMO_DEV_INSTANCE}-prototype.rule=Host(`${PMO_DEV_INSTANCE}-preview.dev.kenton.wang`) && PathPrefix(`/p/`)"
+      - "traefik.http.routers.pmo-${PMO_DEV_INSTANCE}-prototype.entrypoints=preview"
+      - "traefik.http.routers.pmo-${PMO_DEV_INSTANCE}-prototype.service=pmo-${PMO_DEV_INSTANCE}-prototype"
+      - "traefik.http.routers.pmo-${PMO_DEV_INSTANCE}-prototype.observability.accesslogs=false"
+      - "traefik.http.services.pmo-${PMO_DEV_INSTANCE}-prototype.loadbalancer.server.port=4101"
+    healthcheck:
+      # Keep the loopback Host header Tidewave expects while dialing pairing.
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "--max-time", "3", "--connect-to", "localhost:4000:api-${PMO_DEV_INSTANCE}:4000", "http://localhost:4000/tidewave/config"]
+
+networks:
+  preview-ingress:
+    external: true

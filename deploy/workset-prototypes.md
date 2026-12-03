@@ -87,7 +87,13 @@ Run `mise run dev` on the backend after running the Ecto migrations. The preview
 listener binds only loopback IPv4. The single permitted frontend origin includes
 its port and must match the actual embedding page.
 
-For a future deployment (not part of RINTO-112), the preview origin must be
+For a temporary Docker + Traefik integration instance, see the
+[development overlay](dev/README.md#optional-workset-prototype-previews-through-traefik).
+That explicit development-only profile permits the paired HTTPS hosts under
+`*.dev.kenton.wang` and verifies the browser sends no PMO credentials. Outside
+this profile the listener still binds to loopback.
+
+For production deployment (not part of RINTO-112), the preview origin must be
 HTTPS on a dedicated cookie domain distinct from **both** the frontend and API.
 Settings reject shared DNS suffixes conservatively and the grant endpoint also
 checks the incoming API host. A trusted proxy would expose only the dedicated
