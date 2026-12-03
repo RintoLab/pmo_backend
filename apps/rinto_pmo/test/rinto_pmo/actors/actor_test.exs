@@ -54,6 +54,14 @@ defmodule RintoPMO.Actors.ActorTest do
     end
   end
 
+  test "only human avatars may be edited through actor changesets" do
+    non_human = build(:actor, kind: :ai)
+    changeset = Actor.changeset(non_human, %{avatar_url: "https://example.test/avatar.png"})
+
+    refute changeset.valid?
+    assert errors_on(changeset, :avatar_url) == ["can only be set for a human actor"]
+  end
+
   test "is global and contains no project association, runtime configuration or credential" do
     fields = Actor.__schema__(:fields)
 

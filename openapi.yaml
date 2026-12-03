@@ -6981,12 +6981,13 @@ components:
       enum: [human, ai]
     Actor:
       type: object
-      required: [id, kind, name, enabled, default]
+      required: [id, kind, name, enabled, default, avatar_url]
       properties:
         id: {type: string, format: uuid}
         kind: {$ref: "#/components/schemas/ActorKind"}
         name: {type: string}
         description: {type: string, nullable: true}
+        avatar_url: {type: string, format: uri, nullable: true}
         enabled: {type: boolean}
         default:
           type: boolean
@@ -7001,6 +7002,11 @@ components:
         kind: {$ref: "#/components/schemas/ActorKind"}
         name: {type: string}
         description: {type: string, nullable: true}
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          description: For human actors only. Absolute HTTP or HTTPS URL without credentials.
         enabled: {type: boolean, default: true}
       additionalProperties: false
     ActorUpdateInput:
@@ -7012,6 +7018,11 @@ components:
           description: May be supplied unchanged; changing it is rejected.
         name: {type: string}
         description: {type: string, nullable: true}
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          description: For human actors only. Absolute HTTP or HTTPS URL without credentials. Omit to keep the current avatar; send null to clear it.
         enabled: {type: boolean}
       additionalProperties: false
     ActorResponse:

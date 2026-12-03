@@ -16,6 +16,7 @@ defmodule RintoPMO.Actors.Actor do
     field :kind, Ecto.Enum, values: [:human, :ai]
     field :name, :string
     field :description, :string
+    field :avatar_url, :string
     field :enabled, :boolean, default: true
     field :default, :boolean, default: false
 
@@ -25,9 +26,10 @@ defmodule RintoPMO.Actors.Actor do
   @doc false
   def changeset(%__MODULE__{} = actor \\ %__MODULE__{}, attrs) do
     actor
-    |> cast(attrs, [:kind, :name, :description, :enabled])
+    |> cast(attrs, [:kind, :name, :description, :enabled, :avatar_url])
     |> validate_required([:kind, :name, :enabled])
     |> validate_kind(actor.kind)
+    |> validate_avatar()
   end
 
   @doc "The stand-in for an AI nobody named, created only by setup."
@@ -38,6 +40,25 @@ defmodule RintoPMO.Actors.Actor do
     |> put_change(:kind, :ai)
     |> put_change(:default, true)
     |> unique_constraint(:default, name: :actors_one_default)
+  end
+
+  defp validate_avatar(changeset) do
+    kind = get_field(changeset, :kind)
+
+    validate_change(changeset, :avatar_url, fn
+      :avatar_url, _url when kind != :human ->
+        [avatar_url: "can only be set for a human actor"]
+
+      :avatar_url, url ->
+        case URI.new(url) do
+          {:ok, %URI{scheme: scheme, host: host, userinfo: nil}}
+          when scheme in ["http", "https"] and is_binary(host) and host != "" ->
+            []
+
+          _invalid ->
+            [avatar_url: "must be an absolute HTTP or HTTPS URL without credentials"]
+        end
+    end)
   end
 
   defp validate_kind(changeset, nil), do: changeset

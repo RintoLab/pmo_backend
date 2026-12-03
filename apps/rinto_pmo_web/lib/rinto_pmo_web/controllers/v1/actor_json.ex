@@ -16,6 +16,7 @@ defmodule RintoPMOWeb.V1.ActorJSON do
       kind: actor.kind,
       name: actor.name,
       description: actor.description,
+      avatar_url: actor.avatar_url,
       enabled: actor.enabled,
       default: actor.default,
       inserted_at: actor.inserted_at,
