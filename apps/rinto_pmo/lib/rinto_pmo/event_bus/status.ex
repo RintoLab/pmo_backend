@@ -63,8 +63,7 @@ defmodule RintoPMO.EventBus.Status do
   end
 
   def delivery(d, job, logical_id) do
-    state =
-      if d.outcome in ["succeeded", "failed", "unconfirmed"], do: d.outcome, else: schedule(job)
+    state = delivery_state(d, job)
 
     %{
       delivery_id: d.id,
@@ -79,6 +78,22 @@ defmodule RintoPMO.EventBus.Status do
       next_attempt_at: if(state in ["pending", "retrying"], do: next_attempt(job))
     }
   end
+
+  defp delivery_state(%Delivery{outcome: outcome}, _job)
+       when outcome in ["succeeded", "failed", "unconfirmed"],
+       do: outcome
+
+  # The last worker can crash after the send fence but before storing a reply.
+  # Oban may discard/prune that job without invoking another attempt.
+  defp delivery_state(%Delivery{uncertain: true, job_attempt: attempt}, job)
+       when not is_nil(attempt) do
+    case schedule(job) do
+      state when state in ["pending", "retrying"] -> state
+      _inactive -> "unconfirmed"
+    end
+  end
+
+  defp delivery_state(_delivery, job), do: schedule(job)
 
   defp schedule(%{state: state}) when state in ["cancelled", "discarded"], do: "stopped"
   defp schedule(%{state: "retryable"}), do: "retrying"

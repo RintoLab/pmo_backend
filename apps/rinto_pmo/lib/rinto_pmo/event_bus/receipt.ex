@@ -8,6 +8,9 @@ defmodule RintoPMO.EventBus.Receipt do
     field :event_id, :string
     field :type, :string
     field :payload, :map
+    field :card_version, :integer
+    field :card_context, :map
+    field :card_browser_base, :string
     field :digest, :binary
     field :accepted_at, :utc_datetime_usec
     field :job_id, :integer

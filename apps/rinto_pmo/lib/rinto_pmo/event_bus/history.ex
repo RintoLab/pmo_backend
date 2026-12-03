@@ -4,6 +4,7 @@ defmodule RintoPMO.EventBus.History do
 
   alias RintoPMO.EventBus.{
     Attempt,
+    BotChannel,
     Deliver,
     Delivery,
     Instance,
@@ -150,6 +151,7 @@ defmodule RintoPMO.EventBus.History do
       Repo.update!(
         Ecto.Changeset.change(d,
           job_id: job.id,
+          job_attempt: nil,
           attempt_offset: d.attempts,
           outcome: "pending",
           reason: nil
@@ -164,6 +166,10 @@ defmodule RintoPMO.EventBus.History do
   end
 
   defp retry_failed(_), do: {:error, :not_retryable}
+
+  defp retry_target?(%Delivery{channel: "feishu", target_id: id, job_attempt: attempt})
+       when not is_nil(attempt),
+       do: Targets.lock_selected_bots([id]) != [] and BotChannel.binding_ready?(id)
 
   defp retry_target?(%Delivery{channel: "feishu", target_id: id}),
     do: Targets.lock_selected_bots([id]) != []

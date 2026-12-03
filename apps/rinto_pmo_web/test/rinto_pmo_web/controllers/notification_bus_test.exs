@@ -364,7 +364,14 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert %{status: 409, body: %{"error" => %{"code" => "idempotency_conflict"}}} =
              gitea_post(url, gitea_event("completed", "failure"), "workflow_run")
 
-    assert_gitea_delivery(done, target_id, @gitea_completed, "成功")
+    assert %{success: 2, failure: 0} = drain()
+    assert_receive {:patch_card, "om-fake", card}
+    assert_gitea_card(card, "成功")
+    assert Jason.encode!(card) =~ "耗时 2 分 34 秒"
+
+    assert [%{"target_id" => ^target_id, "state" => "succeeded", "attempts" => 1}] =
+             status(done)["deliveries"]
+
     refute_received {:card, _, _, _}
 
     # Gitea reuses the run ID for a rerun. No prior start is required for any result.
@@ -1102,6 +1109,11 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
       assert_receive {:hook, ^receiver, %{"type" => ^type} = envelope, [^delivery_id]}
       assert Enum.sort(Map.keys(envelope)) == ~w(event_id payload source type)
+
+      if type in [@gitea_started, @gitea_completed] do
+        assert Enum.sort(Map.keys(envelope["payload"])) ==
+                 ~w(repository run_attempt run_id status workflow)
+      end
     end
 
     refute_received {:hook, _, _, _}
@@ -1147,8 +1159,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert %{success: 2} = drain()
     assert_receive {:card, "A", delivery_id, card}
 
-    assert card_text(card, "Gitea Actions · #{label}") ==
-             "仓库：rinto/example\n工作流：CI\n运行：271"
+    assert_gitea_card(card, label)
 
     assert %{
              "processing" => %{"state" => "matched"},
@@ -1158,6 +1169,23 @@ defmodule RintoPMOWeb.NotificationBusTest do
            } = status(id)
 
     assert Repo.get!(RintoPMO.EventBus.Receipt, id).type == type
+  end
+
+  defp assert_gitea_card(card, label) do
+    assert %{
+             "config" => %{"update_multi" => true},
+             "header" => %{"title" => %{"tag" => "plain_text", "content" => header}},
+             "elements" => [
+               %{"text" => %{"content" => "Example commit title (not the workflow name)"}},
+               %{"text" => %{"content" => "工作流：CI"}},
+               %{"columns" => [%{"elements" => rows}]},
+               %{"columns" => [_, _]}
+             ]
+           } = card
+
+    assert String.ends_with?(header, " " <> label)
+    assert Enum.any?(rows, &match?(%{"text" => %{"content" => "仓库：rinto/example"}}, &1))
+    assert Enum.any?(rows, &match?(%{"text" => %{"content" => "运行：#42 · ID 271" <> _}}, &1))
   end
 
   defp register(attrs),
@@ -1366,6 +1394,15 @@ defmodule RintoPMOWeb.NotificationBusTest do
           send(parent, {:card, bot, uuid, Jason.decode!(card)})
 
           message_result(conn, bot, counter, failure)
+
+        "/open-apis/im/v1/messages/" <> message_id ->
+          assert conn.method == "PATCH"
+          {:ok, body, conn} = Plug.Conn.read_body(conn)
+          assert %{"content" => content} = body = Jason.decode!(body)
+          assert map_size(body) == 1
+          send(parent, {:patch_card, message_id, Jason.decode!(content)})
+
+          Req.Test.json(conn, %{code: 0, data: %{}})
       end
     end)
   end

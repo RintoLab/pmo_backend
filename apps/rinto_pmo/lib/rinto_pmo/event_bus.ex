@@ -13,6 +13,8 @@ defmodule RintoPMO.EventBus do
   alias RintoPMO.EventBus.{
     Conversation,
     Gitea,
+    GiteaContext,
+    GiteaLinks,
     InboundWebhooks,
     ProcessEvent,
     Receipt,
@@ -82,45 +84,60 @@ defmodule RintoPMO.EventBus do
 
   defp submit_gitea_event(id, headers, body) do
     with {:ok, event} <- Gitea.parse(headers, body) do
-      # Record the ingress ID for routing only; retain the original replay key and envelope.
       key = :sha256 |> :crypto.hash("#{id}:#{event.key}") |> Base.encode16(case: :lower)
-      admit("external/gitea", key, event.type, event.payload, id)
+      base = GiteaLinks.configured_base(id)
+      context = &GiteaContext.normalize(body, event.payload, &1)
+      admit("external/gitea", key, event.type, event.payload, {id, base, context})
     end
   end
 
   defdelegate lookup(key), to: Status
 
-  defp admit(source, id, type, payload, inbound_webhook_id \\ nil)
+  defp admit(source, id, type, payload, gitea \\ nil)
 
-  defp admit(source, id, type, payload, inbound_webhook_id)
+  defp admit(source, id, type, payload, gitea)
        when is_binary(id) and byte_size(id) in 1..512 do
     cond do
       not valid_text?(id) -> {:error, :invalid_event_id}
       # A nested transaction could return a receipt that the outer caller rolls back.
       Repo.in_transaction?() -> {:error, :admission_unavailable}
-      true -> persist(source, id, type, payload, inbound_webhook_id)
+      true -> persist(source, id, type, payload, gitea)
     end
   end
 
   defp admit(_, _, _, _, _), do: {:error, :invalid_event_id}
 
-  defp persist(source, id, type, payload, inbound_webhook_id \\ nil) do
-    attrs = %{
-      id: Ecto.UUID.generate(),
-      source: source,
-      inbound_webhook_id: inbound_webhook_id,
-      event_id: id,
-      type: type,
-      payload: payload,
-      digest: digest(type, payload),
-      accepted_at: DateTime.utc_now()
-    }
+  defp persist(source, id, type, payload, gitea \\ nil) do
+    attrs =
+      %{
+        id: Ecto.UUID.generate(),
+        source: source,
+        event_id: id,
+        type: type,
+        payload: payload,
+        accepted_at: DateTime.utc_now()
+      }
+      |> receipt_attrs(gitea)
 
     Repo.transact(fn ->
-      with :ok <- lock_ingress(inbound_webhook_id), do: insert_receipt(attrs)
+      with :ok <- lock_ingress(attrs[:inbound_webhook_id]), do: insert_receipt(attrs, gitea)
     end)
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :admission_unavailable}
+  end
+
+  defp receipt_attrs(attrs, nil), do: Map.put(attrs, :digest, digest(attrs.type, attrs.payload))
+
+  defp receipt_attrs(attrs, {id, base, normalize}) do
+    context = normalize.(base)
+
+    Map.merge(attrs, %{
+      inbound_webhook_id: id,
+      card_version: 2,
+      card_context: context,
+      card_browser_base: base,
+      digest: card_digest(attrs.type, attrs.payload, context)
+    })
   end
 
   defp lock_ingress(nil), do: :ok
@@ -129,13 +146,13 @@ defmodule RintoPMO.EventBus do
     with {:ok, _} <- InboundWebhooks.lock_for_admission(id), do: :ok
   end
 
-  defp insert_receipt(attrs) do
+  defp insert_receipt(attrs, gitea) do
     case Repo.insert_all(Receipt, [attrs],
            on_conflict: :nothing,
            conflict_target: [:source, :event_id]
          ) do
       {1, _} -> enqueue(attrs.id)
-      {0, _} -> replay(attrs)
+      {0, _} -> replay(attrs, gitea)
     end
   end
 
@@ -150,14 +167,30 @@ defmodule RintoPMO.EventBus do
     end
   end
 
-  defp replay(attrs) do
+  defp replay(attrs, gitea) do
     original = Repo.get_by!(Receipt, source: attrs.source, event_id: attrs.event_id)
 
-    if original.digest == attrs.digest do
+    if original.digest == replay_digest(original, attrs, gitea) do
       {:ok, %{receipt_id: original.id, duplicate: true}}
     else
       {:error, :idempotency_conflict}
     end
+  end
+
+  defp replay_digest(
+         %Receipt{card_version: 2, card_browser_base: base},
+         attrs,
+         {_, _, normalize}
+       ),
+       do: card_digest(attrs.type, attrs.payload, normalize.(base))
+
+  defp replay_digest(_original, attrs, _gitea), do: digest(attrs.type, attrs.payload)
+
+  defp card_digest(type, payload, context) do
+    :crypto.hash(
+      :sha256,
+      Jason.encode_to_iodata!([2, type, canonical(payload), canonical(context)])
+    )
   end
 
   # V1: deterministic map ordering, list order preserved; no transport metadata.
