@@ -30,6 +30,21 @@ blank fields, mixed selectors and unsupported inputs return
 the catalogue or bind by name and value. Habit detail, archive, confirmation and
 temporary skill responses are unchanged.
 
+## Facts library (RINTO-97)
+
+Use the same bearer token. `GET /api/v1/facts` lists facts across projects,
+including archived facts, without a default label filter. Pass `?label_id=<uuid>`
+to match only direct fact bindings. Obtain the ID from `GET /api/v1/labels`;
+the catalogue is shared and some labels may not match any facts. An unknown
+UUID returns `[]`; an invalid or blank ID returns `422 validation_error`.
+Both requests return the existing fact list item shape, including `project_id`
+for old detail and evidence links. The project-scoped endpoints are unchanged.
+
+The `fact_labels` migration creates an empty binding table. It does not infer
+labels from legacy project IDs and does not add a tag-writing API. For local
+integration, use sandbox fixtures with explicit `fact_labels` rows, as in
+`apps/rinto_pmo_web/test/rinto_pmo_web/controllers/v1/knowledge_controller_test.exs`.
+
 ## MCP examples
 
 These tools use the existing bearer token on `/mcp/architect`, `/mcp/pm`,
@@ -51,8 +66,9 @@ These tools use the existing bearer token on `/mcp/architect`, `/mcp/pm`,
 `label_cleanup` returns `{"execute":false,"labels":[...]}` for a preview, or
 `{"execute":true,"labels":[...]}` with the labels actually deleted. A preview
 does not reserve candidates. Execution looks for unbound labels again and
-rechecks bindings atomically before deletion. A binding to any habit (including an archived one) or any skill keeps the label
-in use. A shared label remains in use after either binding alone is removed.
+rechecks bindings atomically before deletion. A binding to any habit, skill or
+fact keeps the label in use, including bindings to archived resources. A shared
+label remains in use after one binding is removed if another still exists.
 
 Skill label tools use the same selector, return shapes, authentication and
 errors as their habit equivalents. A well-formed unknown label ID yields an
@@ -83,5 +99,5 @@ publication.
 ## Storage
 
 Run the existing Ecto migrations before using the new routes or tools. The
-migrations add the shared catalogue and separate habit and skill join tables;
-no backfill or migration of projects or other resource types is needed.
+migrations add the shared catalogue and separate habit, skill and fact join
+tables. They do not backfill bindings or migrate projects.

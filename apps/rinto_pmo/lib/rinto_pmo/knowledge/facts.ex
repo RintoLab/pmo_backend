@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.Facts do
   @moduledoc "Project facts and their immutable candidate revisions."
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Fact, FactIndex, FactRevision, Request}
+  alias RintoPMO.Knowledge.{Fact, FactIndex, FactLabel, FactRevision, Request}
   alias RintoPMO.Projects.Project
 
   def register(%{project_id: project_id, request_id: request_id} = attrs, audit) do
@@ -74,15 +74,18 @@ defmodule RintoPMO.Knowledge.Facts do
 
   def list(%{project_id: project_id, state: state, archived: archived}) do
     with :ok <- project_exists(project_id) do
-      facts =
-        from(f in Fact, as: :fact, where: f.project_id == ^project_id, order_by: f.id)
-        |> by_archive(archived)
-        |> by_state(state)
-        |> with_revisions()
-        |> Repo.all()
-
-      {:ok, Enum.map(facts, &fact_view/1)}
+      from(f in Fact, as: :fact, where: f.project_id == ^project_id)
+      |> by_archive(archived)
+      |> by_state(state)
+      |> list_views()
     end
+  end
+
+  @spec list_library(String.t() | nil) :: {:ok, [map()]}
+  def list_library(label_id) do
+    from(f in Fact, as: :fact)
+    |> by_label(label_id)
+    |> list_views()
   end
 
   def show(%{project_id: project_id, id: id}) do
@@ -191,6 +194,23 @@ defmodule RintoPMO.Knowledge.Facts do
       left_join: r in assoc(f, :revisions),
       order_by: r.id,
       preload: [revisions: r]
+  end
+
+  defp list_views(query) do
+    facts = query |> order_by([f], f.id) |> with_revisions() |> Repo.all()
+    {:ok, Enum.map(facts, &fact_view/1)}
+  end
+
+  defp by_label(query, nil), do: query
+
+  defp by_label(query, label_id) do
+    where(
+      query,
+      exists(
+        from b in FactLabel,
+          where: b.fact_id == parent_as(:fact).id and b.label_id == ^label_id
+      )
+    )
   end
 
   defp by_archive(query, nil), do: query

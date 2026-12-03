@@ -1,8 +1,8 @@
 defmodule RintoPMO.Knowledge.Labels do
-  @moduledoc "The shared label catalogue and direct habit and skill bindings."
+  @moduledoc "The shared label catalogue, habit and skill binding operations, and label cleanup."
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Habit, HabitLabel, Label, Skill, SkillLabel}
+  alias RintoPMO.Knowledge.{FactLabel, Habit, HabitLabel, Label, Skill, SkillLabel}
 
   @type target :: :habit | :skill
 
@@ -134,7 +134,8 @@ defmodule RintoPMO.Knowledge.Labels do
       as: :label,
       where:
         not exists(from b in HabitLabel, where: b.label_id == parent_as(:label).id) and
-          not exists(from b in SkillLabel, where: b.label_id == parent_as(:label).id)
+          not exists(from b in SkillLabel, where: b.label_id == parent_as(:label).id) and
+          not exists(from b in FactLabel, where: b.label_id == parent_as(:label).id)
   end
 
   defp by_name_value(query), do: order_by(query, [l], [l.name, l.value])

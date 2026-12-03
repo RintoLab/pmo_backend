@@ -126,6 +126,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   # Skill labels are MCP-only; the REST list keeps its original query contract.
   defp fields(:skill_list, :http), do: []
+  defp fields(:fact_library_list, :http), do: [label_id: optional(:id)]
   defp fields(operation, _transport), do: fields(operation)
 
   defp parse(params, specs) do
@@ -209,6 +210,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp execute(:fact_register, attrs, audit, _transport), do: Facts.register(attrs, audit)
   defp execute(:fact_list, attrs, _audit, _transport), do: Facts.list(attrs)
+  defp execute(:fact_library_list, attrs, _audit, :http), do: Facts.list_library(attrs.label_id)
   defp execute(:fact_show, attrs, _audit, _transport), do: Facts.show(attrs)
   defp execute(:fact_search, attrs, _audit, _transport), do: Facts.search(attrs)
 

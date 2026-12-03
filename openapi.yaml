@@ -769,6 +769,29 @@ paths:
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /facts:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: listFacts
+      summary: List facts without selecting a project
+      description: >
+        Lists facts across projects, including archived facts, with no default label filter.
+        With label_id, only facts directly bound to that label match; project is an ordinary
+        label name. Use GET /labels for the shared catalogue, which can include labels with
+        no matching facts. Each result retains project_id for the existing detail links.
+      parameters:
+        - in: query
+          name: label_id
+          description: A label UUID from GET /labels. An unknown UUID matches no facts.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Facts ordered by id, with the same revision view as the project list
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/KnowledgeFact'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
   /projects/{project_id}/facts:
     get:
       tags: ["Knowledge Library"]

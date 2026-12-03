@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   use RintoPMOWeb.ConnCase, async: false
 
   alias RintoPMO.AIMock
-  alias RintoPMO.Knowledge.{FactIndex, FactRevision}
+  alias RintoPMO.Knowledge.{FactIndex, FactLabel, FactRevision, Label, Labels}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
 
@@ -253,6 +253,83 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert %{"skills" => [%{"id" => ^skill_id}]} =
              get(shared(), "/api/v1/habits/#{first}") |> json_response(200)
+  end
+
+  test "the library lists all projects and filters only on direct fact bindings" do
+    project = insert(:project)
+    other_project = insert(:project)
+    {unbound, _} = register_fact(project.id, "unbound")
+    {bound, initial} = register_fact(other_project.id, "bound")
+    confirm_fact(other_project.id, bound, initial, nil)
+    correction(other_project.id, bound, initial, "second revision")
+
+    label = Repo.insert!(%Label{name: "project", value: project.name})
+    topic = Repo.insert!(%Label{name: "topic", value: "release"})
+    %{"habit_id" => habit} = register_habit(%{body: "Habit only", request_id: "habit-only"})
+    {:ok, %{id: habit_label_id}} = Labels.bind(:habit, habit, {:pair, "topic", "habit only"})
+
+    for selected <- [label, topic] do
+      Repo.insert!(%FactLabel{fact_id: bound, label_id: selected.id})
+    end
+
+    unbound_view = fact(project.id, unbound)
+    bound_view = fact(other_project.id, bound)
+    expected = Enum.sort_by([unbound_view, bound_view], & &1["id"])
+
+    assert ^expected = get(shared(), "/api/v1/facts") |> json_response(200)
+
+    assert [^unbound_view] =
+             get(shared(), "/api/v1/projects/#{project.id}/facts") |> json_response(200)
+
+    assert %{"error" => "not_found"} =
+             get(shared(), fact_url(project.id, bound)) |> json_response(404)
+
+    label_id = label.id
+
+    assert [%{"id" => ^label_id, "name" => "project", "value" => value} | _] =
+             get(shared(), "/api/v1/labels") |> json_response(200)
+
+    assert value == project.name
+
+    for id <- [label_id, topic.id] do
+      assert [^bound_view] = get(shared(), "/api/v1/facts?label_id=#{id}") |> json_response(200)
+    end
+
+    for id <- [habit_label_id, UUIDv7.generate()] do
+      assert [] = get(shared(), "/api/v1/facts?label_id=#{id}") |> json_response(200)
+    end
+  end
+
+  test "archived facts keep their direct labels and protect them from label cleanup" do
+    project = insert(:project).id
+    {id, _} = register_fact(project, "archived-labelled")
+    label = Repo.insert!(%Label{name: "topic", value: "archived fact only"})
+    unused = Repo.insert!(%Label{name: "topic", value: "unbound"})
+    Repo.insert!(%FactLabel{fact_id: id, label_id: label.id})
+
+    assert [%{"id" => ^id}] =
+             post(shared(), "/api/v1/projects/#{project}/facts/archive", %{ids: [id]})
+             |> json_response(200)
+
+    archived = fact(project, id)
+    assert [^archived] = get(shared(), "/api/v1/facts?label_id=#{label.id}") |> json_response(200)
+
+    unused_id = unused.id
+    assert {:ok, %{labels: [%{id: ^unused_id}]}} = Labels.cleanup(false)
+    assert {:ok, %{labels: [%{id: ^unused_id}]}} = Labels.cleanup(true)
+    assert [^archived] = get(shared(), "/api/v1/facts?label_id=#{label.id}") |> json_response(200)
+  end
+
+  test "the fact library requires bearer auth and rejects invalid list selectors" do
+    assert %{"error" => "unauthorized"} =
+             get(build_conn(), "/api/v1/facts") |> json_response(401)
+
+    for query <- ["label_id=invalid", "label_id=", "project_id=#{UUIDv7.generate()}"] do
+      assert %{"error" => "validation_error"} =
+               get(shared(), "/api/v1/facts?#{query}") |> json_response(422)
+    end
+
+    assert [] = get(shared(), "/api/v1/facts") |> json_response(200)
   end
 
   test "F1: search scopes recall to current, confirmed revisions in the selected project" do
