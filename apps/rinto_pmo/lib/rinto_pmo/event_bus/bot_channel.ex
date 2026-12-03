@@ -117,6 +117,11 @@ defmodule RintoPMO.EventBus.BotChannel do
     )
   end
 
+  @knowledge_types RintoPMO.EventBus.knowledge_types()
+  defp card(%{type: type, payload: %{"resource_id" => id, "change" => change}})
+       when type in @knowledge_types,
+       do: informational(type, "#{id} · #{change}")
+
   defp card(_), do: {:error, :unknown_type}
 
   defp gitea_status("in_progress"), do: "已开始"

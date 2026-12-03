@@ -6,6 +6,7 @@ defmodule RintoPMO.Knowledge.Fact do
 
   schema "project_facts" do
     field :project_id, UUIDv7
+    field :actor_id, UUIDv7
     field :subject, :string
     field :applies_to, :string
     field :registered_at, :utc_datetime_usec

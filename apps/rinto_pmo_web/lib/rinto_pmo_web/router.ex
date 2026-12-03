@@ -81,8 +81,10 @@ defmodule RintoPMOWeb.Router do
     get "/skills", KnowledgeController, :skill_list
     post "/skills", KnowledgeController, :skill_record
     get "/skills/:id", KnowledgeController, :skill_show
+    post "/skills/:id/confirm", KnowledgeController, :skill_confirm
 
     get "/facts", KnowledgeController, :fact_library_list
+    post "/facts/:id/confirm", KnowledgeController, :fact_confirm
 
     scope "/projects/:project_id/facts" do
       get "/", KnowledgeController, :fact_list
@@ -91,7 +93,7 @@ defmodule RintoPMOWeb.Router do
       post "/archive", KnowledgeController, :fact_archive
       get "/:id", KnowledgeController, :fact_show
       post "/:id/corrections", KnowledgeController, :fact_propose_correction
-      post "/:id/revisions/:revision_id/confirm", KnowledgeController, :fact_confirm
+      post "/:id/revisions/:revision_id/confirm", KnowledgeController, :legacy_fact_confirm
 
       post "/:id/revisions/:revision_id/retry-embedding",
            KnowledgeController,

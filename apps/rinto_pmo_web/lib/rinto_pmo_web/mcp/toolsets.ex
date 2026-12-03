@@ -29,10 +29,14 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     task_list task_show task_stats
     doc_list doc_show doc_backlinks doc_annotations doc_annotation
     search schedule
-    habit_register habit_list habit_show habit_skill_read habit_archive
-    label_list habit_label_list habit_label_bind habit_label_unbind label_cleanup
-    skill_record skill_list skill_show skill_label_list skill_label_bind skill_label_unbind
-    fact_register fact_list fact_show fact_search fact_propose_correction
+    habit_register habit_list habit_show habit_skill_read habit_archive habit_update habit_confirm habit_search
+    label_list label_create label_cleanup
+    habit_label_list habit_label_bind habit_label_unbind
+    skill_label_list skill_label_bind skill_label_unbind
+    fact_label_list fact_label_bind fact_label_unbind
+    skill_submit skill_update skill_confirm skill_review_source skill_list skill_show
+    fact_register fact_list fact_show fact_search fact_skill_read fact_propose_correction
+    fact_confirm fact_archive fact_retry_embedding
   )
 
   @architect @common ++

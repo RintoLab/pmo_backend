@@ -5,7 +5,13 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.Plugs.ActorToken
 
-  @no_store_actions [:habit_confirm, :fact_confirm, :fact_archive]
+  @no_store_actions [
+    :habit_confirm,
+    :fact_confirm,
+    :legacy_fact_confirm,
+    :skill_confirm,
+    :fact_archive
+  ]
   @create_actions [:habit_register, :fact_register, :fact_propose_correction, :skill_record]
 
   # Phoenix assigns the routed action. Each action is dispatched through the

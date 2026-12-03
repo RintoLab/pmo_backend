@@ -64,7 +64,7 @@ defmodule RintoPMO.Embeddings.Worker do
   alias RintoPMO.Annotations.AnnotationReply
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.Revisions
-  alias RintoPMO.Knowledge.FactIndex
+  alias RintoPMO.Knowledge.{FactIndex, HabitIndex}
   alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Tasks.Task
@@ -84,7 +84,8 @@ defmodule RintoPMO.Embeddings.Worker do
   @impl Oban.Worker
   def perform(_job) do
     filled =
-      Enum.map(@sources, fn {schema, fields} -> fill(schema, fields) end) ++ [FactIndex.fill()]
+      Enum.map(@sources, fn {schema, fields} -> fill(schema, fields) end) ++
+        [FactIndex.fill(), HabitIndex.fill()]
 
     report(filled)
 

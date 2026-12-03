@@ -2,9 +2,19 @@ defmodule RintoPMO.Knowledge.Labels do
   @moduledoc "The shared label catalogue, habit and skill binding operations, and label cleanup."
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{FactLabel, Habit, HabitLabel, Label, Skill, SkillLabel}
+  alias RintoPMO.Knowledge.{
+    Change,
+    Fact,
+    FactLabel,
+    Habit,
+    HabitLabel,
+    Label,
+    Request,
+    Skill,
+    SkillLabel
+  }
 
-  @type target :: :habit | :skill
+  @type target :: :fact | :habit | :skill
 
   @type label :: %{id: String.t(), name: String.t(), value: String.t()}
   @type selector :: {:id, String.t()} | {:pair, String.t(), String.t()}
@@ -35,37 +45,58 @@ defmodule RintoPMO.Knowledge.Labels do
     end
   end
 
-  @spec bind(target(), String.t(), selector()) ::
-          {:ok, label()} | {:error, :not_found | Ecto.Changeset.t()}
-  def bind(target, id, selector) do
-    {resource, binding, key} = schemas(target)
-
+  @doc "Creates a catalogue entry only as a separately granted governance operation."
+  def create(name, value) do
     Repo.transact(fn ->
-      with :ok <- lock_resource(resource, id),
-           {:ok, label} <- resolve_label(selector) do
-        Repo.insert_all(binding, [%{key => id, label_id: label.id}],
-          conflict_target: [key, :label_id],
-          on_conflict: :nothing
-        )
+      with {:ok, label} <- resolve_label({:pair, name, value}), do: {:ok, Label.view(label)}
+    end)
+  end
 
-        {:ok, Label.view(label)}
+  def bind(target, id, selector, audit \\ nil)
+
+  def bind(target, id, {:id, label_id}, %{request_id: request_id} = audit)
+      when is_binary(request_id) do
+    Request.run("#{target}_label_bind", id, request_id, %{label_id: label_id}, fn ->
+      with {:ok, label} <- bind_once(target, id, {:id, label_id}, audit) do
+        {:ok, %{"id" => label.id, "name" => label.name, "value" => label.value}}
       end
     end)
   end
 
-  @spec unbind(target(), String.t(), String.t()) ::
-          {:ok, %{unbound: boolean()}} | {:error, :not_found}
-  def unbind(target, id, label_id) do
+  def bind(target, id, selector, audit), do: bind_once(target, id, selector, audit)
+
+  defp bind_once(target, id, selector, audit) do
     {resource, binding, key} = schemas(target)
 
     Repo.transact(fn ->
-      with :ok <- lock_resource(resource, id) do
+      with {:ok, row} <- lock_resource(resource, id),
+           {:ok, label} <- resolve_label(selector) do
+        {count, _} =
+          Repo.insert_all(binding, [%{key => id, label_id: label.id}],
+            conflict_target: [key, :label_id],
+            on_conflict: :nothing
+          )
+
+        with :ok <- record(count, target, row, "label_bound", label.id, audit) do
+          {:ok, Label.view(label)}
+        end
+      end
+    end)
+  end
+
+  def unbind(target, id, label_id, audit \\ nil) do
+    {resource, binding, key} = schemas(target)
+
+    Repo.transact(fn ->
+      with {:ok, row} <- lock_resource(resource, id) do
         {count, _} =
           Repo.delete_all(
             from b in binding, where: field(b, ^key) == ^id and b.label_id == ^label_id
           )
 
-        {:ok, %{unbound: count == 1}}
+        with :ok <- record(count, target, row, "label_unbound", label_id, audit) do
+          {:ok, %{unbound: count == 1}}
+        end
       end
     end)
   end
@@ -117,16 +148,30 @@ defmodule RintoPMO.Knowledge.Labels do
     )
   end
 
+  defp schemas(:fact), do: {Fact, FactLabel, :fact_id}
   defp schemas(:habit), do: {Habit, HabitLabel, :habit_id}
   defp schemas(:skill), do: {Skill, SkillLabel, :skill_id}
 
   defp resource_query(resource, id), do: from(r in resource, where: r.id == ^id)
 
   defp lock_resource(resource, id) do
-    case Repo.one(from r in resource_query(resource, id), select: r.id, lock: "FOR KEY SHARE") do
+    case Repo.one(from r in resource_query(resource, id), lock: "FOR UPDATE") do
       nil -> {:error, :not_found}
-      _ -> :ok
+      row -> {:ok, row}
     end
+  end
+
+  defp record(0, _target, _row, _action, _label, _audit), do: :ok
+  defp record(_count, _target, _row, _action, _label, nil), do: :ok
+
+  defp record(1, target, row, action, label_id, audit) do
+    version =
+      case row do
+        %Fact{} -> %{"current_revision_id" => row.current_revision_id}
+        _ -> %{"content_seq" => row.content_seq}
+      end
+
+    Change.record(target, row.id, action, Map.put(version, "label_id", label_id), audit)
   end
 
   defp unbound(query) do

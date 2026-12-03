@@ -39,7 +39,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              get(shared(), "/api/v1/habits?archived=true&confirmed=false") |> json_response(200)
   end
 
-  test "all three knowledge actions use ordinary API authentication only" do
+  test "web confirmations and archive require ordinary API authentication", %{
+    current_actor: actor
+  } do
+    actor_id = actor.id
     %{"habit_id" => habit} = register_habit(%{body: "规则", request_id: "http-confirm"})
     project = insert(:project).id
     {fact, revision} = register_fact(project, "http-confirm")
@@ -49,7 +52,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     archive_path = "/api/v1/projects/#{project}/facts/archive"
 
     actions = [
-      {habit_path, %{}},
+      {habit_path, %{expected_content_seq: 1}},
       {confirm_path, %{expected_current_revision_id: nil}},
       {archive_path, %{ids: [fact]}}
     ]
@@ -63,11 +66,15 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     end
 
     assert %{"markdown" => "", "count" => 0} = skill()
-    response = post(shared(), habit_path, %{})
+
+    assert %{"error" => "validation_error"} =
+             post(shared(), habit_path, %{}) |> json_response(422)
+
+    response = post(shared(), habit_path, %{expected_content_seq: 1})
     assert get_resp_header(response, "set-cookie") == []
     assert get_resp_header(response, "cache-control") == ["no-store"]
 
-    assert %{"confirmed" => true, "confirmed_by" => nil, "confirmed_at" => confirmed_at} =
+    assert %{"confirmed" => true, "confirmed_by" => ^actor_id, "confirmed_at" => confirmed_at} =
              json_response(response, 200)
 
     assert %{"confirmed_at" => ^confirmed_at} = confirm_habit(habit)
@@ -76,10 +83,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"error" => "validation_error"} =
              post(shared(), confirm_path, %{}) |> json_response(422)
 
-    assert %{"current_revision_id" => ^revision, "confirmed_by" => nil} =
+    assert %{"current_revision_id" => ^revision, "confirmed_by" => ^actor_id} =
              confirm_fact(project, fact, revision, nil)
 
-    assert [%{"id" => ^fact, "archived_by" => nil}] =
+    assert [%{"id" => ^fact, "archived_by" => ^actor_id}] =
              post(shared(), archive_path, %{ids: [fact]}) |> json_response(200)
 
     assert get(shared(), "/api/v1/confirmation-session").status == 404
@@ -106,7 +113,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"confirmed_by" => ^actor_id} = confirm_habit(habit_id)
     assert %{"confirmed_by" => ^actor_id} = confirm_fact(project, fact_id, first_revision, nil)
     second = correction(project, fact_id, first_revision, "B")
-    assert %{"confirmed_by" => nil} = confirm_fact(project, fact_id, second, first_revision)
+    assert %{"confirmed_by" => ^actor_id} = confirm_fact(project, fact_id, second, first_revision)
 
     audit = %{"channel" => "pmo_ui", "actor_id" => actor_id}
 
@@ -210,7 +217,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
            } = get(shared(), "/api/v1/habits/temporary-skill") |> json_response(422)
   end
 
-  test "S: skill recording is idempotent, additive and independent of atomic batch archiving" do
+  test "legacy skill registration is idempotent and additive but is not approved coverage" do
     %{"habit_id" => first} =
       register_habit(%{body: "one", reference: "original reference", request_id: "s1"})
 
@@ -240,10 +247,16 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              |> json_response(409)
 
     assert %{"count" => 2} = skill()
-    archived = archive_habits([first, second], skill_id)
-    assert Enum.all?(archived, & &1["archived"])
-    assert ^archived = archive_habits([second, first], skill_id)
-    assert %{"count" => 0} = skill()
+
+    assert %{"error" => "skill_artifact_unverified"} =
+             post(shared(), "/api/v1/skills/#{skill_id}/confirm", %{expected_content_seq: 1})
+             |> json_response(409)
+
+    assert %{"error" => "skill_source_conflict"} =
+             post(shared(), "/api/v1/habits/archive", %{ids: [first, second], skill_id: skill_id})
+             |> json_response(409)
+
+    assert %{"count" => 2} = skill()
 
     assert %{"name" => "Review", "habits" => sources} =
              get(shared(), "/api/v1/skills/#{skill_id}") |> json_response(200)
@@ -446,7 +459,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert [%{"revision_id" => ^b}] = search(project, "who")
   end
 
-  test "F1 archive: preserves history, project scoping and excludes the fact from search" do
+  test "F1 archive: preserves history, project scoping and excludes the fact from search", %{
+    current_actor: actor
+  } do
+    actor_id = actor.id
     p = insert(:project).id
     q = insert(:project).id
     {id, a} = register_fact(p, "archive")
@@ -463,7 +479,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
     assert [%{"revision_id" => ^a}] = search(p, "who")
 
-    assert [%{"id" => ^id, "archived_by" => nil, "archived_at" => archived_at}] =
+    assert [%{"id" => ^id, "archived_by" => ^actor_id, "archived_at" => archived_at}] =
              post(shared(), path, %{ids: [id, id]}) |> json_response(200)
 
     assert [%{"archived_at" => ^archived_at}] =
@@ -471,7 +487,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert [] = search(p, "who")
 
-    assert %{"current" => %{"id" => ^a}, "history" => [%{"id" => ^b}], "archived_by" => nil} =
+    assert %{"current" => %{"id" => ^a}, "history" => [%{"id" => ^b}], "archived_by" => ^actor_id} =
              fact(p, id)
 
     assert %{"error" => "fact_archived"} =
@@ -629,7 +645,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   end
 
   defp confirm_habit(id) do
-    post(shared(), "/api/v1/habits/#{id}/confirm", %{}) |> json_response(200)
+    post(shared(), "/api/v1/habits/#{id}/confirm", %{expected_content_seq: 1})
+    |> json_response(200)
   end
 
   defp record_skill(ref, name, habit_ids) do

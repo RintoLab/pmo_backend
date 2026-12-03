@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   @moduledoc false
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Fact, FactRevision}
+  alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, SemanticRead}
   alias RintoPMO.{Search, Utils}
 
   @dimensions 1024
@@ -63,6 +63,45 @@ defmodule RintoPMO.Knowledge.FactIndex do
     else
       {:ok, []}
     end
+  end
+
+  def search_library(label_id, query, limit) do
+    visible = visible_library(label_id)
+
+    if Repo.exists?(visible) do
+      with :ok <- complete_index(visible),
+           {:ok, vector} <- query_vector(query) do
+        rank_current(visible, query, vector, limit, 1)
+      end
+    else
+      {:ok, []}
+    end
+  end
+
+  def temporary_skill(label_id, query) do
+    visible_library(label_id)
+    |> select([revision, fact], %{
+      id: fact.id,
+      version: revision.id,
+      confirmed_at: revision.confirmed_at,
+      embedding: revision.embedding,
+      text:
+        fragment(
+          "concat_ws(E'\\n\\n', ?, CASE WHEN btrim(?) <> '' THEN ? END, ?)",
+          fact.subject,
+          fact.applies_to,
+          fact.applies_to,
+          revision.statement
+        )
+    })
+    |> SemanticRead.markdown(query, :fact)
+  end
+
+  defp visible_library(nil), do: current()
+
+  defp visible_library(label_id) do
+    binds = from b in FactLabel, where: b.label_id == ^label_id, select: b.fact_id
+    where(current(), [_revision, fact], fact.id in subquery(binds))
   end
 
   def status(%{embedding: %Pgvector{}}), do: %{state: "ready"}
