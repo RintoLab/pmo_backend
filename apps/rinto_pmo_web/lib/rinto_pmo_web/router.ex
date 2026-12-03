@@ -110,6 +110,13 @@ defmodule RintoPMOWeb.Router do
         WorksetController,
         :revision
 
+    scope "/worksets/:id/prototypes" do
+      get "/", WorksetPrototypeController, :index
+      post "/", WorksetPrototypeController, :create
+      post "/:prototype_id/files", WorksetPrototypeController, :append
+      post "/:prototype_id/preview", WorksetPrototypeController, :preview
+    end
+
     # Legacy collection API remains available for existing clients.
     resources "/reviews", ReviewController, only: [:index, :show, :create, :update, :delete]
     post "/reviews/:id/restore", ReviewController, :restore

@@ -99,6 +99,11 @@ including their `review_id` field and error codes. New clients use `/api/v1/work
 
 For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
 
+### Workset static prototypes
+
+Worksets can also store and preview static website artifacts independently of
+Markdown. See [the prototype API and isolated-origin configuration](deploy/workset-prototypes.md).
+
 ## Umbrella project
 
 This is an Elixir umbrella project. It is composed of multiple apps:

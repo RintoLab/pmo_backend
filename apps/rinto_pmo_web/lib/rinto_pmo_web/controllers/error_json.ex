@@ -57,6 +57,15 @@ defmodule RintoPMOWeb.ErrorJSON do
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},
+    invalid_prototype_bundle:
+      {422, "Send a nonempty files array with relative paths and base64 content."},
+    unsupported_prototype_media_type: {415, "Upload prototype bundles as application/json."},
+    prototype_too_large:
+      {413, "The prototype file, bundle or workset exceeds its storage limit."},
+    prototype_path_conflict:
+      {409, "A file path is already used by a file or directory in this prototype."},
+    prototype_not_ready: {409, "Upload the prototype's HTML entry before opening it."},
+    prototype_preview_unavailable: {503, "No isolated prototype preview origin is available."},
     task_state_conflict: {409, "The task is no longer in the expected state."},
     # Losing a claim race is not a validation failure and not a retry: the task
     # has an owner now, and the answer is to pick a different one.
