@@ -28,12 +28,12 @@ defmodule RintoPMOWeb.Plugs.CredentialIngress do
 
   @impl Plug
   def call(
-        %{assigns: %{trusted_mcp_manager: true, current_actor: %{source: :human}}} = conn,
+        %{assigns: %{mcp_manager_authenticated: true, current_actor: %{source: :human}}} = conn,
         :require_management
       ),
       do: conn
 
-  def call(conn, :require_management), do: refuse(conn, 404, :not_found)
+  def call(conn, :require_management), do: refuse(conn, 401, :unauthorized)
   def call(conn, _opts), do: authenticate(conn, surface(conn))
 
   defp authenticate(conn, :mcp) do
@@ -52,29 +52,20 @@ defmodule RintoPMOWeb.Plugs.CredentialIngress do
       |> delete_req_header("authorization")
       |> put_resp_header("cache-control", "no-store")
 
-    with true <- trusted_peer?(conn),
-         "Bearer " <> token when token != "" <- header,
+    with "Bearer " <> token when token != "" <- header,
          {:ok, %{source: :human} = actor} <- Actors.authenticate(token) do
-      conn |> assign(:current_actor, actor) |> assign(:trusted_mcp_manager, true)
+      conn |> assign(:current_actor, actor) |> assign(:mcp_manager_authenticated, true)
     else
-      false -> refuse(conn, 404, :not_found)
       _invalid -> refuse(conn, 401, :unauthorized)
     end
   rescue
     _error in [DBConnection.ConnectionError, Postgrex.Error] ->
       conn
       |> delete_req_header("authorization")
-      |> put_resp_header("cache-control", "no-store")
       |> refuse(503, :mcp_token_store_unavailable)
   end
 
   defp authenticate(conn, nil), do: conn
-
-  # Match the socket peer, not an address or Host taken from forwarded headers.
-  defp trusted_peer?(conn) do
-    %{address: address} = get_peer_data(conn)
-    address in Application.get_env(:rinto_pmo_web, :mcp_token_management_peers, [])
-  end
 
   defp singleton_authorization(conn) do
     case get_req_header(conn, "authorization") do
@@ -88,6 +79,7 @@ defmodule RintoPMOWeb.Plugs.CredentialIngress do
       if status == 401, do: put_resp_header(conn, "www-authenticate", "Bearer"), else: conn
 
     conn
+    |> put_resp_header("cache-control", "no-store")
     |> put_resp_content_type("application/json")
     |> send_resp(status, JSON.encode!(ErrorJSON.render("#{status}.json", %{code: code})))
     |> halt()

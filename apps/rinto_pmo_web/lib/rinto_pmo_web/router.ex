@@ -16,14 +16,14 @@ defmodule RintoPMOWeb.Router do
     get "/notify/:id", NotifyController, :show
   end
 
-  pipeline :trusted_web do
+  pipeline :mcp_token_management do
     plug RintoPMOWeb.Plugs.CredentialIngress, :require_management
     plug :accepts, ["json"]
   end
 
-  # CredentialIngress checks the socket boundary and human Bearer before parsing.
+  # CredentialIngress checks and strips the existing web Bearer before instrumentation.
   scope "/api/v1/mcp-tokens", RintoPMOWeb.V1 do
-    pipe_through :trusted_web
+    pipe_through :mcp_token_management
 
     get "/catalog", MCPTokenController, :catalog
     get "/", MCPTokenController, :index

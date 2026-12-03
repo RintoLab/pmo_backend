@@ -58,7 +58,6 @@ config :rinto_pmo,
 # you can enable the server option below.
 # `Phoenix.ConnTest` addresses its requests to `www.example.com`.
 config :rinto_pmo_web, :mcp_allowed_hosts, ["localhost", "www.example.com"]
-config :rinto_pmo_web, :mcp_token_management_peers, [{127, 0, 0, 1}]
 
 config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],

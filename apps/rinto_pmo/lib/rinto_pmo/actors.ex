@@ -5,7 +5,7 @@ defmodule RintoPMO.Actors do
   ## Who is calling
 
   `authenticate/1` resolves the human REST and WebSocket identity. The same
-  check is used at the trusted web management boundary. Business MCP resolves
+  check is used to manage MCP tokens over HTTP. Business MCP resolves
   a separate per-credential identity in `RintoPMO.MCPCredentials`.
 
   ## The token is configuration, not data

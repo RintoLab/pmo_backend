@@ -203,25 +203,32 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{body: %{"tokens" => [%{"status" => "revoked"}]}} = web(base, :get, @management)
   end
 
-  test "web management is closed to an untrusted socket even with the old human token", %{
-    base: base
+  test "the web Bearer alone enables management; missing or invalid Bearer cannot write", %{
+    base: base,
+    current_actor: human
   } do
-    key = :mcp_token_management_peers
-    previous = Application.fetch_env!(:rinto_pmo_web, key)
-    Application.put_env(:rinto_pmo_web, key, [])
-    on_exit(fn -> Application.put_env(:rinto_pmo_web, key, previous) end)
+    assert %{status: 200} = web(base, :get, @management <> "/catalog")
+    {id, _token} = issue(base, human, [])
+    payload = %{actor_id: human.id, capability_keys: []}
+    revoke_path = @management <> "/" <> id
 
-    assert %{status: 404} =
+    for bearer <- [nil, "not-the-web-credential"] do
+      assert %{status: 401, headers: %{"www-authenticate" => ["Bearer"]}} =
+               web(base, :get, @management, nil, bearer)
+
+      assert %{status: 401} = web(base, :post, @management, payload, bearer)
+      assert %{status: 401} = web(base, :delete, revoke_path, nil, bearer)
+    end
+
+    assert %{status: 401} =
              Req.get!(base <> @management <> "/catalog",
-               headers: [{"x-forwarded-for", "127.0.0.1"} | bearer(Actors.configured_token())],
+               headers: [{"x-forwarded-for", "127.0.0.1"}],
                retry: false
              )
 
-    assert %{status: 404} =
-             web(base, :post, @management, %{actor_id: UUIDv7.generate(), capability_keys: []})
-
-    assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
-    assert Repo.aggregate(Credential, :count) == 0
+    assert Repo.aggregate(Credential, :count) == 1
+    assert %Credential{revoked_at: nil} = Repo.get!(Credential, id)
+    assert %{status: 204} = web(base, :delete, revoke_path)
   end
 
   test "a tool grant does not bypass task ownership or allow proposal impersonation or publication",

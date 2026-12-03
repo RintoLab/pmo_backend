@@ -14,7 +14,8 @@ info:
     the configuration of each client that calls it. Nothing hands it out and
     nothing rotates it -- rotating means changing the agreed value and
     restarting what holds it. No endpoint returns or replaces the REST token.
-    The separate trusted-web MCP token endpoints issue per-actor credentials that cannot authenticate to REST.
+    MCP token management uses the same human REST Bearer without an additional source IP restriction.
+    The per-actor MCP credentials issued through it do not authenticate to REST.
 
 
     This system assumes a single person operating it, so one token is all of
@@ -1908,7 +1909,7 @@ paths:
       tags: [MCP Tokens]
       operationId: getMcpTokenCatalog
       summary: List eligible human and agent actors and the current MCP capability catalog
-      description: Requires the trusted web ingress and existing human REST Bearer token.
+      description: Requires the existing human REST Bearer token; no source IP allowlist is required.
       responses:
         "200":
           description: Catalog; unregistered protocol collections are empty arrays
