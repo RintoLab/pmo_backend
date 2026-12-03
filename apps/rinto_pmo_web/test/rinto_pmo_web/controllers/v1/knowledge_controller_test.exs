@@ -225,6 +225,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"skill_id" => ^skill_id} =
              record_skill(" " <> ref, "Ignored rename", [second, first])
 
+    assert [%{"id" => ^skill_id}] = get(shared(), "/api/v1/skills") |> json_response(200)
+
+    assert %{"error" => "validation_error"} =
+             get(shared(), "/api/v1/skills?label_id=#{UUIDv7.generate()}") |> json_response(422)
+
     assert %{"count" => 2} = skill()
 
     assert %{"error" => "skill_source_conflict"} =

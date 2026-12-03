@@ -25,6 +25,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.Guides
+  alias RintoPMOWeb.MCP.HabitPrompts
   alias RintoPMOWeb.MCP.JobTools
   alias RintoPMOWeb.MCP.KnowledgeTools
   alias RintoPMOWeb.MCP.ProjectTools
@@ -52,6 +53,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> module.base_server()
     |> FastestMCP.add_auth(&Caller.authenticate/2)
     |> Guides.register(toolset)
+    |> HabitPrompts.register()
     |> ActorTools.register(toolset)
     |> ProjectTools.register(toolset)
     |> RequirementTools.register(toolset)

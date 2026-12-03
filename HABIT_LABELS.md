@@ -1,7 +1,8 @@
-# Habit labels (RINTO-93)
+# Habit and skill labels (RINTO-93, RINTO-91)
 
-Labels classify habits only; they do not replace project IDs or change permissions.
-The catalogue is shared within this PMO installation, like habits. Each
+Labels classify habits and published skill records; they do not replace project
+IDs, change permissions or determine provenance. Both use the same catalogue
+within this PMO installation. Each
 case-sensitive `(name, value)` pair has one stable UUID until the label is
 deleted. Bind-by-pair trims surrounding whitespace and reuses an existing pair.
 Both fields must be nonblank; maximum input sizes are 128 and 256 UTF-8 bytes
@@ -41,17 +42,46 @@ These tools use the existing bearer token on `/mcp/architect`, `/mcp/pm`,
 | `habit_label_bind` | `{"id":"<habit_id>","name":"project","value":"PMO"}` or `{"id":"<habit_id>","label_id":"<label_id>"}` |
 | `habit_label_unbind` | `{"id":"<habit_id>","label_id":"<label_id>"}` |
 | `habit_list` | `{"label_id":"<label_id>","archived":false}` |
+| `skill_label_list` | `{"id":"<skill_id>"}` |
+| `skill_label_bind` | `{"id":"<skill_id>","name":"topic","value":"release"}` or `{"id":"<skill_id>","label_id":"<label_id>"}` |
+| `skill_label_unbind` | `{"id":"<skill_id>","label_id":"<label_id>"}` |
+| `skill_list` | `{}` for the old list or `{"label_id":"<label_id>"}` for a direct label match |
 | `label_cleanup` | `{}` to preview or `{"execute":true}` to delete currently unbound labels |
 
 `label_cleanup` returns `{"execute":false,"labels":[...]}` for a preview, or
 `{"execute":true,"labels":[...]}` with the labels actually deleted. A preview
 does not reserve candidates. Execution looks for unbound labels again and
-rechecks bindings atomically before deletion. A binding to any habit,
-including an archived one, keeps the label in use. Cleanup is MCP-only in this
-version.
+rechecks bindings atomically before deletion. A binding to any habit (including an archived one) or any skill keeps the label
+in use. A shared label remains in use after either binding alone is removed.
+
+Skill label tools use the same selector, return shapes, authentication and
+errors as their habit equivalents. A well-formed unknown label ID yields an
+empty filtered skill list, and a missing skill or unknown bind-by-ID target
+returns `not_found`. Repeated unbind on an existing skill returns
+`{"unbound":false}`. Without a filter (or with `label_id: null`), skill results
+and order are unchanged. Bindings are independent of `skill_record` provenance:
+labels are never inherited, and unbinding does not affect the source habits.
+Skill label operations, skill filtering and cleanup are MCP-only.
+
+## MCP habit lifecycle
+
+Discover the templates via `prompts/list` and retrieve with `prompts/get` on
+any of the four toolsets.
+
+| Prompt | Required string arguments | Template output |
+| --- | --- | --- |
+| `review_habit_candidates` | `{"source":"<retrospective issue/comment/document reference>"}` | Instructions to check for source/behavior duplicates and return candidates with evidence and differences |
+| `prepare_skill` | `{"habit_ids":"<uuid>,<uuid>"}` | Instructions to draft a skill, report coverage and conflicts, and recommend existing labels |
+
+Both templates return user-role text; fetching one does not query or mutate
+habit or skill records, confirm a candidate, publish an artifact or archive a
+habit. The client follows the template using read-only calls and presents its
+results for human review. Call `guide` with `{"name":"habit-lifecycle"}` for
+the complete workflow, including explicit registration and archival after
+publication.
 
 ## Storage
 
 Run the existing Ecto migrations before using the new routes or tools. The
-migration adds a label catalogue and a habit-only join table; no backfill or
-migration of projects or other resource types is needed.
+migrations add the shared catalogue and separate habit and skill join tables;
+no backfill or migration of projects or other resource types is needed.

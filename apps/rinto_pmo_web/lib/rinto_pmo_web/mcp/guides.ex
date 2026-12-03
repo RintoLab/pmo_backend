@@ -71,6 +71,7 @@ defmodule RintoPMOWeb.MCP.Guides do
   # explicitly: `fetch!` makes an untagged guide a compile error rather than a
   # guide no server can return.
   @guide_toolsets %{
+    "habit-lifecycle" => [:architect, :pm, :dev],
     "rinto-spec-workflow" => [:architect, :pm],
     "rinto-requirements" => [:architect, :pm],
     "rinto-document-authoring" => [:architect, :pm],

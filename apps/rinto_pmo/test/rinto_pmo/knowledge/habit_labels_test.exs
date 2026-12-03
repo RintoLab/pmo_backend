@@ -3,7 +3,7 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
 
   import Ecto.Query
   alias Ecto.Adapters.SQL.Sandbox
-  alias RintoPMO.Knowledge.{Habit, HabitLabels, Label}
+  alias RintoPMO.Knowledge.{Habit, HabitLabels, Label, Labels, Skill}
   alias RintoPMO.Repo
 
   test "cleanup retains a label bound by a transaction it had to wait for" do
@@ -48,6 +48,52 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
 
     Sandbox.unboxed_run(Repo, fn ->
       assert {:ok, [%{id: ^label_id}]} = HabitLabels.list_for_habit(habit_id)
+    end)
+  end
+
+  test "cleanup rechecks a skill binding committed while it waited for the catalogue row" do
+    skill_id = UUIDv7.generate()
+    label_id = UUIDv7.generate()
+
+    on_exit(fn ->
+      Sandbox.unboxed_run(Repo, fn ->
+        Repo.delete_all(from s in Skill, where: s.id == ^skill_id)
+        Repo.delete_all(from l in Label, where: l.id == ^label_id)
+      end)
+    end)
+
+    Sandbox.unboxed_run(Repo, fn ->
+      Repo.insert!(%Skill{
+        id: skill_id,
+        name: "Skill binding race",
+        artifact_ref: "local-test/skill/#{skill_id}",
+        recorded_at: DateTime.utc_now(),
+        recorded_via: %{}
+      })
+
+      Repo.insert!(%Label{id: label_id, name: "race", value: label_id})
+    end)
+
+    parent = self()
+
+    assert {:ok, cleanup} =
+             Sandbox.unboxed_run(Repo, fn ->
+               Repo.transact(fn ->
+                 assert {:ok, %{id: ^label_id}} =
+                          Labels.bind(:skill, skill_id, {:pair, "race", label_id})
+
+                 cleanup = Task.async(fn -> clean_on_another_connection(parent) end)
+                 assert_receive {:cleaner_backend, pid}, 2_000
+                 assert await_blocked_cleaner(pid, System.monotonic_time(:millisecond) + 2_000)
+                 {:ok, cleanup}
+               end)
+             end)
+
+    assert {:ok, %{execute: true, labels: deleted}} = Task.await(cleanup)
+    refute Enum.any?(deleted, &(&1.id == label_id))
+
+    Sandbox.unboxed_run(Repo, fn ->
+      assert {:ok, [%{id: ^label_id}]} = Labels.list_for(:skill, skill_id)
     end)
   end
 
