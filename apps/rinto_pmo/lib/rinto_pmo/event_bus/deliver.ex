@@ -51,8 +51,12 @@ defmodule RintoPMO.EventBus.Deliver do
     end
   end
 
-  defp prepare_delivery(%Delivery{channel: "feishu"} = d, job, %Receipt{card_version: 2} = r)
-       when not is_nil(r.inbound_webhook_id) do
+  defp prepare_delivery(
+         %Delivery{channel: "feishu"} = d,
+         job,
+         %Receipt{card_version: version} = r
+       )
+       when version in [2, 3] and not is_nil(r.inbound_webhook_id) do
     if (d.job_attempt || 0) >= job.attempt,
       do: {:ok, :skip},
       else: GiteaDelivery.prepare(d, job, r)

@@ -345,10 +345,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     id = submit_gitea(url, start)
 
     # Body declarations and changing delivery IDs do not select the source or key.
-    replay =
-      start
-      |> Map.put("source", "multica")
-      |> put_in(["workflow_run", "html_url"], "https://untrusted.example/not-the-run")
+    replay = Map.put(start, "source", "multica")
 
     assert %{status: 200, body: %{"duplicate" => true, "receipt_id" => ^id}} =
              gitea_post(url, replay, "workflow_run", "another-delivery")
@@ -1179,13 +1176,13 @@ defmodule RintoPMOWeb.NotificationBusTest do
                %{"text" => %{"content" => "Example commit title (not the workflow name)"}},
                %{"text" => %{"content" => "工作流：CI"}},
                %{"columns" => [%{"elements" => rows}]},
-               %{"columns" => [_, _]}
+               %{"tag" => "action", "actions" => [%{"tag" => "button"}, %{"tag" => "button"}]}
              ]
            } = card
 
     assert String.ends_with?(header, " " <> label)
-    assert Enum.any?(rows, &match?(%{"text" => %{"content" => "仓库：rinto/example"}}, &1))
-    assert Enum.any?(rows, &match?(%{"text" => %{"content" => "运行：#42 · ID 271" <> _}}, &1))
+    assert Enum.any?(rows, &match?(%{"tag" => "markdown", "content" => "仓库：" <> _}, &1))
+    assert Enum.any?(rows, &match?(%{"tag" => "markdown", "content" => "运行：" <> _}, &1))
   end
 
   defp register(attrs),

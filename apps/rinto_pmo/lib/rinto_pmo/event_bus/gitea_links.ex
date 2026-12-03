@@ -17,6 +17,21 @@ defmodule RintoPMO.EventBus.GiteaLinks do
     end
   end
 
+  # New internal notifications keep the browser destinations supplied by Gitea.
+  def normalize(:native, _payload, _sha, candidates) do
+    pr =
+      case candidates.pr do
+        {_number, url} -> url
+        nil -> nil
+      end
+
+    for {key, url} <- [{"repository", candidates.repository}, {"run", candidates.run}, {"pr", pr}],
+        is_binary(url) and url != "",
+        into: %{},
+        do: {key, url}
+  end
+
+  # Preserve normalization for replaying historical v2 receipts.
   def normalize(base, payload, sha, candidates) do
     with base when is_binary(base) <- base,
          {:ok, parts} <- Gitea.repository_parts(payload["repository"]),
@@ -43,6 +58,8 @@ defmodule RintoPMO.EventBus.GiteaLinks do
 
   # Do not reconstruct a lost link from identifiers at send time. The original
   # native evidence was only valid under the admission snapshot.
+  def recheck(context, _inbound_id, :native), do: context
+
   def recheck(context, inbound_id, snapshot) do
     if snapshot && snapshot == configured_base(inbound_id),
       do: context,

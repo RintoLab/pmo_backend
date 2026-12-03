@@ -70,7 +70,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
 
 ## 接入 Gitea Actions（RINTO-69 / RINTO-88 / RINTO-103）
 
-1. 应用数据库迁移，按[开通指南](../../deploy/notify-relay.md)准备一个已就绪的飞书绑定。卡片不依赖跳转地址；请求里的 `html_url` 不作为卡片链接。
+1. 应用数据库迁移，按[开通指南](../../deploy/notify-relay.md)准备一个已就绪的飞书绑定。按钮直接使用内网 Gitea webhook 提供的 `html_url`，无需配置浏览基址。
 2. 用已有 PMO actor token 创建并命名入站来源，复制返回的完整 `url`。再次复制时调用 GET；规则编辑或读取不会重建地址。每次 POST 会创建一个新实例。这不是出站通知目标。默认 URL 使用 Phoenix endpoint 的配置（生产为 `https://${PHX_HOST}`）；若 Gitea 经独立内网域名、代理或端口访问，服务启动时设置 `RINTO_INBOUND_WEBHOOK_ORIGIN` 为 Gitea 可达且已限制在可信内网的 HTTP(S) origin，不带路径。不会从当前浏览器、请求 Host 或转发头猜测 origin：
 
    ```sh
@@ -100,15 +100,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
 
 以 [Gitea 1.27.1 载荷](https://github.com/go-gitea/gitea/blob/v1.27.1/modules/structs/hook.go)为准：只有单个 `X-Gitea-Event: workflow_run` 才会进入运行事件解析。明确为 job/step 等非订阅事件时，即使正文看起来是运行事件，也返回 204。排队 `requested`（也接受 `queued` / `waiting`）同样返回 204；这两类情况均不建回执、不发通知。`in_progress` 通知开始，`completed` 按 `success`、`failure`、`cancelled`、`skipped` 通知结果。以地址、Gitea 运行 ID、重跑序号和阶段去重，不依赖投递头；漏掉开始不拦截完成。相同规范化事件重放返回 200 和原回执；同一阶段出现冲突内容返回 409，不重发。首次持久接收返回 202，随后通过 `Location` 查回执。支持的通知事件缺少必需字段或结论不受支持时返回 422。
 
-飞书卡片 v2 在原有五字段 `repository, workflow, run_id, run_attempt, status` 之外，单独保存规范化的变更标题、SHA/分支、PR、触发事件/人、运行序号、时间与可信链接。出站 webhook 仍只发送五字段及既有信封、幂等键。新回执以五字段 **和** 私有上下文判重；同一 PR 集合的乱序和等价时间偏移不算冲突，有效标题或结论变化返回 409。重放按首次接收时的链接配置比较；实际投递仍检查当前配置。历史回执仍只按五字段判重，不回填或从历史消息猜关联。
-
-配置只读跳转需要在部署环境提供「入站来源 UUID → Gitea HTTPS 浏览基址」JSON 对象，可包含静态子路径。不要使用 PMO 的 webhook 接收地址作为基址。例如：
-
-```sh
-RINTO_GITEA_BROWSER_BASES='{"11111111-2222-4333-8444-555555555555":"https://gitea.example/git"}'
-```
-
-仓库、运行、根 PR 各自验证原生 `html_url` 与配置和身份的完整路径是否吻合；只使用本地构造的规范化目标。运行使用全局 ID（例如 `/git/rinto/example/actions/runs/271`，不是显示编号 `#42`）；commit 依赖已验证的仓库地址与完整 SHA；列表 PR 只显示号码，不使用 API `url`。配置缺失、非法或撤销时，详情行保留纯文本，底部不显示无目标的按钮；两个目标都不可用时显示提示。生产 Compose 的 `PMO_BACKEND_ENV` 使用 raw 格式，JSON 值不要加外层单引号，例如 `RINTO_GITEA_BROWSER_BASES={"11111111-2222-4333-8444-555555555555":"https://gitea.example/git"}`。查看运行、打开仓库、commit 和 PR 均不携带凭据、不执行写操作。显示时间固定为 UTC+08:00，仅在有效且非倒置的时间对下展示实际耗时。
+飞书卡片 v2 在原有五字段 `repository, workflow, run_id, run_attempt, status` 之外，单独保存规范化的变更标题、SHA/分支、PR、触发事件/人、运行序号、时间与可信链接。出站 webhook 仍只发送五字段及既有信封、幂等键。新回执以五字段 **和** 私有上下文判重；同一 PR 集合的乱序和等价时间偏移不算冲突，有效标题或结论变化返回 409。新回执（v3）直接保留 `repository.html_url`、`workflow_run.html_url` 和根 PR 的 `html_url`，不检查域名或路径，不根据运行编号、仓库名或 SHA 拼接地址。缺少链接的详情行保留纯文本，相应按钮不显示；两项都缺失时卡底显示说明。相同事件重放时比较首次接收的内容，包括链接。v2 历史回执沿用旧的基址配置和判重规则，不回填链接。
 
 对于同一入口、仓库、运行 ID、重跑序号、规则（包括 legacy 桶）和目标绑定版本，开始卡的飞书 `message_id` 随成功记录一起持久化；正常完成 PATCH 原卡而不重发。各阶段仍各自匹配规则，不跨规则或绑定更新；完成先到时独立建终态并抑制后来匹配的开始卡。在途开始结算后再决定更新或新建。没有可用开始卡，或已确认更新未执行（确定拒绝或明确临时失败的预算耗尽）且原绑定仍允许发送，才用同一完成 delivery UUID 独立发送一次终态投递意图。超时、连接中断、5xx 等未知结果只重试原 ID；最后仍未知为 `unconfirmed`，不补发、不准手动重试。PATCH 和独立 POST 各最多五次自动尝试，使用连续的同一投递历史；只允许确定失败沿持久模式在原绑定重试。普通 webhook 和其他卡片不调用 PATCH。
 

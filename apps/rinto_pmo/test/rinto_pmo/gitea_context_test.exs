@@ -7,7 +7,21 @@ defmodule RintoPMO.GiteaContextTest do
   @repo @base <> "/Rinto/Build"
   @sha String.duplicate("abcdef1234", 4)
 
-  test "only independent native evidence produces each trusted path" do
+  test "new receipts preserve the supplied destinations without inferring paths" do
+    url = "http://ci.internal:3000/runs/88?view=summary"
+    context = normalize(put_in(body()["workflow_run"]["html_url"], url), :native)
+
+    assert context["links"] == %{
+             "repository" => @repo,
+             "run" => url,
+             "pr" => @repo <> "/pulls/35"
+           }
+
+    context = normalize(put_in(body()["workflow_run"]["html_url"], nil), :native)
+    refute context["links"]["run"]
+  end
+
+  test "legacy v2 replay uses the historical link policy" do
     context = normalize(body())
 
     assert context["links"] == %{

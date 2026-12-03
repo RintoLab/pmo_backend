@@ -18,7 +18,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
     old = Application.get_env(:rinto_pmo, Notify, [])
     old_bases = Application.get_env(:rinto_pmo, :gitea_browser_bases, %{})
     Application.put_env(:rinto_pmo, Notify, req_options: [plug: {Req.Test, __MODULE__}])
-    bases(%{ingress => @base})
+    bases(%{})
     Req.Test.set_req_test_to_shared()
 
     on_exit(fn ->
@@ -29,7 +29,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
     %{ingress: ingress}
   end
 
-  test "the same confirmed card is patched with trusted destinations and frozen completion data",
+  test "the same confirmed card is patched with native destinations and frozen completion data",
        %{ingress: id} do
     target = target("A")
     rule([target])
@@ -49,7 +49,6 @@ defmodule RintoPMO.GiteaDeliveryTest do
              %{"查看运行" => @repo <> "/actions/runs/271", "打开仓库" => @repo},
              [
                @repo,
-               @repo <> "/commit/b5088b9089a971765f9ff8a3b92b6a8ee46124ee",
                @repo <> "/pulls/35",
                @repo <> "/actions/runs/271"
              ]
@@ -102,9 +101,9 @@ defmodule RintoPMO.GiteaDeliveryTest do
     receipt = accepted(id, event)
 
     assert %{
-             card_version: 2,
-             card_context: %{"prs" => [1, 2, 5, 8], "links" => %{}},
-             card_browser_base: @base
+             card_version: 3,
+             card_context: %{"prs" => [1, 2, 5, 8], "links" => %{"repository" => @repo}},
+             card_browser_base: nil
            } =
              Repo.get!(Receipt, receipt)
 
@@ -122,7 +121,8 @@ defmodule RintoPMO.GiteaDeliveryTest do
 
     assert %{success: 2} = drain()
     assert_receive {:feishu, "POST", _, _, _, card}
-    assert card_links(card) == {%{}, []}
+    run_url = @repo <> "/actions/runs/271"
+    assert card_links(card) == {%{"查看运行" => run_url, "打开仓库" => @repo}, [@repo, run_url]}
     assert card_json(card) =~ "PR：#1 #2 #5，共 4 个"
     refute card_json(card) =~ "private.example"
   end
