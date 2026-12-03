@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.Habits do
   @moduledoc "Habit lifecycle and the provenance of published skills."
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Habit, HabitLabel, Request, Skill}
+  alias RintoPMO.Knowledge.{Habit, HabitLabel, Request, Skill, SkillLabel}
 
   def register(attrs, audit) do
     {request_id, input} = Map.pop!(attrs, :request_id)
@@ -104,8 +104,12 @@ defmodule RintoPMO.Knowledge.Habits do
     end)
   end
 
-  def list_skills do
-    Repo.all(from s in Skill, order_by: s.id) |> Enum.map(&skill_view/1)
+  @spec list_skills(String.t() | nil) :: [map()]
+  def list_skills(label_id \\ nil) do
+    from(s in Skill, order_by: s.id)
+    |> by_skill_label(label_id)
+    |> Repo.all()
+    |> Enum.map(&skill_view/1)
   end
 
   def show_skill(id) do
@@ -167,6 +171,13 @@ defmodule RintoPMO.Knowledge.Habits do
   defp by_label(query, label_id) do
     habits = from b in HabitLabel, where: b.label_id == ^label_id, select: b.habit_id
     where(query, [h], h.id in subquery(habits))
+  end
+
+  defp by_skill_label(query, nil), do: query
+
+  defp by_skill_label(query, label_id) do
+    skills = from b in SkillLabel, where: b.label_id == ^label_id, select: b.skill_id
+    where(query, [s], s.id in subquery(skills))
   end
 
   defp habit_view(habit) do

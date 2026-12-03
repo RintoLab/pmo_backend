@@ -40,7 +40,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       end
 
       tools = Toolsets.names(:all)
-      assert length(tools) == 82
+      assert length(tools) == 85
       refute "requirement_estimate" in tools
       refute "requirement_prioritize" in tools
       assert Toolsets.names(:dev) -- Toolsets.names(:all) == []
@@ -55,7 +55,12 @@ defmodule RintoPMOWeb.MCP.ServerTest do
     end
 
     test "guides are listed only on the servers that offer them" do
-      assert Guides.names(:dev) == ["rinto-task-cancellation", "rinto-task-execution"]
+      assert Guides.names(:dev) == [
+               "habit-lifecycle",
+               "rinto-task-cancellation",
+               "rinto-task-execution"
+             ]
+
       assert "rinto-code-reference" in Guides.names(:architect)
       refute "rinto-code-reference" in Guides.names(:pm)
       assert Guides.names(:all) == Guides.all_names()
@@ -149,6 +154,77 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         for name <- Guides.all_names() -- Guides.names(toolset) do
           refute instructions =~ "- #{name}: "
         end
+      end
+    end
+
+    for toolset <- Toolsets.toolsets() do
+      test "#{toolset} advertises and serves both habit prompts and the lifecycle guide", %{
+        conn: conn
+      } do
+        path = Toolsets.path(unquote(toolset))
+
+        assert %{"result" => %{"capabilities" => %{"prompts" => %{}}}} =
+                 conn |> mcp_request(path, "server/discover") |> json_response(200)
+
+        assert %{"result" => %{"prompts" => prompts}} =
+                 conn |> mcp_request(path, "prompts/list") |> json_response(200)
+
+        habit_id = UUIDv7.generate()
+
+        for {name, arg, value, instruction} <- [
+              {"review_habit_candidates", "source", "RINTO-91 comment", "registered_via.source"},
+              {"prepare_skill", "habit_ids", habit_id, "未覆盖"}
+            ] do
+          assert %{"arguments" => [%{"name" => ^arg, "required" => true}]} =
+                   Enum.find(prompts, &(&1["name"] == name))
+
+          assert %{"result" => %{"messages" => [message]}} =
+                   conn
+                   |> mcp_request(path, "prompts/get", %{
+                     "name" => name,
+                     "arguments" => %{arg => value}
+                   })
+                   |> json_response(200)
+
+          assert %{"role" => "user", "content" => %{"type" => "text", "text" => text}} = message
+          assert text =~ value
+          assert text =~ instruction
+          assert text =~ "不确认"
+        end
+
+        assert {:ok, guide} =
+                 call(Toolsets.server(unquote(toolset)), "guide", %{"name" => "habit-lifecycle"})
+
+        assert guide =~ "review_habit_candidates"
+        assert guide =~ "prepare_skill"
+        assert guide =~ "`habit_skill_read`"
+        assert guide =~ "`skill_record`"
+        assert guide =~ "`habit_archive`"
+
+        server = Toolsets.server(unquote(toolset))
+        assert {:ok, []} = call(server, "habit_list", %{})
+        assert {:ok, []} = call(server, "skill_list", %{})
+        assert {:ok, []} = call(server, "label_list", %{})
+      end
+    end
+
+    test "habit prompt retrieval requires authentication and validates arguments", %{conn: conn} do
+      path = "/mcp/all"
+
+      params = %{
+        "name" => "review_habit_candidates",
+        "arguments" => %{"source" => "  "}
+      }
+
+      assert mcp_request(build_conn(), path, "prompts/get", params).status == 401
+
+      for params <- [
+            params,
+            %{params | "arguments" => %{}},
+            %{"name" => "prepare_skill", "arguments" => %{"habit_ids" => "not-a-uuid"}}
+          ] do
+        assert %{"error" => %{"code" => -32_602}} =
+                 conn |> mcp_request(path, "prompts/get", params) |> json_response(200)
       end
     end
 

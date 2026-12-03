@@ -2,6 +2,8 @@
 
 流程是：找任务 → 领取 → 读依据 → 开始 → 实现并验证 → 完成。MCP 连接已携带身份，不索取 token、不重新配置连接，也不传 actor_id 冒充执行者。`actor_list` 可以查人员，但领取身份仍由 token 决定。
 
+开工读取、完成时复盘以及正式 skill 发布后的来源登记，按 `guide` 的 habit-lifecycle 处理。
+
 ## 找到正确工作
 
 已有任务 ID 就直接 `task_show`。否则用 `project_list`、`project_show` 确认项目，再用 `task_list` 找工作：

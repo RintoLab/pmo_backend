@@ -4,8 +4,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   import RintoPMOWeb.MCPHelpers
   alias RintoPMOWeb.MCP.Toolsets
 
-  @read ~w(habit_list habit_show habit_skill_read skill_list skill_show fact_list fact_show fact_search label_list habit_label_list)
-  @write ~w(habit_register habit_archive skill_record fact_register fact_propose_correction habit_label_bind habit_label_unbind label_cleanup)
+  @read ~w(habit_list habit_show habit_skill_read skill_list skill_show fact_list fact_show fact_search label_list habit_label_list skill_label_list)
+  @write ~w(habit_register habit_archive skill_record fact_register fact_propose_correction habit_label_bind habit_label_unbind skill_label_bind skill_label_unbind label_cleanup)
 
   test "all four surfaces advertise strict schemas and no human governance tools" do
     for toolset <- Toolsets.toolsets() do
@@ -97,6 +97,113 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
 
     assert {:ok, %{execute: true, labels: []}} =
              call(server, "label_cleanup", %{"execute" => true})
+  end
+
+  test "shared labels classify habits and skills independently of recorded provenance" do
+    server = Toolsets.server(:all)
+
+    assert {:ok, %{"habit_id" => habit}} =
+             call(server, "habit_register", %{"body" => "rule", "request_id" => "skill-label"})
+
+    pair = %{"name" => "topic", "value" => "release"}
+
+    assert {:ok, %{id: label_id} = label} =
+             call(server, "habit_label_bind", Map.put(pair, "id", habit))
+
+    assert {:ok, %{skill_id: skill}} =
+             call(server, "skill_record", %{
+               "name" => "Release workflow",
+               "artifact_ref" => "skills/release",
+               "habit_ids" => [habit]
+             })
+
+    assert {:ok, %{skill_id: other}} =
+             call(server, "skill_record", %{
+               "name" => "Another workflow",
+               "artifact_ref" => "skills/other",
+               "habit_ids" => [habit]
+             })
+
+    assert {:ok, []} = call(server, "skill_label_list", %{"id" => skill})
+    assert {:ok, []} = call(server, "skill_list", %{"label_id" => label_id})
+
+    bind_by_id = %{"id" => skill, "label_id" => label_id}
+    assert {:ok, ^label} = call(server, "skill_label_bind", bind_by_id)
+
+    assert {:ok, ^label} =
+             call(
+               server,
+               "skill_label_bind",
+               %{pair | "value" => " release "} |> Map.put("id", skill)
+             )
+
+    assert {:ok, [^label]} = call(server, "skill_label_list", %{"id" => skill})
+    assert {:ok, [^label]} = call(server, "label_list", %{})
+    assert {:ok, [%{id: ^habit}]} = call(server, "habit_list", %{"label_id" => label_id})
+    assert {:ok, all} = call(server, "skill_list", %{})
+    assert Enum.map(all, & &1.id) == Enum.sort([skill, other])
+    assert {:ok, ^all} = call(server, "skill_list", %{"label_id" => nil})
+
+    assert {:ok, %{unbound: true}} =
+             call(server, "habit_label_unbind", %{"id" => habit, "label_id" => label_id})
+
+    assert {:ok, []} = call(server, "habit_list", %{"label_id" => label_id})
+    assert {:ok, [%{id: ^skill}]} = call(server, "skill_list", %{"label_id" => label_id})
+    assert {:ok, %{execute: false, labels: []}} = call(server, "label_cleanup", %{})
+
+    assert {:ok, %{execute: true, labels: []}} =
+             call(server, "label_cleanup", %{"execute" => true})
+
+    assert {:ok, %{unbound: true}} = call(server, "skill_label_unbind", bind_by_id)
+    assert {:ok, %{unbound: false}} = call(server, "skill_label_unbind", bind_by_id)
+    assert {:ok, %{execute: false, labels: [^label]}} = call(server, "label_cleanup", %{})
+
+    assert {:ok, %{execute: true, labels: [^label]}} =
+             call(server, "label_cleanup", %{"execute" => true})
+
+    assert {:ok, []} = call(server, "skill_list", %{"label_id" => label_id})
+    assert {:ok, ^all} = call(server, "skill_list", %{})
+    assert {:ok, %{habits: [%{id: ^habit}]}} = call(server, "skill_show", %{"id" => skill})
+  end
+
+  test "skill label tools retain the habit selector, refusal and authentication contracts" do
+    server = Toolsets.server(:dev)
+    unknown = UUIDv7.generate()
+
+    assert {:ok, %{"habit_id" => habit}} =
+             call(server, "habit_register", %{"body" => "rule", "request_id" => "validation"})
+
+    assert {:ok, %{skill_id: skill}} =
+             call(server, "skill_record", %{
+               "name" => "Published skill",
+               "artifact_ref" => "skills/published",
+               "habit_ids" => [habit]
+             })
+
+    by_pair = %{"id" => skill, "name" => "topic", "value" => "release"}
+
+    assert {:error, %FastestMCP.Error{code: :unauthorized}} =
+             call(server, "skill_label_bind", by_pair, %{"authorization" => "Bearer wrong"})
+
+    for args <- [Map.put(by_pair, "label_id", unknown), Map.delete(by_pair, "value")] do
+      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+               call(server, "skill_label_bind", args)
+    end
+
+    for args <- [%{by_pair | "value" => "  "}, %{"id" => skill, "label_id" => "bad-uuid"}] do
+      assert refusal!(call(server, "skill_label_bind", args)) =~ "422 (validation_error)"
+    end
+
+    for {name, args} <- [
+          {"skill_label_list", %{"id" => unknown}},
+          {"skill_label_unbind", %{"id" => unknown, "label_id" => unknown}},
+          {"skill_label_bind", %{by_pair | "id" => unknown}},
+          {"skill_label_bind", %{"id" => skill, "label_id" => unknown}}
+        ] do
+      assert refusal!(call(server, name, args)) =~ "404 (not_found)"
+    end
+
+    assert {:ok, []} = call(server, "label_list", %{})
   end
 
   test "MCP registration preserves channel and source and refuses governance fields" do
