@@ -576,7 +576,13 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "listHabits"
       summary: "List habits"
-      parameters: [{"$ref": "#/components/parameters/KnowledgeConfirmed"}, {"$ref": "#/components/parameters/KnowledgeArchived"}]
+      parameters:
+        - {$ref: '#/components/parameters/KnowledgeConfirmed'}
+        - {$ref: '#/components/parameters/KnowledgeArchived'}
+        - in: query
+          name: label_id
+          description: Match habits directly bound to this label. An unknown label UUID matches nothing.
+          schema: {type: string, format: uuid}
       responses:
         "200":
           description: "Result"
@@ -656,6 +662,75 @@ paths:
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /labels:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: listLabels
+      summary: List the label catalogue, including unbound labels
+      responses:
+        '200':
+          description: Labels ordered by name and value
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/labels:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+    get:
+      tags: ["Knowledge Library"]
+      operationId: listHabitLabels
+      summary: List the direct labels of a habit
+      responses:
+        '200':
+          description: Labels ordered by name and value
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+    post:
+      tags: ["Knowledge Library"]
+      operationId: bindHabitLabel
+      summary: Bind an existing label or find or create one by name and value
+      description: This operation is idempotent and does not replace other bindings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/KnowledgeHabitLabelInput'}
+      responses:
+        '200':
+          description: The bound label
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeLabel'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/labels/{label_id}:
+    delete:
+      tags: ["Knowledge Library"]
+      operationId: unbindHabitLabel
+      summary: Remove only this binding, without deleting the label
+      parameters:
+        - {$ref: '#/components/parameters/KnowledgeRecordId'}
+        - {in: path, name: label_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Whether a binding was removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unbound: {type: boolean}
+                required: [unbound]
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
   /skills:
     get:
       tags: ["Knowledge Library"]
@@ -6172,6 +6247,30 @@ components:
         topic_id: {"type": "string", "nullable": true}
         source: {"type": "string", "nullable": true}
       required: ["channel", "actor_id"]
+    KnowledgeLabel:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        value: {type: string}
+      required: [id, name, value]
+    KnowledgeHabitLabelInput:
+      oneOf:
+        - type: object
+          properties:
+            label_id: {type: string, format: uuid}
+          required: [label_id]
+          additionalProperties: false
+        - type: object
+          properties:
+            name:
+              type: string
+              description: Nonblank, at most 128 UTF-8 bytes. Leading and trailing whitespace is trimmed.
+            value:
+              type: string
+              description: Nonblank, at most 256 UTF-8 bytes. Leading and trailing whitespace is trimmed.
+          required: [name, value]
+          additionalProperties: false
     KnowledgeHabitInput:
       type: "object"
       properties:
