@@ -69,17 +69,18 @@ defmodule RintoPMOWeb.NotificationBusTest do
   } do
     path = @base <> "/inbound-webhooks"
 
-    assert build_conn() |> post(path, %{source: "gitea"}) |> json_response(401)
+    assert build_conn() |> post(path, %{name: "CI"}) |> json_response(401)
     assert build_conn() |> get(path) |> json_response(401)
 
     for attrs <- [
           %{},
           %{source: "multica"},
           %{source: "gitea", id: Ecto.UUID.generate()},
-          %{source: "gitea", name: "  "},
-          %{source: "gitea", name: nil},
-          %{source: "gitea", name: String.duplicate("甲", 86)},
-          %{source: "gitea", name: "A", supported_events: [@gitea_started]}
+          %{name: "  "},
+          %{name: nil},
+          %{name: String.duplicate("甲", 86)},
+          %{source: "gitea", name: "A"},
+          %{name: "A", supported_events: [@gitea_started]}
         ] do
       assert %{"error" => %{"code" => "invalid_fields"}} =
                build_conn() |> authenticate() |> post(path, attrs) |> json_response(422)
@@ -124,7 +125,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     refute a["url"] == b["url"]
 
     for webhook <- [a, b] do
-      assert webhook["source"] == "gitea"
+      refute Map.has_key?(webhook, "source")
       assert webhook["path"] == "/webhooks/" <> webhook["id"]
       assert webhook["url"] == origin <> webhook["path"]
       assert Enum.sort(webhook["supported_events"]) == [@gitea_completed, @gitea_started]
@@ -133,7 +134,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert [legacy, ^a, ^b] = listed_inbound_webhooks()
     assert legacy["path"] == legacy_path
     assert legacy["url"] == origin <> legacy_path
-    assert legacy["name"] == "Gitea " <> binary_part(legacy["id"], 0, 8)
+    assert legacy["name"] == "CI"
     assert listed_inbound_webhooks() == [legacy, a, b]
   end
 
@@ -848,10 +849,10 @@ defmodule RintoPMOWeb.NotificationBusTest do
     }
 
   defp inbound_webhook do
-    assert %{"id" => id, "path" => path, "source" => "gitea"} =
+    assert %{"id" => id, "path" => path} =
              build_conn()
              |> authenticate()
-             |> post(@base <> "/inbound-webhooks", %{source: "gitea"})
+             |> post(@base <> "/inbound-webhooks", %{name: "CI"})
              |> json_response(201)
 
     assert path == "/webhooks/#{id}"
@@ -879,7 +880,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     conn =
       build_conn()
       |> authenticate()
-      |> post(@base <> "/inbound-webhooks", %{source: "gitea", name: name})
+      |> post(@base <> "/inbound-webhooks", %{name: name})
 
     assert get_resp_header(conn, "cache-control") == ["no-store"]
     json_response(conn, 201)

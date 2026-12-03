@@ -27,11 +27,10 @@ defmodule RintoPMOWeb.V1.NotificationController do
 
     %{
       id: webhook.id,
-      source: webhook.source,
       name: webhook.name,
       path: path,
       url: origin <> path,
-      supported_events: InboundWebhooks.supported_events(webhook.source)
+      supported_events: InboundWebhooks.supported_events()
     }
   end
 

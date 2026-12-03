@@ -122,13 +122,15 @@ defmodule RintoPMO.EventBus.Routing do
 
     sources =
       if ids == [] do
-        %{}
+        MapSet.new()
       else
-        Repo.all(from w in InboundWebhook, where: w.id in ^ids, select: {w.id, w.source})
-        |> Map.new(fn {id, source} -> {id, InboundWebhooks.supported_events(source)} end)
+        Repo.all(from w in InboundWebhook, where: w.id in ^ids, select: w.id)
+        |> MapSet.new()
       end
 
-    Enum.all?(concrete, fn {id, type} -> type in Map.get(sources, id, []) end)
+    Enum.all?(concrete, fn {id, type} ->
+      MapSet.member?(sources, id) and type in InboundWebhooks.supported_events()
+    end)
   end
 
   defp locked(nil), do: {:ok, %NotificationRule{}}

@@ -13,7 +13,6 @@ defmodule RintoPMO.EventBus do
   alias RintoPMO.EventBus.{
     Conversation,
     Gitea,
-    InboundWebhook,
     InboundWebhooks,
     ProcessEvent,
     Receipt,
@@ -67,17 +66,21 @@ defmodule RintoPMO.EventBus do
 
   def submit_declared(_), do: {:error, :invalid_fields}
 
-  @doc "Admits a native event using the saved source. Headers are only used during parsing."
+  @doc "Uses the address for routing and the incoming event header to identify the provider."
   @spec submit_inbound(String.t(), [{String.t(), String.t()}], map()) :: admission() | :ignored
   def submit_inbound(webhook_id, headers, body) do
     with {:ok, webhook} <- InboundWebhooks.fetch(webhook_id) do
-      submit_inbound_event(webhook, headers, body)
+      if List.keymember?(headers, "x-gitea-event", 0) do
+        submit_gitea_event(webhook.id, headers, body)
+      else
+        {:error, :invalid_fields}
+      end
     end
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :admission_unavailable}
   end
 
-  defp submit_inbound_event(%InboundWebhook{source: "gitea", id: id}, headers, body) do
+  defp submit_gitea_event(id, headers, body) do
     with {:ok, event} <- Gitea.parse(headers, body) do
       # Record the ingress ID for routing only; retain the original replay key and envelope.
       key = :sha256 |> :crypto.hash("#{id}:#{event.key}") |> Base.encode16(case: :lower)

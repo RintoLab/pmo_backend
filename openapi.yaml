@@ -131,7 +131,7 @@ paths:
       operationId: receiveInboundWebhook
       summary: Accept a native event at a configured internal ingress address
       description: >
-        The configuration ID selects the source and parser, not the body. This
+        The address ID selects the routing scope; the incoming header selects the parser. This
         intranet-only endpoint does not authenticate the sender. Gitea supplies
         X-Gitea-Event natively. A missing event header returns 422; the body is
         not used to infer the event type. Only a single workflow_run header
@@ -368,10 +368,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [source]
+              required: [name]
               properties:
-                source: {type: string, enum: [gitea]}
-                name: {type: string, minLength: 1, maxLength: 255, description: Nonblank (at most 255 UTF-8 bytes). Omit for the legacy generated label.}
+                name: {type: string, minLength: 1, maxLength: 255, description: Nonblank (at most 255 UTF-8 bytes).}
       responses:
         '201':
           description: Created with a stable ID and absolute sender URL
@@ -6141,10 +6140,9 @@ components:
         - {type: string, enum: [conversation.stage_completed, document.created, document.published]}
     BusInboundWebhook:
       type: object
-      required: [id, source, name, path, url, supported_events]
+      required: [id, name, path, url, supported_events]
       properties:
         id: {type: string, format: uuid}
-        source: {type: string, enum: [gitea]}
         name: {type: string}
         path: {type: string, example: '/webhooks/98c85ee8-a04d-49be-b8fc-e39395f093a5'}
         url:
