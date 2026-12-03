@@ -26,7 +26,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   end
 
   def fields(:habit_list) do
-    [confirmed: optional(:boolean), archived: optional(:boolean), label_id: optional(:id)]
+    list_filters() ++
+      [q: optional({:nonblank, 4_096}), view: optional({:enum, ~w(management effective)})]
   end
 
   def fields(:habit_show), do: [id: :id]
@@ -149,7 +150,10 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp fields(:skill_list, :http), do: []
   defp fields(:skill_show, :http), do: [id: :id]
-  defp fields(:fact_library_list, :http), do: fields(:fact_list)
+
+  defp fields(operation, :http) when operation in [:habit_list, :fact_library_list],
+    do: list_filters()
+
   defp fields(:legacy_fact_confirm, :http), do: [project_id: :id] ++ fields(:fact_confirm)
 
   defp fields(:fact_list, :http),
@@ -178,6 +182,10 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     known = Map.new(specs, fn {key, _spec} -> {to_string(key), key} end)
     attrs = Map.new(params, fn {key, value} -> {Map.get(known, key, key), value} end)
     Input.parse(attrs, specs)
+  end
+
+  defp list_filters do
+    [confirmed: optional(:boolean), archived: optional(:boolean), label_id: optional(:id)]
   end
 
   defp optional(spec), do: {:default, {:nullable, spec}, nil}
@@ -223,20 +231,31 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     do: "The fact's current revision used as the correction base."
 
   defp description(:q), do: "The semantic search query."
+
+  defp description(:view),
+    do: "Management entries (default without q), or effective content only (default with q)."
+
   defp description(:limit), do: "Maximum results. Defaults to 10."
   defp description(:applies_to), do: "Applicable version or condition."
   defp description(:state), do: "Filter facts by current confirmation or pending revision."
   defp description(key), do: key |> to_string() |> String.replace("_", " ") |> String.capitalize()
 
   defp execute(:habit_register, attrs, audit, _transport), do: Habits.register(attrs, audit)
-  defp execute(:habit_list, attrs, _audit, _transport), do: {:ok, Habits.list(attrs)}
+  defp execute(:habit_list, attrs, _audit, :http), do: {:ok, Habits.list(attrs)}
+  defp execute(:habit_list, attrs, _audit, :mcp), do: list_knowledge(:habit, attrs)
   defp execute(:habit_show, attrs, _audit, _transport), do: Habits.show(attrs.id)
 
   defp execute(:habit_skill_read, attrs, _audit, transport),
-    do: temporary_skill(Habits.temporary_skill(attrs.label_id, attrs.q), transport)
+    do:
+      within_budget(Habits.temporary_skill(attrs.label_id, attrs.q), transport, :skill_too_large)
 
   defp execute(:fact_skill_read, attrs, _audit, transport),
-    do: temporary_skill(FactIndex.temporary_skill(attrs.label_id, attrs.q), transport)
+    do:
+      within_budget(
+        FactIndex.temporary_skill(attrs.label_id, attrs.q),
+        transport,
+        :skill_too_large
+      )
 
   defp execute(:habit_search, attrs, _audit, :mcp), do: Habits.search(attrs)
   defp execute(:habit_update, attrs, audit, :mcp), do: Habits.update(attrs, audit)
@@ -283,7 +302,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp execute(:fact_register, attrs, audit, _transport), do: Facts.register(attrs, audit)
   defp execute(:fact_list, attrs, _audit, :http), do: Facts.list(attrs)
-  defp execute(:fact_list, attrs, _audit, :mcp), do: Facts.list_for_mcp(attrs)
+  defp execute(:fact_list, attrs, _audit, :mcp), do: list_knowledge(:fact, attrs)
   defp execute(:fact_library_list, attrs, _audit, :http), do: Facts.list_library(attrs)
   defp execute(:fact_show, attrs, _audit, :http), do: Facts.show(attrs)
 
@@ -325,22 +344,48 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp label_selector(_attrs),
     do: Input.invalid(:fields, "supply either label_id or both name and value")
 
-  defp temporary_skill(answer, transport) do
+  defp list_knowledge(kind, %{view: view, q: nil} = attrs) when view != "effective",
+    do: list_management(kind, attrs)
+
+  defp list_knowledge(_kind, %{view: "management"}),
+    do: Input.invalid(:q, "semantic search is available only in the effective view")
+
+  defp list_knowledge(_kind, %{confirmed: false}),
+    do: Input.invalid(:confirmed, "the effective view only includes confirmed content")
+
+  defp list_knowledge(_kind, %{archived: true}),
+    do: Input.invalid(:archived, "the effective view only includes unarchived content")
+
+  defp list_knowledge(kind, attrs) do
+    with {:ok, rows} <- list_effective(kind, attrs) do
+      within_budget({:ok, %{records: rows}}, :mcp, :knowledge_result_too_large)
+    end
+  end
+
+  defp list_management(:habit, attrs), do: {:ok, Habits.list(attrs)}
+  defp list_management(:fact, attrs), do: Facts.list_for_mcp(attrs)
+
+  defp list_effective(:habit, %{label_id: label_id, q: q}), do: Habits.list_effective(label_id, q)
+
+  defp list_effective(:fact, %{label_id: label_id, q: q}),
+    do: FactIndex.list_effective(label_id, q)
+
+  defp within_budget(answer, transport, error) do
     with {:ok, result} <- answer do
-      required = result |> encoded_skill(transport) |> IO.iodata_length()
+      required = result |> encoded_result(transport) |> IO.iodata_length()
       available = min(config(:skill_server_bytes), config(:skill_client_bytes))
 
       if required <= available do
         {:ok, result}
       else
-        {:error, :skill_too_large, %{required_bytes: required, available_bytes: available}}
+        {:error, error, %{required_bytes: required, available_bytes: available}}
       end
     end
   end
 
-  defp encoded_skill(result, :http), do: Phoenix.json_library().encode_to_iodata!(result)
+  defp encoded_result(result, :http), do: Phoenix.json_library().encode_to_iodata!(result)
 
-  defp encoded_skill(result, :mcp) do
+  defp encoded_result(result, :mcp) do
     # The MCP library includes a JSON text fallback in addition to structuredContent.
     result |> Serializer.tool_result() |> JSON.encode_to_iodata!()
   end

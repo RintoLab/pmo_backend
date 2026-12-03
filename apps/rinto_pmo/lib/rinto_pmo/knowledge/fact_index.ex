@@ -78,13 +78,33 @@ defmodule RintoPMO.Knowledge.FactIndex do
     end
   end
 
-  def temporary_skill(label_id, query) do
+  def temporary_skill(label_id, query),
+    do: effective(label_id) |> SemanticRead.markdown(query, :fact)
+
+  def list_effective(label_id, query) do
+    fields = [:id, :version, :subject, :applies_to, :statement]
+
+    with {:ok, rows} <- SemanticRead.match_all(effective(label_id), query, :fact, fields) do
+      {:ok, Enum.map(rows, &effective_fact/1)}
+    end
+  end
+
+  defp effective_fact(%{version: revision} = row) do
+    row
+    |> Map.delete(:version)
+    |> Map.put(:revision_id, revision)
+  end
+
+  defp effective(label_id) do
     visible_library(label_id)
     |> select([revision, fact], %{
       id: fact.id,
       version: revision.id,
       confirmed_at: revision.confirmed_at,
       embedding: revision.embedding,
+      subject: fact.subject,
+      applies_to: fact.applies_to,
+      statement: revision.statement,
       text:
         fragment(
           "concat_ws(E'\\n\\n', ?, CASE WHEN btrim(?) <> '' THEN ? END, ?)",
@@ -94,7 +114,6 @@ defmodule RintoPMO.Knowledge.FactIndex do
           revision.statement
         )
     })
-    |> SemanticRead.markdown(query, :fact)
   end
 
   defp visible_library(nil), do: current()

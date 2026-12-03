@@ -152,6 +152,17 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, %{markdown: "System behavior\n\ncurrent statement", count: 1}} =
              call(All, "fact_skill_read", %{"label_id" => label})
 
+    expected = %{
+      id: id,
+      revision_id: revision,
+      subject: "System behavior",
+      applies_to: nil,
+      statement: "current statement"
+    }
+
+    assert {:ok, %{records: [^expected]}} =
+             call(All, "fact_list", %{"label_id" => label, "view" => "effective"})
+
     assert {:ok, %{current: %{id: ^revision}, pending: [%{id: ^next}]}} =
              call(All, "fact_show", %{"id" => id})
 
@@ -163,6 +174,30 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
     assert {:ok, %{execute: true, labels: []}} = call(All, "label_cleanup", %{"execute" => true})
     assert Enum.count(receipts(id), &(&1.payload["change"] == "label_bound")) == 1
+  end
+
+  test "effective habit list requires list grant and excludes archived and pending including reference",
+       %{human_actor: human, current_actor: actor} do
+    id = register_habit("visible", "Check the input")
+    pending = register_habit("pending", "Draft")
+    archived = register_habit("archive", "Obsolete")
+    assert {:ok, _} = call(All, "habit_confirm", seq(id, 1))
+    assert {:ok, _} = call(All, "habit_confirm", seq(archived, 1))
+    assert {:ok, [_]} = call(All, "habit_archive", %{"ids" => [archived]})
+
+    assert {:ok, [%{id: ^pending}]} = call(All, "habit_list", %{"confirmed" => false})
+
+    assert {:ok, %{records: [%{id: ^id, body: "Check the input", content_seq: 1} = record]}} =
+             call(All, "habit_list", %{"view" => "effective"})
+
+    assert Enum.sort(Map.keys(record)) == [:body, :content_seq, :id]
+
+    {:ok, _, token} = MCPCredentials.issue(human, actor.id, ["tool:habit_skill_read"])
+    caller = %{"authorization" => "Bearer " <> token}
+    assert {:ok, %{markdown: "Check the input"}} = call(All, "habit_skill_read", %{}, caller)
+
+    assert {:error, %FastestMCP.Error{}} =
+             call(All, "habit_list", %{"view" => "effective"}, caller)
   end
 
   test "a human MCP token with a creation grant is still not an agent", %{human_actor: human} do

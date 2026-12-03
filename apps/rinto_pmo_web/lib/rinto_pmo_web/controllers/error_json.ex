@@ -50,6 +50,8 @@ defmodule RintoPMOWeb.ErrorJSON do
     skill_source_conflict:
       {409, "The skill's source versions or confirmed coverage do not match."},
     skill_too_large: {422, "The complete temporary skill exceeds the transfer budget."},
+    knowledge_result_too_large:
+      {422, "The complete result exceeds the transfer budget. Narrow the filters."},
     task_not_yours: {403, "The task is assigned to someone else."},
     not_found: {404, "The requested resource was not found."},
     # An id that names nothing, or names something in another document. A 404

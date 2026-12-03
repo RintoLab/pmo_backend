@@ -10,26 +10,35 @@ defmodule RintoPMO.Knowledge.SemanticRead do
   @cosine_distance_ceiling 0.70
   @rerank_floor 0.50
   @batch_size 50
-
-  def markdown(candidates, nil, _kind) do
-    from(c in subquery(candidates), order_by: [c.confirmed_at, c.id], select: c.text)
-    |> Repo.all()
-    |> assemble()
-  end
+  @ranking_fields [:id, :version, :text, :confirmed_at]
 
   def markdown(candidates, query, kind) do
-    with {:ok, rows} <- rank(candidates, query, kind, :all) do
+    with {:ok, rows} <- match_all(candidates, query, kind, [:text]) do
       rows |> Enum.map(& &1.text) |> assemble()
     end
   end
 
-  def rank(candidates, query, kind, mode) do
+  def match_all(candidates, nil, _kind, fields) do
+    rows = candidates |> projection(fields) |> order_by([c], [c.confirmed_at, c.id]) |> Repo.all()
+    {:ok, Enum.map(rows, &Map.take(&1, fields))}
+  end
+
+  def match_all(candidates, query, kind, fields) do
+    with {:ok, rows} <- rank_all(candidates, query, kind, :all, fields) do
+      {:ok, Enum.map(rows, &Map.take(&1, fields))}
+    end
+  end
+
+  def rank(candidates, query, kind, mode),
+    do: rank_all(candidates, query, kind, mode, [])
+
+  defp rank_all(candidates, query, kind, mode, fields) do
     if Repo.exists?(candidates) do
       with :ok <- check_profile(mode),
            :ok <- ready(candidates, kind),
            {:ok, raw} <- Utils.module(:ai).embed_query(query),
            {:ok, vector} <- vector(raw) do
-        rank_snapshot(candidates, query, vector, kind, mode)
+        rank_snapshot(candidates, query, vector, kind, mode, fields)
       else
         {:error, reason} = error when reason in [:fact_index_updating, :habit_index_updating] ->
           error
@@ -45,10 +54,10 @@ defmodule RintoPMO.Knowledge.SemanticRead do
     end
   end
 
-  defp rank_snapshot(candidates, query, vector, kind, mode) do
-    with {:ok, snapshot} <- snapshot(candidates, vector, kind),
+  defp rank_snapshot(candidates, query, vector, kind, mode, fields) do
+    with {:ok, snapshot} <- snapshot(candidates, vector, kind, fields),
          {:ok, ranked} <- rerank(query, recall(snapshot, mode)),
-         {:ok, latest} <- snapshot(candidates, vector, kind),
+         {:ok, latest} <- snapshot(candidates, vector, kind, fields),
          true <- snapshot == latest do
       {:ok, results(ranked, mode)}
     else
@@ -67,21 +76,27 @@ defmodule RintoPMO.Knowledge.SemanticRead do
       else: unavailable(:knowledge_relevance_profile)
   end
 
-  defp snapshot(candidates, vector, kind) do
+  defp snapshot(candidates, vector, kind, fields) do
     rows =
-      Repo.all(
-        from c in subquery(candidates),
-          order_by: c.id,
-          select: %{
-            id: c.id,
-            version: c.version,
-            text: c.text,
-            confirmed_at: c.confirmed_at,
-            distance: fragment("? <=> ?", c.embedding, ^vector)
-          }
-      )
+      candidates
+      |> projection(fields)
+      |> order_by([c], c.id)
+      |> select_merge([c], %{distance: fragment("? <=> ?", c.embedding, ^vector)})
+      |> Repo.all()
 
     if Enum.any?(rows, &is_nil(&1.distance)), do: updating(kind), else: {:ok, rows}
+  end
+
+  defp projection(candidates, fields) do
+    # Explicit field selections preserve Ecto's UUIDv7 loader on subqueries.
+    query =
+      from c in subquery(candidates),
+        select: %{id: c.id, version: c.version, text: c.text, confirmed_at: c.confirmed_at}
+
+    case fields -- @ranking_fields do
+      [] -> query
+      extra -> select_merge(query, [c], map(c, ^extra))
+    end
   end
 
   defp ready(candidates, kind) do

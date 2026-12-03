@@ -1,6 +1,14 @@
 # 知识库 v4.2 后端联调（RINTO-106）
 
-依据: RINTO-105 的 `RINTO-105-v4.2.md`。此处记录实现契约与切换步骤，不新增业务规则。Agent 工作流见 `skills/server/habit-lifecycle/MCP.md`。
+依据：RINTO-105 的 `RINTO-105-v4.2.md`，以及 RINTO-106 评论 `01a23d01-9ee2-7b81-aede-d02b54497c19` 批准的 MCP 读取收敛。Agent 工作流见 `skills/server/habit-lifecycle/MCP.md`。
+
+## MCP 生效内容列表
+
+- 常规 `habit_list` / `fact_list` 不传 `q` 或 `view`，仍返回原管理列表，按 `label_id`、`confirmed`、`archived` 组合筛选。Web 投影与 REST 不变。
+- 客户端要组装提示时，使用 `habit_list({view:"effective", label_id:L})` 或 `fact_list({view:"effective", label_id:L, q:"…"})`。传 `q` 不指定 `view` 也选生效视图；`view:"management"` 不能带 `q`。生效视图强制已确认、未归档，不接受 `limit`，拒绝 `confirmed:false` 或 `archived:true`；不传标签则包含无标签项。
+- 生效视图返回 `{records:[…]}`。Habit 仅 `id, content_seq, body`；Fact 仅 `id, revision_id, subject, applies_to, statement`，来自当前确认修订，不返回候选、历史、证据或审计。无 `q` 按确认时间、ID 排序，不调模型；有 `q` 先按标签和状态限定，再做向量召回与分批重排，返回全部达标项。客户端按结果顺序拼装，可略过空的 `applies_to`；不让模型重选版本或挑字段。
+- 超预算返回 `knowledge_result_too_large` 和所需/可用字节。没有匹配返回 `{records:[]}`；索引未就绪、读取期间生效集合变化或推理失败不会当作无匹配。
+- 新客户端需要对应的 `tool:habit_list` / `tool:fact_list` grant，它们也授权管理列表。不要为仍只需消费权限的旧凭据批量加广授权；本阶段 `*_skill_read` 标为弃用但保留原 grant 和响应。给已有 list grant 的调用方替换工具及入参，客户端读取 `records` 并确定性拼接。仅持有旧 grant 的调用方在明确批准授权变化前继续使用旧接口。确认联调脚本及 token 消费者切换后再移除旧名。
 
 ## Web 只读投影与确认
 
@@ -45,7 +53,7 @@ bin/pmo_backend eval 'RintoPMO.Release.listen_for_knowledge_approvals("<PMO bot 
 
 ## 语义、迁移及联调切换
 
-- `*_skill_read` 无 q 不调用模型；有 q 在生效及直接标签范围内计算。默认服务 `qwen3`（Qwen3-Embedding-0.6B、Reranker-0.6B）使用距离 ≤0.70、重排分 ≥0.50；50 只是重排分批大小。按分降序、同分按稳定 ID。超传输预算失败，不截断；任一批失败或重排期间可见版本变化则整体失败。替换模型须重新校准，完整语义提示不会把已有阈值静默套到其他模型名。阈值由固定隔离响应覆盖；真实推理端点和阈值效果待目标环境验证。
+- 生效内容列表及兼容的 `*_skill_read` 无 q 不调用模型；有 q 在生效及直接标签范围内计算。默认服务 `qwen3`（Qwen3-Embedding-0.6B、Reranker-0.6B）使用距离 ≤0.70、重排分 ≥0.50；50 只是重排分批大小。按分降序、同分按稳定 ID。超传输预算失败，不截断；任一批失败或重排期间可见版本变化则整体失败。替换模型须重新校准，完整语义提示不会把已有阈值静默套到其他模型名。阈值由固定隔离响应覆盖；真实推理端点和阈值效果待目标环境验证。
 - 只用存量 MCP 创建审计中实际能解析为 Multica 目录 actor 的记录回填。查询各表 `actor_id IS NULL` 区分未核验历史，不能认为无主或填写占位账号。历史 skill 无正文不自动批准。Fact 新记录不写 project，保留历史作用域、修订、标签和请求键。回退迁移不会静默丢弃已落库的 v4.2 历史。
 - 本后端为联调基线：旧通用 REST 暂保留以盘点现有消费者（`apps/rinto_pmo_web/lib/rinto_pmo_web/router.ex` 的 KnowledgeController 区段）；它们不是新知识流程的入口。习惯的批准从此必须带版本，旧前端的空 body 不能安全批准，需一起切换。观察页面、适配器、旧客户端和标签引用在隔离环境核实后，再下线旧通用 GET/写，保留此页面投影与三条确认路由。切换后才能停止旧路径的新无归属记录并盘点全表强约束；不以迁移删除证据。
 - `mise run check` 使用隔离 pgvector/Postgres 以及假推理和假通知。生产 agent grant、订阅和推理配置不由本变更修改。

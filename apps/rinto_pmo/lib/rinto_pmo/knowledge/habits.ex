@@ -95,6 +95,14 @@ defmodule RintoPMO.Knowledge.Habits do
   def temporary_skill(label_id, query),
     do: effective(label_id) |> SemanticRead.markdown(query, :habit)
 
+  def list_effective(label_id, query) do
+    fields = [:id, :version, :text]
+
+    with {:ok, rows} <- SemanticRead.match_all(effective(label_id), query, :habit, fields) do
+      {:ok, Enum.map(rows, &%{id: &1.id, content_seq: &1.version, body: &1.text})}
+    end
+  end
+
   def search(%{label_id: label_id, q: query, limit: limit}) do
     with {:ok, ranked} <- effective(label_id) |> SemanticRead.rank(query, :habit, {:limit, limit}) do
       {:ok,

@@ -160,6 +160,9 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     fact_archived: {409, "The fact has been archived.", %{}},
     skill_source_conflict:
       {409, "The skill's source versions or confirmed coverage do not match.", %{}},
+    knowledge_result_too_large:
+      {422, "The complete result exceeds the transfer budget. Narrow the filters.",
+       %{required_bytes: 70_000, available_bytes: 65_536}},
     skill_too_large:
       {422, "The complete temporary skill exceeds the transfer budget.",
        %{required_bytes: 96, available_bytes: 64}},

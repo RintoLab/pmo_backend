@@ -4,10 +4,12 @@
   审阅需要该依据时，用 `fact_search({label_id, q})` / `fact_list` 定位条目，再用
   `fact_show({id})` 查适用条件和证据。产物引用 `fact_id + revision_id`。Fact 不归属
   项目、不直接生成 Skill；必须遵守的仓库规则写在 AGENTS.md。
-- Habit 说明触发条件和可重复的行动，例如改查询时用命中、排除用例验证。开工可用
-  `habit_skill_read`（可传 `{label_id,q}`）拼已确认、未归档的正文；`fact_skill_read` 同样只拼
-  现行确认事实。两者可省略筛选、不接受 limit；将适用的文本放入本轮上下文，不作为
-  agent 常驻高权限指令。失败或超预算时说明没有完整加载，按标签或问题缩小范围。
+- Habit 说明触发条件和可重复的行动，例如改查询时用命中、排除用例验证。开工用
+  `habit_list` / `fact_list` 的 `{view:"effective", label_id?, q?}` 取已确认且未归档
+  的 `records`，可按标签和语义收窄，不传 `limit`。按返回顺序拼 Habit 的 `body`，或
+  Fact 的 `subject`、非空 `applies_to`、`statement`；把适用内容放进本轮上下文，
+  不作为常驻高权限指令。失败或超预算时说明没有完整加载，按标签或问题缩小范围。
+  仅持有旧 grant 时暂用 `habit_skill_read` / `fact_skill_read`（兼容接口）。
 - Skill 是经批准的确切成品。用 `skill_list`、`skill_show` 加载已确认的内容和来源；
   `include_pending: true` 仅用于核对候审内容。旧 Skill 的来源 Habit 新版获确认只
   请求复核，不停用自身未改的成品。

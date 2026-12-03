@@ -60,6 +60,84 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     end
   end
 
+  for kind <- [:fact, :habit] do
+    @kind kind
+    test "#{kind}_list returns every qualified record in the effective view" do
+      label = Repo.insert!(%Label{name: "topic", value: "target"}).id
+      for i <- 1..51, do: stored(@kind, "good #{i}", label, vector())
+      edge = stored(@kind, "threshold-match", label, vector())
+      stored(@kind, "weak score", label, vector())
+      stored(@kind, "cosine-excluded", label, vector(0.0, 1.0))
+      stored(@kind, "unbound outside label", nil, nil)
+
+      tool = "#{@kind}_list"
+      no_query = %{"label_id" => label, "view" => "effective"}
+      with_query = %{"label_id" => label, "q" => "check"}
+      assert {:ok, %{records: plain}} = call(All, tool, no_query)
+      assert length(plain) == 54
+
+      assert Enum.map(plain, &record_text/1) ==
+               Enum.map(1..51, &"good #{&1}") ++
+                 ["threshold-match", "weak score", "cosine-excluded"]
+
+      for invalid <- [
+            Map.put(with_query, "view", "management"),
+            Map.put(no_query, "confirmed", false),
+            Map.put(with_query, "archived", true)
+          ] do
+        assert refusal!(call(All, tool, invalid)) =~ "validation_error"
+      end
+
+      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+               call(All, tool, Map.put(with_query, "limit", 50))
+
+      expect_rank(2)
+      assert {:ok, %{records: ranked}} = call(All, tool, with_query)
+      assert length(ranked) == 52
+      assert List.last(ranked).id == edge.id
+      expected = plain |> Enum.take(51) |> Enum.sort_by(& &1.id)
+      assert ranked == expected ++ [Enum.at(plain, 51)]
+
+      expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
+      expect(AIMock, :rerank, fn "check", batch -> scores(batch) end)
+      expect(AIMock, :rerank, fn "check", _batch -> {:error, {:http, 503, "fixture"}} end)
+      assert refusal!(call(All, tool, with_query)) =~ "ai_unavailable"
+
+      config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
+      on_exit(fn -> Application.put_env(:rinto_pmo_web, KnowledgeAPI, config) end)
+
+      Application.put_env(
+        :rinto_pmo_web,
+        KnowledgeAPI,
+        Keyword.put(config, :skill_client_bytes, 100)
+      )
+
+      error = refusal!(call(All, tool, no_query))
+      assert error =~ "knowledge_result_too_large"
+      assert error =~ "available_bytes: 100"
+    end
+  end
+
+  test "a stale or unindexed candidate is reported, not silently dropped" do
+    %{id: id} = stored(:habit, "current", nil, nil)
+    assert refusal!(call(All, "habit_list", %{"q" => "check"})) =~ "habit_index_updating"
+
+    Repo.get!(Habit, id)
+    |> Ecto.Changeset.change(embedding: Pgvector.new(vector()))
+    |> Repo.update!()
+
+    expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
+
+    auth = caller()
+
+    expect(AIMock, :rerank, fn "check", ["current"] = batch ->
+      assert {:ok, [%{archived: true}]} = call(All, "habit_archive", %{"ids" => [id]}, auth)
+      scores(batch)
+    end)
+
+    assert refusal!(call(All, "habit_list", %{"q" => "check"})) =~ "habit_index_updating"
+  end
+
   test "a late habit index job cannot attach a former generation's vector" do
     %{id: id} = stored(:habit, "H1", nil, nil)
 
@@ -88,6 +166,9 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     assert {:ok, [%{habit_id: ^id, content_seq: 2, body: "H2"}]} =
              call(All, "habit_search", %{"q" => "check"})
   end
+
+  defp record_text(%{body: body}), do: body
+  defp record_text(%{statement: statement}), do: statement
 
   defp expect_rank(batches) do
     expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)

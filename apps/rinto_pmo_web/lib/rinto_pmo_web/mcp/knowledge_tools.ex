@@ -7,7 +7,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
   @tools [
     habit_register: {"Register an unconfirmed habit and its optional reference", false},
     habit_list:
-      {"List habits by independent confirmation and archive states and optional label_id", true},
+      {"List habit records, or use view=effective for complete confirmed, unarchived bodies; optional label and semantic q",
+       true},
     habit_show: {"Read a habit, its reference and the skills that cite it", true},
     label_list:
       {"List all labels, including labels not currently bound to any habit or skill", true},
@@ -19,7 +20,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
       {"Preview unused labels; execute=true rechecks references, including archived resources",
        false},
     habit_skill_read:
-      {"Assemble all matching confirmed, unarchived habit bodies; optional label and meaning",
+      {"Deprecated: use habit_list with view=effective. Assemble confirmed, unarchived habit bodies",
        true},
     habit_search: {"Find confirmed, unarchived habits by meaning", true},
     habit_update: {"Edit the specified habit generation and return it to review", false},
@@ -38,11 +39,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
     skill_label_unbind: {"Remove only the specified binding, not the label", false},
     fact_register: {"Register a fact candidate without project ownership", false},
     fact_list:
-      {"List facts by independent confirmation and archive states and direct label", true},
+      {"List fact records, or use view=effective for complete current statements; optional label and semantic q",
+       true},
     fact_show: {"Read a fact with its current revision, pending candidates and history", true},
     fact_search: {"Find current unarchived facts by meaning and optional direct label", true},
     fact_skill_read:
-      {"Assemble all matching confirmed, unarchived fact statements without evidence bodies",
+      {"Deprecated: use fact_list with view=effective. Assemble current unarchived statements",
        true},
     fact_propose_correction:
       {"Propose a correction with evidence against the current revision", false},
