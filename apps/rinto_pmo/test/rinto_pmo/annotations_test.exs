@@ -386,7 +386,6 @@ defmodule RintoPMO.AnnotationsTest do
 
     test "snapshots the block's text when the caller named a block but no text" do
       %{document: document, blocks: [block | _rest]} = document_with_blocks(["## One\n\nText"])
-      default_assistant()
 
       assert {:ok, annotation} =
                Annotations.create_annotation(document, %{
@@ -459,7 +458,7 @@ defmodule RintoPMO.AnnotationsTest do
 
     test "keeps the caller when there is no topic" do
       annotation = insert(:annotation)
-      default_assistant()
+      insert(:actor, kind: :ai, default: true)
       caller = insert(:actor)
 
       assert {:ok, reply} =

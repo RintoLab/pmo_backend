@@ -123,12 +123,13 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             %{
               "document_id" => @document_id,
               "base_revision_id" => Schema.uuid("The revision the text was read from"),
+              "agent_id" => Schema.uuid("The proposing Multica agent's own ID from actor_list"),
               "body" => Schema.string("Markdown: the whole document, or one block"),
               "block_id" => Schema.uuid("Change only this block"),
               "title" => Schema.string("Propose this as the document's title"),
               "change_summary" => Schema.string("What this change does, shown to the reviewer")
             },
-            ["document_id", "base_revision_id"]
+            ["document_id", "base_revision_id", "agent_id"]
           )
       ),
       Tool.new("doc_proposals", &__MODULE__.doc_proposals/2,
@@ -320,6 +321,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
   defp proposal_attrs(args) do
     %{
+      "agent_id" => Map.get(args, "agent_id"),
       "change_summary" => Map.get(args, "change_summary"),
       "content" => Map.get(args, "title") || Map.get(args, "body"),
       "base_revision_id" => Map.get(args, "base_revision_id"),

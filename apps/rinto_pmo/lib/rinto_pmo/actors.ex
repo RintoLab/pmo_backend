@@ -1,6 +1,6 @@
 defmodule RintoPMO.Actors do
   @moduledoc """
-  The context for human participants and AI personas.
+  The PostgreSQL directory for the installation owner and Multica agents.
 
   ## Who is calling
 
@@ -25,10 +25,8 @@ defmodule RintoPMO.Actors do
   ## And who that makes you
 
   The token says only "the person this installation belongs to", so
-  `get_owner/0` is what turns it into an actor: the earliest-created human,
-  which in a system set up the ordinary way is the only one there is. A second
-  human is a record of a colleague rather than a second way in -- there is one
-  credential, so there is one caller.
+  `get_owner/0` resolves it to the sole human profile in the directory.
+  It never authenticates a Multica agent.
   """
 
   use RintoPMO, :context
@@ -42,11 +40,8 @@ defmodule RintoPMO.Actors do
 
     @callback list_actors() :: [Actor.t()]
     @callback get_unique_human() ::
-                {:ok, Actor.t()}
-                | {:error, :human_actor_not_found}
-                | {:error, :human_actor_ambiguous, map()}
+                {:ok, Actor.t()} | {:error, :human_actor_not_found}
     @callback get_actor!(UUIDv7.t()) :: Actor.t()
-    @callback get_default_assistant() :: Actor.t() | nil
     @callback create_actor(map()) :: {:ok, Actor.t()} | {:error, Ecto.Changeset.t()}
     @callback update_actor(Actor.t(), map()) ::
                 {:ok, Actor.t()} | {:error, Ecto.Changeset.t()}
@@ -59,63 +54,50 @@ defmodule RintoPMO.Actors do
 
   @behaviour Behaviour
 
-  @doc """
-  Lists all actors.
-  """
+  @doc "Lists directory entries, excluding source-less historical references."
   @impl true
   def list_actors do
-    Actor
-    |> order_by([actor], asc: actor.name)
+    directory()
+    |> order_by([actor], asc: actor.name, asc: actor.id)
     |> Repo.all()
   end
 
-  @doc """
-  Fetches the system's only human participant.
+  @doc "Lists synchronized agents, including archived agents for existing sessions."
+  @spec list_multica_agents() :: [Actor.t()]
+  def list_multica_agents do
+    Actor
+    |> where(source: :multica)
+    |> order_by([actor], asc: actor.name, asc: actor.id)
+    |> Repo.all()
+  end
 
-  This is the pre-authentication identity used by local clients. Refusing zero
-  or several humans is deliberate: choosing an arbitrary person would
-  attribute documents and completed work to the wrong user.
-  """
+  @doc "Fetches the only human profile, if setup has run."
   @impl true
   def get_unique_human do
-    humans =
-      Actor
-      |> where([actor], actor.kind == :human)
-      |> order_by([actor], asc: actor.inserted_at)
-      |> Repo.all()
-
-    case humans do
-      [human] ->
-        {:ok, human}
-
-      [] ->
-        {:error, :human_actor_not_found}
-
-      several ->
-        {:error, :human_actor_ambiguous,
-         %{actor_ids: Enum.map(several, & &1.id), count: length(several)}}
+    case get_owner() do
+      %Actor{} = human -> {:ok, human}
+      nil -> {:error, :human_actor_not_found}
     end
   end
 
-  @doc """
-  Fetches an actor by id, raising when it does not exist.
-  """
+  @doc "Fetches a directory entry by id, raising when it does not exist."
   @impl true
-  def get_actor!(id), do: Repo.get!(Actor, id)
+  def get_actor!(id), do: Repo.get!(directory(), id)
 
-  @doc """
-  The actor that stands in for an AI nobody named, or `nil` before setup ran.
+  @doc "Resolves an explicitly named, available Multica agent for a new proposal."
+  @spec fetch_proposal_agent(term()) :: {:ok, Actor.t()} | {:error, :invalid_proposal_agent}
+  def fetch_proposal_agent(id) when is_binary(id) and byte_size(id) == 36 do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         %Actor{} = agent <- Repo.get_by(Actor, id: uuid, source: :multica, enabled: true) do
+      {:ok, agent}
+    else
+      _invalid -> {:error, :invalid_proposal_agent}
+    end
+  end
 
-  Not raising, unlike `get_actor!/1`: its absence means this installation has
-  not been set up, which is a refusal the caller renders rather than a bug --
-  the same shape `RintoPMO.Projects.get_default_project/0` has.
+  def fetch_proposal_agent(_invalid), do: {:error, :invalid_proposal_agent}
 
-  A disabled one still answers. Turning it off cannot un-write the blocks
-  already signed with it, and refusing to sign the next one would only produce
-  a document nobody can attribute.
-  """
-  @impl true
-  def get_default_assistant, do: Repo.get_by(Actor, default: true)
+  defp directory, do: where(Actor, [actor], not is_nil(actor.source))
 
   @doc """
   Creates an actor.
@@ -186,23 +168,9 @@ defmodule RintoPMO.Actors do
     |> presence()
   end
 
-  @doc """
-  The human this installation belongs to, or `nil` before there is one.
-
-  The earliest-created human, which is the one `mix rinto.actors.setup_human`
-  makes and, in a system set up the ordinary way, the only one there is. Later
-  humans are colleagues on the record rather than callers: there is a single
-  token, so there is a single caller, and picking the first is a definition
-  rather than a guess between candidates.
-  """
+  @doc "The human this installation belongs to, or `nil` before setup."
   @spec get_owner() :: Actor.t() | nil
-  def get_owner do
-    Actor
-    |> where([actor], actor.kind == :human)
-    |> order_by([actor], asc: actor.inserted_at, asc: actor.id)
-    |> limit(1)
-    |> Repo.one()
-  end
+  def get_owner, do: Repo.get_by(Actor, source: :human)
 
   defp resolve(configured, given) when is_binary(given) do
     if secure_equal?(configured, given), do: owner(), else: {:error, :unauthorized}

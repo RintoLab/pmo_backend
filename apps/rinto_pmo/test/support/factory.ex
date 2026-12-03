@@ -22,21 +22,9 @@ defmodule RintoPMO.Factory do
     }
   end
 
-  @doc """
-  The one actor every AI write is signed by, created if setup has not run.
+  def human_profile_factory, do: %{actor_factory() | source: :human}
 
-  Not a factory: there is at most one of these and `RintoPMO.Setup` decides
-  what it looks like, so building a second from a factory would be building the
-  thing the unique index exists to prevent.
-
-  Document proposal tests use this row as the default byline.
-  """
-  def default_assistant do
-    case RintoPMO.Setup.ensure_default_assistant() do
-      {:created, :assistant, assistant} -> assistant
-      {:present, :assistant, assistant} -> assistant
-    end
-  end
+  def multica_agent_factory, do: %{actor_factory() | kind: :agent, source: :multica}
 
   def project_factory do
     %Project{

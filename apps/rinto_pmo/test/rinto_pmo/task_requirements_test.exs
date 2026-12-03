@@ -98,7 +98,7 @@ defmodule RintoPMO.TaskRequirementsTest do
     assert [%{priority: 1}] = Tasks.list_dependencies(other)
     assert [%{priority: 1}] = Tasks.list_dependents(task)
     assert {:ok, %{priority: 1}} = Tasks.update_task(task, %{title: "Updated using stale struct"})
-    actor = insert(:actor)
+    actor = insert(:multica_agent)
     assert {:ok, %{priority: 1} = claimed} = Tasks.claim_task(task, actor.id)
     assert {:ok, %{priority: 1}} = Tasks.transition_task(claimed, :start, actor.id)
     assert [%{task: %{priority: 1}}] = Schedule.history(Date.utc_today(), Date.utc_today())

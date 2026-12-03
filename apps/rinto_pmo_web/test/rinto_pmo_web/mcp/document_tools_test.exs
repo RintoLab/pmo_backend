@@ -147,14 +147,16 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   end
 
   describe "doc_propose" do
-    test "submits a proposal without a topic or Agent binding" do
+    test "submits a proposal for the named agent without a topic" do
       document = insert(:document)
       proposal = insert(:block_proposal, document: document)
+      agent_id = UUIDv7.generate()
       expect(DocumentsMock, :get_document!, fn _ -> document end)
 
       expect(DocumentsMock, :propose_title, fn ^document, attrs ->
         assert is_nil(attrs["conversation_id"])
         assert attrs["content"] == "Independent title"
+        assert attrs["agent_id"] == agent_id
 
         {:ok,
          %{
@@ -169,6 +171,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
                call(@server, "doc_propose", %{
                  "document_id" => document.id,
                  "base_revision_id" => UUIDv7.generate(),
+                 "agent_id" => agent_id,
                  "title" => "Independent title"
                })
 
@@ -179,6 +182,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       args = %{
         "document_id" => UUIDv7.generate(),
         "base_revision_id" => UUIDv7.generate(),
+        "agent_id" => UUIDv7.generate(),
         "title" => "New",
         "body" => "x"
       }
@@ -187,17 +191,19 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
                "nothing to propose"
     end
 
-    test "proposes one block as the topic, and names what came back" do
+    test "proposes one block for the named agent, and names what came back" do
       document = insert(:document)
       proposal = insert(:block_proposal, document: document, content: "## Two, tighter")
       conversation_id = UUIDv7.generate()
       base_revision_id = UUIDv7.generate()
+      agent_id = UUIDv7.generate()
 
       expect(DocumentsMock, :get_document!, fn _id -> document end)
 
       expect(DocumentsMock, :propose_block, fn ^document, attrs ->
         assert attrs == %{
                  "change_summary" => "Tighten",
+                 "agent_id" => agent_id,
                  "content" => "## Two, tighter",
                  "base_revision_id" => base_revision_id,
                  "block_id" => proposal.block_id
@@ -221,6 +227,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
                    "base_revision_id" => base_revision_id,
                    "block_id" => proposal.block_id,
                    "body" => "## Two, tighter",
+                   "agent_id" => agent_id,
                    "change_summary" => "Tighten"
                  },
                  caller(conversation_id)

@@ -26,26 +26,6 @@ defmodule RintoPMO.SetupTest do
     end
   end
 
-  describe "ensure_default_assistant/0" do
-    test "creates one AI with no model configuration" do
-      assert {:created, :assistant, %Actor{kind: :ai, name: "AI"} = assistant} =
-               Setup.ensure_default_assistant()
-
-      assert assistant.default
-      assert assistant.description == "Default byline for AI proposals on documents."
-    end
-
-    test "adopts the one already there, whatever it has been renamed to" do
-      {:created, :assistant, first} = Setup.ensure_default_assistant()
-      {:ok, _renamed} = Actors.update_actor(first, %{name: "Assistant"})
-
-      assert {:present, :assistant, %Actor{id: id, name: "Assistant"}} =
-               Setup.ensure_default_assistant()
-
-      assert id == first.id
-    end
-  end
-
   describe "ensure_human/1" do
     test "creates the human with the name it is given" do
       assert {:created, %Actor{kind: :human, name: "Kenton"}} = Setup.ensure_human("Kenton")
@@ -64,15 +44,13 @@ defmodule RintoPMO.SetupTest do
       assert length(Actors.list_actors()) == 1
     end
 
-    # There is a single token, so there is a single caller, and nothing here to
-    # break a tie between. It says which of them requests are answered as.
-    test "reports several humans and names the one requests are answered as" do
-      {:ok, first} = Actors.create_actor(%{kind: :human, name: "First"})
-      {:ok, _second} = Actors.create_actor(%{kind: :human, name: "Second"})
+    test "does not treat old human rows as another profile" do
+      legacy = insert(:actor, kind: :human)
+      {:ok, owner} = Actors.create_actor(%{kind: :human, name: "Owner"})
 
-      assert {:several, 2, %Actor{id: id}} = Setup.ensure_human(nil)
-      assert id == first.id
-      assert length(Actors.list_actors()) == 2
+      assert {:present, ^owner} = Setup.ensure_human(nil)
+      assert [^owner] = Actors.list_actors()
+      assert Repo.get!(Actor, legacy.id) == legacy
     end
 
     test "an AI is not somebody to answer as" do
@@ -94,31 +72,11 @@ defmodule RintoPMO.SetupTest do
                "default project Personal (personal) is already there"
     end
 
-    test "says what happened to the default assistant" do
-      assert Setup.ensure_default_assistant() |> Setup.describe() =~
-               "created default assistant AI"
-
-      assert Setup.ensure_default_assistant() |> Setup.describe() =~
-               "default assistant AI"
-
-      assert Setup.ensure_default_assistant() |> Setup.describe() =~ "is already there"
-    end
-
     test "says what happened to the human" do
       created = Setup.ensure_human("Kenton")
 
       assert Setup.describe(created) =~ "created human actor Kenton"
       assert Setup.describe(Setup.ensure_human(nil)) =~ "is already there"
-    end
-
-    test "names the owner when there are several" do
-      {:ok, first} = Actors.create_actor(%{kind: :human, name: "First"})
-      {:ok, _second} = Actors.create_actor(%{kind: :human, name: "Second"})
-
-      described = Setup.ensure_human(nil) |> Setup.describe()
-
-      assert described =~ "2 human actors"
-      assert described =~ first.id
     end
   end
 end

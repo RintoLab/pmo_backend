@@ -64,7 +64,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     assert {:ok, estimated} =
              Tasks.update_task(first, %{estimate: %{optimistic: 10, likely: 20, pessimistic: 30}})
 
-    actor = insert(:actor)
+    actor = insert(:multica_agent)
     assert {:ok, claimed} = Tasks.claim_task(estimated, actor.id)
     assert {:ok, started} = Tasks.transition_task(claimed, :start, actor.id)
     assert {:ok, _} = Tasks.transition_task(started, :complete, actor.id, %{actual_minutes: 25})
@@ -124,7 +124,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
              Tasks.sync_document(ctx.document, payload(ctx.revision, [changed]))
 
     next = insert_revision_after(ctx.revision, document: ctx.document)
-    actor = insert(:actor)
+    actor = insert(:multica_agent)
     assert {:ok, claimed} = Tasks.claim_task(task, actor.id)
     assert {:ok, _} = Tasks.transition_task(claimed, :start, actor.id)
 

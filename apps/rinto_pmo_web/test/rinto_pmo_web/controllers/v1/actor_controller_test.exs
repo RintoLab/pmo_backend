@@ -22,7 +22,7 @@ defmodule RintoPMOWeb.V1.ActorControllerTest do
 
       conn = get(conn, ~p"/api/v1/actors/me")
 
-      assert %{"id" => ^actor_id, "kind" => "human", "avatar_url" => nil} =
+      assert %{"id" => ^actor_id, "kind" => "human", "source" => "human", "avatar_url" => nil} =
                json_response(conn, 200)["data"]
     end
 

@@ -73,24 +73,11 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHumanTest do
     assert actor_ids() == before
   end
 
-  test "creates the default assistant for topic attribution" do
+  test "does not create a local AI or any other actor" do
     run([])
 
-    assert %Actor{} = assistant = Actors.get_default_assistant()
-    assert assistant.kind == :ai
-    assert assistant.default
-    assert output() =~ "created default assistant"
-  end
-
-  test "adopts a default assistant somebody has since renamed" do
-    run([])
-    {:ok, renamed} = Actors.update_actor(Actors.get_default_assistant(), %{name: "\u5c0f\u9ed1"})
-
-    run([])
-
-    assert %Actor{id: id, name: "\u5c0f\u9ed1"} = Actors.get_default_assistant()
-    assert id == renamed.id
-    assert output() =~ "is already there"
+    assert [%Actor{source: :human, kind: :human}] = Repo.all(Actor)
+    refute output() =~ "default assistant"
   end
 
   test "adopts a human that is already there" do
@@ -102,31 +89,7 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHumanTest do
     assert adopted.id == existing.id
   end
 
-  # There is a single token, so there is a single caller, and nothing here for
-  # a tie to be between. It says which of them requests are answered as.
-  test "names the owner rather than refusing when there are several humans" do
-    {:ok, first} = Actors.create_actor(%{kind: :human, name: "First"})
-    {:ok, _second} = Actors.create_actor(%{kind: :human, name: "Second"})
-
-    run([])
-
-    printed = output()
-    assert printed =~ "2 human actors"
-    assert printed =~ first.id
-  end
-
-  test "creates no third human when there are already two" do
-    {:ok, _first} = Actors.create_actor(%{kind: :human, name: "First"})
-    {:ok, _second} = Actors.create_actor(%{kind: :human, name: "Second"})
-
-    run([])
-
-    assert length(humans()) == 2
-  end
-
   defp actor_ids, do: Actors.list_actors() |> Enum.map(& &1.id) |> Enum.sort()
-
-  defp humans, do: Enum.filter(Actors.list_actors(), &(&1.kind == :human))
 
   # `Mix.Task.run("app.start")` is a no-op under the test runner, so calling
   # `run/1` twice would otherwise be skipped as already-run.

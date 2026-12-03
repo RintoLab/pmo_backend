@@ -63,7 +63,7 @@ defmodule RintoPMOWeb.ChannelCase do
   setup tags do
     RintoPMO.DataCase.setup_sandbox(tags)
 
-    actor = RintoPMO.Factory.insert(:actor, kind: :human)
+    actor = RintoPMO.Factory.insert(:human_profile)
 
     Process.put(__MODULE__, actor)
 

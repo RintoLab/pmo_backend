@@ -66,8 +66,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     nothing_to_commit: {422, "A publish has to name the proposals it publishes."},
     invalid_input_kind: {422, "The propose input is not a kind this endpoint accepts."},
     annotation_not_found: {422, "The annotation does not belong to this document."},
-    default_assistant_missing:
-      {422, "The default proposal actor is missing. Run `mix rinto.actors.setup_human`."},
+    invalid_proposal_agent: {422, "A proposal must name an available Multica agent."},
     task_blocked: {422, "The task is blocked by unfinished dependencies."},
     review_round_open: {422, "The document already has an open review round."},
     invalid_block_op: {422, "The block operation is invalid."},

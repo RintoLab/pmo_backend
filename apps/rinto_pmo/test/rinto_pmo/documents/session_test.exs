@@ -1,13 +1,7 @@
 defmodule RintoPMO.Documents.SessionTest do
-  # Not async: setup inserts the default AI byline, which is protected by a
-  # partial unique index. Two async
-  # transactions inserting it deadlock on that index, which is a fixture racing
-  # itself rather than anything about the code under test.
   use RintoPMO.DataCase, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias RintoPMO.Actors
-  alias RintoPMO.ActorsMock
   alias RintoPMO.Annotations
   alias RintoPMO.AnnotationsMock
   alias RintoPMO.Documents
@@ -20,9 +14,6 @@ defmodule RintoPMO.Documents.SessionTest do
 
   setup do
     stub_with(AnnotationsMock, Annotations)
-    # Use the stored default assistant when attributing a proposal.
-    stub_with(ActorsMock, Actors)
-    default_assistant()
     # A document created without a project is filed in the default one, which
     # therefore has to exist.
     stub_with(ProjectsMock, Projects)
@@ -61,10 +52,22 @@ defmodule RintoPMO.Documents.SessionTest do
       base = latest_revision_id(document)
 
       assert {:ok, %{proposals: [a], contended: []}} =
-               Session.propose(document.id, block.block_id, base, "Version A")
+               Session.propose(
+                 document.id,
+                 block.block_id,
+                 base,
+                 "Version A",
+                 insert(:multica_agent).id
+               )
 
       assert {:ok, %{proposals: [b], contended: [%{proposal_id: contended}]}} =
-               Session.propose(document.id, block.block_id, base, "Version B")
+               Session.propose(
+                 document.id,
+                 block.block_id,
+                 base,
+                 "Version B",
+                 insert(:multica_agent).id
+               )
 
       assert contended == b.id
 
@@ -85,7 +88,8 @@ defmodule RintoPMO.Documents.SessionTest do
           document.id,
           block.block_id,
           latest_revision_id(document),
-          "Survives"
+          "Survives",
+          insert(:multica_agent).id
         )
 
       ref = Process.monitor(pid)
@@ -108,6 +112,7 @@ defmodule RintoPMO.Documents.SessionTest do
 
       {:ok, _} =
         Documents.propose_block(document, %{
+          agent_id: insert(:multica_agent).id,
           block_id: block.block_id,
           base_revision_id: latest_revision_id(document),
           content: "Written directly"
@@ -120,7 +125,8 @@ defmodule RintoPMO.Documents.SessionTest do
                  document.id,
                  block.block_id,
                  latest_revision_id(document),
-                 "Second version"
+                 "Second version",
+                 insert(:multica_agent).id
                )
     end
   end
@@ -134,10 +140,10 @@ defmodule RintoPMO.Documents.SessionTest do
       base = latest_revision_id(document)
 
       {:ok, %{proposals: [keeper]}} =
-        Session.propose(document.id, block.block_id, base, "Kept")
+        Session.propose(document.id, block.block_id, base, "Kept", insert(:multica_agent).id)
 
       {:ok, %{proposals: [loser]}} =
-        Session.propose(document.id, block.block_id, base, "Dropped")
+        Session.propose(document.id, block.block_id, base, "Dropped", insert(:multica_agent).id)
 
       assert {:error, :conflicting_selection, _details} =
                Session.commit(document.id, %{
@@ -170,7 +176,7 @@ defmodule RintoPMO.Documents.SessionTest do
       base = latest_revision_id(document)
 
       {:ok, %{proposals: [first]}} =
-        Session.propose(document.id, block.block_id, base, "New")
+        Session.propose(document.id, block.block_id, base, "New", insert(:multica_agent).id)
 
       {:ok, %{revision: revision}} =
         Session.commit(document.id, %{
@@ -185,7 +191,13 @@ defmodule RintoPMO.Documents.SessionTest do
       assert [%{content: "New"}] = Documents.get_revision!(document, revision.id).blocks
 
       assert {:ok, %{proposals: [next]}} =
-               Session.propose(document.id, block.block_id, revision.id, "Again")
+               Session.propose(
+                 document.id,
+                 block.block_id,
+                 revision.id,
+                 "Again",
+                 insert(:multica_agent).id
+               )
 
       assert {:ok, _second_publication} =
                Session.commit(document.id, %{
@@ -204,7 +216,8 @@ defmodule RintoPMO.Documents.SessionTest do
           document.id,
           block.block_id,
           latest_revision_id(document),
-          "Kept in the database"
+          "Kept in the database",
+          insert(:multica_agent).id
         )
 
       assert :ok = Session.discard(document.id)
@@ -226,8 +239,6 @@ defmodule RintoPMO.Documents.SessionTest do
     # Mox is private, and a GenServer started under a supervisor is not in this
     # test's caller chain, so the stubs have to be lent to it by hand.
     Mox.allow(AnnotationsMock, self(), pid)
-    # Signing a proposal reads the stand-in AI, so this one is lent too.
-    Mox.allow(ActorsMock, self(), pid)
     on_exit(fn -> Session.discard(document.id) end)
     pid
   end

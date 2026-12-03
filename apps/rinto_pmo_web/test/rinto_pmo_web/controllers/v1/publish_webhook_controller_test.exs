@@ -535,8 +535,6 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
   end
 
   defp document(ctx, project) do
-    default_assistant()
-
     {:ok, document} =
       Documents.create_document(%{
         title: "Document",
@@ -550,6 +548,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
   defp propose(document, target, content) do
     attrs = %{
+      agent_id: insert(:multica_agent).id,
       content: content,
       base_revision_id: document.latest_revision.id
     }

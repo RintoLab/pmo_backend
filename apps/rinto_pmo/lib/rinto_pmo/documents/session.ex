@@ -49,8 +49,8 @@ defmodule RintoPMO.Documents.Session do
   end
 
   @doc "Submit a block proposal against the named base revision."
-  def propose(document_id, block_id, base_revision_id, content) do
-    call(document_id, {:propose, block_id, base_revision_id, content})
+  def propose(document_id, block_id, base_revision_id, content, agent_id) do
+    call(document_id, {:propose, block_id, base_revision_id, content, agent_id})
   end
 
   @doc """
@@ -122,12 +122,13 @@ defmodule RintoPMO.Documents.Session do
   end
 
   @impl true
-  def handle_call({:propose, block_id, base_revision_id, content}, _from, state) do
+  def handle_call({:propose, block_id, base_revision_id, content, agent_id}, _from, state) do
     result =
       Documents.propose_block(state.document, %{
         block_id: block_id,
         base_revision_id: base_revision_id,
-        content: content
+        content: content,
+        agent_id: agent_id
       })
 
     {:reply, result, state}

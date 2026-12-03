@@ -1,19 +1,6 @@
 defmodule RintoPMO.Documents.ProposalsTest do
-  # Not async: setup inserts the default AI byline, which is protected by a
-  # partial unique index. Two async
-  # transactions inserting it deadlock on that index, which is a fixture racing
-  # itself rather than anything about the code under test.
   use RintoPMO.DataCase, async: false
 
-  # Every proposal is signed by the stand-in AI, so it has to exist before any
-  # of this can write.
-  setup do
-    default_assistant()
-    :ok
-  end
-
-  alias RintoPMO.Actors
-  alias RintoPMO.ActorsMock
   alias RintoPMO.Annotations
   alias RintoPMO.AnnotationsMock
   alias RintoPMO.Documents
@@ -25,8 +12,6 @@ defmodule RintoPMO.Documents.ProposalsTest do
     # Publishing resolves annotations through the injected context; these tests
     # are about what actually lands in the database, so it runs for real.
     stub_with(AnnotationsMock, Annotations)
-    # Use the stored default assistant when attributing a proposal.
-    stub_with(ActorsMock, Actors)
     # A document created without a project is filed in the default one, which
     # therefore has to exist.
     stub_with(ProjectsMock, Projects)
@@ -36,7 +21,13 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
   test "unbound proposals remain separate candidates on their document" do
     %{document: document} = document_with_blocks(["One"])
-    attrs = %{content: "First title", base_revision_id: latest_revision_id(document)}
+    agent = insert(:multica_agent)
+
+    attrs = %{
+      content: "First title",
+      base_revision_id: latest_revision_id(document),
+      agent_id: agent.id
+    }
 
     assert {:ok, %{proposals: [first]}} = Documents.propose_title(document, attrs)
 
@@ -46,13 +37,28 @@ defmodule RintoPMO.Documents.ProposalsTest do
     refute first.id == second.id
     refute Map.has_key?(first, :conversation_id)
     assert reload(first).status == :live
-    assert second.actor_id == Actors.get_default_assistant().id
+    assert second.actor_id == agent.id
     assert {:ok, review} = Documents.review_proposals(document, %{})
 
     assert Enum.sort(Enum.map(review.proposals, & &1.proposal.id)) ==
              Enum.sort([first.id, second.id])
 
     assert Documents.get_document!(document.id).latest_revision.id == attrs.base_revision_id
+  end
+
+  test "new proposals require a synchronized, available agent; there is no fallback" do
+    %{document: document} = document_with_blocks(["One"])
+    attrs = %{content: "New title", base_revision_id: latest_revision_id(document)}
+    legacy = insert(:actor, kind: :ai, default: true)
+    owner = insert(:human_profile)
+    archived = insert(:multica_agent, enabled: false, archived_at: DateTime.utc_now())
+
+    for id <- [nil, "malformed", legacy.id, owner.id, archived.id, UUIDv7.generate()] do
+      assert {:error, :invalid_proposal_agent, _} =
+               Documents.propose_title(document, Map.put(attrs, :agent_id, id))
+    end
+
+    refute Repo.exists?(BlockProposal)
   end
 
   describe "propose_document/2" do
@@ -125,6 +131,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
       assert {:error, :base_revision_required, _details} =
                Documents.propose_document(document, %{
+                 agent_id: insert(:multica_agent).id,
                  content: "## Two"
                })
     end
@@ -135,6 +142,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
       assert {:error, :unknown_revision, _details} =
                Documents.propose_document(document, %{
+                 agent_id: insert(:multica_agent).id,
                  content: "## Two",
                  base_revision_id: latest_revision_id(other)
                })
@@ -160,6 +168,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
       assert {:ok, %{proposals: [proposal]}} =
                Documents.propose_document(document, %{
+                 agent_id: insert(:multica_agent).id,
                  content: "## One, tighter\n\n## Two",
                  base_revision_id: base
                })
@@ -174,7 +183,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
   end
 
   describe "propose_block/2 and propose_title/2" do
-    test "records one block's new text, signed by the stand-in AI" do
+    test "records one block's new text with the supplied agent" do
       %{document: document, blocks: [block | _rest]} = document_with_blocks(["One", "Two"])
 
       assert {:ok, %{proposals: [proposal]}} =
@@ -185,7 +194,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
       assert proposal.block_id == block.block_id
       assert proposal.content == "Tighter one"
       assert proposal.base_revision_id == latest_revision_id(document)
-      assert proposal.actor_id == default_assistant().id
+      assert Repo.get!(RintoPMO.Actors.Actor, proposal.actor_id).source == :multica
       refute proposal.staged
     end
 
@@ -723,7 +732,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
       assert [%{actor_id: actor_id} | _rest] =
                Enum.filter(blocks_of(publication), &(&1.block_id == proposal.block_id))
 
-      assert actor_id == default_assistant().id
+      assert actor_id == proposal.actor_id
     end
   end
 
@@ -792,6 +801,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
   defp propose_body(document, markdown) do
     Documents.propose_document(document, %{
+      agent_id: insert(:multica_agent).id,
       content: markdown,
       base_revision_id: latest_revision_id(document)
     })
@@ -799,6 +809,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
   defp propose_block(document, block_id, content) do
     Documents.propose_block(document, %{
+      agent_id: insert(:multica_agent).id,
       block_id: block_id,
       content: content,
       base_revision_id: latest_revision_id(document)
@@ -807,6 +818,7 @@ defmodule RintoPMO.Documents.ProposalsTest do
 
   defp propose_title(document, content) do
     Documents.propose_title(document, %{
+      agent_id: insert(:multica_agent).id,
       content: content,
       base_revision_id: latest_revision_id(document)
     })
@@ -927,9 +939,6 @@ defmodule RintoPMO.Documents.ProposalsTest do
     Documents.get_document!(document.id).latest_revision.blocks
     |> Enum.sort_by(& &1.position)
   end
-
-  # No actor: a proposal is attributed to the stand-in AI, and a caller able to
-  # name an author could name the wrong one.
 
   # One block per heading: the body is cut server-side, so a test wanting N
   # blocks has to write a body that cuts into N.
