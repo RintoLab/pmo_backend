@@ -4,6 +4,7 @@ defmodule RintoPMO.EventBus.Receipt do
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "bus_receipts" do
     field :source, :string
+    field :inbound_webhook_id, :binary_id
     field :event_id, :string
     field :type, :string
     field :payload, :map

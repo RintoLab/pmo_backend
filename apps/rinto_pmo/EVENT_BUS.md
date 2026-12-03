@@ -40,33 +40,37 @@ curl -fsS "${auth[@]}" "$api/rules/$rule/history?offset=0"
 
 | Action | Contract (all paths relative to `/api/v1/notifications`) |
 |---|---|
-| Discover events | `GET /events` → `{events:[{source,type}]}`. Rule inputs are predefined type keys, each with one source: `pmo` for documents, `external/multica` for stage completion, and `external/gitea` for workflow runs. An accepted declaration from another source does not match this catalog entry. |
+| Discover events | `GET /events` → `{events:[{source,type}]}`. The types belong to normalized sources: `pmo` for documents, `external/multica` for stage completion, and `external/gitea` for workflow runs. A declaration from another source cannot match this catalog entry. |
+| Create / list inbound sources | `POST /inbound-webhooks` with `{source:"gitea",name:"Frontend CI"}` → 201; `GET /inbound-webhooks` → `{inbound_webhooks:[...]}`. Both return the same source representation `{id,source,name,path,url,supported_events}` with `Cache-Control: no-store`. `url` is complete and can be copied directly. Supported events are capabilities, not subscriptions. Omitting `name` uses a generated label, as do migrated sources. |
 | List / create targets | `GET /targets` → `{targets:[{id,version_id,channel,name,ready,enabled,host,bot_id,binding_version,last_test,rule_count}]}`. Use logical `id` in rules. `POST /targets`: webhook `{channel,name,destination_url}` or Feishu `{channel,bot_id}` → 201 target. Registering the same ready bot binding returns the same ID. For a newly tested bot obtain its target ID this way; binding/test details stay under `/api/v1/notify`. |
 | Edit / test a webhook | `PUT /targets/{id}` accepts `{name,destination_url?}`; omitting the URL retains it. Only the host is readable. Changing the URL creates a new immutable version, retaining the logical target and rule subscriptions. Already routed sends/retries keep the original version. `POST /targets/{id}/test` sends **only** `{"test":true,"test_id":"<uuid>"}` to its current URL, returning `{at,succeeded,http_status? ,reason?}`; it creates no business history. No Webhook deletion or signing scheme is introduced. |
-| List / create / edit rules | `GET /rules` → `{rules:[{id,name,enabled,events,target_ids,latest}]}`; `latest` is null before a trigger, otherwise has trigger summary (no deliveries). `POST /rules` creates, `PUT /rules/{id}` replaces **only this rule**, both with `{name,enabled,events,target_ids}`; both lists must be nonempty. `PATCH /rules/{id}` with `{"enabled":false}` stops new matches without erasing history. |
+| List / create / edit rules | `GET /rules` → `{rules:[{id,name,enabled,inputs,events,target_ids,latest}]}`; `latest` is null before a trigger, otherwise has trigger summary (no deliveries). `POST /rules` creates, `PUT /rules/{id}` replaces **only this rule**, both with `{name,enabled,inputs:[{source_id,type}],target_ids}`. Both lists must be nonempty. `source_id` is a saved source supporting that type, or `null` for a type-level selector. Requests can send legacy `events` **instead of** `inputs`, but cannot edit a rule that already has concrete inputs that way. Responses always include `inputs`; the response's `events` lists only type-level selectors. `PATCH /rules/{id}` with `{"enabled":false}` stops new matches without erasing history. |
 | Read history | `GET /rules/{id}/history?offset=0` → `{offset,triggers:[...]}`, newest first, 50 per page. Each trigger identifies `instance_id,receipt_id,source,type,event_id,triggered_at`, counts `succeeded,total`, aggregate `state`, and `deliveries`. Per target: stable delivery ID, logical target and concrete version, channel, state, attempts, and chronological `attempt_log` with timestamps, result, reason and available HTTP status / message ID. |
 | Retry a failure | `POST /rules/{id}/deliveries/{delivery_id}/retry` → 202; same target version and downstream idempotency key. A second click, a success, an uncertain outcome or an active automatic retry returns 409 `not_retryable`; a different rule returns 404. Histories retain all attempts, including manual retries after Oban prunes an earlier job. |
 
 To remove a bot from PMO, use `DELETE /api/v1/notify/bots/{id}` with its **bot ID** (not a target ID) and the actor token; no body is needed. Success is `204`, and an unknown or already removed bot is `404`. A `409 bot_in_use` lists **all** referencing rules, including disabled ones. A `409 bot_delivery_in_flight` indicates an outstanding business delivery or bot test. Both errors include `error.details: {rules:[{id,name,enabled}],in_flight:boolean}`; when both conditions apply, the code is `bot_in_use` and `in_flight` is true. Remove or replace the target in each referencing rule (this does not change the bot binding), let outstanding work settle, then retry deletion. Removal does not call Feishu or alter any rules, and historical IDs, receipts, states and attempt logs remain readable. Existing failed sends cannot be requeued to a removed bot.
 
-The processor matches **any selected event → all selected targets**. Two named rules selecting the same bot yield two deliveries, distinct downstream UUIDs and two rule histories. Replaying the same inbound event does neither. RINTO-53's existing ungrouped trusted routes retain their original per-target deduplication. Nothing migrates legacy settings automatically.
+The processor matches **any selected (source, event) → all selected targets**. Duplicate inputs, repeated target IDs, or a concrete and a type-level input matching the same receipt do not double-send within a rule. Two named rules selecting the same bot still yield two deliveries, distinct downstream UUIDs and two rule histories. Replaying the same inbound event does neither. RINTO-53's ungrouped trusted routes retain their original per-target deduplication. Existing type-level selectors keep matching their normalized source and type (for Gitea, all Gitea instances). Receipts accepted before RINTO-88 have no historical instance ID and can match only type-level selectors if still pending. The instance ID is used internally for routing and is not added to downstream envelopes or history.
 
 Webhooks reuse `RINTO_WEBHOOK_SECRET_KEY_BASE`/`SECRET_KEY_BASE` encryption and the `RINTO_WEBHOOK_TRUSTED_HOSTS` private-host allowlist. Redirects are not followed. A revoked or unavailable bot binding does not fall back to another recipient.
 
 An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched receipts report each target separately; for example, one row may show `state: succeeded, attempts: 1` while another shows `state: retrying, reason: temporary`. Oban retries the latter delivery ID only. A lost confirmation can yield `unconfirmed`; this is not proof the recipient didn't see the message. There is no cross-system exactly-once guarantee. See OpenAPI `BusReport` for fields. The in-process `EventBus.lookup/1` also accepts `{normalized_source, event_id}`. The pre-existing trusted project-created producer and `submit_verified/2` API remain unchanged.
 
-## 接入 Gitea Actions (RINTO-69)
+## 接入 Gitea Actions（RINTO-69 / RINTO-88）
 
 1. 应用数据库迁移，按[开通指南](../../deploy/notify-relay.md)准备一个已就绪的飞书绑定。卡片不依赖跳转地址；请求里的 `html_url` 不作为卡片链接。
-2. 用已有 PMO actor token 创建入站地址，再把返回的 `path` 拼到 **内网 PMO** 基地址。重复创建会给同一个 `source` 分配不同的地址。这不是出站通知目标：
+2. 用已有 PMO actor token 创建并命名入站来源，复制返回的完整 `url`。再次复制时调用 GET；规则编辑或读取不会重建地址。每次 POST 会创建一个新实例。这不是出站通知目标。默认 URL 使用 Phoenix endpoint 的配置（生产为 `https://${PHX_HOST}`）；若 Gitea 经独立内网域名、代理或端口访问，服务启动时设置 `RINTO_INBOUND_WEBHOOK_ORIGIN` 为 Gitea 可达且已限制在可信内网的 HTTP(S) origin，不带路径。不会从当前浏览器、请求 Host 或转发头猜测 origin：
 
    ```sh
    PMO=https://pmo.internal.example
    api="$PMO/api/v1/notifications"
    auth=(-H "Authorization: Bearer $RINTO_TOKEN" -H 'Content-Type: application/json')
 
-   path=$(curl -fsS "${auth[@]}" "$api/inbound-webhooks" -d '{"source":"gitea"}' | jq -er .path)
-   printf '%s\n' "$PMO$path"
+   source=$(curl -fsS "${auth[@]}" "$api/inbound-webhooks" -d '{"source":"gitea","name":"前端 CI"}')
+   source_id=$(jq -er .id <<<"$source")
+   url=$(jq -er .url <<<"$source")
+   printf '%s\n' "$url"
+   curl -fsS "${auth[@]}" "$api/inbound-webhooks"
    ```
 
 3. 在获准的测试仓库 **Settings → Webhooks → Add Webhook → Gitea** 中填入上一步的地址，选择 `POST` 和 `application/json`。在自定义触发事件里只选 **Workflow Run** 并启用。若 Gitea 拒绝向私网地址发送，请让 Gitea 管理员在 `[webhook] ALLOWED_HOST_LIST` 的现有值中仅追加该 PMO 主机，不要放开整个私网。无需配置验签密钥、自定义请求头或编辑正文。Gitea 的 **Test Delivery** 是示例事件，不替代该仓库的一次真实工作流运行。
@@ -76,23 +80,23 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
    target=$(curl -fsS "${auth[@]}" "$api/targets" \
      -d "$(jq -nc --arg id "$READY_BOT_ID" '{channel:"feishu",bot_id:$id}')" | jq -er .id)
    rule=$(curl -fsS "${auth[@]}" "$api/rules" \
-     -d "$(jq -nc --arg id "$target" '{name:"Gitea Actions (test)",enabled:true,events:["gitea.workflow_run.started","gitea.workflow_run.completed"],target_ids:[$id]}')" | jq -er .id)
+     -d "$(jq -nc --arg id "$target" --arg source_id "$source_id" '{name:"Gitea Actions (test)",enabled:true,inputs:[{source_id:$source_id,type:"gitea.workflow_run.started"},{source_id:$source_id,type:"gitea.workflow_run.completed"}],target_ids:[$id]}')" | jq -er .id)
    curl -fsS "${auth[@]}" "$api/rules/$rule/history"
    ```
 
-仅在可信内网放行 `POST /webhooks/:id`；地址用于选择配置，**不是身份证明**。未知地址返回 404，不会发通知。配置的 `source` 决定解析方式，正文里的 `source` 不参与。Gitea 自带的 `X-Gitea-Event` 仅区分事件类型，不需要配置自定义头。如果代理丢掉这个头，PMO 返回 422，不会按正文猜事件类型，也不会建回执或发通知。不同地址独立去重；现有规则按事件类型订阅所有此来源的入站配置，不按地址隔离。不要给同一事件源重复订阅两条地址。
+仅在可信内网放行 `POST /webhooks/:id`；地址用于选择配置，**不是身份证明**。未知地址返回 404，不会发通知。配置的 `source` 决定解析方式，正文里的 `source` 不参与。Gitea 自带的 `X-Gitea-Event` 仅区分事件类型，不需要配置自定义头。如果代理丢掉这个头，PMO 返回 422，不会按正文猜事件类型，也不会建回执或发通知。不同地址独立去重；用 `inputs` 选择具体 ID 进行分流。原有类型级规则保持原匹配范围，不自动迁移到某个具体地址。不要给同一 Gitea 事件重复配置多个入口；不同入口是不同实例。
 
 以 [Gitea 1.27.1 载荷](https://github.com/go-gitea/gitea/blob/v1.27.1/modules/structs/hook.go)为准：只有单个 `X-Gitea-Event: workflow_run` 才会进入运行事件解析。明确为 job/step 等非订阅事件时，即使正文看起来是运行事件，也返回 204。排队 `requested`（也接受 `queued` / `waiting`）同样返回 204；这两类情况均不建回执、不发通知。`in_progress` 通知开始，`completed` 按 `success`、`failure`、`cancelled`、`skipped` 通知结果。以地址、Gitea 运行 ID、重跑序号和阶段去重，不依赖投递头；漏掉开始不拦截完成。相同规范化事件重放返回 200 和原回执；同一阶段出现冲突内容返回 409，不重发。首次持久接收返回 202，随后通过 `Location` 查回执。支持的通知事件缺少必需字段或结论不受支持时返回 422。
 
 不接真实 Gitea/飞书也可验证：[构造样本](../rinto_pmo_web/test/fixtures/gitea_workflow_run.json)发到本地地址：
 
 ```sh
-curl -i "$PMO$path" -H 'Content-Type: application/json' \
+curl -i "$url" -H 'Content-Type: application/json' \
   -H 'X-Gitea-Event: workflow_run' \
   --data-binary @apps/rinto_pmo_web/test/fixtures/gitea_workflow_run.json
 ```
 
-下方的 `notification_bus_test.exs` 会用测试接收端覆盖同一份开始正文的三种事件头情形（`workflow_run` → 202、`workflow_job` → 204、缺头 → 422），以及结果、重投、两条地址、未收开始、规则转发和旧会话入口。不要对生产仓库或真实群执行试验。
+`notification_bus_test.exs` 用隔离接收端覆盖同类型 A/B 不串发、开始/结束分流、多输入多目标、旧规则与历史、重放及旧会话入口，并覆盖原生事件头（`workflow_run` → 202、`workflow_job` → 204、缺头 → 422）与漏收开始。不要对生产仓库或真实群执行试验。RINTO-88 迁移保留旧地址；已保存具体来源规则后不能直接回退该迁移，否则会扩大这些规则的匹配范围。
 
 ## Reproduce locally
 
@@ -104,6 +108,6 @@ mise exec -- mix test apps/rinto_pmo/test/rinto_pmo/event_bus{,_concurrency}_tes
 mise run check
 ```
 
-For a paired development backend rather than ExUnit, use the repository's [isolated Compose guide](../../deploy/dev/README.md) with this branch, its own database and actor token; apply both new migrations. Do not point a development frontend at production.
+For a paired development backend rather than ExUnit, use the repository's [isolated Compose guide](../../deploy/dev/README.md) with this branch, its own database and actor token; apply the migrations. Do not point a development frontend at production.
 
 The integration test sends JSON over loopback HTTP to the Phoenix endpoint and receives outbound webhook JSON at a separate ephemeral Bandit listener. It configures through the management API, drains real Oban jobs against isolated PostgreSQL, and inspects per-target receipts. Feishu token and message responses (including one bot's 429) are **Req.Test substitutes**; the tests inspect actual generated cards, recipients and UUIDs, not a delivery to a real Feishu account. No production migration, callback or real chat action is part of this verification.

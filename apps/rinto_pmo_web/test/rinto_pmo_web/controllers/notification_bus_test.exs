@@ -1,6 +1,7 @@
 defmodule RintoPMOWeb.NotificationBusTest do
   use RintoPMOWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
   alias RintoPMO.{Documents, Notify, Repo}
@@ -69,8 +70,17 @@ defmodule RintoPMOWeb.NotificationBusTest do
     path = @base <> "/inbound-webhooks"
 
     assert build_conn() |> post(path, %{source: "gitea"}) |> json_response(401)
+    assert build_conn() |> get(path) |> json_response(401)
 
-    for attrs <- [%{}, %{source: "multica"}, %{source: "gitea", id: Ecto.UUID.generate()}] do
+    for attrs <- [
+          %{},
+          %{source: "multica"},
+          %{source: "gitea", id: Ecto.UUID.generate()},
+          %{source: "gitea", name: "  "},
+          %{source: "gitea", name: nil},
+          %{source: "gitea", name: String.duplicate("甲", 86)},
+          %{source: "gitea", name: "A", supported_events: [@gitea_started]}
+        ] do
       assert %{"error" => %{"code" => "invalid_fields"}} =
                build_conn() |> authenticate() |> post(path, attrs) |> json_response(422)
     end
@@ -97,6 +107,187 @@ defmodule RintoPMOWeb.NotificationBusTest do
     # Identical Gitea run IDs can occur in two configured sources.
     refute submit_gitea(inbound_url(url, first), body) ==
              submit_gitea(inbound_url(url, second), body)
+  end
+
+  test "management lists named sources and the same copyable sender URLs without minting new addresses",
+       %{ingress: ingress} do
+    origin = configure_ingress_origin(ingress)
+
+    assert listed_inbound_webhooks() == []
+    legacy_path = inbound_webhook()
+    a = named_inbound_webhook("  前端 CI  ")
+    b = named_inbound_webhook("后端 CI")
+
+    assert a["name"] == "前端 CI"
+    assert b["name"] == "后端 CI"
+    refute a["id"] == b["id"]
+    refute a["url"] == b["url"]
+
+    for webhook <- [a, b] do
+      assert webhook["source"] == "gitea"
+      assert webhook["path"] == "/webhooks/" <> webhook["id"]
+      assert webhook["url"] == origin <> webhook["path"]
+      assert Enum.sort(webhook["supported_events"]) == [@gitea_completed, @gitea_started]
+    end
+
+    assert [legacy, ^a, ^b] = listed_inbound_webhooks()
+    assert legacy["path"] == legacy_path
+    assert legacy["url"] == origin <> legacy_path
+    assert legacy["name"] == "Gitea " <> binary_part(legacy["id"], 0, 8)
+    assert listed_inbound_webhooks() == [legacy, a, b]
+  end
+
+  test "source and event pairs isolate equal types and fan out to all rule targets", %{
+    ingress: ingress
+  } do
+    configure_ingress_origin(ingress)
+    a = named_inbound_webhook("A")
+    b = named_inbound_webhook("B")
+    dev = register(%{channel: "webhook", name: "Dev", destination_url: receiver(:dev)})
+    qa = register(%{channel: "webhook", name: "QA", destination_url: receiver(:qa)})
+    start_inputs = [selector(a, @gitea_started)]
+    fanout_inputs = [selector(a, @gitea_completed), selector(b, @gitea_started)]
+
+    assert %{"id" => start_rule, "events" => [], "inputs" => ^start_inputs} =
+             scoped_rule(start_inputs, [dev])
+
+    assert %{"id" => fanout_rule, "events" => [], "inputs" => saved, "target_ids" => targets} =
+             scoped_rule(fanout_inputs ++ fanout_inputs, [dev, qa, qa])
+
+    assert MapSet.new(saved) == MapSet.new(fanout_inputs)
+    assert length(saved) == 2
+    assert Enum.sort(targets) == Enum.sort([dev, qa])
+
+    start = gitea_event("in_progress")
+    finish = gitea_event("completed", "success")
+
+    first = submit_gitea(a["url"], start)
+    assert_routed_webhooks(first, start_rule, @gitea_started, dev: dev)
+
+    second = submit_gitea(a["url"], finish)
+    assert_routed_webhooks(second, fanout_rule, @gitea_completed, dev: dev, qa: qa)
+
+    # A copied payload from A cannot claim its source at B's URL.
+    third = submit_gitea(b["url"], Map.put(start, "source_id", a["id"]))
+    refute third == first
+    assert_routed_webhooks(third, fanout_rule, @gitea_started, dev: dev, qa: qa)
+
+    unmatched = submit_gitea(b["url"], Map.put(finish, "source_id", a["id"]))
+    assert %{success: 1} = drain()
+    assert %{"processing" => %{"state" => "no_match"}, "deliveries" => []} = status(unmatched)
+
+    assert %{status: 200, body: %{"receipt_id" => ^second, "duplicate" => true}} =
+             gitea_post(a["url"], finish, "workflow_run", "redelivery")
+
+    assert %{success: 0} = drain()
+    refute_received {:hook, _, _, _}
+
+    prior_history = history(fanout_rule)
+    assert [%{"receipt_id" => ^third}, %{"receipt_id" => ^second}] = prior_history
+
+    assert %{"id" => ^fanout_rule, "inputs" => ^saved, "target_ids" => ^targets} =
+             build_conn()
+             |> authenticate()
+             |> put(@base <> "/rules/" <> fanout_rule, %{
+               name: "Renamed rule",
+               enabled: true,
+               inputs: saved,
+               target_ids: targets
+             })
+             |> json_response(200)
+
+    assert history(fanout_rule) == prior_history
+    assert listed_inbound_webhooks() == [a, b]
+
+    assert %{"rules" => rules} =
+             build_conn() |> authenticate() |> get(@base <> "/rules") |> json_response(200)
+
+    assert %{"name" => "Renamed rule", "inputs" => ^saved, "target_ids" => ^targets} =
+             Enum.find(rules, &(&1["id"] == fanout_rule))
+  end
+
+  test "invalid source and event inputs and ambiguous legacy edits cannot alter a rule" do
+    a = named_inbound_webhook("A")
+    dev = register(%{channel: "webhook", name: "Dev", destination_url: receiver(:dev)})
+    inputs = [selector(a, @gitea_started)]
+    assert %{"id" => id} = scoped_rule(inputs, [dev])
+    path = @base <> "/rules/" <> id
+    original = %{name: "Scoped", enabled: true, inputs: inputs, target_ids: [dev]}
+
+    for attrs <- [
+          %{original | inputs: []},
+          %{original | inputs: [selector(%{"id" => Ecto.UUID.generate()}, @gitea_started)]},
+          %{original | inputs: [selector(%{"id" => "bad-id"}, @gitea_started)]},
+          %{original | inputs: [selector(a, @type_name)]},
+          %{original | inputs: [selector(a, "unknown")]},
+          %{original | inputs: [%{"type" => @gitea_started}]},
+          Map.put(original, :events, [@gitea_started]),
+          original |> Map.delete(:inputs) |> Map.put(:events, [@gitea_started])
+        ] do
+      assert %{"error" => %{"code" => "invalid_fields"}} =
+               build_conn() |> authenticate() |> put(path, attrs) |> json_response(422)
+    end
+
+    assert %{
+             "rules" => [
+               %{"id" => ^id, "events" => [], "inputs" => ^inputs, "target_ids" => [^dev]}
+             ]
+           } =
+             build_conn() |> authenticate() |> get(@base <> "/rules") |> json_response(200)
+  end
+
+  test "legacy wildcard and explicit selectors can coexist without double sending", %{
+    ingress: ingress
+  } do
+    configure_ingress_origin(ingress)
+    a = named_inbound_webhook("A")
+    b = named_inbound_webhook("B")
+    dev = register(%{channel: "webhook", name: "Dev", destination_url: receiver(:dev)})
+    rule = rule([dev], [@gitea_started, @type_name])
+    assert %{"id" => scoped} = scoped_rule([selector(a, @gitea_started)], [dev])
+    start = gitea_event("in_progress")
+
+    first = submit_gitea(a["url"], start)
+
+    # An accepted but not yet routed pre-upgrade receipt has no saved ingress ID.
+    {1, _} =
+      Repo.update_all(from(r in RintoPMO.EventBus.Receipt, where: r.id == ^first),
+        set: [inbound_webhook_id: nil]
+      )
+
+    assert_routed_webhooks(first, rule, @gitea_started, dev: dev)
+    assert history(scoped) == []
+    assert %{"enabled" => false} = toggle(scoped, false)
+
+    second = submit_gitea(b["url"], start)
+    assert_routed_webhooks(second, rule, @gitea_started, dev: dev)
+
+    assert %{status: 200, body: %{"receipt_id" => ^first, "duplicate" => true}} =
+             gitea_post(a["url"], start, "workflow_run")
+
+    wildcard = %{"source_id" => nil, "type" => @gitea_started}
+    conversation = %{"source_id" => nil, "type" => @type_name}
+    concrete = selector(a, @gitea_started)
+
+    assert %{"id" => ^rule, "events" => [@type_name, @gitea_started], "inputs" => saved} =
+             build_conn()
+             |> authenticate()
+             |> put(@base <> "/rules/" <> rule, %{
+               name: "Legacy plus instance",
+               enabled: true,
+               inputs: [wildcard, conversation, concrete],
+               target_ids: [dev]
+             })
+             |> json_response(200)
+
+    assert MapSet.new(saved) == MapSet.new([wildcard, conversation, concrete])
+    rerun = put_in(start, ["workflow_run", "run_attempt"], 2)
+    third = submit_gitea(a["url"], rerun)
+    assert_routed_webhooks(third, rule, @gitea_started, dev: dev)
+
+    fourth = submit(ingress, event("issue"))
+    assert_routed_webhooks(fourth, rule, @type_name, dev: dev)
+    assert length(history(rule)) == 4
   end
 
   test "the native Gitea event header decides whether a valid start body is admitted", %{
@@ -667,6 +858,69 @@ defmodule RintoPMOWeb.NotificationBusTest do
     path
   end
 
+  defp configure_ingress_origin(ingress) do
+    origin = ingress |> URI.parse() |> Map.put(:path, nil) |> URI.to_string()
+    key = :inbound_webhook_origin
+    app = :rinto_pmo_web
+    previous = Application.fetch_env(app, key)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(app, key, value)
+        :error -> Application.delete_env(app, key)
+      end
+    end)
+
+    Application.put_env(app, key, origin)
+    origin
+  end
+
+  defp named_inbound_webhook(name) do
+    conn =
+      build_conn()
+      |> authenticate()
+      |> post(@base <> "/inbound-webhooks", %{source: "gitea", name: name})
+
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
+    json_response(conn, 201)
+  end
+
+  defp listed_inbound_webhooks do
+    conn = build_conn() |> authenticate() |> get(@base <> "/inbound-webhooks")
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
+    assert %{"inbound_webhooks" => sources} = json_response(conn, 200)
+    sources
+  end
+
+  defp selector(webhook, type), do: %{"source_id" => webhook["id"], "type" => type}
+
+  defp scoped_rule(inputs, ids) do
+    build_conn()
+    |> authenticate()
+    |> post(@base <> "/rules", %{name: "Scoped", enabled: true, inputs: inputs, target_ids: ids})
+    |> json_response(201)
+  end
+
+  defp assert_routed_webhooks(receipt_id, rule_id, type, destinations) do
+    assert %{success: count, failure: 0} = drain()
+    assert count == 1 + length(destinations)
+
+    assert %{"processing" => %{"state" => "matched"}, "deliveries" => deliveries} =
+             status(receipt_id)
+
+    assert length(deliveries) == length(destinations)
+
+    for {receiver, target_id} <- destinations do
+      assert %{"delivery_id" => delivery_id, "rule_id" => ^rule_id, "state" => "succeeded"} =
+               Enum.find(deliveries, &(&1["target_id"] == target_id))
+
+      assert_receive {:hook, ^receiver, %{"type" => ^type} = envelope, [^delivery_id]}
+      assert Enum.sort(Map.keys(envelope)) == ~w(event_id payload source type)
+    end
+
+    refute_received {:hook, _, _, _}
+  end
+
   defp inbound_url(legacy_url, path), do: URI.merge(legacy_url, path) |> to_string()
 
   defp gitea_event(action, conclusion \\ nil) do
@@ -783,16 +1037,15 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
   defp drain, do: Oban.drain_queue(queue: :default, with_recursion: true)
 
-  defp receiver do
+  defp receiver(label \\ nil) do
     parent = self()
 
     plug = fn conn, _ ->
       {:ok, body, conn} = Plug.Conn.read_body(conn)
 
-      send(
-        parent,
-        {:hook, Jason.decode!(body), Plug.Conn.get_req_header(conn, "idempotency-key")}
-      )
+      envelope = Jason.decode!(body)
+      key = Plug.Conn.get_req_header(conn, "idempotency-key")
+      send(parent, if(label, do: {:hook, label, envelope, key}, else: {:hook, envelope, key}))
 
       Plug.Conn.send_resp(conn, if(conn.request_path == "/recv/reject", do: 400, else: 204), "")
     end
@@ -801,7 +1054,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
       start_supervised!(
         Supervisor.child_spec(
           {Bandit, ip: {127, 0, 0, 1}, port: 0, plug: plug, startup_log: false},
-          id: :receiver
+          id: label || :receiver
         )
       )
 

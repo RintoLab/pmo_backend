@@ -57,10 +57,16 @@ defmodule RintoPMO.EventBus.ProcessEvent do
         where:
           r.source == ^receipt.source and r.type == ^receipt.type and r.enabled and t.enabled and
             (is_nil(r.rule_id) or g.enabled),
+        where: ^matching_ingress(receipt.inbound_webhook_id),
         distinct: true,
         select: {r.rule_id, t}
     )
   end
+
+  defp matching_ingress(nil), do: dynamic([r], is_nil(r.inbound_webhook_id))
+
+  defp matching_ingress(id),
+    do: dynamic([r], is_nil(r.inbound_webhook_id) or r.inbound_webhook_id == ^id)
 
   # A route can have read the old rule just before the user removed its bot.
   # Keep the routing snapshot, but fence delivery reservation against deletion.

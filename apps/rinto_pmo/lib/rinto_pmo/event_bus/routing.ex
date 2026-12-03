@@ -1,7 +1,17 @@
 defmodule RintoPMO.EventBus.Routing do
   @moduledoc "The predefined event catalog and named, independently editable routing rules."
   import Ecto.Query
-  alias RintoPMO.EventBus.{Gitea, History, NotificationRule, Rule, Targets}
+
+  alias RintoPMO.EventBus.{
+    Gitea,
+    History,
+    InboundWebhook,
+    InboundWebhooks,
+    NotificationRule,
+    Rule,
+    Targets
+  }
+
   alias RintoPMO.Repo
 
   @sources Map.merge(
@@ -28,13 +38,13 @@ defmodule RintoPMO.EventBus.Routing do
 
   defp save(
          id,
-         %{"name" => name, "enabled" => enabled, "events" => events, "target_ids" => ids} = params
+         %{"name" => name, "enabled" => enabled, "target_ids" => ids} = params
        )
-       when map_size(params) == 4 and is_boolean(enabled) and is_list(events) and is_list(ids) do
+       when map_size(params) == 4 and is_boolean(enabled) and is_list(ids) do
     with {:ok, name} <- name(name),
-         true <- events != [] and Enum.all?(events, &Map.has_key?(@sources, &1)),
+         {:ok, mode, inputs} <- parse_inputs(params),
          {:ok, ids} <- target_ids(ids) do
-      Repo.transact(fn -> persist(id, name, enabled, Enum.uniq(events), ids) end)
+      Repo.transact(fn -> persist(id, name, enabled, mode, inputs, ids) end)
     else
       _ -> {:error, :invalid_fields}
     end
@@ -42,20 +52,49 @@ defmodule RintoPMO.EventBus.Routing do
 
   defp save(_, _), do: {:error, :invalid_fields}
 
-  defp persist(id, name, enabled, events, ids) do
+  defp parse_inputs(%{"events" => events}) when is_list(events) do
+    parse_inputs(:legacy, Enum.map(events, &%{"source_id" => nil, "type" => &1}))
+  end
+
+  defp parse_inputs(%{"inputs" => inputs}) when is_list(inputs),
+    do: parse_inputs(:explicit, inputs)
+
+  defp parse_inputs(_), do: :error
+
+  defp parse_inputs(mode, raw) do
+    inputs = for item <- raw, {:ok, input} <- [parse_input(item)], do: input
+
+    if raw != [] and length(inputs) == length(raw),
+      do: {:ok, mode, Enum.uniq(inputs)},
+      else: :error
+  end
+
+  defp parse_input(%{"source_id" => id, "type" => type} = input) when map_size(input) == 2 do
+    with true <- Map.has_key?(@sources, type),
+         {:ok, source_id} <- if(is_nil(id), do: {:ok, nil}, else: cast_id(id)) do
+      {:ok, {source_id, type}}
+    end
+  end
+
+  defp parse_input(_), do: :error
+
+  defp persist(id, name, enabled, mode, inputs, ids) do
     Targets.lock_selected_bots(ids)
 
-    with {:ok, rule} <- locked(id), true <- Targets.selectable?(ids) do
+    with {:ok, rule} <- locked(id),
+         true <- compatible_update?(mode, rule) and valid_sources?(inputs),
+         true <- Targets.selectable?(ids) do
       rule =
         rule |> Ecto.Changeset.change(name: name, enabled: enabled) |> Repo.insert_or_update!()
 
       Repo.delete_all(from r in Rule, where: r.rule_id == ^rule.id)
 
       rows =
-        for event <- events,
+        for {source_id, event} <- inputs,
             target <- ids,
             do: %{
               rule_id: rule.id,
+              inbound_webhook_id: source_id,
               type: event,
               source: Map.fetch!(@sources, event),
               target_id: target,
@@ -68,6 +107,28 @@ defmodule RintoPMO.EventBus.Routing do
       false -> {:error, :invalid_fields}
       other -> other
     end
+  end
+
+  # A legacy editor cannot round-trip concrete selectors; do not let it broaden them.
+  defp compatible_update?(:legacy, %{id: id}) when not is_nil(id) do
+    not Repo.exists?(from r in Rule, where: r.rule_id == ^id and not is_nil(r.inbound_webhook_id))
+  end
+
+  defp compatible_update?(_, _), do: true
+
+  defp valid_sources?(inputs) do
+    concrete = for {id, _} = input <- inputs, not is_nil(id), do: input
+    ids = concrete |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+    sources =
+      if ids == [] do
+        %{}
+      else
+        Repo.all(from w in InboundWebhook, where: w.id in ^ids, select: {w.id, w.source})
+        |> Map.new(fn {id, source} -> {id, InboundWebhooks.supported_events(source)} end)
+      end
+
+    Enum.all?(concrete, fn {id, type} -> type in Map.get(sources, id, []) end)
   end
 
   defp locked(nil), do: {:ok, %NotificationRule{}}
@@ -110,15 +171,20 @@ defmodule RintoPMO.EventBus.Routing do
     if ids != [] and length(cast) == length(ids), do: {:ok, Enum.uniq(cast)}, else: :error
   end
 
-  defp view(rule),
-    do: %{
+  defp view(rule) do
+    inputs =
+      rule.selections
+      |> Enum.map(&%{source_id: &1.inbound_webhook_id, type: &1.type})
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1.source_id, &1.type})
+
+    %{
       id: rule.id,
       name: rule.name,
       enabled: rule.enabled,
-      events: values(rule, :type),
-      target_ids: values(rule, :target_id)
+      inputs: inputs,
+      events: for(%{source_id: nil, type: type} <- inputs, do: type),
+      target_ids: rule.selections |> Enum.map(& &1.target_id) |> Enum.uniq() |> Enum.sort()
     }
-
-  defp values(rule, key),
-    do: rule.selections |> Enum.map(&Map.fetch!(&1, key)) |> Enum.uniq() |> Enum.sort()
+  end
 end
