@@ -191,6 +191,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
           "arguments" => %{
             "document_id" => UUIDv7.generate(),
             "base_revision_id" => UUIDv7.generate(),
+            "agent_id" => UUIDv7.generate(),
             "title" => "New",
             "body" => "x"
           }

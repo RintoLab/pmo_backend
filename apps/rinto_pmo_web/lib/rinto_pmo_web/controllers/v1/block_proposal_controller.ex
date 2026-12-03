@@ -69,11 +69,12 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
     end
   end
 
-  # Who a proposal is by is derived from the topic, never asserted: see
-  # `RintoPMO.Documents`. `status`, `staged` and the decision fields are state
-  # this endpoint does not write, and an id is not something a caller chooses.
+  # The authenticated installation caller names the Multica agent that wrote
+  # the proposal. The context validates it against the directory; supplied
+  # actor_id and decision fields do not write attribution or review state.
   defp proposal_input(%{"input" => input} = params) when is_map(input) do
     attrs = %{
+      "agent_id" => Map.get(params, "agent_id"),
       "change_summary" => Map.get(params, "change_summary"),
       "content" => Map.get(input, "content"),
       "base_revision_id" => Map.get(input, "base_revision_id"),

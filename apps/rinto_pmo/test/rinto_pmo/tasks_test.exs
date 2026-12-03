@@ -246,7 +246,7 @@ defmodule RintoPMO.TasksTest do
   describe "assign_task/2" do
     test "assigns and stamps the handoff" do
       task = insert(:task)
-      actor = insert(:actor)
+      actor = insert(:multica_agent)
 
       assert {:ok, assigned} = Tasks.assign_task(task, actor.id)
       assert assigned.assignee_id == actor.id
@@ -254,8 +254,8 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "overwrites the current assignee and restamps" do
-      first = insert(:actor)
-      second = insert(:actor)
+      first = insert(:multica_agent)
+      second = insert(:multica_agent)
       task = insert(:task, assignee: first, assigned_at: ~U[2020-01-01 00:00:00.000000Z])
 
       assert {:ok, reassigned} = Tasks.assign_task(task, second.id)
@@ -263,8 +263,12 @@ defmodule RintoPMO.TasksTest do
       assert DateTime.after?(reassigned.assigned_at, task.assigned_at)
     end
 
-    test "refuses an unknown or malformed actor" do
+    test "refuses an unknown, retired or malformed actor" do
       task = insert(:task)
+      retired = insert(:actor, kind: :ai, default: true)
+
+      assert {:error, :validation_error, %{"actor_id" => ["does not exist"]}} =
+               Tasks.assign_task(task, retired.id)
 
       assert {:error, :validation_error, %{"actor_id" => ["does not exist"]}} =
                Tasks.assign_task(task, UUIDv7.generate())
@@ -280,7 +284,7 @@ defmodule RintoPMO.TasksTest do
   describe "claim_task/2" do
     test "claims an unassigned task" do
       task = insert(:task)
-      actor = insert(:actor)
+      actor = insert(:multica_agent)
 
       assert {:ok, claimed} = Tasks.claim_task(task, actor.id)
       assert claimed.assignee_id == actor.id
@@ -289,8 +293,8 @@ defmodule RintoPMO.TasksTest do
 
     test "only one of two concurrent claims wins" do
       task = insert(:task)
-      first = insert(:actor)
-      second = insert(:actor)
+      first = insert(:multica_agent)
+      second = insert(:multica_agent)
 
       assert {:ok, claimed} = Tasks.claim_task(task, first.id)
 
@@ -303,7 +307,7 @@ defmodule RintoPMO.TasksTest do
     test "refuses to claim finished work" do
       done = insert(:task, status: :done)
       cancelled = insert(:task, status: :cancelled)
-      actor = insert(:actor)
+      actor = insert(:multica_agent)
 
       assert {:error, :task_state_conflict, %{status: :done}} = Tasks.claim_task(done, actor.id)
 

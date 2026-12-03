@@ -1033,7 +1033,8 @@ defmodule RintoPMO.Tasks do
 
   defp validate_assignee(actor_id) do
     with {:ok, actor_id} <- cast_actor_id(actor_id),
-         true <- Repo.exists?(where(Actor, [actor], actor.id == ^actor_id)) do
+         true <-
+           Repo.exists?(where(Actor, [actor], actor.id == ^actor_id and not is_nil(actor.source))) do
       {:ok, actor_id}
     else
       false -> {:error, :validation_error, %{"actor_id" => ["does not exist"]}}

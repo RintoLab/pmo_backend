@@ -2,10 +2,9 @@ defmodule RintoPMO.Setup do
   @moduledoc """
   What "set up" means for a database nobody has used yet.
 
-  Three things, none of which the token can supply: somebody for requests to be
-  answered as, somewhere for a document created without a project to go, and a
-  byline for AI proposals. A server with
-  a perfectly good `RINTO_TOKEN` and none of these refuses every call with
+  Two things, neither of which the token can supply: somebody for requests to be
+  answered as, and somewhere for a document created without a project to go.
+  A server with a configured token but no human refuses requests with
   `human_actor_missing`.
 
   ## Why it is not a Mix task
@@ -22,9 +21,6 @@ defmodule RintoPMO.Setup do
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Projects
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Repo
-
-  @default_assistant_name "AI"
 
   @type project_outcome ::
           {:created, Project.t()} | {:present, Project.t()} | {:error, Ecto.Changeset.t()}
@@ -32,14 +28,6 @@ defmodule RintoPMO.Setup do
   @type human_outcome ::
           {:created, Actor.t()}
           | {:present, Actor.t()}
-          | {:several, pos_integer(), Actor.t()}
-          | {:error, Ecto.Changeset.t()}
-
-  # Tagged, because an actor outcome would otherwise be indistinguishable from
-  # the human's and `describe/1` would print the wrong sentence about it.
-  @type assistant_outcome ::
-          {:created, :assistant, Actor.t()}
-          | {:present, :assistant, Actor.t()}
           | {:error, Ecto.Changeset.t()}
 
   @doc """
@@ -67,51 +55,12 @@ defmodule RintoPMO.Setup do
     end
   end
 
-  @doc """
-  Creates the human this installation belongs to, unless there is one.
-
-  Several humans is reported rather than refused. There is a single token, so
-  there is a single caller, and `RintoPMO.Actors.get_owner/0` already answers
-  which of them that is -- the outcome names them so that nobody has to guess.
-  """
+  @doc "Creates the sole human profile unless it already exists."
   @spec ensure_human(String.t() | nil) :: human_outcome()
   def ensure_human(name \\ nil) do
     case Actors.get_unique_human() do
-      {:ok, human} ->
-        {:present, human}
-
-      {:error, :human_actor_not_found} ->
-        create_human(name || default_name())
-
-      {:error, :human_actor_ambiguous, %{count: count}} ->
-        {:several, count, Actors.get_owner()}
-    end
-  end
-
-  @doc """
-  Creates the default byline for AI proposals unless it already exists.
-  It identifies neither a particular agent nor a model configuration.
-
-  Renaming it later is ordinary: the name is what a reader sees beside a block,
-  and `PATCH /actors/{id}` is how somebody changes it.
-  """
-  @spec ensure_default_assistant() :: assistant_outcome()
-  def ensure_default_assistant do
-    case Actors.get_default_assistant() do
-      %Actor{} = assistant ->
-        {:present, :assistant, assistant}
-
-      nil ->
-        %{
-          name: @default_assistant_name,
-          description: "Default byline for AI proposals on documents."
-        }
-        |> Actor.default_changeset()
-        |> Repo.insert()
-        |> case do
-          {:ok, assistant} -> {:created, :assistant, assistant}
-          {:error, changeset} -> {:error, changeset}
-        end
+      {:ok, human} -> {:present, human}
+      {:error, :human_actor_not_found} -> create_human(name || default_name())
     end
   end
 
@@ -132,29 +81,18 @@ defmodule RintoPMO.Setup do
   @doc """
   One line saying what happened, for whichever of the two callers is printing.
   """
-  @spec describe(project_outcome() | human_outcome() | assistant_outcome()) :: String.t()
+  @spec describe(project_outcome() | human_outcome()) :: String.t()
   def describe({:present, %Project{name: name, slug: slug}}),
     do: "default project #{name} (#{slug}) is already there"
 
   def describe({:created, %Project{name: name, slug: slug}}),
     do: "created default project #{name} (#{slug})"
 
-  def describe({:present, :assistant, %Actor{} = assistant}),
-    do: "default assistant #{assistant.name} (#{assistant.id}) is already there"
-
-  def describe({:created, :assistant, %Actor{} = assistant}),
-    do: "created default assistant #{assistant.name} (#{assistant.id})"
-
   def describe({:present, %Actor{} = human}),
     do: "human actor #{human.name} (#{human.id}) is already there"
 
   def describe({:created, %Actor{} = human}),
     do: "created human actor #{human.name} (#{human.id})"
-
-  def describe({:several, count, %Actor{} = owner}) do
-    "this system has #{count} human actors; requests are answered as the " <>
-      "earliest of them, #{owner.name} (#{owner.id})"
-  end
 
   def describe({:error, %Ecto.Changeset{} = changeset}),
     do: "failed: #{inspect(changeset.errors)}"

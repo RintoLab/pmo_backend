@@ -28,6 +28,36 @@ defmodule RintoPMOWeb.V1.ChatControllerTest do
     end)
   end
 
+  test "agent list is served from PostgreSQL and does not call the upstream", %{conn: conn} do
+    insert(:actor, kind: :ai, default: true)
+
+    insert(:multica_agent,
+      id: @agent,
+      name: "A Current",
+      avatar_url: "https://example.test/avatar.png"
+    )
+
+    archived =
+      insert(:multica_agent, name: "B Archived", enabled: false, archived_at: DateTime.utc_now())
+
+    archived_id = archived.id
+
+    assert %{
+             "data" => [
+               %{
+                 "id" => @agent,
+                 "kind" => "agent",
+                 "source" => "multica",
+                 "avatar_url" => "https://example.test/avatar.png",
+                 "archived_at" => nil
+               },
+               %{"id" => ^archived_id, "archived_at" => archived_at}
+             ]
+           } = conn |> get(~p"/api/v1/chat/agents") |> json_response(200)
+
+    assert {:ok, _, 0} = DateTime.from_iso8601(archived_at)
+  end
+
   test "returns the canonical session before sending and preserves the page link on that session",
        %{conn: conn} do
     Req.Test.expect(__MODULE__, fn upstream ->

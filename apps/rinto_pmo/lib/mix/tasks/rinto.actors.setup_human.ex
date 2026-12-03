@@ -34,11 +34,7 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHuman do
 
   ## Running it twice changes nothing
 
-  A second run finds the human already there and says so. Several humans is not
-  an error either, only worth mentioning: one of them is the caller -- the
-  earliest, per `RintoPMO.Actors.get_owner/0` -- and the rest are colleagues on
-  the record. There is a single token, so there is a single caller, and no tie
-  for this task to break.
+  A second run finds the sole human profile already there and says so.
 
   ## Options
 
@@ -60,7 +56,6 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHuman do
     # The project first, so that a database this cannot pick a person in still
     # ends up with somewhere to put documents.
     report(Setup.ensure_default_project())
-    report(Setup.ensure_default_assistant())
     report(Setup.ensure_human(opts[:name]))
     report_token()
   end

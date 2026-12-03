@@ -78,6 +78,7 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
       document: document
     } do
       base_revision_id = UUIDv7.generate()
+      agent_id = UUIDv7.generate()
       update = insert(:block_proposal, document: document, content: "## One, tighter")
 
       insertion =
@@ -91,6 +92,7 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
       expect(DocumentsMock, :propose_document, fn ^document, attrs ->
         assert attrs["content"] == "## One, tighter\n\n## Two"
         assert attrs["base_revision_id"] == base_revision_id
+        assert attrs["agent_id"] == agent_id
         refute Map.has_key?(attrs, "block_id")
 
         {:ok, proposed([update, insertion], %{changed: 1, added: 1, removed: 0, moved: 0})}
@@ -98,6 +100,7 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
 
       conn =
         post(conn, ~p"/api/v1/documents/#{document.id}/proposals", %{
+          "agent_id" => agent_id,
           "input" => %{
             "kind" => "document",
             "content" => "## One, tighter\n\n## Two",
@@ -214,8 +217,8 @@ defmodule RintoPMOWeb.V1.BlockProposalControllerTest do
       proposal = insert(:block_proposal, document: document)
 
       expect(DocumentsMock, :propose_block, fn ^document, attrs ->
-        # Nothing but the input reaches the context. Who a proposal is by comes
-        # from the topic, and its state comes from what people do to it.
+        # Review state is never set by the submission, and actor_id cannot
+        # override the explicit Multica agent.
         refute Map.has_key?(attrs, "status")
         refute Map.has_key?(attrs, "staged")
         refute Map.has_key?(attrs, "actor_id")

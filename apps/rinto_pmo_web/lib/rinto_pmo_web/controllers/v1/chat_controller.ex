@@ -1,10 +1,19 @@
 defmodule RintoPMOWeb.V1.ChatController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Actors
   alias RintoPMO.MulticaChat.{Client, Message}
   alias RintoPMOWeb.ErrorJSON
 
-  def agents(conn, _params), do: respond(conn, Client.agents())
+  def agents(conn, _params) do
+    agents =
+      Enum.map(Actors.list_multica_agents(), fn actor ->
+        Map.take(actor, [:id, :name, :description, :avatar_url, :archived_at, :kind, :source])
+      end)
+
+    respond(conn, {:ok, agents})
+  end
+
   def index(conn, _params), do: respond(conn, Client.sessions())
   def show(conn, %{"id" => id}), do: respond(conn, Client.get_session(id))
 

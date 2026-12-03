@@ -62,8 +62,9 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{kind: "wormhole", allowed: ["document", "block", "title"]}},
     annotation_not_found:
       {422, "The annotation does not belong to this document.", %{annotation_id: "annotation-1"}},
-    default_assistant_missing:
-      {422, "The default proposal actor is missing. Run `mix rinto.actors.setup_human`.", %{}},
+    invalid_proposal_agent:
+      {422, "A proposal must name an available Multica agent.",
+       %{agent_id: ["must name an available Multica agent"]}},
     task_blocked:
       {422, "The task is blocked by unfinished dependencies.", %{blocking_tasks: ["task-1"]}},
     review_round_open:

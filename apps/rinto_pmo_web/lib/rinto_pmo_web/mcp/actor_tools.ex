@@ -19,7 +19,7 @@ defmodule RintoPMOWeb.MCP.ActorTools do
         title: "List actors",
         description:
           "Lists the actual actors configured in this installation, including their ids, " <>
-            "names, kinds and enabled state. Use these ids when assigning work; do not " <>
+            "names, sources, kinds and enabled state. Use these ids when assigning work; do not " <>
             "assume an actor's identity even when there is only one person.",
         input_schema: Schema.object(%{}),
         annotations: Tool.read_only()

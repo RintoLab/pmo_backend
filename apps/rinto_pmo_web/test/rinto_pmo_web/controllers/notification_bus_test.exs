@@ -522,7 +522,6 @@ defmodule RintoPMOWeb.NotificationBusTest do
     current_actor: actor
   } do
     stub_with(RintoPMO.ActorsMock, RintoPMO.Actors)
-    insert(:actor, kind: :ai, default: true)
     stub_with(RintoPMO.AnnotationsMock, RintoPMO.Annotations)
     configure_bots()
     stub_feishu()
@@ -554,12 +553,17 @@ defmodule RintoPMOWeb.NotificationBusTest do
     base = doc.latest_revision.id
 
     {:ok, %{proposals: [first]}} =
-      Documents.propose_title(doc, %{base_revision_id: base, content: "Published"})
+      Documents.propose_title(doc, %{
+        base_revision_id: base,
+        content: "Published",
+        agent_id: insert(:multica_agent).id
+      })
 
     block = hd(doc.latest_revision.blocks).block_id
 
     {:ok, %{proposals: [same]}} =
       Documents.propose_block(doc, %{
+        agent_id: insert(:multica_agent).id,
         base_revision_id: base,
         block_id: block,
         content: "## Agreed"

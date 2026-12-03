@@ -5,9 +5,11 @@ defmodule RintoPMO.Documents do
   ## Proposals
 
   Each proposal belongs to one document and records the revision it was written
-  against. Submitting never replaces another candidate. A generic assistant
-  actor marks proposed content, not a chat or a verified Agent identity.
-  Review, adoption and publication remain explicit human decisions.
+  against. Submitting never replaces another candidate. The caller names the
+  Multica agent that wrote it (`agent_id`, an available entry of the actor
+  directory); that attribution comes with the installation token rather than a
+  verified agent identity. Review, adoption and publication remain explicit
+  human decisions.
 
   Revisions are produced only by `commit_proposals/2`. That is the one place
   where a new revision, the annotations it settles, and the proposals it
@@ -492,7 +494,7 @@ defmodule RintoPMO.Documents do
         |> lock("FOR UPDATE")
         |> repo.one!()
 
-      with {:ok, author_id} <- default_proposal_actor(),
+      with {:ok, author_id} <- proposal_author(attrs),
            {:ok, base} <- fetch_base_revision(repo, locked_document, attrs),
            {:ok, wanted} <- intent.(base, author_id, attrs),
            {:ok, proposals} <- insert_intents(repo, locked_document, base, attrs, wanted) do
@@ -1465,10 +1467,15 @@ defmodule RintoPMO.Documents do
     end)
   end
 
-  defp default_proposal_actor do
-    case actors().get_default_assistant() do
-      nil -> {:error, {:default_assistant_missing, %{}}}
-      actor -> {:ok, actor.id}
+  defp proposal_author(attrs) do
+    id = attr(attrs, :agent_id, nil)
+
+    case RintoPMO.Actors.fetch_proposal_agent(id) do
+      {:ok, agent} ->
+        {:ok, agent.id}
+
+      {:error, reason} ->
+        {:error, {reason, %{"agent_id" => ["must name an available Multica agent"]}}}
     end
   end
 
@@ -1842,8 +1849,6 @@ defmodule RintoPMO.Documents do
   defp unwrap_error({:error, code, details}), do: {:error, code, details}
 
   defp annotations, do: Utils.module(:annotations)
-
-  defp actors, do: Utils.module(:actors)
 
   # And which project a document with none of its own belongs to.
   defp projects, do: Utils.module(:projects)

@@ -1816,7 +1816,8 @@ paths:
     get:
       tags: [Actors]
       operationId: listActors
-      summary: List all actors
+      summary: List the human profile and synchronized Multica agents
+      description: Does not include legacy identities retained only for existing references.
       responses:
         "200":
           description: Actor list
@@ -1827,7 +1828,8 @@ paths:
     post:
       tags: [Actors]
       operationId: createActor
-      summary: Create an actor
+      summary: Create the human profile
+      description: Refused if the installation already has a profile. Multica agents are synchronized, not created by this API.
       requestBody:
         required: true
         content:
@@ -1882,7 +1884,7 @@ paths:
       tags: [Actors]
       operationId: updateActor
       summary: Update an actor
-      description: The actor kind is immutable after creation.
+      description: Only the human profile can be edited; actor kind and source are immutable.
       requestBody:
         required: true
         content:
@@ -1904,7 +1906,7 @@ paths:
       tags: [Actors]
       operationId: replaceActor
       summary: Update an actor
-      description: Alias of PATCH. The actor kind is immutable after creation.
+      description: Alias of PATCH. Only the human profile can be edited.
       requestBody:
         required: true
         content:
@@ -3745,6 +3747,10 @@ paths:
       operationId: proposeChanges
       summary: Propose changes against a published document revision
       description: >
+        A proposal requires the authoring Multica agent's `agent_id`. A human
+        editing directly uses the revision API.
+
+
         `input.kind` says what was written, not what is stored. `document` is
         whole-body Markdown and is the ordinary case; it comes back as several
         proposals -- an update here, an insertion there, a deletion, a move --
@@ -3780,8 +3786,9 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           description: >
-            `invalid_input_kind`, `base_revision_required`, `unknown_revision`,
-            `unknown_block`, `invalid_markdown`, or `no_change_proposed` when
+            `invalid_proposal_agent` (omitted or unavailable agent), `invalid_input_kind`,
+            `base_revision_required`, `unknown_revision`, `unknown_block`, `invalid_markdown`,
+            or `no_change_proposed` when
             the body is the document that already exists. Proposing nothing is
             not a way of withdrawing what was proposed before; that is `reject`.
           content:
@@ -4033,7 +4040,11 @@ paths:
     get:
       tags: [Multica Chat]
       operationId: listChatAgents
-      description: Includes archived agents for display in existing chats; do not offer them in drafts.
+      description: >-
+        Reads the locally synchronized PostgreSQL directory without contacting Multica.
+        Can be empty until the first successful sync and retains the last successful
+        snapshot during upstream failures. Includes archived or removed agents for
+        display in existing chats; do not offer them in drafts.
       responses:
         "200":
           description: Agent directory
@@ -4046,7 +4057,6 @@ paths:
                   data:
                     type: array
                     items: {$ref: "#/components/schemas/ChatAgent"}
-        default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions:
     get:
       tags: [Multica Chat]
@@ -6978,19 +6988,25 @@ components:
             $ref: "#/components/schemas/PromptShortcut"
     ActorKind:
       type: string
-      enum: [human, ai]
+      enum: [human, agent]
+    ActorSource:
+      type: string
+      enum: [human, multica]
     Actor:
       type: object
-      required: [id, kind, name, enabled, default]
+      required: [id, kind, source, name, enabled, default, avatar_url]
       properties:
         id: {type: string, format: uuid}
         kind: {$ref: "#/components/schemas/ActorKind"}
+        source: {$ref: "#/components/schemas/ActorSource"}
         name: {type: string}
         description: {type: string, nullable: true}
+        avatar_url: {type: string, nullable: true}
         enabled: {type: boolean}
         default:
           type: boolean
-          description: Read-only; marks the reserved stand-in used for AI attribution.
+          deprecated: true
+          description: Always false. Kept for compatibility; new proposals have no default author.
         inserted_at: {type: string, format: date-time, nullable: true}
         updated_at: {type: string, format: date-time, nullable: true}
       additionalProperties: false
@@ -6998,9 +7014,14 @@ components:
       type: object
       required: [kind, name]
       properties:
-        kind: {$ref: "#/components/schemas/ActorKind"}
+        kind: {type: string, enum: [human]}
         name: {type: string}
         description: {type: string, nullable: true}
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          description: For human actors only. Absolute HTTP or HTTPS URL without credentials.
         enabled: {type: boolean, default: true}
       additionalProperties: false
     ActorUpdateInput:
@@ -7012,6 +7033,11 @@ components:
           description: May be supplied unchanged; changing it is rejected.
         name: {type: string}
         description: {type: string, nullable: true}
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          description: For human actors only. Absolute HTTP or HTTPS URL without credentials. Omit to keep the current avatar; send null to clear it.
         enabled: {type: boolean}
       additionalProperties: false
     ActorResponse:
@@ -9499,8 +9525,12 @@ components:
       additionalProperties: false
     BlockProposalCreateInput:
       type: object
-      required: [input]
+      required: [agent_id, input]
       properties:
+        agent_id:
+          type: string
+          format: uuid
+          description: The ID of the available Multica agent that authored the proposal. There is no default.
         change_summary:
           type: string
           nullable: true
@@ -9766,11 +9796,13 @@ components:
         - $ref: "#/components/schemas/CommitInput"
     ChatAgent:
       type: object
-      required: [id, name]
+      required: [id, name, source, kind, description, avatar_url, archived_at]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
-        description: {type: string}
+        kind: {type: string, enum: [agent]}
+        source: {type: string, enum: [multica]}
+        description: {type: string, nullable: true}
         avatar_url: {type: string, nullable: true}
         archived_at: {type: string, format: date-time, nullable: true}
     ChatSession:

@@ -25,6 +25,13 @@ defmodule RintoPMO.Application do
       RintoPMO.Tasks.DependencyGraph
     ]
 
+    children =
+      if Application.get_env(:rinto_pmo, RintoPMO.MulticaChat.AgentSync, true) do
+        children ++ [RintoPMO.MulticaChat.AgentSync]
+      else
+        children
+      end
+
     Supervisor.start_link(children, strategy: :one_for_one, name: RintoPMO.Supervisor)
   end
 end

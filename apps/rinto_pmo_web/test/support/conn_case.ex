@@ -56,13 +56,11 @@ defmodule RintoPMOWeb.ConnCase do
   # somebody, and the ones that are about being refused build their own.
   #
   # The human is real rather than mocked: the plug reads `RintoPMO.Actors`
-  # directly, on purpose. See the plug's moduledoc. It is inserted first so
-  # that it is the earliest human, and so the one every request is answered as
-  # however many actors a test goes on to create.
+  # directly, on purpose. See the plug's moduledoc.
   setup tags do
     RintoPMO.DataCase.setup_sandbox(tags)
 
-    actor = RintoPMO.Factory.insert(:actor, kind: :human)
+    actor = RintoPMO.Factory.insert(:human_profile)
 
     {:ok, conn: authenticate(Phoenix.ConnTest.build_conn()), current_actor: actor}
   end

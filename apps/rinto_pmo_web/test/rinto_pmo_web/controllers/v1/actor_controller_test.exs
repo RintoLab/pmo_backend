@@ -22,7 +22,8 @@ defmodule RintoPMOWeb.V1.ActorControllerTest do
 
       conn = get(conn, ~p"/api/v1/actors/me")
 
-      assert %{"id" => ^actor_id, "kind" => "human"} = json_response(conn, 200)["data"]
+      assert %{"id" => ^actor_id, "kind" => "human", "source" => "human", "avatar_url" => nil} =
+               json_response(conn, 200)["data"]
     end
 
     # The token is a credential, and an identity payload that sometimes carries
@@ -31,6 +32,41 @@ defmodule RintoPMOWeb.V1.ActorControllerTest do
       conn = get(conn, ~p"/api/v1/actors/me")
 
       refute Map.has_key?(json_response(conn, 200)["data"], "token")
+    end
+  end
+
+  describe "profile avatar" do
+    setup do
+      stub_with(ActorsMock, RintoPMO.Actors)
+      :ok
+    end
+
+    test "persists, retains on omission, and clears the avatar", %{current_actor: actor} do
+      url = "https://example.test/avatar.png"
+
+      conn = update_profile(actor, %{"avatar_url" => url})
+      assert %{"avatar_url" => ^url} = json_response(conn, 200)["data"]
+
+      conn = update_profile(actor, %{"name" => "Updated Name", "description" => "Updated bio"})
+
+      assert %{"name" => "Updated Name", "description" => "Updated bio", "avatar_url" => ^url} =
+               json_response(conn, 200)["data"]
+
+      conn = build_conn() |> authenticate() |> get(~p"/api/v1/actors/me")
+      assert %{"avatar_url" => ^url} = json_response(conn, 200)["data"]
+
+      conn = update_profile(actor, %{"avatar_url" => nil})
+      assert %{"avatar_url" => nil} = json_response(conn, 200)["data"]
+
+      conn = build_conn() |> authenticate() |> get(~p"/api/v1/actors/me")
+      assert %{"avatar_url" => nil} = json_response(conn, 200)["data"]
+    end
+
+    test "rejects a non-HTTP URL", %{current_actor: actor} do
+      conn = update_profile(actor, %{"avatar_url" => "data:image/png;base64,aGVsbG8="})
+
+      assert %{"error" => "validation_error", "details" => %{"avatar_url" => [_]}} =
+               json_response(conn, 422)
     end
   end
 
@@ -125,5 +161,9 @@ defmodule RintoPMOWeb.V1.ActorControllerTest do
 
     assert %{"id" => ^actor_id, "name" => "Updated Human"} =
              json_response(conn, 200)["data"]
+  end
+
+  defp update_profile(actor, attrs) do
+    build_conn() |> authenticate() |> patch(~p"/api/v1/actors/#{actor.id}", attrs)
   end
 end

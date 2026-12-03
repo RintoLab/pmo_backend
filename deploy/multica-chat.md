@@ -2,7 +2,7 @@
 
 ## Browser contract
 
-See `openapi.yaml` for `/api/v1/chat/...`. All REST responses wrap the result in `data`; auth is the normal PMO actor token. Multica is the source of truth, and its identifiers are used unchanged. The local `/conversations` routes remain for document and proposal provenance; they are not a chat fallback.
+See `openapi.yaml` for `/api/v1/chat/...`. All REST responses wrap the result in `data`; auth is the normal PMO actor token. Multica is the source of truth, and its identifiers are used unchanged. PMO refreshes its PostgreSQL actor directory at startup and every five minutes thereafter; opening the chat does not trigger a remote agent lookup. The local `/conversations` routes remain for document and proposal provenance; they are not a chat fallback.
 
 1. Fetch `GET /chat/agents` and `GET /chat/sessions`. Display agent `name` and `description`; use `archived_at` to exclude archived agents from drafts while retaining their labels in established sessions. An archived session is read-only. There is no PMO action to archive, delete or change its agent.
 2. Opening a draft or selecting an agent is local only. On first send, `POST /chat/sessions` with `{agent_id}`. Retain the returned `id` before issuing `POST /chat/sessions/{id}/messages` with `{content, refs?, submission_id}`. `refs` accepts the existing composer objects (`type` + `id`, or `type: "project"` + `slug`). PMO replaces `reference#N` mentions with canonical `rinto://` links and includes any unmentioned page reference in that same message. These links are stored in Multica and can be parsed by existing PMO MCP tools.
@@ -21,6 +21,12 @@ The Phoenix socket remains at `/socket` (WebSocket transport), using the **PMO**
 | `sync_error` / `deleted` | `{error: string}`. A temporary sync error leaves existing history alone. `deleted` is terminal for that window; stop sending and refresh the list. Join failure carries the same error object. |
 
 HTTP errors use `{error,message,details}`. Only `404 chat_session_not_found` means the session is missing. Other codes include `409 chat_archived` (read-only), `409 chat_conflict` (reconcile), `422 chat_invalid_request` / `chat_rejected`, `403 chat_forbidden`, `502 chat_unauthorized` (backend credential refused), `502 chat_unexpected_response`, `503 chat_not_configured` / `chat_unavailable`, and `504 chat_timeout`. A bare PMO `401` is the **PMO** actor authentication error, not a remote deletion.
+
+## Actor directory cutover (RINTO-85)
+
+- Run migrations before starting the new release. The existing token's human profile keeps its ID. Old actor rows and foreign keys remain untouched for the later document-attribution migration; they are not directory entries or valid new assignees.
+- Sync validates the full upstream snapshot before writing. A successful snapshot that omits a previously synced ID archives it locally for existing chats. An upstream error leaves the prior snapshot readable. A fresh installation may see an empty list until the first successful sync.
+- New REST and MCP document proposals require the authoring Multica `agent_id`, which must be available in the synchronized directory. The installation token still authorizes requests; naming a directory ID supplies attribution, not a separate per-agent credential. For changes the owner writes directly, use the existing revision workflow. No migration or reassignment of historical authors is performed.
 
 ## Deployment and acceptance sequence
 
