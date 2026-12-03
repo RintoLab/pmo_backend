@@ -56,6 +56,10 @@ defmodule RintoPMOWeb.Router do
     post "/habits", KnowledgeController, :habit_register
     get "/habits/:id", KnowledgeController, :habit_show
     post "/habits/:id/confirm", KnowledgeController, :habit_confirm
+    get "/labels", KnowledgeController, :label_list
+    get "/habits/:id/labels", KnowledgeController, :habit_label_list
+    post "/habits/:id/labels", KnowledgeController, :habit_label_bind
+    delete "/habits/:id/labels/:label_id", KnowledgeController, :habit_label_unbind
     get "/skills", KnowledgeController, :skill_list
     post "/skills", KnowledgeController, :skill_record
     get "/skills/:id", KnowledgeController, :skill_show

@@ -32,6 +32,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     doc_list doc_show doc_backlinks doc_annotations doc_annotation
     search schedule
     habit_register habit_list habit_show habit_skill_read habit_archive
+    label_list habit_label_list habit_label_bind habit_label_unbind label_cleanup
     skill_record skill_list skill_show
     fact_register fact_list fact_show fact_search fact_propose_correction
   )

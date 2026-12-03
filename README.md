@@ -18,7 +18,8 @@ quote values containing spaces or shell metacharacters. Keep the development
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 The REST API contract is maintained in [`openapi.yaml`](openapi.yaml). See
-[the Multica chat contract and cutover checklist](deploy/multica-chat.md) for chat.
+[the Multica chat contract and cutover checklist](deploy/multica-chat.md) for chat,
+and [habit labels](HABIT_LABELS.md) for REST and MCP examples.
 
 For an isolated PostgreSQL-backed Compose instance that a frontend and a private MCP client can
 pair with, see [development pairing](deploy/dev/README.md).
