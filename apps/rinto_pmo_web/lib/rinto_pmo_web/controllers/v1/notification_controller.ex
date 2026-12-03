@@ -2,24 +2,37 @@ defmodule RintoPMOWeb.V1.NotificationController do
   use RintoPMOWeb, :controller
   alias RintoPMO.EventBus
   alias RintoPMO.EventBus.{History, InboundWebhooks, Routing, Targets}
-  alias RintoPMOWeb.NotifyResponse
+  alias RintoPMOWeb.{Endpoint, NotifyResponse}
 
   def events(conn, _), do: json(conn, %{events: Routing.events()})
+
+  def inbound_webhooks(conn, _) do
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> json(%{inbound_webhooks: Enum.map(InboundWebhooks.list(), &inbound_webhook/1)})
+  end
 
   def create_inbound_webhook(conn, _) do
     conn = put_resp_header(conn, "cache-control", "no-store")
 
     case InboundWebhooks.create(conn.body_params) do
-      {:ok, webhook} ->
-        respond(
-          conn,
-          {:ok, %{id: webhook.id, source: webhook.source, path: "/webhooks/#{webhook.id}"}},
-          201
-        )
-
-      {:error, reason} ->
-        NotifyResponse.error(conn, reason)
+      {:ok, webhook} -> respond(conn, {:ok, inbound_webhook(webhook)}, 201)
+      {:error, reason} -> NotifyResponse.error(conn, reason)
     end
+  end
+
+  defp inbound_webhook(webhook) do
+    path = ~p"/webhooks/#{webhook.id}"
+    origin = Application.get_env(:rinto_pmo_web, :inbound_webhook_origin) || Endpoint.url()
+
+    %{
+      id: webhook.id,
+      source: webhook.source,
+      name: webhook.name,
+      path: path,
+      url: origin <> path,
+      supported_events: InboundWebhooks.supported_events(webhook.source)
+    }
   end
 
   def targets(conn, _), do: json(conn, %{targets: Targets.list()})

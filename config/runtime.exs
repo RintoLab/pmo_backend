@@ -11,6 +11,24 @@ config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
 if config_env() != :test do
+  # Sender-facing HTTP(S) origin, independent of the management request host.
+  case System.get_env("RINTO_INBOUND_WEBHOOK_ORIGIN") do
+    value when value in [nil, ""] ->
+      :ok
+
+    value ->
+      case URI.new(value) do
+        {:ok,
+         %URI{scheme: scheme, host: host, path: path, query: nil, fragment: nil, userinfo: nil}}
+        when scheme in ["http", "https"] and is_binary(host) and host != "" and
+               path in [nil, "", "/"] ->
+          config :rinto_pmo_web, :inbound_webhook_origin, String.trim_trailing(value, "/")
+
+        _ ->
+          raise "RINTO_INBOUND_WEBHOOK_ORIGIN must be an absolute HTTP(S) origin, without a path"
+      end
+  end
+
   webhook_secret =
     System.get_env("RINTO_WEBHOOK_SECRET_KEY_BASE") || System.get_env("SECRET_KEY_BASE")
 

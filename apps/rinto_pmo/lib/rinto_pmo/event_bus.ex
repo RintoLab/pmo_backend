@@ -79,29 +79,33 @@ defmodule RintoPMO.EventBus do
 
   defp submit_inbound_event(%InboundWebhook{source: "gitea", id: id}, headers, body) do
     with {:ok, event} <- Gitea.parse(headers, body) do
-      # Keep the ingress UUID out of downstream envelopes and history.
+      # Record the ingress ID for routing only; retain the original replay key and envelope.
       key = :sha256 |> :crypto.hash("#{id}:#{event.key}") |> Base.encode16(case: :lower)
-      admit("external/gitea", key, event.type, event.payload)
+      admit("external/gitea", key, event.type, event.payload, id)
     end
   end
 
   defdelegate lookup(key), to: Status
 
-  defp admit(source, id, type, payload) when is_binary(id) and byte_size(id) in 1..512 do
+  defp admit(source, id, type, payload, inbound_webhook_id \\ nil)
+
+  defp admit(source, id, type, payload, inbound_webhook_id)
+       when is_binary(id) and byte_size(id) in 1..512 do
     cond do
       not valid_text?(id) -> {:error, :invalid_event_id}
       # A nested transaction could return a receipt that the outer caller rolls back.
       Repo.in_transaction?() -> {:error, :admission_unavailable}
-      true -> persist(source, id, type, payload)
+      true -> persist(source, id, type, payload, inbound_webhook_id)
     end
   end
 
-  defp admit(_, _, _, _), do: {:error, :invalid_event_id}
+  defp admit(_, _, _, _, _), do: {:error, :invalid_event_id}
 
-  defp persist(source, id, type, payload) do
+  defp persist(source, id, type, payload, inbound_webhook_id \\ nil) do
     attrs = %{
       id: Ecto.UUID.generate(),
       source: source,
+      inbound_webhook_id: inbound_webhook_id,
       event_id: id,
       type: type,
       payload: payload,

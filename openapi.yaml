@@ -339,6 +339,23 @@ paths:
               schema: {type: object, required: [events], properties: {events: {type: array, items: {type: object, required: [source, type], properties: {source: {type: string}, type: {type: string}}}}}}
         '401': {$ref: '#/components/responses/NotifyError'}
   /notifications/inbound-webhooks:
+    get:
+      tags: [Notifications]
+      operationId: listInboundWebhooks
+      summary: List saved inbound sources and their stable addresses
+      responses:
+        '200':
+          description: Saved sources, ordered by creation time. No new addresses are created.
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [inbound_webhooks]
+                properties:
+                  inbound_webhooks: {type: array, items: {$ref: '#/components/schemas/BusInboundWebhook'}}
+        '401': {$ref: '#/components/responses/NotifyError'}
     post:
       tags: [Notifications]
       operationId: createInboundWebhook
@@ -353,18 +370,15 @@ paths:
               required: [source]
               properties:
                 source: {type: string, enum: [gitea]}
+                name: {type: string, minLength: 1, maxLength: 255, description: Nonblank (at most 255 UTF-8 bytes). Omit for the legacy generated label.}
       responses:
         '201':
-          description: Created; resolve path against the trusted internal PMO origin
+          description: Created with a stable ID and absolute sender URL
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
           content:
             application/json:
-              schema:
-                type: object
-                required: [id, source, path]
-                properties:
-                  id: {type: string, format: uuid}
-                  source: {type: string, enum: [gitea]}
-                  path: {type: string, example: '/webhooks/98c85ee8-a04d-49be-b8fc-e39395f093a5'}
+              schema: {$ref: '#/components/schemas/BusInboundWebhook'}
         '401': {$ref: '#/components/responses/NotifyError'}
         '422': {$ref: '#/components/responses/NotifyError'}
   /notifications/targets:
@@ -451,7 +465,8 @@ paths:
     post:
       tags: [Notifications]
       operationId: createNotificationRule
-      summary: Create a named multi-event multi-target rule
+      summary: Create a named multi-input multi-target rule
+      description: Any matching source and event input routes to all selected targets.
       requestBody:
         required: true
         content:
@@ -470,6 +485,7 @@ paths:
       tags: [Notifications]
       operationId: updateNotificationRule
       summary: Replace this rule only
+      description: A rule with concrete source selectors must be edited using inputs; legacy events-only edits are rejected.
       parameters:
         - {$ref: '#/components/parameters/NotifyID'}
       requestBody:
@@ -5904,22 +5920,68 @@ components:
         bot_id: {type: string, format: uuid, nullable: true}
         binding_version: {type: integer, nullable: true}
         last_test: {$ref: '#/components/schemas/BusProbe'}
+    BusGiteaEventType:
+      type: string
+      enum: [gitea.workflow_run.started, gitea.workflow_run.completed]
+    BusEventType:
+      oneOf:
+        - {$ref: '#/components/schemas/BusGiteaEventType'}
+        - {type: string, enum: [conversation.stage_completed, document.created, document.published]}
+    BusInboundWebhook:
+      type: object
+      required: [id, source, name, path, url, supported_events]
+      properties:
+        id: {type: string, format: uuid}
+        source: {type: string, enum: [gitea]}
+        name: {type: string}
+        path: {type: string, example: '/webhooks/98c85ee8-a04d-49be-b8fc-e39395f093a5'}
+        url:
+          type: string
+          format: uri
+          description: Absolute trusted-intranet sender URL. Uses RINTO_INBOUND_WEBHOOK_ORIGIN when set, otherwise the configured Phoenix endpoint URL. Not derived from the request host.
+        supported_events: {type: array, items: {$ref: '#/components/schemas/BusGiteaEventType'}}
+    BusRuleSelector:
+      type: object
+      additionalProperties: false
+      required: [source_id, type]
+      properties:
+        source_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Saved inbound source ID supporting this event. Null selects all events of this type from its normalized source, as in legacy rules.
+        type: {$ref: '#/components/schemas/BusEventType'}
     BusRuleInput:
       type: object
-      required: [name, enabled, events, target_ids]
+      additionalProperties: false
+      required: [name, enabled, target_ids]
+      oneOf:
+        - required: [inputs]
+        - required: [events]
       properties:
         name: {type: string, minLength: 1}
         enabled: {type: boolean}
-        events: {type: array, minItems: 1, items: {type: string, enum: [conversation.stage_completed, document.created, document.published]}}
+        inputs: {type: array, minItems: 1, items: {$ref: '#/components/schemas/BusRuleSelector'}}
+        events:
+          type: array
+          minItems: 1
+          description: Legacy type-level selectors only. Submit either inputs or events, not both.
+          items: {$ref: '#/components/schemas/BusEventType'}
         target_ids: {type: array, minItems: 1, items: {type: string, format: uuid}}
     BusRule:
-      allOf:
-        - {$ref: '#/components/schemas/BusRuleInput'}
-        - type: object
-          required: [id]
-          properties:
-            id: {type: string, format: uuid}
-            latest: {$ref: '#/components/schemas/BusTrigger'}
+      type: object
+      required: [id, name, enabled, inputs, events, target_ids]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        enabled: {type: boolean}
+        inputs: {type: array, minItems: 1, items: {$ref: '#/components/schemas/BusRuleSelector'}}
+        events:
+          type: array
+          description: Contains only type-level selectors for legacy readers. Use inputs to round-trip all selectors.
+          items: {$ref: '#/components/schemas/BusEventType'}
+        target_ids: {type: array, minItems: 1, items: {type: string, format: uuid}}
+        latest: {$ref: '#/components/schemas/BusTrigger'}
     BusTrigger:
       type: object
       nullable: true
