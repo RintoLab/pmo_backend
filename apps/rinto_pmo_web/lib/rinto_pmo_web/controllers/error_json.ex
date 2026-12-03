@@ -17,6 +17,11 @@ defmodule RintoPMOWeb.ErrorJSON do
     chat_unavailable: {503, "Multica chat is temporarily unavailable."},
     chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
+    invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON."},
+    invalid_capability_keys:
+      {422, "Select distinct keys from the current MCP capability catalog."},
+    ineligible_actor: {422, "Select an enabled Multica agent."},
+    mcp_token_store_unavailable: {503, "MCP token management is temporarily unavailable."},
     # Told apart from a wrong token deliberately. Both describe an operator's
     # problem rather than a caller's, and neither gives anything away: a server
     # with no token configured, and one with no person to be, have nothing in

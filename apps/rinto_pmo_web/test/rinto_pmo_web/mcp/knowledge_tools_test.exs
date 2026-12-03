@@ -1,5 +1,5 @@
 defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
-  use RintoPMOWeb.ConnCase, async: true
+  use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
   alias RintoPMOWeb.MCP.Toolsets

@@ -2,10 +2,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @moduledoc """
   Which tools each MCP server offers.
 
-  A toolset is focus, not permission: every server answers to the same token,
-  and an agent that needs somebody else's tools connects to `/mcp/all`. The
-  point of splitting them is that a session sees the names it is likely to use
-  and does not have to pick the right one out of everything.
+  A toolset is focus, not permission: every server intersects its registry
+  with the caller's own credential grants. `/mcp/all` is the combined registry.
 
   This table is the single place an assignment is written down. Each tool's
   definition lives beside the code that implements it; which servers register

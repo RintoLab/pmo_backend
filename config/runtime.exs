@@ -53,7 +53,7 @@ if System.get_env("SHELL") in [nil, ""] do
   System.put_env("SHELL", "/bin/sh")
 end
 
-# The token every request carries. It is agreed in advance rather than issued:
+# The human REST/WS token. It is agreed in advance rather than issued:
 # the same value goes here and into the configuration of each thing that calls
 # this API, because there is no way to distribute it from here -- every client
 # reads its own copy from its own file. See `RintoPMO.Actors`.
@@ -64,6 +64,18 @@ end
 # quietly become what the suite authenticates with.
 if config_env() != :test do
   config :rinto_pmo, RintoPMO.Actors, token: System.get_env("RINTO_TOKEN")
+
+  # Empty by default. These are actual socket peers of a trusted web ingress,
+  # not X-Forwarded-For values or an allowlist of arbitrary intranet clients.
+  peers =
+    System.get_env("MCP_TOKEN_MANAGEMENT_PEERS", "")
+    |> String.split(",", trim: true)
+    |> Enum.map(fn ip ->
+      {:ok, address} = ip |> String.trim() |> String.to_charlist() |> :inet.parse_address()
+      address
+    end)
+
+  config :rinto_pmo_web, :mcp_token_management_peers, peers
 end
 
 # The credential for the inference service in `config/config.exs`. Read here

@@ -2,19 +2,45 @@ defmodule RintoPMOWeb.MCPHelpers do
   @moduledoc """
   Calling an MCP tool the way a client does, for tests.
 
-  Callers authenticate with the installation token. A refusal is a result
+  Callers authenticate with an explicitly granted test agent token. A refusal is a result
   the model reads, so `refusal!/1` returns its text rather than raising.
   """
 
   alias FastestMCP.Tools.Result
+  alias RintoPMO.MCPCredentials
+  alias RintoPMOWeb.MCP.Capabilities
+
+  defmacro __using__(options) do
+    quote do
+      use RintoPMOWeb.ConnCase, unquote(options)
+
+      setup %{conn: conn, current_actor: human} do
+        agent = insert(:multica_agent)
+        keys = Enum.map(Capabilities.catalog().tools, & &1.key)
+        {:ok, _credential, token} = MCPCredentials.issue(human, agent.id, keys)
+        Process.put({RintoPMOWeb.MCPHelpers, :token}, token)
+
+        {:ok,
+         conn: RintoPMOWeb.MCPHelpers.mcp_authenticate(conn),
+         current_actor: agent,
+         human_actor: human}
+      end
+    end
+  end
+
+  def mcp_authenticate(conn) do
+    Plug.Conn.put_req_header(conn, "authorization", caller()["authorization"])
+  end
 
   @doc "The input a client sends: the token, with an optional historical header for compatibility tests."
   def caller(conversation_id \\ nil) do
     headers =
       if conversation_id, do: %{"x-rinto-conversation-id" => conversation_id}, else: %{}
 
+    token = Process.get({__MODULE__, :token}) || raise "missing MCP test credential"
+
     %{
-      "authorization" => "Bearer #{RintoPMO.Actors.configured_token()}",
+      "authorization" => "Bearer #{token}",
       "headers" => headers
     }
   end

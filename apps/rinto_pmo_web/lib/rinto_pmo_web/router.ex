@@ -16,6 +16,21 @@ defmodule RintoPMOWeb.Router do
     get "/notify/:id", NotifyController, :show
   end
 
+  pipeline :trusted_web do
+    plug RintoPMOWeb.Plugs.CredentialIngress, :require_management
+    plug :accepts, ["json"]
+  end
+
+  # CredentialIngress checks the socket boundary and human Bearer before parsing.
+  scope "/api/v1/mcp-tokens", RintoPMOWeb.V1 do
+    pipe_through :trusted_web
+
+    get "/catalog", MCPTokenController, :catalog
+    get "/", MCPTokenController, :index
+    post "/", MCPTokenController, :create
+    delete "/:id", MCPTokenController, :delete
+  end
+
   scope "/api/v1", RintoPMOWeb.V1 do
     pipe_through :api
 
@@ -333,22 +348,26 @@ defmodule RintoPMOWeb.Router do
   # Outside the `:api` pipeline on purpose: `:accepts ["json"]` would refuse the
   # event streams an MCP client may open, and `ActorToken` halts with its own
   # 401, hiding the `WWW-Authenticate` challenge MCP clients look for. The
-  # servers authenticate the same token themselves; see `RintoPMOWeb.MCP.Caller`.
+  # servers use the fresh request grant projected by CredentialIngress.
   #
   # One address per toolset, and the combined one under its own name rather
   # than at bare `/mcp`: `forward` matches by prefix, so a bare mount would
   # depend on declaration order to avoid swallowing the others.
   scope "/mcp" do
     forward "/architect", RintoPMOWeb.MCP.Servers.Architect,
+      auth_assigns: [:mcp_authorization],
       allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
 
     forward "/pm", RintoPMOWeb.MCP.Servers.ProductManager,
+      auth_assigns: [:mcp_authorization],
       allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
 
     forward "/dev", RintoPMOWeb.MCP.Servers.Developer,
+      auth_assigns: [:mcp_authorization],
       allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
 
     forward "/all", RintoPMOWeb.MCP.Servers.All,
+      auth_assigns: [:mcp_authorization],
       allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
   end
 end

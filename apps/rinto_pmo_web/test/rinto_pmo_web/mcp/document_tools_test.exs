@@ -1,5 +1,5 @@
 defmodule RintoPMOWeb.MCP.DocumentToolsTest do
-  use RintoPMOWeb.ConnCase, async: true
+  use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
 
@@ -147,10 +147,10 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   end
 
   describe "doc_propose" do
-    test "submits a proposal for the named agent without a topic" do
+    test "uses the credential agent when the legacy parameter is omitted", %{current_actor: agent} do
       document = insert(:document)
       proposal = insert(:block_proposal, document: document)
-      agent_id = UUIDv7.generate()
+      agent_id = agent.id
       expect(DocumentsMock, :get_document!, fn _ -> document end)
 
       expect(DocumentsMock, :propose_title, fn ^document, attrs ->
@@ -171,7 +171,6 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
                call(@server, "doc_propose", %{
                  "document_id" => document.id,
                  "base_revision_id" => UUIDv7.generate(),
-                 "agent_id" => agent_id,
                  "title" => "Independent title"
                })
 
@@ -191,12 +190,14 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
                "nothing to propose"
     end
 
-    test "proposes one block for the named agent, and names what came back" do
+    test "accepts a matching legacy agent id and reports the proposed block", %{
+      current_actor: agent
+    } do
       document = insert(:document)
       proposal = insert(:block_proposal, document: document, content: "## Two, tighter")
       conversation_id = UUIDv7.generate()
       base_revision_id = UUIDv7.generate()
-      agent_id = UUIDv7.generate()
+      agent_id = agent.id
 
       expect(DocumentsMock, :get_document!, fn _id -> document end)
 

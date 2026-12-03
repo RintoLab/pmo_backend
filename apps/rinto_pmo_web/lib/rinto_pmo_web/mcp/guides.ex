@@ -141,7 +141,8 @@ defmodule RintoPMOWeb.MCP.Guides do
     when to claim, how to report, why document changes are proposals that a \
     person reviews.
 
-    This server offers #{offered(toolset)} and these guides:
+    This server registers #{offered(toolset)}. Your credential decides which tools you can \
+    discover and call. If granted the `guide` tool, these are the guides it can read:
 
     #{listing(toolset)}
     """

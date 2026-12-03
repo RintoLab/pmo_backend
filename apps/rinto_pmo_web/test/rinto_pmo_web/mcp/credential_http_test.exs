@@ -1,0 +1,364 @@
+defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
+  use RintoPMOWeb.ConnCase, async: false
+
+  import ExUnit.CaptureLog
+
+  alias RintoPMO.{Actors, Documents, Projects, Repo, Tasks}
+  alias RintoPMO.Documents.{BlockProposal, DocumentRevision}
+  alias RintoPMO.MCPCredentials.Credential
+  alias RintoPMO.Reviews.Review
+  alias RintoPMO.Tasks.Task
+  alias RintoPMOWeb.MCP.{ReviewTools, Toolsets}
+
+  @management "/api/v1/mcp-tokens"
+  @modern "2026-07-28"
+  @legacy "2025-11-25"
+
+  setup :set_mox_global
+
+  setup do
+    listener =
+      start_supervised!(
+        {Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
+      )
+
+    {:ok, {{127, 0, 0, 1}, port}} = ThousandIsland.listener_info(listener)
+    {:ok, base: "http://localhost:#{port}"}
+  end
+
+  test "two credentials on one URL have independent discovery and dispatch; revoke invalidates the original session",
+       %{base: base} do
+    a = insert(:multica_agent)
+    b = insert(:multica_agent)
+    projects = [insert(:project), insert(:project)]
+    expect(RintoPMO.ProjectsMock, :list_projects, fn -> Projects.list_projects() end)
+
+    {a_id, a_token} = issue(base, a, ["tool:project_list"])
+    {_b_id, b_token} = issue(base, b, ["tool:workset_list"])
+    {_other_id, other_token} = issue(base, a, ["tool:workset_list"])
+    {_empty_id, empty_token} = issue(base, a, [])
+
+    assert names(mcp(base, a_token, "tools/list")) == ["project_list"]
+    assert names(mcp(base, b_token, "tools/list")) == ["review_list", "workset_list"]
+    assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
+    assert names(mcp(base, empty_token, "tools/list")) == []
+
+    assert %{status: 200, body: %{"result" => discovery}} = mcp(base, a_token, "server/discover")
+    refute Map.has_key?(discovery["capabilities"], "resources")
+    assert discovery["instructions"] =~ "Your credential decides"
+    assert names(mcp(base, a_token, "tools/list", %{}, path: "/mcp/dev")) == ["project_list"]
+
+    assert %{"projects" => found} = value(call(base, a_token, "project_list"))
+    assert Enum.sort(Enum.map(found, & &1["id"])) == Enum.sort(Enum.map(projects, & &1.id))
+    assert %{"worksets" => rows} = value(call(base, b_token, "workset_list"))
+    assert %{"reviews" => ^rows} = value(call(base, b_token, "review_list"))
+
+    unavailable = rejection(call(base, a_token, "unregistered_tool"))
+    assert rejection(call(base, a_token, "workset_list")) == unavailable
+    assert rejection(call(base, a_token, "review_list")) == unavailable
+    assert rejection(call(base, b_token, "project_list")) == unavailable
+    assert rejection(call(base, a_token, "mcp_token_issue")) == unavailable
+
+    writes = Repo.aggregate(Review, :count)
+
+    assert rejection(call(base, a_token, "review_create", %{"title" => "Not created"})) ==
+             unavailable
+
+    assert Repo.aggregate(Review, :count) == writes
+
+    assert %{status: 200, headers: %{"mcp-session-id" => [session]}} =
+             mcp(
+               base,
+               a_token,
+               "initialize",
+               %{
+                 "protocolVersion" => @legacy,
+                 "capabilities" => %{},
+                 "clientInfo" => %{"name" => "rinto-test", "version" => "1"}
+               },
+               version: @legacy
+             )
+
+    assert %{status: 202} =
+             mcp(base, a_token, "notifications/initialized", %{},
+               version: @legacy,
+               session: session,
+               notification: true
+             )
+
+    assert names(mcp(base, a_token, "tools/list", %{}, version: @legacy, session: session)) == [
+             "project_list"
+           ]
+
+    refute mcp(base, other_token, "tools/list", %{}, version: @legacy, session: session).status ==
+             200
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> a_id)
+
+    assert %{status: 401, headers: %{"www-authenticate" => [_]}} =
+             mcp(base, a_token, "tools/list", %{}, version: @legacy, session: session)
+
+    assert %{status: 401} = mcp(base, a_token, "server/discover")
+    assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
+  end
+
+  test "management is human-only, strict, one-time, and private in storage and app logs", %{
+    base: base,
+    current_actor: human
+  } do
+    agent = insert(:multica_agent)
+    archived = insert(:multica_agent, enabled: false, archived_at: DateTime.utc_now())
+    payload = %{"actor_id" => agent.id, "capability_keys" => ["tool:workset_list"]}
+
+    assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
+    assert catalog["agents"] == [%{"id" => agent.id, "name" => agent.name}]
+    aliases = ReviewTools.aliases()
+    expected = Enum.reject(Toolsets.names(:all), &Map.has_key?(aliases, &1))
+    assert Enum.map(catalog["tools"], & &1["name"]) == expected
+    assert Enum.sum(Enum.map(catalog["tools"], &length(&1["aliases"]))) == map_size(aliases)
+    assert catalog["resources"] == [] and catalog["resource_templates"] == []
+
+    assert Enum.find(catalog["tools"], &(&1["key"] == "tool:workset_list"))["aliases"] == [
+             "review_list"
+           ]
+
+    for bad_keys <- [
+          ["tool:*"],
+          ["tool:review_list"],
+          ["tool:unknown"],
+          ["tool:workset_list", "tool:workset_list"],
+          ["tool:workset_list", "tool:unknown"]
+        ] do
+      assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+               web(base, :post, @management, %{payload | "capability_keys" => bad_keys})
+    end
+
+    for invalid_agent <- [human, archived] do
+      assert %{status: 422, body: %{"error" => "ineligible_actor"}} =
+               web(base, :post, @management, %{payload | "actor_id" => invalid_agent.id})
+    end
+
+    assert %{status: 422, body: %{"error" => "invalid_mcp_token_request"}} =
+             web(base, :post, @management, Map.put(payload, "token", "not accepted"))
+
+    assert Repo.aggregate(Credential, :count) == 0
+
+    log =
+      capture_log([level: :debug], fn ->
+        assert %{
+                 status: 201,
+                 headers: %{"cache-control" => ["no-store"]},
+                 body: %{"credential" => %{"id" => id}, "token" => token}
+               } =
+                 web(base, :post, @management, payload)
+
+        send(self(), {:issued, id, token})
+
+        assert %{status: 401} = web(base, :get, @management <> "/catalog", nil, token)
+        assert %{status: 401} = web(base, :get, @management, nil, token)
+        assert %{status: 401} = web(base, :post, @management, payload, token)
+        assert %{status: 401} = web(base, :delete, @management <> "/" <> id, nil, token)
+        assert %{status: 401} = web(base, :get, "/api/v1/actors/me", nil, token)
+        assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
+        assert %{status: 401} = web(base, :get, "/api/v1/%6dcp-tokens", nil, nil)
+        assert names(mcp(base, token, "tools/list")) == ["review_list", "workset_list"]
+      end)
+
+    assert_received {:issued, id, token}
+    refute String.contains?(log, token)
+    refute String.contains?(log, Actors.configured_token())
+    assert Repo.aggregate(Credential, :count) == 1
+
+    assert %Credential{digest: digest, issued_by_id: issuer, revoked_at: nil} =
+             Repo.get!(Credential, id)
+
+    assert issuer == human.id
+    assert digest == :crypto.hash(:sha256, token)
+
+    assert %{
+             status: 200,
+             headers: %{"cache-control" => ["no-store"]},
+             body: %{"tokens" => [listed]}
+           } = web(base, :get, @management)
+
+    assert Map.keys(listed) |> Enum.sort() ==
+             ~w(actor capability_keys id issued_at revoked_at status)
+
+    assert listed["status"] == "active"
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
+    assert %{status: 404} = web(base, :delete, @management <> "/" <> id)
+
+    assert %Credential{digest: nil, revoked_by_id: ^issuer, revoked_at: %DateTime{}} =
+             Repo.get!(Credential, id)
+
+    assert %{body: %{"tokens" => [%{"status" => "revoked"}]}} = web(base, :get, @management)
+  end
+
+  test "web management is closed to an untrusted socket even with the old human token", %{
+    base: base
+  } do
+    key = :mcp_token_management_peers
+    previous = Application.fetch_env!(:rinto_pmo_web, key)
+    Application.put_env(:rinto_pmo_web, key, [])
+    on_exit(fn -> Application.put_env(:rinto_pmo_web, key, previous) end)
+
+    assert %{status: 404} =
+             Req.get!(base <> @management <> "/catalog",
+               headers: [{"x-forwarded-for", "127.0.0.1"} | bearer(Actors.configured_token())],
+               retry: false
+             )
+
+    assert %{status: 404} =
+             web(base, :post, @management, %{actor_id: UUIDv7.generate(), capability_keys: []})
+
+    assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
+    assert Repo.aggregate(Credential, :count) == 0
+  end
+
+  test "a tool grant does not bypass task ownership or allow proposal impersonation or publication",
+       %{base: base} do
+    holder = insert(:multica_agent)
+    other = insert(:multica_agent)
+    task = insert(:task, assignee_id: holder.id)
+    revision = insert(:document_revision)
+    keys = ["tool:task_start", "tool:doc_propose"]
+    {_, holder_token} = issue(base, holder, keys)
+    {_, other_token} = issue(base, other, keys)
+
+    expect(RintoPMO.TasksMock, :get_task!, 2, &Tasks.get_task!/1)
+    expect(RintoPMO.TasksMock, :transition_task, 2, &Tasks.transition_task/4)
+    args = %{"task_id" => task.id}
+
+    assert %{body: %{"result" => %{"isError" => true}}} =
+             call(base, other_token, "task_start", args)
+
+    assert Repo.get!(Task, task.id).status == :open
+    assert value(call(base, holder_token, "task_start", args))["status"] == "in_progress"
+    assert Repo.get!(Task, task.id).status == :in_progress
+
+    args = %{
+      "document_id" => revision.document_id,
+      "base_revision_id" => revision.id,
+      "title" => "Proposed only"
+    }
+
+    assert %{body: %{"result" => %{"isError" => true}}} =
+             call(base, other_token, "doc_propose", Map.put(args, "agent_id", holder.id))
+
+    assert Repo.aggregate(BlockProposal, :count) == 0
+
+    expect(RintoPMO.DocumentsMock, :get_document!, &Documents.get_document!/1)
+    expect(RintoPMO.DocumentsMock, :propose_title, &Documents.propose_title/2)
+
+    assert %{body: %{"result" => %{"content" => [%{"text" => report}]}}} =
+             call(base, holder_token, "doc_propose", args)
+
+    assert report =~ "awaiting review"
+    assert %BlockProposal{actor_id: actor_id, status: :live} = Repo.one!(BlockProposal)
+    assert actor_id == holder.id
+
+    assert rejection(call(base, holder_token, "doc_publish")) ==
+             rejection(call(base, holder_token, "unregistered_tool"))
+
+    assert Repo.get!(DocumentRevision, revision.id).is_latest
+    assert Repo.aggregate(DocumentRevision, :count) == 1
+  end
+
+  test "empty, stale, ambiguous and old shared credentials receive no handshake", %{base: base} do
+    agent = insert(:multica_agent)
+    {_id, token} = issue(base, agent, ["tool:project_list"])
+
+    for invalid <- [nil, "invalid", Actors.configured_token(), "#{token}, #{token}"] do
+      assert %{status: 401, headers: %{"www-authenticate" => [_]}} =
+               mcp(base, invalid, "server/discover")
+    end
+
+    assert %{status: 401} =
+             mcp(base, token, "server/discover", %{},
+               extra_headers: [{"authorization", "Bearer #{token}"}]
+             )
+
+    agent
+    |> Ecto.Changeset.change(enabled: false, archived_at: DateTime.utc_now())
+    |> Repo.update!()
+
+    assert %{status: 401} = mcp(base, token, "server/discover")
+
+    assert %{body: %{"tokens" => [%{"status" => "actor_unavailable"}]}} =
+             web(base, :get, @management)
+  end
+
+  defp issue(base, agent, keys) do
+    assert %{status: 201, body: %{"token" => token, "credential" => %{"id" => id}}} =
+             web(base, :post, @management, %{actor_id: agent.id, capability_keys: keys})
+
+    {id, token}
+  end
+
+  defp web(base, method, path, body \\ nil, token \\ Actors.configured_token()) do
+    options = [url: base <> path, method: method, headers: bearer(token), retry: false]
+    Req.request!(if body, do: Keyword.put(options, :json, body), else: options)
+  end
+
+  defp bearer(nil), do: []
+  defp bearer(token), do: [{"authorization", "Bearer #{token}"}]
+
+  defp mcp(base, token, method, params \\ %{}, opts \\ []) do
+    version = Keyword.get(opts, :version, @modern)
+    headers = [{"accept", "application/json, text/event-stream"} | bearer(token)]
+    envelope = %{"jsonrpc" => "2.0", "method" => method, "params" => params}
+
+    envelope =
+      if opts[:notification],
+        do: envelope,
+        else: Map.put(envelope, "id", System.unique_integer([:positive]))
+
+    {headers, envelope} = protocol(headers, envelope, version)
+    headers = if opts[:session], do: [{"mcp-session-id", opts[:session]} | headers], else: headers
+
+    Req.post!(base <> Keyword.get(opts, :path, "/mcp/all"),
+      json: envelope,
+      headers: headers ++ Keyword.get(opts, :extra_headers, []),
+      retry: false
+    )
+  end
+
+  defp protocol(headers, %{"method" => method, "params" => params} = envelope, @modern) do
+    meta = %{
+      "io.modelcontextprotocol/protocolVersion" => @modern,
+      "io.modelcontextprotocol/clientCapabilities" => %{}
+    }
+
+    headers = [{"mcp-protocol-version", @modern}, {"mcp-method", method} | headers]
+    headers = if params["name"], do: [{"mcp-name", params["name"]} | headers], else: headers
+    {headers, put_in(envelope["params"], Map.put(params, "_meta", meta))}
+  end
+
+  defp protocol(headers, envelope, @legacy),
+    do: {[{"mcp-protocol-version", @legacy} | headers], envelope}
+
+  defp call(base, token, name, args \\ %{}),
+    do: mcp(base, token, "tools/call", %{"name" => name, "arguments" => args})
+
+  defp names(%{status: 200, body: body}) when is_binary(body) do
+    assert ["data: " <> json] =
+             Enum.filter(String.split(body, "\n"), &String.starts_with?(&1, "data: {"))
+
+    names(%{status: 200, body: JSON.decode!(json)})
+  end
+
+  defp names(response) do
+    assert %{status: 200, body: %{"result" => %{"tools" => tools}}} = response
+    Enum.sort(Enum.map(tools, & &1["name"]))
+  end
+
+  defp value(response) do
+    assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => text}]}}} = response
+    JSON.decode!(text)
+  end
+
+  defp rejection(response) do
+    assert %{status: status, body: %{"error" => %{"code" => code}}} = response
+    {status, code}
+  end
+end

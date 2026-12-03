@@ -123,13 +123,14 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             %{
               "document_id" => @document_id,
               "base_revision_id" => Schema.uuid("The revision the text was read from"),
-              "agent_id" => Schema.uuid("The proposing Multica agent's own ID from actor_list"),
+              "agent_id" =>
+                Schema.uuid("Optional legacy input; must match the credential's agent"),
               "body" => Schema.string("Markdown: the whole document, or one block"),
               "block_id" => Schema.uuid("Change only this block"),
               "title" => Schema.string("Propose this as the document's title"),
               "change_summary" => Schema.string("What this change does, shown to the reviewer")
             },
-            ["document_id", "base_revision_id", "agent_id"]
+            ["document_id", "base_revision_id"]
           )
       ),
       Tool.new("doc_proposals", &__MODULE__.doc_proposals/2,
@@ -313,15 +314,24 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def doc_propose(%{"document_id" => id} = args, _ctx) do
-    with {:ok, kind} <- kind(args) do
-      Reply.run(fn -> submit(id, kind, proposal_attrs(args)) end)
+  def doc_propose(%{"document_id" => id} = args, ctx) do
+    actor_id = Caller.actor(ctx).id
+
+    with {:ok, kind} <- kind(args),
+         :ok <- check_agent_id(args, actor_id) do
+      Reply.run(fn -> submit(id, kind, proposal_attrs(args, actor_id)) end)
     end
   end
 
-  defp proposal_attrs(args) do
+  defp check_agent_id(args, actor_id) do
+    if Map.get(args, "agent_id", actor_id) == actor_id,
+      do: :ok,
+      else: Reply.input_error("agent_id must match the credential's agent")
+  end
+
+  defp proposal_attrs(args, actor_id) do
     %{
-      "agent_id" => Map.get(args, "agent_id"),
+      "agent_id" => actor_id,
       "change_summary" => Map.get(args, "change_summary"),
       "content" => Map.get(args, "title") || Map.get(args, "body"),
       "base_revision_id" => Map.get(args, "base_revision_id"),

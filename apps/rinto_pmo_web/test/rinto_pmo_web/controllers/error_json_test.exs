@@ -23,6 +23,11 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     chat_unexpected_response: {502, "Multica returned an unexpected chat response.", %{}},
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
+    invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON.", %{}},
+    invalid_capability_keys:
+      {422, "Select distinct keys from the current MCP capability catalog.", %{}},
+    ineligible_actor: {422, "Select an enabled Multica agent.", %{}},
+    mcp_token_store_unavailable: {503, "MCP token management is temporarily unavailable.", %{}},
     token_not_configured:
       {401, "The server was started without RINTO_TOKEN, so it can answer nothing.", %{}},
     human_actor_missing:
