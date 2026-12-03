@@ -115,7 +115,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         title: "Propose a document change",
         description:
           "Puts a change up for a person to review; it changes nothing until they publish " <>
-            "it. Pass exactly one of: `body` alone to rewrite the whole document, `body` with " <>
+            "it. The proposing actor must be an enabled Multica agent. " <>
+            "Pass exactly one of: `body` alone to rewrite the whole document, `body` with " <>
             "`block_id` to change one block, or `title` to rename it. `base_revision_id` is " <>
             "the one `doc_show` printed for the text you read. Each submission creates independent review candidates.",
         input_schema:

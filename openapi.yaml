@@ -14,7 +14,7 @@ info:
     the configuration of each client that calls it. Nothing hands it out and
     nothing rotates it -- rotating means changing the agreed value and
     restarting what holds it. No endpoint returns or replaces the REST token.
-    The separate trusted-web MCP token endpoints issue agent credentials that cannot authenticate to REST.
+    The separate trusted-web MCP token endpoints issue per-actor credentials that cannot authenticate to REST.
 
 
     This system assumes a single person operating it, so one token is all of
@@ -1905,9 +1905,9 @@ paths:
           "$ref": "#/components/responses/NotFound"
   /mcp-tokens/catalog:
     get:
-      tags: [Agent Tokens]
+      tags: [MCP Tokens]
       operationId: getMcpTokenCatalog
-      summary: List enabled agents and the current MCP capability catalog
+      summary: List eligible human and agent actors and the current MCP capability catalog
       description: Requires the trusted web ingress and existing human REST Bearer token.
       responses:
         "200":
@@ -1916,9 +1916,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [agents, tools, resources, resource_templates]
+                required: [actors, tools, resources, resource_templates]
                 properties:
-                  agents: {type: array, items: {$ref: "#/components/schemas/McpTokenAgent"}}
+                  actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
                   tools: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
                   resources: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
                   resource_templates: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
@@ -1927,7 +1927,7 @@ paths:
         "503": {$ref: "#/components/responses/McpTokenUnavailable"}
   /mcp-tokens:
     get:
-      tags: [Agent Tokens]
+      tags: [MCP Tokens]
       operationId: listMcpTokens
       summary: List public credential metadata, including revoked credentials
       responses:
@@ -1944,7 +1944,7 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/McpTokenUnavailable"}
     post:
-      tags: [Agent Tokens]
+      tags: [MCP Tokens]
       operationId: issueMcpToken
       summary: Issue a credential with an explicit, immutable grant set
       description: Do not auto-retry. If the response is lost, locate and revoke the public ID before reissuing.
@@ -1957,7 +1957,10 @@ paths:
               additionalProperties: false
               required: [actor_id, capability_keys]
               properties:
-                actor_id: {type: string, format: uuid}
+                actor_id:
+                  type: string
+                  format: uuid
+                  description: Enabled, unarchived human owner or synchronized Multica agent from the catalog.
                 capability_keys:
                   type: array
                   uniqueItems: true
@@ -1990,7 +1993,7 @@ paths:
         required: true
         schema: {type: string, format: uuid}
     delete:
-      tags: [Agent Tokens]
+      tags: [MCP Tokens]
       operationId: revokeMcpToken
       summary: Permanently revoke an issued credential by public ID
       responses:
@@ -5919,12 +5922,19 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
   schemas:
-    McpTokenAgent:
+    McpTokenActor:
       type: object
       required: [id, name]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
+    McpTokenEligibleActor:
+      allOf:
+        - $ref: "#/components/schemas/McpTokenActor"
+        - type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [human, agent]}
     McpCapability:
       type: object
       required: [key, kind, name, description, aliases]
@@ -5939,7 +5949,7 @@ components:
       required: [id, actor, capability_keys, status, issued_at, revoked_at]
       properties:
         id: {type: string, format: uuid}
-        actor: {$ref: "#/components/schemas/McpTokenAgent"}
+        actor: {$ref: "#/components/schemas/McpTokenActor"}
         capability_keys: {type: array, items: {type: string}}
         status: {type: string, enum: [active, actor_unavailable, revoked]}
         issued_at: {type: string, format: date-time}

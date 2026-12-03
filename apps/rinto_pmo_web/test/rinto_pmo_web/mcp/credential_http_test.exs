@@ -3,7 +3,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   import ExUnit.CaptureLog
 
-  alias RintoPMO.{Actors, Documents, Projects, Repo, Tasks}
+  alias RintoPMO.{Actors, Annotations, Documents, Projects, Repo, Tasks}
+  alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Documents.{BlockProposal, DocumentRevision}
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Reviews.Review
@@ -108,10 +109,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   } do
     agent = insert(:multica_agent)
     archived = insert(:multica_agent, enabled: false, archived_at: DateTime.utc_now())
+    historical = insert(:actor)
     payload = %{"actor_id" => agent.id, "capability_keys" => ["tool:workset_list"]}
 
     assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
-    assert catalog["agents"] == [%{"id" => agent.id, "name" => agent.name}]
+
+    assert MapSet.new(catalog["actors"]) ==
+             MapSet.new([
+               %{"id" => human.id, "name" => human.name, "kind" => "human"},
+               %{"id" => agent.id, "name" => agent.name, "kind" => "agent"}
+             ])
+
+    refute Map.has_key?(catalog, "agents")
     aliases = ReviewTools.aliases()
     expected = Enum.reject(Toolsets.names(:all), &Map.has_key?(aliases, &1))
     assert Enum.map(catalog["tools"], & &1["name"]) == expected
@@ -133,9 +142,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                web(base, :post, @management, %{payload | "capability_keys" => bad_keys})
     end
 
-    for invalid_agent <- [human, archived] do
+    for invalid_id <- [archived.id, historical.id, UUIDv7.generate()] do
       assert %{status: 422, body: %{"error" => "ineligible_actor"}} =
-               web(base, :post, @management, %{payload | "actor_id" => invalid_agent.id})
+               web(base, :post, @management, %{payload | "actor_id" => invalid_id})
     end
 
     assert %{status: 422, body: %{"error" => "invalid_mcp_token_request"}} =
@@ -264,6 +273,117 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Repo.aggregate(DocumentRevision, :count) == 1
   end
 
+  test "human and agent grants preserve their attribution and can be revoked independently", %{
+    base: base,
+    current_actor: human
+  } do
+    agent = insert(:multica_agent)
+    revision = insert(:document_revision)
+    {agent_id, agent_token} = issue(base, agent, ["tool:doc_annotation_reply"])
+    {human_id, human_token} = issue(base, human, ["tool:doc_annotate"])
+
+    assert names(mcp(base, human_token, "tools/list")) == ["doc_annotate"]
+    assert names(mcp(base, agent_token, "tools/list")) == ["doc_annotation_reply"]
+
+    note = %{"document_id" => revision.document_id, "body" => "Human note"}
+    unavailable = rejection(call(base, human_token, "unregistered_tool"))
+    assert rejection(call(base, agent_token, "doc_annotate", note)) == unavailable
+    assert Repo.aggregate(Annotation, :count) == 0
+
+    expect(RintoPMO.DocumentsMock, :get_document!, 2, &Documents.get_document!/1)
+    expect(RintoPMO.AnnotationsMock, :create_annotation, &Annotations.create_annotation/2)
+    expect(RintoPMO.AnnotationsMock, :get_annotation!, &Annotations.get_annotation!/2)
+    expect(RintoPMO.AnnotationsMock, :create_reply, &Annotations.create_reply/2)
+
+    assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => annotation_report}]}}} =
+             call(base, human_token, "doc_annotate", note)
+
+    annotation = Repo.one!(Annotation)
+    assert annotation_report =~ annotation.id
+    assert annotation.actor_id == human.id
+    reply = %{note | "body" => "Agent reply"} |> Map.put("annotation_id", annotation.id)
+    assert rejection(call(base, human_token, "doc_annotation_reply", reply)) == unavailable
+    assert Repo.aggregate(AnnotationReply, :count) == 0
+
+    assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => reply_report}]}}} =
+             call(base, agent_token, "doc_annotation_reply", reply)
+
+    persisted_reply = Repo.one!(AnnotationReply)
+    assert reply_report =~ persisted_reply.id
+    assert persisted_reply.actor_id == agent.id
+
+    assert %{status: 401} = web(base, :get, @management <> "/catalog", nil, human_token)
+    assert %{status: 401} = web(base, :get, @management, nil, human_token)
+
+    assert %{status: 401} =
+             web(
+               base,
+               :post,
+               @management,
+               %{actor_id: human.id, capability_keys: []},
+               human_token
+             )
+
+    assert %{status: 401} = web(base, :delete, @management <> "/" <> agent_id, nil, human_token)
+    assert %{status: 401} = web(base, :get, "/api/v1/actors/me", nil, human_token)
+    assert Repo.aggregate(Credential, :count) == 2
+
+    assert %{body: %{"tokens" => listed}} = web(base, :get, @management)
+
+    assert Map.new(listed, &{&1["id"], {&1["actor"]["id"], &1["status"]}}) ==
+             %{agent_id => {agent.id, "active"}, human_id => {human.id, "active"}}
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> human_id)
+    assert %{status: 401} = mcp(base, human_token, "tools/list")
+    assert names(mcp(base, agent_token, "tools/list")) == ["doc_annotation_reply"]
+    assert %{body: %{"tokens" => listed}} = web(base, :get, @management)
+
+    assert Map.new(listed, &{&1["id"], &1["status"]}) == %{
+             agent_id => "active",
+             human_id => "revoked"
+           }
+  end
+
+  test "a human grant does not override the existing agent-only proposal rule", %{
+    base: base,
+    current_actor: human
+  } do
+    revision = insert(:document_revision)
+    {_, human_token} = issue(base, human, ["tool:doc_propose"])
+    expect(RintoPMO.DocumentsMock, :get_document!, &Documents.get_document!/1)
+    expect(RintoPMO.DocumentsMock, :propose_title, &Documents.propose_title/2)
+
+    assert %{body: %{"result" => %{"isError" => true, "content" => [%{"text" => message}]}}} =
+             call(base, human_token, "doc_propose", %{
+               "document_id" => revision.document_id,
+               "base_revision_id" => revision.id,
+               "title" => "Not allowed"
+             })
+
+    assert message =~ "422 (invalid_proposal_agent)"
+    assert Repo.aggregate(BlockProposal, :count) == 0
+  end
+
+  test "disabling the human actor makes it unavailable for new and existing MCP credentials", %{
+    base: base,
+    current_actor: human
+  } do
+    {id, token} = issue(base, human, ["tool:project_list"])
+    assert names(mcp(base, token, "tools/list")) == ["project_list"]
+    human |> Ecto.Changeset.change(enabled: false) |> Repo.update!()
+
+    assert %{status: 401} = mcp(base, token, "tools/list")
+    assert %{body: %{"actors" => []}} = web(base, :get, @management <> "/catalog")
+
+    assert %{body: %{"tokens" => [%{"id" => ^id, "status" => "actor_unavailable"}]}} =
+             web(base, :get, @management)
+
+    assert %{status: 422, body: %{"error" => "ineligible_actor"}} =
+             web(base, :post, @management, %{actor_id: human.id, capability_keys: []})
+
+    assert Repo.aggregate(Credential, :count) == 1
+  end
+
   test "empty, stale, ambiguous and old shared credentials receive no handshake", %{base: base} do
     agent = insert(:multica_agent)
     {_id, token} = issue(base, agent, ["tool:project_list"])
@@ -288,9 +408,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              web(base, :get, @management)
   end
 
-  defp issue(base, agent, keys) do
-    assert %{status: 201, body: %{"token" => token, "credential" => %{"id" => id}}} =
-             web(base, :post, @management, %{actor_id: agent.id, capability_keys: keys})
+  defp issue(base, actor, keys) do
+    actor_id = actor.id
+
+    assert %{
+             status: 201,
+             body: %{
+               "token" => token,
+               "credential" => %{"id" => id, "actor" => %{"id" => ^actor_id}}
+             }
+           } = web(base, :post, @management, %{actor_id: actor_id, capability_keys: keys})
 
     {id, token}
   end

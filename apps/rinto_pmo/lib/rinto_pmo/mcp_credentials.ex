@@ -17,21 +17,24 @@ defmodule RintoPMO.MCPCredentials do
   @private_query [log: false, telemetry_event: nil]
   @prefix "pmo_mcp_"
   @secret_size 43
+  @eligible_sources [:human, :multica]
 
   @spec authenticate(term()) :: {:ok, authorization()} | {:error, :unauthorized}
   def authenticate(@prefix <> secret = token) when byte_size(secret) == @secret_size do
     digest = digest(token)
 
     query =
-      from credential in Credential,
+      from(credential in Credential,
         join: actor in assoc(credential, :actor),
+        as: :recipient,
         where: credential.digest == ^digest and is_nil(credential.revoked_at),
-        where: actor.source == :multica and actor.enabled and is_nil(actor.archived_at),
         select: %{
           credential_id: credential.id,
           actor: actor,
           capability_keys: credential.capability_keys
         }
+      )
+      |> eligible_recipient()
 
     case Repo.one(query, @private_query) do
       nil -> {:error, :unauthorized}
@@ -41,13 +44,22 @@ defmodule RintoPMO.MCPCredentials do
 
   def authenticate(_token), do: {:error, :unauthorized}
 
-  @spec eligible_agents() :: [Actor.t()]
-  def eligible_agents do
-    Actor
-    |> where([a], a.source == :multica and a.enabled and is_nil(a.archived_at))
-    |> order_by([a], asc: a.name, asc: a.id)
+  @spec eligible_actors() :: [Actor.t()]
+  def eligible_actors do
+    from(a in Actor, as: :recipient, order_by: [asc: a.name, asc: a.id])
+    |> eligible_recipient()
     |> Repo.all()
   end
+
+  @doc "Public lifecycle status, including a recipient who has since become unavailable."
+  @spec status(Credential.t()) :: :active | :actor_unavailable | :revoked
+  def status(%Credential{revoked_at: %DateTime{}}), do: :revoked
+
+  def status(%Credential{actor: %Actor{source: source, enabled: true, archived_at: nil}})
+      when source in @eligible_sources,
+      do: :active
+
+  def status(%Credential{}), do: :actor_unavailable
 
   @spec list() :: [Credential.t()]
   def list do
@@ -92,10 +104,16 @@ defmodule RintoPMO.MCPCredentials do
   end
 
   defp lock_eligible_actor(id) do
-    Repo.one(
-      from a in Actor,
-        where: a.id == ^id and a.source == :multica and a.enabled and is_nil(a.archived_at),
-        lock: "FOR SHARE"
+    from(a in Actor, as: :recipient, where: a.id == ^id, lock: "FOR SHARE")
+    |> eligible_recipient()
+    |> Repo.one()
+  end
+
+  defp eligible_recipient(query) do
+    where(
+      query,
+      [recipient: actor],
+      actor.source in @eligible_sources and actor.enabled and is_nil(actor.archived_at)
     )
   end
 

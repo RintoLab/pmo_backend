@@ -26,7 +26,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON.", %{}},
     invalid_capability_keys:
       {422, "Select distinct keys from the current MCP capability catalog.", %{}},
-    ineligible_actor: {422, "Select an enabled Multica agent.", %{}},
+    ineligible_actor: {422, "Select an enabled, unarchived PMO actor.", %{}},
     mcp_token_store_unavailable: {503, "MCP token management is temporarily unavailable.", %{}},
     token_not_configured:
       {401, "The server was started without RINTO_TOKEN, so it can answer nothing.", %{}},

@@ -14,14 +14,12 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
   end
 
   def catalog(conn, _params) do
-    json(
-      conn,
-      Map.put(
-        Capabilities.catalog(),
-        :agents,
-        Enum.map(MCPCredentials.eligible_agents(), &agent/1)
-      )
-    )
+    actors =
+      Enum.map(MCPCredentials.eligible_actors(), fn actor ->
+        Map.put(public_actor(actor), :kind, actor.kind)
+      end)
+
+    json(conn, Map.put(Capabilities.catalog(), :actors, actors))
   end
 
   def index(conn, _params) do
@@ -63,21 +61,15 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
   defp public_token(credential) do
     %{
       id: credential.id,
-      actor: agent(credential.actor),
+      actor: public_actor(credential.actor),
       capability_keys: credential.capability_keys,
       issued_at: credential.inserted_at,
       revoked_at: credential.revoked_at,
-      status: status(credential)
+      status: MCPCredentials.status(credential)
     }
   end
 
-  defp agent(actor), do: %{id: actor.id, name: actor.name}
-
-  defp status(%{revoked_at: %DateTime{}}), do: "revoked"
-
-  defp status(%{actor: %{source: :multica, enabled: true, archived_at: nil}}), do: "active"
-
-  defp status(_inactive), do: "actor_unavailable"
+  defp public_actor(actor), do: %{id: actor.id, name: actor.name}
 
   defp error(conn, code) do
     status = ErrorJSON.status!(code)
