@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus.Targets do
   @moduledoc "A webhook's logical ID survives edits; queued sends reference an immutable version."
   import Ecto.Query
-  alias RintoPMO.EventBus.{Routing, Rule, Target}
+  alias RintoPMO.EventBus.{Delivery, Routing, Rule, Target}
   alias RintoPMO.Notify
   alias RintoPMO.Notify.Bot
   alias RintoPMO.PublishWebhooks.{Destination, Transport}
@@ -18,10 +18,7 @@ defmodule RintoPMO.EventBus.Targets do
       |> Map.new()
 
     Repo.all(
-      from t in Target,
-        left_join: b in Bot,
-        on: b.id == t.bot_id,
-        where: t.current and t.channel in ["feishu", "webhook"] and is_nil(b.deleted_at),
+      from [t, b] in visible(),
         order_by: t.id,
         select: {t, b}
     )
@@ -30,12 +27,29 @@ defmodule RintoPMO.EventBus.Targets do
     end)
   end
 
+  defp visible do
+    from t in Target,
+      left_join: b in Bot,
+      on: b.id == t.bot_id,
+      where: t.current and t.channel in ["feishu", "webhook"] and is_nil(b.deleted_at)
+  end
+
+  # Called within a rule write. The FK points at the root, not its current version.
   def selectable?(ids) do
+    locked =
+      Repo.all(
+        from t in Target,
+          where: t.id in ^ids and is_nil(t.logical_id),
+          order_by: t.id,
+          lock: "FOR KEY SHARE",
+          select: t.id
+      )
+
     query =
       from t in available(),
         where: type(fragment("coalesce(?, ?)", t.logical_id, t.id), :binary_id) in ^ids
 
-    Repo.aggregate(query, :count) == length(ids)
+    length(locked) == length(ids) and Repo.aggregate(query, :count) == length(ids)
   end
 
   def lock_selected_bots(ids) do
@@ -116,12 +130,8 @@ defmodule RintoPMO.EventBus.Targets do
 
   defp update_locked(id, name, p) do
     # Serialize concurrent address edits on the stable logical identity.
-    Repo.one(from t in Target, where: t.id == ^id, lock: "FOR UPDATE")
-
-    case Repo.one(current_webhook(id)) do
-      nil -> {:error, :not_found}
-      target -> replace_address(target, name, Map.fetch(p, "destination_url"))
-    end
+    with {:ok, target} <- lock_current_webhook(id),
+         do: replace_address(target, name, Map.fetch(p, "destination_url"))
   end
 
   defp replace_address(t, name, :error),
@@ -134,15 +144,73 @@ defmodule RintoPMO.EventBus.Targets do
     end
   end
 
+  @spec delete(String.t()) ::
+          {:ok, :deleted} | {:error, :not_found | {:notification_in_use, map()}}
+  def delete(id) do
+    with {:ok, id} <- Routing.cast_id(id), do: Repo.transact(fn -> delete_locked(id) end)
+  end
+
+  defp delete_locked(id) do
+    with %Target{} <- lock_root(id),
+         true <- Repo.exists?(from t in visible(), where: t.id == ^id or t.logical_id == ^id) do
+      delete_versions(id)
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp delete_versions(id) do
+    children = from t in Target, where: t.logical_id == ^id
+
+    # Deliveries refer directly to physical versions, so pin all those FK
+    # parents, not just the root, before counting references.
+    versions = Repo.all(from t in children, order_by: t.id, lock: "FOR UPDATE", select: t.id)
+    ids = [id | versions]
+
+    blockers = %{
+      rule_selections: Repo.aggregate(from(r in Rule, where: r.target_id in ^ids), :count),
+      deliveries: Repo.aggregate(from(d in Delivery, where: d.target_id in ^ids), :count),
+      tests:
+        Repo.aggregate(
+          from(t in Target, where: t.id in ^ids and not is_nil(t.last_test)),
+          :count
+        )
+    }
+
+    if Enum.all?(Map.values(blockers), &(&1 == 0)) do
+      Repo.delete_all(children)
+      {1, _} = Repo.delete_all(from t in Target, where: t.id == ^id)
+      {:ok, :deleted}
+    else
+      {:error, {:notification_in_use, %{blockers: blockers}}}
+    end
+  end
+
+  defp lock_root(id) do
+    Repo.one(from t in Target, where: t.id == ^id and is_nil(t.logical_id), lock: "FOR UPDATE")
+  end
+
   def test(id) do
-    with {:ok, id} <- Routing.cast_id(id), %Target{} = t <- Repo.one(current_webhook(id)) do
+    with {:ok, id} <- Routing.cast_id(id), do: Repo.transact(fn -> test_locked(id) end)
+  end
+
+  defp test_locked(id) do
+    # Keep deletion out while the bounded probe is sending and recording
+    # its result, including when the current address is not the root.
+    with {:ok, t} <- lock_current_webhook(id) do
       key = Ecto.UUID.generate()
       result = Transport.post_json(t.destination, key, Jason.encode!(%{test: true, test_id: key}))
       evidence = Map.put(test_result(result), "at", DateTime.to_iso8601(DateTime.utc_now()))
       Repo.update!(Ecto.Changeset.change(t, last_test: evidence))
       {:ok, evidence}
+    end
+  end
+
+  defp lock_current_webhook(id) do
+    with %Target{} <- lock_root(id), %Target{} = target <- Repo.one(current_webhook(id)) do
+      {:ok, target}
     else
-      _ -> {:error, :not_found}
+      nil -> {:error, :not_found}
     end
   end
 

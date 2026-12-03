@@ -53,14 +53,17 @@ defmodule RintoPMOWeb.Router do
     get "/notifications/events", NotificationController, :events
     get "/notifications/inbound-webhooks", NotificationController, :inbound_webhooks
     post "/notifications/inbound-webhooks", NotificationController, :create_inbound_webhook
+    delete "/notifications/inbound-webhooks/:id", NotificationController, :delete_inbound_webhook
     get "/notifications/targets", NotificationController, :targets
     post "/notifications/targets", NotificationController, :register
     put "/notifications/targets/:id", NotificationController, :edit_target
+    delete "/notifications/targets/:id", NotificationController, :delete_target
     post "/notifications/targets/:id/test", NotificationController, :test_target
     get "/notifications/rules", NotificationController, :rules
     post "/notifications/rules", NotificationController, :create
     put "/notifications/rules/:id", NotificationController, :update
     patch "/notifications/rules/:id", NotificationController, :toggle
+    delete "/notifications/rules/:id", NotificationController, :delete_rule
     get "/notifications/rules/:id/history", NotificationController, :history
     post "/notifications/rules/:id/deliveries/:delivery_id/retry", NotificationController, :retry
     get "/notifications/receipts/:id", NotificationController, :receipt

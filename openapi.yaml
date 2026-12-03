@@ -381,6 +381,19 @@ paths:
               schema: {$ref: '#/components/schemas/BusInboundWebhook'}
         '401': {$ref: '#/components/responses/NotifyError'}
         '422': {$ref: '#/components/responses/NotifyError'}
+  /notifications/inbound-webhooks/{id}:
+    delete:
+      tags: [Notifications]
+      operationId: deleteInboundWebhook
+      summary: Delete an unreferenced inbound address
+      description: Any rule selection or accepted receipt (even if unmatched) blocks deletion. The old sender URL returns 404 after deletion.
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      responses:
+        '204': {description: Deleted; no response body}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '409': {$ref: '#/components/responses/NotificationDeleteConflict'}
   /notifications/targets:
     get:
       tags: [Notifications]
@@ -435,6 +448,18 @@ paths:
         '404': {$ref: '#/components/responses/NotifyError'}
         '422': {$ref: '#/components/responses/NotifyError'}
         '503': {$ref: '#/components/responses/NotifyError'}
+    delete:
+      tags: [Notifications]
+      operationId: deleteNotificationTarget
+      summary: Delete an unused notification target by logical ID
+      description: Checks selections, deliveries and recorded probes across all versions. Does not delete a Feishu bot or its independent receipts.
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      responses:
+        '204': {description: Deleted; no response body}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '409': {$ref: '#/components/responses/NotificationDeleteConflict'}
   /notifications/targets/{id}/test:
     post:
       tags: [Notifications]
@@ -522,6 +547,18 @@ paths:
         '401': {$ref: '#/components/responses/NotifyError'}
         '404': {$ref: '#/components/responses/NotifyError'}
         '422': {$ref: '#/components/responses/NotifyError'}
+    delete:
+      tags: [Notifications]
+      operationId: deleteNotificationRule
+      summary: Delete a rule with no deliveries
+      description: Pending and historical deliveries both block deletion. The rule's own input and target selections are removed only on success.
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+      responses:
+        '204': {description: Deleted; no response body}
+        '401': {$ref: '#/components/responses/NotifyError'}
+        '404': {$ref: '#/components/responses/NotifyError'}
+        '409': {$ref: '#/components/responses/NotificationDeleteConflict'}
   /notifications/rules/{id}/history:
     get:
       tags: [Notifications]
@@ -5828,6 +5865,11 @@ components:
       content:
         application/json:
           schema: {type: object, required: [receipt_id, duplicate], properties: {receipt_id: {type: string, format: uuid}, duplicate: {type: boolean}}}
+    NotificationDeleteConflict:
+      description: The resource was not deleted because references or evidence still exist.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/NotificationDeleteConflict'}
     NotifyError:
       description: Notification relay refusal
       content:
@@ -6311,6 +6353,30 @@ components:
             code: {type: string}
             message: {type: string}
             request_id: {type: string}
+    NotificationDeleteConflict:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id, details]
+          properties:
+            code: {type: string, enum: [notification_in_use]}
+            message: {type: string}
+            request_id: {type: string}
+            details:
+              type: object
+              required: [blockers]
+              properties:
+                blockers:
+                  type: object
+                  additionalProperties: false
+                  description: Counts relevant to the resource kind. Ignore zero counts.
+                  properties:
+                    rule_selections: {type: integer, minimum: 0, description: Stored input–target selections, including disabled and legacy routes. Returned for sources and targets.}
+                    receipts: {type: integer, minimum: 0, description: Accepted receipts for the inbound source, including unmatched events and those still queued.}
+                    deliveries: {type: integer, minimum: 0, description: Pending or historical deliveries for the rule or any version of the target.}
+                    tests: {type: integer, minimum: 0, description: Target versions with last-test evidence, regardless of the probe result.}
     NotifyBotDeleteConflict:
       type: object
       required: [error]

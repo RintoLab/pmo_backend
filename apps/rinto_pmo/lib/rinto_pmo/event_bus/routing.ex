@@ -3,6 +3,7 @@ defmodule RintoPMO.EventBus.Routing do
   import Ecto.Query
 
   alias RintoPMO.EventBus.{
+    Delivery,
     Gitea,
     History,
     InboundWebhook,
@@ -34,6 +35,27 @@ defmodule RintoPMO.EventBus.Routing do
 
   def update(id, params) do
     with {:ok, id} <- cast_id(id), do: save(id, params)
+  end
+
+  @spec delete(String.t()) ::
+          {:ok, :deleted} | {:error, :not_found | {:notification_in_use, map()}}
+  def delete(id) do
+    with {:ok, id} <- cast_id(id), do: Repo.transact(fn -> delete_locked(id) end)
+  end
+
+  defp delete_locked(id) do
+    with {:ok, rule} <- locked(id) do
+      # Selections belong to the rule; deliveries (and their jobs/attempts) do not.
+      case Repo.aggregate(from(d in Delivery, where: d.rule_id == ^id), :count) do
+        0 ->
+          Repo.delete_all(from r in Rule, where: r.rule_id == ^id)
+          Repo.delete!(rule)
+          {:ok, :deleted}
+
+        count ->
+          {:error, {:notification_in_use, %{blockers: %{deliveries: count}}}}
+      end
+    end
   end
 
   defp save(
@@ -124,7 +146,13 @@ defmodule RintoPMO.EventBus.Routing do
       if ids == [] do
         MapSet.new()
       else
-        Repo.all(from w in InboundWebhook, where: w.id in ^ids, select: w.id)
+        Repo.all(
+          from w in InboundWebhook,
+            where: w.id in ^ids,
+            order_by: w.id,
+            lock: "FOR KEY SHARE",
+            select: w.id
+        )
         |> MapSet.new()
       end
 

@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
   import ExUnit.CaptureLog
 
   alias RintoPMO.{Documents, Notify, Repo}
-  alias RintoPMO.EventBus.Delivery
+  alias RintoPMO.EventBus.{Delivery, ProcessEvent, Receipt, Rule, Target}
   alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
 
   @base "/api/v1/notifications"
@@ -657,6 +657,174 @@ defmodule RintoPMOWeb.NotificationBusTest do
            |> json_response(404)
   end
 
+  test "delete requires authentication and removes only unused configuration", %{ingress: ingress} do
+    source = named_inbound_webhook("Unused source")
+    target = register(%{channel: "webhook", name: "Unused", destination_url: receiver()})
+    rule = scoped_rule([selector(source, @gitea_started)], [target])["id"]
+    toggle(rule, false)
+    rule_path = @base <> "/rules/" <> rule
+    source_path = @base <> "/inbound-webhooks/" <> source["id"]
+    target_path = @base <> "/targets/" <> target
+
+    assert %{"version_id" => version} =
+             build_conn()
+             |> authenticate()
+             |> put(target_path, %{name: "New version", destination_url: "http://localhost/new"})
+             |> json_response(200)
+
+    refute version == target
+    assert delete_notification("targets", version, 404)["error"]["code"] == "not_found"
+
+    for path <- [rule_path, source_path, target_path] do
+      assert build_conn() |> delete(path) |> json_response(401)
+      assert build_conn() |> authenticate() |> delete(path) |> response(204) == ""
+
+      assert %{"error" => %{"code" => "not_found"}} =
+               build_conn() |> authenticate() |> delete(path) |> json_response(404)
+    end
+
+    refute Repo.get(Target, target)
+    refute Repo.get(Target, version)
+    assert Repo.aggregate(Rule, :count) == 0
+    assert listed_inbound_webhooks() == []
+
+    assert %{status: 404, body: %{"error" => %{"code" => "not_found"}}} =
+             gitea_post(
+               inbound_url(ingress, source["path"]),
+               gitea_event("in_progress"),
+               "workflow_run"
+             )
+
+    assert_no_gitea_notification()
+
+    assert %{"events" => events} =
+             build_conn() |> authenticate() |> get(@base <> "/events") |> json_response(200)
+
+    assert %{"source" => "external/gitea", "type" => @gitea_started} in events
+  end
+
+  test "disabled named and legacy selectors still protect their source and target" do
+    source = named_inbound_webhook("Source")
+
+    target =
+      register(%{
+        channel: "webhook",
+        name: "Target",
+        destination_url: "http://localhost/?private=fixture"
+      })
+
+    rule_id = scoped_rule([selector(source, @gitea_started)], [target])["id"]
+    toggle(rule_id, false)
+
+    Repo.insert!(%Rule{
+      source: "external/gitea",
+      type: @gitea_started,
+      target_id: target,
+      enabled: false
+    })
+
+    before = Repo.all(from(r in Rule, order_by: r.id))
+    assert_blocked("inbound-webhooks", source["id"], %{"rule_selections" => 1, "receipts" => 0})
+    assert_blocked("targets", target, %{"rule_selections" => 2, "deliveries" => 0, "tests" => 0})
+    assert Repo.all(from(r in Rule, order_by: r.id)) == before
+
+    assert [%{"id" => ^rule_id, "enabled" => false}] =
+             (build_conn()
+              |> authenticate()
+              |> get(@base <> "/rules")
+              |> json_response(200))["rules"]
+
+    assert [^source] = listed_inbound_webhooks()
+    assert %Target{id: ^target} = Repo.get(Target, target)
+  end
+
+  test "a receipt protects its source before and after unmatched routing", %{ingress: ingress} do
+    source = named_inbound_webhook("Receipts only")
+    url = inbound_url(ingress, source["path"])
+    body = gitea_event("in_progress")
+    id = submit_gitea(url, body)
+    blockers = %{"rule_selections" => 0, "receipts" => 1}
+    assert_blocked("inbound-webhooks", source["id"], blockers)
+    assert %{success: 1} = drain()
+    assert_blocked("inbound-webhooks", source["id"], blockers)
+    assert %{"processing" => %{"state" => "no_match"}} = status(id)
+
+    assert %{status: 200, body: %{"receipt_id" => ^id, "duplicate" => true}} =
+             gitea_post(url, body, "workflow_run")
+  end
+
+  test "pending delivery and historical attempts protect their rule and old target version", %{
+    ingress: ingress
+  } do
+    url = receiver()
+    target = register(%{channel: "webhook", name: "Old", destination_url: url <> "/reject"})
+    rid = rule([target])
+    receipt = submit(ingress, event("issue"))
+    assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, Repo.get!(Receipt, receipt).job_id))
+    toggle(rid, false)
+
+    assert [%{"state" => "pending", "version_id" => ^target}] = status(receipt)["deliveries"]
+    assert_blocked("rules", rid, %{"deliveries" => 1})
+    assert_blocked("targets", target, %{"deliveries" => 1, "rule_selections" => 1, "tests" => 0})
+    assert %{success: 1, failure: 0, cancelled: 1} = drain()
+
+    build_conn()
+    |> authenticate()
+    |> put(@base <> "/targets/" <> target, %{name: "Current", destination_url: url})
+    |> json_response(200)
+
+    new_target = register(%{channel: "webhook", name: "Other", destination_url: url})
+    update_rule(rid, [new_target])
+
+    assert [%{"deliveries" => [%{"version_id" => ^target, "attempt_log" => [_]}]}] =
+             before = history(rid)
+
+    assert_blocked("rules", rid, %{"deliveries" => 1})
+    assert_blocked("targets", target, %{"deliveries" => 1, "rule_selections" => 0, "tests" => 0})
+    assert history(rid) == before
+  end
+
+  test "a saved probe on a superseded target version blocks deletion" do
+    url = receiver()
+    id = register(%{channel: "webhook", name: "Probe", destination_url: url})
+    path = @base <> "/targets/" <> id
+
+    assert %{"succeeded" => true} =
+             build_conn() |> authenticate() |> post(path <> "/test") |> json_response(200)
+
+    build_conn()
+    |> authenticate()
+    |> put(path, %{name: "New", destination_url: url <> "/reject"})
+    |> json_response(200)
+
+    assert_blocked("targets", id, %{"deliveries" => 0, "rule_selections" => 0, "tests" => 1})
+    assert %Target{current: false, last_test: %{"succeeded" => true}} = Repo.get(Target, id)
+  end
+
+  test "removing an unused Feishu target preserves the bot and its independent test job" do
+    configure_bots()
+    stub_feishu()
+    %Bot{id: bot_id} = bot("A")
+    target = register(%{channel: "feishu", bot_id: bot_id})
+
+    assert %{"test_id" => test_id} =
+             build_conn()
+             |> authenticate()
+             |> post(bot_path(bot_id) <> "/test", %{binding_version: 1})
+             |> json_response(202)
+
+    bot = Repo.get!(Bot, bot_id)
+    assert delete_notification("targets", target, 204) == ""
+    assert Repo.get(Bot, bot_id) == bot
+    assert %{success: 1} = Oban.drain_queue(queue: :notify)
+    assert_receive {:card, "A", ^test_id, _}
+
+    assert %{"status" => "sent"} =
+             build_conn() |> get("/notify/" <> test_id) |> json_response(200)
+
+    refute register(%{channel: "feishu", bot_id: bot_id}) == target
+  end
+
   test "webhook editing preserves the failed version; tests and future triggers use the new address",
        %{ingress: ingress} do
     url = receiver()
@@ -796,6 +964,23 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     assert length(Enum.uniq(ids)) == 2
     refute_received {:hook, _, _}
+  end
+
+  defp delete_notification(collection, id, status) do
+    conn = build_conn() |> authenticate() |> delete(@base <> "/#{collection}/#{id}")
+    if status == 204, do: response(conn, 204), else: json_response(conn, status)
+  end
+
+  defp assert_blocked(collection, id, blockers) do
+    assert %{
+             "error" => %{
+               "code" => "notification_in_use",
+               "details" => %{"blockers" => ^blockers} = details
+             }
+           } =
+             delete_notification(collection, id, 409)
+
+    assert details == %{"blockers" => blockers}
   end
 
   defp assert_in_flight(id) do

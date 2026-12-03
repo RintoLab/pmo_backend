@@ -117,16 +117,26 @@ defmodule RintoPMO.EventBus do
     }
 
     Repo.transact(fn ->
-      case Repo.insert_all(Receipt, [attrs],
-             on_conflict: :nothing,
-             conflict_target: [:source, :event_id]
-           ) do
-        {1, _} -> enqueue(attrs.id)
-        {0, _} -> replay(attrs)
-      end
+      with :ok <- lock_ingress(inbound_webhook_id), do: insert_receipt(attrs)
     end)
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :admission_unavailable}
+  end
+
+  defp lock_ingress(nil), do: :ok
+
+  defp lock_ingress(id) do
+    with {:ok, _} <- InboundWebhooks.lock_for_admission(id), do: :ok
+  end
+
+  defp insert_receipt(attrs) do
+    case Repo.insert_all(Receipt, [attrs],
+           on_conflict: :nothing,
+           conflict_target: [:source, :event_id]
+         ) do
+      {1, _} -> enqueue(attrs.id)
+      {0, _} -> replay(attrs)
+    end
   end
 
   defp enqueue(id) do
