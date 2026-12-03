@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
   alias FastestMCP.Transport.Serializer
-  alias RintoPMO.Knowledge.{Facts, HabitLabels, Habits, Input}
+  alias RintoPMO.Knowledge.{Facts, Habits, Input, Labels}
   alias RintoPMOWeb.MCP.Schema
 
   @fact_text {:nonblank, 8_192}
@@ -31,9 +31,9 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def fields(:habit_archive), do: [ids: :ids, skill_id: optional(:id)]
   def fields(:habit_confirm), do: [id: :id]
   def fields(:label_list), do: []
-  def fields(:habit_label_list), do: [id: :id]
+  def fields(operation) when operation in [:habit_label_list, :skill_label_list], do: [id: :id]
 
-  def fields(:habit_label_bind) do
+  def fields(operation) when operation in [:habit_label_bind, :skill_label_bind] do
     [
       id: :id,
       label_id: {:default, :id, nil},
@@ -42,14 +42,16 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     ]
   end
 
-  def fields(:habit_label_unbind), do: [id: :id, label_id: :id]
+  def fields(operation) when operation in [:habit_label_unbind, :skill_label_unbind],
+    do: [id: :id, label_id: :id]
+
   def fields(:label_cleanup), do: [execute: {:default, :boolean, false}]
 
   def fields(:skill_record) do
     [name: {:nonblank, 512}, artifact_ref: {:nonblank, 1_024}, habit_ids: :ids]
   end
 
-  def fields(:skill_list), do: []
+  def fields(:skill_list), do: [label_id: optional(:id)]
   def fields(:skill_show), do: [id: :id]
 
   def fields(:fact_register) do
@@ -87,7 +89,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def fields(:fact_retry_embedding), do: @revision
 
   def call(operation, params, audit, transport) do
-    with {:ok, input} <- parse(operation, params) do
+    with {:ok, input} <- parse(params, fields(operation, transport)) do
       operation |> execute(input, audit, transport) |> error_details()
     end
   end
@@ -109,7 +111,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     |> constrain_schema(operation)
   end
 
-  defp constrain_schema(schema, :habit_label_bind) do
+  defp constrain_schema(schema, operation)
+       when operation in [:habit_label_bind, :skill_label_bind] do
     Map.put(schema, "oneOf", [
       %{"required" => ["label_id"], "maxProperties" => 2},
       %{"required" => ["name", "value"], "maxProperties" => 3}
@@ -121,8 +124,11 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp constrain_schema(schema, _operation), do: schema
 
-  defp parse(operation, params) do
-    specs = fields(operation)
+  # Skill labels are MCP-only; the REST list keeps its original query contract.
+  defp fields(:skill_list, :http), do: []
+  defp fields(operation, _transport), do: fields(operation)
+
+  defp parse(params, specs) do
     known = Map.new(specs, fn {key, _spec} -> {to_string(key), key} end)
     attrs = Map.new(params, fn {key, value} -> {Map.get(known, key, key), value} end)
     Input.parse(attrs, specs)
@@ -176,22 +182,29 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:habit_skill_read, _attrs, _audit, transport), do: temporary_skill(transport)
   defp execute(:habit_archive, attrs, audit, _transport), do: Habits.archive(attrs, audit)
   defp execute(:habit_confirm, attrs, _audit, :http), do: Habits.confirm(attrs.id)
-  defp execute(:label_list, _attrs, _audit, _transport), do: {:ok, HabitLabels.list()}
+  defp execute(:label_list, _attrs, _audit, _transport), do: {:ok, Labels.list()}
 
-  defp execute(:habit_label_list, attrs, _audit, _transport),
-    do: HabitLabels.list_for_habit(attrs.id)
+  defp execute(operation, attrs, _audit, _transport)
+       when operation in [:habit_label_list, :skill_label_list],
+       do: Labels.list_for(label_target(operation), attrs.id)
 
-  defp execute(:habit_label_bind, attrs, _audit, _transport) do
-    with {:ok, selector} <- label_selector(attrs), do: HabitLabels.bind(attrs.id, selector)
+  defp execute(operation, attrs, _audit, _transport)
+       when operation in [:habit_label_bind, :skill_label_bind] do
+    with {:ok, selector} <- label_selector(attrs),
+         do: Labels.bind(label_target(operation), attrs.id, selector)
   end
 
-  defp execute(:habit_label_unbind, attrs, _audit, _transport),
-    do: HabitLabels.unbind(attrs.id, attrs.label_id)
+  defp execute(operation, attrs, _audit, _transport)
+       when operation in [:habit_label_unbind, :skill_label_unbind],
+       do: Labels.unbind(label_target(operation), attrs.id, attrs.label_id)
 
-  defp execute(:label_cleanup, attrs, _audit, :mcp), do: HabitLabels.cleanup(attrs.execute)
+  defp execute(:label_cleanup, attrs, _audit, :mcp), do: Labels.cleanup(attrs.execute)
 
   defp execute(:skill_record, attrs, audit, _transport), do: Habits.record_skill(attrs, audit)
-  defp execute(:skill_list, _attrs, _audit, _transport), do: {:ok, Habits.list_skills()}
+
+  defp execute(:skill_list, attrs, _audit, _transport),
+    do: {:ok, Habits.list_skills(Map.get(attrs, :label_id))}
+
   defp execute(:skill_show, attrs, _audit, _transport), do: Habits.show_skill(attrs.id)
 
   defp execute(:fact_register, attrs, audit, _transport), do: Facts.register(attrs, audit)
@@ -205,6 +218,14 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:fact_confirm, attrs, _audit, :http), do: Facts.confirm(attrs)
   defp execute(:fact_archive, attrs, _audit, :http), do: Facts.archive(attrs)
   defp execute(:fact_retry_embedding, attrs, _audit, :http), do: Facts.retry_embedding(attrs)
+
+  defp label_target(operation)
+       when operation in [:habit_label_list, :habit_label_bind, :habit_label_unbind],
+       do: :habit
+
+  defp label_target(operation)
+       when operation in [:skill_label_list, :skill_label_bind, :skill_label_unbind],
+       do: :skill
 
   defp label_selector(%{label_id: id, name: nil, value: nil}) when not is_nil(id),
     do: {:ok, {:id, id}}

@@ -9,21 +9,27 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
     habit_list:
       {"List habits by independent confirmation and archive states and optional label_id", true},
     habit_show: {"Read a habit, its reference and the skills that cite it", true},
-    label_list: {"List all labels, including labels not currently bound to any habit", true},
+    label_list:
+      {"List all labels, including labels not currently bound to any habit or skill", true},
     habit_label_list: {"List labels bound directly to a habit (id)", true},
     habit_label_bind:
       {"Bind an existing label_id or find/create a label by name and value, without duplicate bindings",
        false},
     habit_label_unbind: {"Remove only the specified binding, not the label", false},
     label_cleanup:
-      {"Preview unbound labels by default; execute=true rechecks and deletes only unbound labels, retaining archived habit bindings",
+      {"Preview unbound labels by default; execute=true rechecks and deletes only labels with no habit (including archived) or skill binding",
        false},
     habit_skill_read:
       {"Read all confirmed, unarchived habit bodies as one temporary skill", true},
     habit_archive: {"Archive habits, optionally verifying their link to a recorded skill", false},
     skill_record: {"Record a published skill and its source habits", false},
-    skill_list: {"List published skill records", true},
+    skill_list: {"List published skill records, optionally by directly bound label_id", true},
     skill_show: {"Read a published skill record and its source habits", true},
+    skill_label_list: {"List labels bound directly to a published skill (id)", true},
+    skill_label_bind:
+      {"Bind an existing label_id or find/create a label by name and value, without duplicate bindings",
+       false},
+    skill_label_unbind: {"Remove only the specified binding, not the label", false},
     fact_register: {"Register a project fact for confirmation in the PMO interface", false},
     fact_list: {"List project facts, including the pending confirmation queue", true},
     fact_show:

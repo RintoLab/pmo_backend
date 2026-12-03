@@ -4,6 +4,8 @@
 
 ## 共同准备
 
+开工及阶段复盘时，按 `guide` 的 habit-lifecycle 处理适用习惯、正式 skill 和候选做法。
+
 1. `requirement_show` 读取需求、项目、状态、父子层级和文档；无 ID 时先用 `requirement_list` 定位。只有用户要开始新需求时才按 rinto-requirements 指南创建，纯检查不创建资源。
 2. 读取父需求的明确约束，不自动带入兄弟需求范围。父需求可完善总体 spec，详细 plan/task 在开放叶子需求执行。已归档或结束的需求只读分析。
 3. `project_show` 确认项目背景。

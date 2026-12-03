@@ -4,6 +4,8 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 ## 定位与读取
 
+开始完善需求前，按 `guide` 的 habit-lifecycle 筛选适用习惯与正式 skill；复盘时按同一指南处理候选。
+
 用 `project_list` 获取真实项目 slug。`requirement_list` 默认列未归档的根需求；传 `project_slug` 限定项目，`parent_id` 指定直接子需求，`"all"` 查看各层。`requirement_show` 返回描述、层级、文档和工时汇总。
 
 修改前读详情，完善子需求时读取父需求及其约束。语义 `search` 暂不支持 requirement 类型，不尝试不存在的搜索参数。需求链接用 `rinto://requirement/{id}`，ID 来自工具返回；引用链接不能代替文档的 `requirement_id` 归属。
