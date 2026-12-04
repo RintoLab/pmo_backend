@@ -57,7 +57,7 @@ defmodule RintoPMOWeb.V1.AttachmentControllerTest do
 
     test "reports an oversize image as 413", %{conn: conn} do
       expect(AttachmentsMock, :create_attachment, fn _attrs ->
-        {:error, :image_too_large, %{"limit" => 4_500_000}}
+        {:error, :image_too_large, %{"limit" => 20_000_000}}
       end)
 
       conn =
@@ -65,7 +65,7 @@ defmodule RintoPMOWeb.V1.AttachmentControllerTest do
           "file" => upload("huge.png", ImageFixtures.png())
         })
 
-      assert json_response(conn, 413)["details"]["limit"] == 4_500_000
+      assert json_response(conn, 413)["details"]["limit"] == 20_000_000
     end
   end
 
@@ -125,6 +125,26 @@ defmodule RintoPMOWeb.V1.AttachmentControllerTest do
       conn = delete(conn, ~p"/api/v1/attachments/#{attachment.id}")
 
       assert response(conn, 204) == ""
+    end
+
+    test "reports a storage deletion failure with its own retryable error", %{conn: conn} do
+      attachment = insert(:attachment)
+
+      expect(AttachmentsMock, :get_attachment!, fn _id -> attachment end)
+
+      expect(AttachmentsMock, :delete_attachment, fn ^attachment ->
+        {:error, :attachment_undeletable, %{"reason" => "storage_failed"}}
+      end)
+
+      conn = delete(conn, ~p"/api/v1/attachments/#{attachment.id}")
+
+      assert %{
+               "error" => "attachment_undeletable",
+               "message" => message,
+               "details" => %{"reason" => "storage_failed"}
+             } = json_response(conn, 503)
+
+      assert message =~ "Retry when storage is available"
     end
   end
 

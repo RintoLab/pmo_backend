@@ -8,7 +8,6 @@ umask 077
 sandbox=$(mktemp -d)
 project="pmo-smoke-$(openssl rand -hex 8)"
 export PMO_BACKEND_ENV=$sandbox/backend.env PMO_FRONTEND_ENV=$sandbox/frontend.env
-export PMO_ATTACHMENTS=$sandbox/attachments
 export PMO_UID=$(id -u) PMO_GID=$(id -g) PMO_API_PORT='' PMO_WEB_PORT=''
 export SMOKE_DB_PASSWORD=$(openssl rand -hex 16)
 # The literal dollar expression must survive both raw env files unchanged.
@@ -21,7 +20,6 @@ cleanup() {
   rm -rf -- "$sandbox"
 }
 trap cleanup EXIT
-mkdir "$PMO_ATTACHMENTS"
 printf 'DATABASE_URL=ecto://postgres:%s@db/smoke\nSECRET_KEY_BASE=%s\nRINTO_TOKEN=%s\nRINTO_OWNER_NAME=Smoke\nPMO_SMOKE_BACKEND_ONLY=backend-only-sentinel\n' \
   "$SMOKE_DB_PASSWORD" "$(openssl rand -hex 64)" "$token" > "$PMO_BACKEND_ENV"
 write_frontend_env() {
@@ -73,7 +71,7 @@ verify_attachment() {
   api "$base/api/v1/attachments/$attachment/content" | cmp "$sandbox/check.png" -
 }
 verify_attachment
-# Same DB volume and attachments bind mount, new containers and private network.
+# Same database and object-store volumes, new containers and private network.
 dc down
 dc up --wait --wait-timeout 90 db
 dc up --wait --wait-timeout 120

@@ -3,8 +3,20 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   import ExUnit.CaptureLog
 
-  alias RintoPMO.{Actors, Annotations, Documents, Projects, Repo, Tasks}
+  alias RintoPMO.{
+    Actors,
+    Annotations,
+    Attachments,
+    AttachmentsMock,
+    Documents,
+    ImageFixtures,
+    Projects,
+    Repo,
+    Tasks
+  }
+
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
+  alias RintoPMO.Attachments.Storage
   alias RintoPMO.Documents.{BlockProposal, DocumentRevision}
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Reviews.Review
@@ -14,6 +26,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @management "/api/v1/mcp-tokens"
   @modern "2026-07-28"
   @legacy "2025-11-25"
+  @image_limit 20_000_000
 
   setup :set_mox_global
 
@@ -109,6 +122,153 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{status: 401} = mcp(base, a_token, "server/discover")
     assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
+  end
+
+  test "attachment capabilities are independent, and the signed response is not cacheable", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+    attachment = insert(:attachment)
+    uri = "rinto://attachment/#{attachment.id}"
+
+    {_upload_id, upload} = issue(base, agent, ["tool:attachment_upload"])
+    {download_id, download} = issue(base, agent, ["tool:attachment_download_url"])
+
+    assert names(mcp(base, upload, "tools/list")) == ["attachment_upload"]
+    assert names(mcp(base, download, "tools/list")) == ["attachment_download_url"]
+
+    unavailable = rejection(call(base, download, "unregistered_tool"))
+    assert rejection(call(base, upload, "attachment_download_url", %{uri: uri})) == unavailable
+
+    assert rejection(call(base, download, "attachment_upload", %{content_base64: ""})) ==
+             unavailable
+
+    expect(RintoPMO.AttachmentsMock, :get_attachment!, &RintoPMO.Attachments.get_attachment!/1)
+    expect(RintoPMO.AttachmentsMock, :download_url, &RintoPMO.Attachments.download_url/1)
+
+    response = call(base, download, "attachment_download_url", %{uri: uri})
+    assert %{headers: %{"cache-control" => ["no-store"]}} = response
+    assert %{"url" => url, "expires_in" => 300} = value(response)
+    assert URI.parse(url).path == "/test-bucket/attachments/#{attachment.id}"
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> download_id)
+    assert %{status: 401} = call(base, download, "attachment_download_url", %{uri: uri})
+  end
+
+  test "MCP responses are not published as endpoint telemetry; other API responses are", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+    {_id, token} = issue(base, agent, ["tool:attachment_download_url"])
+    attachment = insert(:attachment)
+    uri = "rinto://attachment/#{attachment.id}"
+    listener = self()
+
+    # The endpoint skips Plug.Telemetry for /mcp so a signed URL in a response
+    # body never reaches event metadata. Listen for what does get published.
+    :telemetry.attach(
+      "credential-http-endpoint-telemetry",
+      [:phoenix, :endpoint, :stop],
+      fn _event, _measurements, metadata, _config ->
+        send(listener, {:endpoint_stop, metadata.conn.request_path})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("credential-http-endpoint-telemetry") end)
+
+    expect(RintoPMO.AttachmentsMock, :get_attachment!, &RintoPMO.Attachments.get_attachment!/1)
+    expect(RintoPMO.AttachmentsMock, :download_url, &RintoPMO.Attachments.download_url/1)
+
+    assert %{status: 200} = mcp(base, token, "tools/list")
+    assert %{status: 200} = call(base, token, "attachment_download_url", %{uri: uri})
+
+    # Telemetry fires before the adapter sends the response, so the silence
+    # is already complete once the client has the answer.
+    refute_received {:endpoint_stop, _path}
+
+    # Control: the same listener does see a request that goes through the plug.
+    assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
+    assert_received {:endpoint_stop, "/api/v1/actors/me"}
+  end
+
+  test "MCP JSON uploads accept exactly 20 MB decoded and refuse one byte more", %{base: base} do
+    agent = insert(:multica_agent)
+    {_id, token} = issue(base, agent, ["tool:attachment_upload"])
+    bytes = ImageFixtures.png_of_size(@image_limit)
+    expect_one_image_write(bytes)
+
+    exact = Base.encode64(bytes)
+    assert byte_size(exact) == 26_666_668
+
+    assert %{"attachment" => %{"byte_size" => @image_limit, "mime_type" => "image/png"}} =
+             value(call(base, token, "attachment_upload", %{content_base64: exact}))
+
+    oversize = Base.encode64(ImageFixtures.png_of_size(@image_limit + 1))
+    assert byte_size(oversize) == byte_size(exact)
+
+    assert %{
+             status: 200,
+             body: %{"result" => %{"isError" => true, "content" => [%{"text" => error}]}}
+           } =
+             call(base, token, "attachment_upload", %{content_base64: oversize})
+
+    assert error =~ "413 (image_too_large)"
+    assert error =~ "byte_size: 20000001"
+    assert error =~ "limit: 20000000"
+  end
+
+  test "REST multipart uploads accept exactly 20 MB and refuse one byte more", %{base: base} do
+    bytes = ImageFixtures.png_of_size(@image_limit)
+    expect_one_image_write(bytes)
+
+    assert %{
+             status: 201,
+             body: %{"data" => %{"byte_size" => @image_limit, "mime_type" => "image/png"}}
+           } =
+             multipart_upload(base <> "/api/v1/attachments", bytes)
+
+    assert %{
+             status: 413,
+             body: %{
+               "error" => "image_too_large",
+               "details" => %{"byte_size" => 20_000_001, "limit" => @image_limit}
+             }
+           } =
+             multipart_upload(
+               base <> "/api/v1/attachments",
+               ImageFixtures.png_of_size(@image_limit + 1)
+             )
+  end
+
+  test "larger envelopes are confined to the upload route and parser combinations", %{base: base} do
+    too_big = :binary.copy("x", 8_000_001)
+
+    assert %{status: 413} =
+             Req.post!(base <> "/api/v1/attachments", json: %{oversize: too_big}, retry: false)
+
+    # Use the real parser with a raw body but no socket: a server can close a
+    # streaming client before that client has sent the final multipart boundary.
+    body =
+      Enum.join(
+        [
+          "--boundary",
+          ~s(Content-Disposition: form-data; name="file"; filename="image.png"),
+          "",
+          too_big,
+          "--boundary--",
+          ""
+        ],
+        "\r\n"
+      )
+
+    for path <- ["/api/v1/projects", "/mcp"] do
+      assert_error_sent 413, fn ->
+        build_conn()
+        |> put_req_header("content-type", "multipart/form-data; boundary=boundary")
+        |> post(path, body)
+      end
+    end
   end
 
   test "MCP-saved Sketchbook designs reach the web reader and the previous draft remains readable",
@@ -478,6 +638,29 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{body: %{"tokens" => [%{"status" => "actor_unavailable"}]}} =
              web(base, :get, @management)
+  end
+
+  defp expect_one_image_write(bytes) do
+    Req.Test.set_req_test_to_shared()
+    Req.Test.verify_on_exit!()
+    expect(AttachmentsMock, :create_attachment, 2, &Attachments.create_attachment/1)
+    digest = :crypto.hash(:sha256, bytes)
+
+    Req.Test.expect(Storage, fn conn ->
+      assert conn.method == "PUT"
+      assert {:ok, uploaded, conn} = Plug.Conn.read_body(conn, length: @image_limit)
+      assert byte_size(uploaded) == @image_limit
+      assert :crypto.hash(:sha256, uploaded) == digest
+      Plug.Conn.send_resp(conn, 200, "")
+    end)
+  end
+
+  defp multipart_upload(url, bytes) do
+    Req.post!(url,
+      headers: bearer(Actors.configured_token()),
+      form_multipart: [file: {bytes, filename: "upload.png", content_type: "image/png"}],
+      retry: false
+    )
   end
 
   defp issue(base, actor, keys) do

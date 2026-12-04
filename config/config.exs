@@ -139,10 +139,14 @@ config :rinto_pmo, RintoPMO.References.Resolver,
   max_excerpt_chars: 200
 
 config :rinto_pmo, RintoPMO.Attachments,
-  # Where uploaded image bytes live is set at runtime from RINTO_STORAGE_ROOT.
-  # It must differ by machine and must never be baked into a release.
-  max_bytes: 4_500_000,
+  max_bytes: 20_000_000,
   max_dimension: 8_000
+
+# A 20,000,000-byte image becomes 26,666,668 Base64 characters. Both
+# route-specific HTTP limits include room for their respective envelopes.
+config :rinto_pmo_web,
+  mcp_json_body_limit: 30_000_000,
+  attachment_multipart_body_limit: 22_000_000
 
 config :rinto_pmo, RintoPMO.OSProcess,
   # Seconds between SIGTERM and SIGKILL when stopping a child.

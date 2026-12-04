@@ -20,8 +20,10 @@ defmodule RintoPMO.Attachments do
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback get_attachment!(UUIDv7.t()) :: Attachment.t()
     @callback delete_attachment(Attachment.t()) ::
-                {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()}
+                {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback read_attachment(Attachment.t()) :: {:ok, binary()} | {:error, atom(), map()}
+    @callback download_url(Attachment.t()) ::
+                {:ok, String.t(), pos_integer()} | {:error, atom(), map()}
   end
 
   @behaviour Behaviour
@@ -33,7 +35,7 @@ defmodule RintoPMO.Attachments do
   `path` (a file already on disk, which is what a multipart upload gives us) or
   `content`.
 
-  The row is written only after the bytes are safely on disk, so a failed write
+  The row is written only after S3 accepts the bytes, so a failed write
   leaves no attachment pointing at nothing. The reverse -- bytes with no row --
   is possible and harmless: they are unreferenced and collectable.
   """
@@ -56,14 +58,26 @@ defmodule RintoPMO.Attachments do
   @doc """
   Deletes the row and its bytes.
 
-  The blob goes after the row so a crash in between leaves an orphaned file
-  rather than a row whose bytes have vanished.
+  Roll back the metadata deletion if S3 is unavailable, so it can be retried.
   """
   @impl true
   def delete_attachment(%Attachment{} = attachment) do
-    with {:ok, deleted} <- Repo.delete(attachment) do
-      _ = Storage.delete(attachment.id)
-      {:ok, deleted}
+    result =
+      Repo.transaction(fn ->
+        with {:ok, deleted} <- Repo.delete(attachment),
+             :ok <- Storage.delete(attachment.id) do
+          deleted
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+
+    case result do
+      {:error, reason} when is_atom(reason) ->
+        {:error, :attachment_undeletable, %{"reason" => to_string(reason)}}
+
+      other ->
+        other
     end
   end
 
@@ -74,6 +88,15 @@ defmodule RintoPMO.Attachments do
   def read_attachment(%Attachment{} = attachment) do
     case Storage.read(attachment.id) do
       {:ok, bytes} -> {:ok, bytes}
+      {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
+    end
+  end
+
+  @doc "Returns a temporary, read-only download URL for a stored attachment."
+  @impl true
+  def download_url(%Attachment{} = attachment) do
+    case Storage.download_url(attachment.id, attachment.mime_type) do
+      {:ok, _, _} = signed -> signed
       {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
     end
   end
@@ -157,14 +180,14 @@ defmodule RintoPMO.Attachments do
       })
 
     if changeset.valid? do
-      write_then_insert(id, bytes, changeset)
+      write_then_insert(id, bytes, info.mime_type, changeset)
     else
       {:error, changeset}
     end
   end
 
-  defp write_then_insert(id, bytes, changeset) do
-    case Storage.write(id, bytes) do
+  defp write_then_insert(id, bytes, mime_type, changeset) do
+    case Storage.write(id, bytes, mime_type) do
       :ok ->
         case Repo.insert(changeset) do
           {:ok, attachment} ->

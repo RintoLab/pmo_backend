@@ -12,10 +12,10 @@ cat > "${tmp}/valid" <<'EOF'
 DATABASE_URL=ecto://user:pass@db/app
 SECRET_KEY_BASE=with spaces and = signs
 RINTO_TOKEN=token
-RINTO_STORAGE_ROOT=/apps/pmo_attachments
+RINTO_S3_BUCKET=pmo
 EOF
 bash "${root}/validate_env.sh" "${tmp}/valid" \
-  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_STORAGE_ROOT
+  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_S3_BUCKET
 
 for invalid in leading-space-comment whitespace-only export missing-equals bad-key; do
   case "${invalid}" in
@@ -36,10 +36,10 @@ DATABASE_URL=first
 DATABASE_URL=
 SECRET_KEY_BASE=secret
 RINTO_TOKEN=token
-RINTO_STORAGE_ROOT=/apps/pmo_attachments
+RINTO_S3_BUCKET=pmo
 EOF
 if bash "${root}/validate_env.sh" "${tmp}/duplicate-empty" \
-  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_STORAGE_ROOT >/dev/null 2>&1; then
+  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_S3_BUCKET >/dev/null 2>&1; then
   echo "accepted a required key whose final value is empty" >&2
   exit 1
 fi

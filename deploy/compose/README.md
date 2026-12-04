@@ -1,6 +1,6 @@
 # PMO：从原生服务迁移至 Compose
 
-`compose.yaml` 是前后端共同的部署入口，无源码挂载、开发服务器或构建步骤。`api` 运行 Phoenix release，`web` 运行 Nginx 静态站点并按服务名代理 `/api/` 和 `/socket`。保留已有外部 PostgreSQL（含 pgvector）及附件目录，不把数据库搬进新卷。两个 origin 默认仅发布到宿主机回环；TLS、域名、访问控制仍在可信前置代理。Gitea Actions 按下文的分支和标签规则自动构建并推送镜像；镜像发布不触发 Compose 部署或切换线上。
+`compose.yaml` 是前后端共同的部署入口，无源码挂载、开发服务器或构建步骤。`api` 运行 Phoenix release，`web` 运行 Nginx 静态站点并按服务名代理 `/api/` 和 `/socket`。保留已有外部 PostgreSQL（含 pgvector），附件使用私有 S3 桶，不把数据库搬进新卷。两个 origin 默认仅发布到宿主机回环；TLS、域名、访问控制仍在可信前置代理。Gitea Actions 按下文的分支和标签规则自动构建并推送镜像；镜像发布不触发 Compose 部署或切换线上。
 
 ## 构建与隔离复验
 
@@ -13,7 +13,7 @@ docker build -t pmo-frontend:trial ../pmo_frontend
 deploy/compose/smoke.sh pmo-backend:trial pmo-frontend:trial
 ```
 
-冒烟使用随机 project、私网、合成凭据、临时附件目录和一次性 pgvector 卷，不发布端口。它执行与发布相同的迁移和初始化，验证健康的 `web` 返回符合预期的 `/config.json`，且后端专用变量未进入 `web` 或其 JSON。修改前端允许域名后，只重建 `web`，验证镜像未换、`api` 和 `db` 未重建且 JSON 已更新。最后经 web 代理鉴权、上传 PNG，删除并重建服务及网络，核对原附件 ID 和下载字节。脚本不打印配置正文或展开的 env；退出仅清理该测试实例。不要将该测试的 DB overlay 或 `down -v` 用于正式部署。
+冒烟使用随机 project、私网、合成凭据、临时 S3Mock 桶和一次性 pgvector 卷，不发布端口。它执行与发布相同的迁移和初始化，验证健康的 `web` 返回符合预期的 `/config.json`，且后端专用变量未进入 `web` 或其 JSON。修改前端允许域名后，只重建 `web`，验证镜像未换、`api` 和 `db` 未重建且 JSON 已更新。最后经 web 代理鉴权、上传 PNG，删除并重建服务及网络，核对原附件 ID 和下载字节。脚本不打印配置正文或展开的 env；退出仅清理该测试实例。不要将该测试的 DB overlay 或 `down -v` 用于正式部署。
 
 ## Gitea Actions：只构建和推送镜像
 
@@ -33,7 +33,7 @@ Actions 不连目标机、不执行部署或数据库迁移，也不发送通知
 | 位置 | 配置 | 用途 |
 |---|---|---|
 | 两仓 `build` job 的打包并推送步骤 | 复用现有 Actions Variable `PACKAGE_PUBLISH_USER` 和 Actions Secret `PACKAGE_PUBLISH_TOKEN`，不新增 PMO 专用凭据 | 发布服务帐号及其 token 需已有对应容器包的写权限（`write:package`），后端打包仍需读取基础镜像 `rinto/node`（前端打包不拉取编译镜像）。编译、测试不接收这些凭据 |
-| 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端与前端各自的运行环境文件、密钥和附件路径 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
+| 目标机（不放入 Actions） | 只读 Gitea 包凭据、`/etc/pmo-compose/deploy.env`、后端与前端各自的运行环境文件、密钥和 S3 配置 | 由操作员预配并校验；以部署帐号在其 Docker 凭据存储中登录 `gitea.kenton.wang`，不要把具有推送权限的 token 复制到目标机 |
 
 合并前确认两仓均能继承 Rinto 组织的发布配置，且没有同名仓库配置覆盖；若配置不可用，打包步骤在登录前报错，不使用宿主机登录或 Actions 内建 token。
 
@@ -80,7 +80,7 @@ dc config -q &&
 
 1. 将 `deploy/compose/deploy.env.example` 复制为部署目录中的 `deploy.env`，填写两个**已验证且不可变**的镜像引用（推荐 `registry/path@sha256:…`）。记录成对的前后端 Git SHA、镜像 digest、配置版本和备份位置。正常应用不需要访问镜像仓库的凭据。
 2. `PMO_BACKEND_ENV` 是主机上的受限文件（部署用户可读、0600），不是构建参数。从当前受保护的配置源（原生部署为 `/etc/pmo_backend/env`）交付 `KEY=value`，无 `export`、引号或 shell 展开；美元符号按字面保留。保留 `DATABASE_URL`、`SECRET_KEY_BASE`、`RINTO_TOKEN`；如果原来设置了 `RINTO_WEBHOOK_SECRET_KEY_BASE`，沿用原值。保持 PHX_HOST 为 API/MCP 域名、BROWSER_ORIGINS 为允许的浏览器 origin。核对原有 AI、Multica、webhook 与连接池等配置，见 `config/runtime.exs`、`deploy/nacos-config.example.env`。不要打印 `docker compose config` 渲染结果、容器 env 或将其附在工单中；Docker 管理员可以读取容器凭据。
-3. `DATABASE_URL` 必须**从容器内可达**，不能沿用指向容器自身的 `localhost`；检查 DNS、TLS、pg_hba 和角色权限。数据库须预先存在并能使用所需扩展。`PMO_ATTACHMENTS` 填原 `RINTO_STORAGE_ROOT` 对应的绝对目录，不要新建空目录替代存量数据。容器内路径固定为 `/var/lib/pmo/attachments`。`PMO_UID`/`PMO_GID` 应匹配原服务账户的数值 ID 或授予等价的最小读写权限；不要给附件目录全局写权限。
+3. `DATABASE_URL` 必须**从容器内可达**，不能沿用指向容器自身的 `localhost`；检查 DNS、TLS、pg_hba 和角色权限。数据库须预先存在并能使用所需扩展。在后端 env 设置 `RINTO_S3_ENDPOINT`（支持 path-style 的 HTTP(S) 服务地址，不含桶名）、`RINTO_S3_REGION`、`RINTO_S3_BUCKET`、`RINTO_S3_ACCESS_KEY_ID`、`RINTO_S3_SECRET_ACCESS_KEY`。预建私有桶，仅授权后端对 `attachments/*` 读、写和删除。切换不迁移旧附件，也不会自动清空历史记录或文件。MCP 签发地址在生产环境必须是 HTTPS，未设置 `RINTO_S3_DOWNLOAD_ENDPOINT` 时回退到内部端点。内部端点使用 HTTP 或客户端无法访问时，须另配客户端可访问的同桶 path-style HTTPS 下载地址；代理须保留签名请求的 Host、路径及查询串。代理不得缓存 MCP 下载换链响应或记录签名查询串。
 4. 新部署不挂载飞书密钥。若库里已有旧 bot 或扫码会话，在常规数据库准备后、启动应用前，执行[飞书凭据离线转换及验证](../notify-relay.md#已有飞书凭据升级与回退-rinto-75)。原密钥只在一次性命令中挂载，留存受限备份。镜像已带 Node 和锁定的监听器 SDK。开放可信入口前确认外部不能访问通知路径。
 5. 从 `deploy/compose/frontend.env.example` 单独准备 `frontend.env`（部署用户可读、0600）。和后端一样，使用 raw `KEY=value`：不加 `export`、引号或 shell 展开。`web` **只读取这一份 env**。使用支持新契约的前端镜像（RINTO-76 或更新）：镜像启动时按白名单生成浏览器读取的 `/config.json`，不手写或挂载 JS/JSON。只设置实际需要的 `RESOURCE_LINK_ALLOWED_HOSTS`（逗号分隔的 hostname）和已提供给受信浏览器的 `API_TOKEN`（如无需鉴权则留空）；API `/api/v1` 和 WebSocket `/socket` 默认同源。JSON 对原入口的访问者可见，不能放私密后端 env 或任何数据库、Multica、AI、通知凭据。迁移时仅从经核对的旧浏览器配置保留原允许域名及现有浏览器令牌；若旧站需要跨源地址或不能保持同一访问边界，先停止切换，不放宽入口权限。
 
@@ -107,7 +107,6 @@ dc config -q &&
    dc config -q &&
      dc pull &&
      bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN &&
-     dc run --rm --no-deps -T api sh -ec 'test -r "$RINTO_STORAGE_ROOT" && test -w "$RINTO_STORAGE_ROOT" && test -x "$RINTO_STORAGE_ROOT"' &&
      dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh
    ```
 
@@ -119,7 +118,7 @@ dc config -q &&
    ```
 
    **任一步失败即停，不执行下一步或开放流量**。等待超时按上文的更新与回退流程排查。准备命令只运行一次，依次执行 release 的迁移、默认用户/项目及提示词初始化，不随容器每次启动执行。`api` 健康检查用配置的 token 读取 `/api/v1/actors/me`，会发现数据库、缺失用户及鉴权故障；`web` 检查首页及镜像生成的 `/config.json` 可读。
-4. 在受限入口配置前置代理：前端域名 → `127.0.0.1:${PMO_WEB_PORT}`；原 API 域名（**包括 `/mcp`**）→ `127.0.0.1:${PMO_API_PORT}`，保留正确 Host。代理必须覆盖不可信转发头并传递真实协议、允许 WebSocket Upgrade。若代理不在同一主机，先设计受限的私网监听/ACL，不直接改成公网发布。避免与原 Nginx 端口冲突，不要为切换单个站点停止共享代理。核对 SPA 深链、浏览器配置、鉴权 API、通道握手、MCP、历史数据与附件下载及已启用的集成。确认无误再开放写流量。
+4. 在受限入口配置前置代理：前端域名 → `127.0.0.1:${PMO_WEB_PORT}`；原 API 域名（**包括 `/mcp`**）→ `127.0.0.1:${PMO_API_PORT}`，保留正确 Host。代理必须覆盖不可信转发头并传递真实协议、允许 WebSocket Upgrade。单张附件原图上限为 20,000,000 字节。前置代理应仅放宽 `POST /mcp` JSON 到至少 30,000,000 字节、`POST /api/v1/attachments` multipart 到至少 22,000,000 字节（Nginx 的 `client_max_body_size` 接受这些十进制字节值）；经网页代理上传还须使用包含 22,000,000 字节位置级限制的前端镜像。其他路由保留原限制。若代理不在同一主机，先设计受限的私网监听/ACL，不直接改成公网发布。避免与原 Nginx 端口冲突，不要为切换单个站点停止共享代理。核对 SPA 深链、浏览器配置、鉴权 API、通道握手、MCP、历史数据与附件下载及已启用的集成。确认无误再开放写流量。
 
 ## 回退
 

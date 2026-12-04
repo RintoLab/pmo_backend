@@ -36,14 +36,14 @@ config :rinto_pmo, :injectors,
   search: RintoPMO.SearchMock,
   holidays: RintoPMO.Calendar.HolidaysMock
 
-# Uploads land in a scratch directory: tests write real files, and the project
-# tree should not collect them.
-config :rinto_pmo, RintoPMO.Attachments,
-  root:
-    Path.join(
-      System.tmp_dir!(),
-      "rinto-pmo-attachments-test#{System.get_env("MIX_TEST_PARTITION")}"
-    )
+config :rinto_pmo, RintoPMO.Attachments.Storage,
+  endpoint: "https://s3.example.test",
+  download_endpoint: "https://download.example.test",
+  bucket: "test-bucket",
+  region: "us-east-1",
+  access_key_id: "test-key",
+  secret_access_key: "test-secret",
+  req_options: [plug: {Req.Test, RintoPMO.Attachments.Storage}]
 
 # Shorter SIGTERM grace so kill/stop tests finish quickly.
 config :rinto_pmo, RintoPMO.OSProcess, kill_timeout: 1, drain_timeout: 25
