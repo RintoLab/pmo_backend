@@ -3,7 +3,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   use RintoPMO, :context
 
   alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, SemanticRead}
-  alias RintoPMO.{Search, Utils}
+  alias RintoPMO.Utils
 
   @dimensions 1024
   @recall_limit 50
@@ -30,6 +30,25 @@ defmodule RintoPMO.Knowledge.FactIndex do
       length(rows) == @worker_batch_size -> :full
       rows == [] -> :empty
       true -> :done
+    end
+  end
+
+  def fill_revision(id) do
+    row =
+      from(r in FactRevision, where: r.id == ^id)
+      |> missing()
+      |> index_rows()
+      |> Repo.one()
+
+    case row do
+      nil ->
+        :ok
+
+      row ->
+        case record_embedding(row, embed(row.text)) do
+          :ok -> :ok
+          :error -> {:error, :fact_embedding_unavailable}
+        end
     end
   end
 
@@ -65,6 +84,36 @@ defmodule RintoPMO.Knowledge.FactIndex do
     end
   end
 
+  # Unlike the retired search interface, v2 reads never create fact vectors.
+  def search_visible(visible, query, limit) do
+    if Repo.exists?(visible) do
+      with :ok <- index_ready(visible),
+           {:ok, vector} <- query_vector(query) do
+        rank_current(visible, query, vector, limit, 1)
+      end
+    else
+      {:ok, []}
+    end
+  end
+
+  defp index_ready(visible) do
+    case Repo.one(
+           visible
+           |> missing()
+           |> order_by([r], desc_nulls_last: r.embedding_retry_at)
+           |> limit(1)
+           |> select([r], {r.id, r.embedding_retry_at})
+         ) do
+      nil ->
+        :ok
+
+      {_, retry_at} ->
+        if retry_at && DateTime.after?(retry_at, DateTime.utc_now()),
+          do: unavailable(:fact_embedding),
+          else: updating()
+    end
+  end
+
   def temporary_skill(label_id, query),
     do: effective(label_id) |> SemanticRead.markdown(query, :fact)
 
@@ -87,17 +136,17 @@ defmodule RintoPMO.Knowledge.FactIndex do
     |> select([revision, fact], %{
       id: fact.id,
       version: revision.id,
-      confirmed_at: revision.confirmed_at,
+      confirmed_at: revision.reviewed_at,
       embedding: revision.embedding,
-      subject: fact.subject,
-      applies_to: fact.applies_to,
+      subject: revision.subject,
+      applies_to: revision.applies_to,
       statement: revision.statement,
       text:
         fragment(
           "concat_ws(E'\\n\\n', ?, CASE WHEN btrim(?) <> '' THEN ? END, ?)",
-          fact.subject,
-          fact.applies_to,
-          fact.applies_to,
+          revision.subject,
+          revision.applies_to,
+          revision.applies_to,
           revision.statement
         )
     })
@@ -129,25 +178,45 @@ defmodule RintoPMO.Knowledge.FactIndex do
     revision.id |> then(&Repo.get!(FactRevision, &1)) |> status()
   end
 
-  defp current do
+  def filter_labels(query, nil), do: query
+
+  def filter_labels(query, {"any", ids}) do
+    bound = from b in FactLabel, where: b.label_id in ^ids, select: b.fact_id
+    where(query, [_r, f], f.id in subquery(bound))
+  end
+
+  def filter_labels(query, {"all", ids}) do
+    count = length(ids)
+
+    bound =
+      from b in FactLabel,
+        where: b.label_id in ^ids,
+        group_by: b.fact_id,
+        having: count(b.label_id) == ^count,
+        select: b.fact_id
+
+    where(query, [_r, f], f.id in subquery(bound))
+  end
+
+  def current do
     from r in FactRevision,
       join: f in Fact,
       on: f.id == r.fact_id and f.current_revision_id == r.id,
-      where: is_nil(f.archived_at)
+      where: is_nil(f.archived_at) and r.status == :confirmed
   end
 
   defp missing(query), do: where(query, [revision], is_nil(revision.embedding))
 
   defp index_rows(query) do
-    select(query, [revision, fact], %{
+    select(query, [revision], %{
       id: revision.id,
       embedding_failures: revision.embedding_failures,
       embedding_retry_at: revision.embedding_retry_at,
       text:
         fragment(
           "concat_ws(E'\\n\\n', ?, ?, ?)",
-          fact.subject,
-          fact.applies_to,
+          revision.subject,
+          revision.applies_to,
           revision.statement
         )
     })
@@ -269,23 +338,27 @@ defmodule RintoPMO.Knowledge.FactIndex do
 
   defp rank_current(visible, query, vector, limit, retries) do
     with {:ok, candidates} <- snapshot(visible, vector),
-         {:ok, ranked} <- Search.score_candidates(query, candidates),
-         true <- complete_ranking?(ranked, candidates),
+         {:ok, ranked} <- SemanticRead.rerank(query, candidates),
          {:ok, latest} <- snapshot(visible, vector) do
       cond do
-        latest == candidates -> {:ok, ranked |> Enum.take(limit) |> Enum.map(&search_result/1)}
-        retries > 0 -> rank_current(visible, query, vector, limit, retries - 1)
-        true -> updating()
+        latest == candidates ->
+          {:ok,
+           ranked
+           |> Enum.sort_by(&{-&1.score, &1.id})
+           |> Enum.take(limit)
+           |> Enum.map(&search_result/1)}
+
+        retries > 0 ->
+          rank_current(visible, query, vector, limit, retries - 1)
+
+        true ->
+          updating()
       end
     else
       {:error, :fact_index_updating} = error -> error
       {:error, :ai_unavailable, _details} = error -> error
       _ -> unavailable(:rerank)
     end
-  end
-
-  defp complete_ranking?(ranked, candidates) do
-    Enum.sort(Enum.map(ranked, & &1.id)) == Enum.sort(Enum.map(candidates, & &1.id))
   end
 
   # Both readiness and recall are evaluated by the same statement. The outer
@@ -309,8 +382,8 @@ defmodule RintoPMO.Knowledge.FactIndex do
       |> index_rows()
       |> select_merge([revision, fact], %{
         fact_id: fact.id,
-        subject: fact.subject,
-        applies_to: fact.applies_to,
+        subject: revision.subject,
+        applies_to: revision.applies_to,
         statement: revision.statement,
         distance: fragment("? <=> ?", revision.embedding, ^vector)
       })

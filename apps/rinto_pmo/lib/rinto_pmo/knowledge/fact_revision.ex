@@ -5,12 +5,16 @@ defmodule RintoPMO.Knowledge.FactRevision do
   schema "fact_revisions" do
     field :fact_id, UUIDv7
     field :base_revision_id, UUIDv7
+    field :status, Ecto.Enum, values: [:pending, :confirmed, :rejected], default: :pending
+    field :subject, :string
+    field :applies_to, :string
+    field :snapshot_backfilled, :boolean, default: false
     field :statement, :string
     field :evidence, :string
     field :proposed_at, :utc_datetime_usec
     field :proposed_via, :map
-    field :confirmed_at, :utc_datetime_usec
-    field :confirmed_by, UUIDv7
+    field :reviewed_at, :utc_datetime_usec
+    field :reviewed_by, UUIDv7
 
     field :embedding, Pgvector.Ecto.Vector
     field :embedding_failures, :integer, default: 0

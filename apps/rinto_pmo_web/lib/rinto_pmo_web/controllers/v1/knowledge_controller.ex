@@ -5,8 +5,8 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.Plugs.KnowledgeApprovalCaller
 
-  # These three routes share the domain commands with MCP. All other Web
-  # access to knowledge uses the read-only library projection.
+  # Existing bot proofs authorize only their recorded confirmation; the
+  # version read and new review actions use the bearer path.
   def action(conn, _opts) do
     operation = action_name(conn)
 
@@ -18,7 +18,7 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
   end
 
   defp params(conn) do
-    if Map.has_key?(conn.body_params, "id") do
+    if Enum.any?(Map.keys(conn.path_params), &Map.has_key?(conn.body_params, &1)) do
       Input.invalid(:fields, "must not repeat path parameters")
     else
       {:ok, Map.merge(conn.body_params, conn.path_params)}

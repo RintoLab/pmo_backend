@@ -735,7 +735,89 @@ paths:
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Stale revision or archived fact."
+          description: "Wrong base, revision no longer reviewable, or fact archived. Revision conflicts include live current_revision_id and pending_revision_id, revision_id and classification."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /facts/{id}/revisions/{revision_id}/approval:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: "readFactRevisionApproval"
+      summary: "Classify the target revision against live fact pointers"
+      security: [{ActorToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/KnowledgeRecordId'}
+        - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: "Exact revision and its live classification, independent of notification delivery order."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactApproval"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /facts/{id}/reject:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "rejectFactRevision"
+      summary: "Reject the exact currently reviewable revision without moving the confirmed pointer"
+      security: [{ActorToken: []}]
+      parameters: [{$ref: '#/components/parameters/KnowledgeRecordId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision_id: {type: string, format: uuid}
+              required: [revision_id]
+              additionalProperties: false
+      responses:
+        "200":
+          description: "Rejected; repeating the same decision preserves attribution and time."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactDecision"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Revision no longer reviewable, or fact archived."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /facts/{id}/explorations:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "requestFactExploration"
+      summary: "Queue exploration of a reviewable revision without pausing approval"
+      security: [{ActorToken: []}]
+      parameters: [{$ref: '#/components/parameters/KnowledgeRecordId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision_id: {type: string, format: uuid}
+                request_id: {type: string, minLength: 1, maxLength: 128, description: "Idempotency key within the fact (128 UTF-8 bytes)."}
+                question: {type: string, minLength: 1, maxLength: 8192, description: "Research question (8192 UTF-8 bytes)."}
+              required: [revision_id, request_id, question]
+              additionalProperties: false
+      responses:
+        "200":
+          description: "Durable exploration request and revision pointers at the time of the request."
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/KnowledgeFactVersion'}
+                  - type: object
+                    properties:
+                      exploration_request_id: {type: string, format: uuid}
+                      base_revision_id: {type: string, format: uuid, nullable: true}
+                      question: {type: string}
+                    required: [exploration_request_id, base_revision_id, question]
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Revision no longer reviewable, fact archived, or request_id reused with different parameters."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /knowledge-library:
@@ -6612,15 +6694,52 @@ components:
                   latest_content_seq: {"type": "integer", "minimum": 1}
                   review_needed: {"type": "boolean"}
                 required: ["habit_id", "content_seq", "fully_covered", "latest_content_seq", "review_needed"]
-    KnowledgeFactConfirmation:
-      type: "object"
+    KnowledgeFactVersion:
+      type: object
       properties:
-        fact_id: {"type": "string", "format": "uuid"}
-        current_revision_id: {"type": "string", "format": "uuid"}
-        confirmed_at: {"type": "string", "format": "date-time"}
-        confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
-        status: {"$ref": "#/components/schemas/KnowledgeConfirmationStatus"}
-      required: ["fact_id", "current_revision_id", "confirmed_at", "confirmed_by", "status"]
+        fact_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        current_revision_id: {type: string, format: uuid, nullable: true}
+        pending_revision_id: {type: string, format: uuid, nullable: true}
+      required: [fact_id, revision_id, current_revision_id, pending_revision_id]
+    KnowledgeFactDecision:
+      allOf:
+        - {$ref: '#/components/schemas/KnowledgeFactVersion'}
+        - type: object
+          properties:
+            reviewed_at: {type: string, format: date-time}
+            reviewed_by: {type: string, format: uuid, nullable: true}
+            status: {type: string, enum: [confirmed, already_confirmed, rejected]}
+          required: [reviewed_at, reviewed_by, status]
+    KnowledgeFactConfirmation:
+      allOf:
+        - {$ref: '#/components/schemas/KnowledgeFactDecision'}
+        - type: object
+          properties:
+            confirmed_at: {type: string, format: date-time}
+            confirmed_by: {type: string, format: uuid, nullable: true}
+          required: [confirmed_at, confirmed_by]
+    KnowledgeFactApproval:
+      allOf:
+        - {$ref: '#/components/schemas/KnowledgeFactVersion'}
+        - type: object
+          properties:
+            base_revision_id: {type: string, format: uuid, nullable: true}
+            status: {type: string, enum: [pending, confirmed, rejected]}
+            classification: {type: string, enum: [current_pending, current_confirmed, historical_confirmed, superseded, rejected]}
+            reviewable: {type: boolean}
+            subject: {type: string}
+            applies_to: {type: string, nullable: true}
+            statement: {type: string}
+            evidence: {type: string, nullable: true}
+            proposed_at: {type: string, format: date-time}
+            proposed_via: {$ref: '#/components/schemas/KnowledgeAudit'}
+            proposed_by: {type: string, format: uuid, nullable: true}
+            reviewed_at: {type: string, format: date-time, nullable: true}
+            reviewed_by: {type: string, format: uuid, nullable: true}
+            archived_at: {type: string, format: date-time, nullable: true}
+            snapshot_backfilled: {type: boolean}
+          required: [base_revision_id, status, classification, reviewable, subject, applies_to, statement, evidence, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
     KnowledgeFactIndex:
       type: "object"
       properties:
@@ -6639,7 +6758,12 @@ components:
         proposed_via: {"$ref": "#/components/schemas/KnowledgeAudit"}
         confirmed_at: {"type": "string", "format": "date-time", "nullable": true}
         confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
-        state: {"type": "string", "enum": ["current", "pending", "historical", "stale"]}
+        state: {"type": "string", "enum": ["current", "pending", "historical", "stale", "rejected"]}
+        subject: {type: string}
+        applies_to: {type: string, nullable: true}
+        reviewed_at: {type: string, format: date-time, nullable: true}
+        reviewed_by: {type: string, format: uuid, nullable: true}
+        snapshot_backfilled: {type: boolean}
         index: {"$ref": "#/components/schemas/KnowledgeFactIndex"}
       required: ["id", "base_revision_id", "statement", "evidence", "proposed_at", "proposed_via", "confirmed_at", "confirmed_by", "state", "index"]
     KnowledgeFact:
