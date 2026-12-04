@@ -347,8 +347,10 @@ defmodule RintoPMOWeb.Router do
   # 401, hiding the `WWW-Authenticate` challenge MCP clients look for. The
   # server uses the fresh request grant projected by CredentialIngress. Match
   # the path exactly rather than forwarding the retired toolset subpaths.
+  @mcp_json_limit Application.compile_env!(:rinto_pmo_web, :mcp_json_body_limit)
   match :*, "/mcp", RintoPMOWeb.MCP.Servers.All,
     path: "/mcp",
+    max_body_bytes: @mcp_json_limit,
     auth_assigns: [:mcp_authorization],
     allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
 end

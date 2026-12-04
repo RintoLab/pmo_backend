@@ -67,7 +67,8 @@ defmodule RintoPMOWeb.MCP.AttachmentToolsTest do
   test "rejects malformed base64, oversize encoded content, and non-images without storing a row" do
     assert upload_refusal("!not base64!") =~ "(bad_request)"
 
-    oversize = :binary.copy(<<0>>, Attachments.max_bytes() + 1)
+    # 20,000,001 bytes still have the same padded Base64 length as the limit.
+    oversize = :binary.copy("x", Attachments.max_bytes() + 2)
     assert upload_refusal(Base.encode64(oversize)) =~ "(image_too_large)"
 
     expect(AttachmentsMock, :create_attachment, &Attachments.create_attachment/1)

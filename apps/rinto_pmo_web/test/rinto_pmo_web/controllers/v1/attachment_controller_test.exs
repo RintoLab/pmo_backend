@@ -57,7 +57,7 @@ defmodule RintoPMOWeb.V1.AttachmentControllerTest do
 
     test "reports an oversize image as 413", %{conn: conn} do
       expect(AttachmentsMock, :create_attachment, fn _attrs ->
-        {:error, :image_too_large, %{"limit" => 4_500_000}}
+        {:error, :image_too_large, %{"limit" => 20_000_000}}
       end)
 
       conn =
@@ -65,7 +65,7 @@ defmodule RintoPMOWeb.V1.AttachmentControllerTest do
           "file" => upload("huge.png", ImageFixtures.png())
         })
 
-      assert json_response(conn, 413)["details"]["limit"] == 4_500_000
+      assert json_response(conn, 413)["details"]["limit"] == 20_000_000
     end
   end
 

@@ -38,7 +38,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {404, "The proposal does not belong to this document.", %{proposal_ids: ["proposal-1"]}},
     image_too_large:
       {413, "The image exceeds the size accepted for inline use.",
-       %{byte_size: 9_000_000, limit: 4_500_000}},
+       %{byte_size: 20_000_001, limit: 20_000_000}},
     unsupported_image:
       {415, "The file is not an image format that can be sent to a model.",
        %{supported: ["image/png", "image/jpeg"]}},

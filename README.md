@@ -108,14 +108,19 @@ Grant `tool:attachment_upload` and/or `tool:attachment_download_url` on a
 and are not added to existing credentials automatically.
 
 - `attachment_upload` takes standard padded `content_base64` and optional
-  `filename`. It applies the same image format, size and dimension limits as
-  REST, credits the credential's actor, and returns `{uri, attachment}`. Use
-  the durable `rinto://attachment/<id>` URI in Markdown or other records.
+  `filename`. Like REST, it accepts images up to 20,000,000 bytes with neither
+  edge over 8,000 pixels. It credits the credential's actor and returns
+  `{uri, attachment}`. Use the durable `rinto://attachment/<id>` URI in Markdown
+  or other records.
 - `attachment_download_url` takes `uri` and returns `{url, expires_in}` (300
   seconds). It can resolve shared attachment references, not just one's own
   uploads. Anyone holding the URL can GET the bytes until it expires, even if
   the issuing credential is revoked in the meantime. Do not log or persist the
   URL; exchange the durable URI again when needed.
+
+A 20,000,000-byte image encodes to 26,666,668 Base64 characters. The complete
+`POST /mcp` JSON envelope is capped at 30,000,000 bytes. The REST
+`POST /api/v1/attachments` multipart envelope is capped at 22,000,000 bytes.
 
 Downloads go directly to the private S3 bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
 if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP

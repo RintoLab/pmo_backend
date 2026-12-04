@@ -23,6 +23,18 @@ defmodule RintoPMO.ImageFixtures do
       chunk("IEND", "")
   end
 
+  @doc "A valid single-pixel PNG padded to an exact file size with a private ancillary chunk."
+  @spec png_of_size(pos_integer()) :: binary()
+  def png_of_size(size) do
+    header = chunk("IHDR", <<1::32, 1::32, 8, 6, 0, 0, 0>>)
+    pixels = chunk("IDAT", :zlib.compress(<<0, 0, 0, 0, 255>>))
+    ending = chunk("IEND", "")
+
+    padding = size - byte_size(@png_signature <> header <> pixels <> ending) - 12
+
+    @png_signature <> header <> pixels <> chunk("npAd", :binary.copy(<<0>>, padding)) <> ending
+  end
+
   @doc """
   A JPEG carrying an APP0 segment ahead of the SOF0 that holds the dimensions,
   so the parser has to walk at least one segment to find them.

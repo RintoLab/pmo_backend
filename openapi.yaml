@@ -5131,8 +5131,9 @@ paths:
         PNG, JPEG, GIF, WebP.
 
 
-        Nothing is resized. An image over the pixel or byte limit is refused,
-        not shrunk, so downscale client-side before uploading; large images also
+        Each image may be up to 20,000,000 bytes, with neither edge over 8,000
+        pixels. The whole multipart request may be up to 22,000,000 bytes.
+        Nothing is resized; downscale client-side if needed. Large images also
         cost tokens on every turn they stay in the conversation.
       requestBody:
         $ref: "#/components/requestBodies/AttachmentCreate"

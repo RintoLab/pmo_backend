@@ -139,10 +139,14 @@ config :rinto_pmo, RintoPMO.References.Resolver,
   max_excerpt_chars: 200
 
 config :rinto_pmo, RintoPMO.Attachments,
-  # 4.5 MB becomes 6 MB in Base64. Leave room for the JSON-RPC envelope
-  # under the default 8 MB JSON body limit (Plug and the MCP transport).
-  max_bytes: 4_500_000,
+  max_bytes: 20_000_000,
   max_dimension: 8_000
+
+# A 20,000,000-byte image becomes 26,666,668 Base64 characters. Both
+# route-specific HTTP limits include room for their respective envelopes.
+config :rinto_pmo_web,
+  mcp_json_body_limit: 30_000_000,
+  attachment_multipart_body_limit: 22_000_000
 
 config :rinto_pmo, RintoPMO.OSProcess,
   # Seconds between SIGTERM and SIGKILL when stopping a child.

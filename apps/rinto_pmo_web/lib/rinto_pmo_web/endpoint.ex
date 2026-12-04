@@ -59,15 +59,48 @@ defmodule RintoPMOWeb.Endpoint do
 
   plug RintoPMOWeb.Plugs.NotifyRequest
 
-  plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
-    pass: ["*/*"],
-    json_decoder: Phoenix.json_library()
+  plug :parse_request_body
 
   plug Plug.MethodOverride
   plug Plug.Head
   plug Plug.Session, @session_options
   plug RintoPMOWeb.Router
+
+  @parser_options [pass: ["*/*"], json_decoder: Phoenix.json_library()]
+  @mcp_json_limit Application.compile_env!(:rinto_pmo_web, :mcp_json_body_limit)
+  @attachment_form_limit Application.compile_env!(
+                           :rinto_pmo_web,
+                           :attachment_multipart_body_limit
+                         )
+
+  @default_parsers Plug.Parsers.init(
+                     [parsers: [:urlencoded, :multipart, :json]] ++ @parser_options
+                   )
+  @mcp_parsers Plug.Parsers.init(
+                 [parsers: [:urlencoded, :multipart, {:json, length: @mcp_json_limit}]] ++
+                   @parser_options
+               )
+  @attachment_parsers Plug.Parsers.init(
+                        [
+                          parsers: [
+                            :urlencoded,
+                            {:multipart, length: @attachment_form_limit},
+                            :json
+                          ]
+                        ] ++
+                          @parser_options
+                      )
+
+  defp parse_request_body(%{method: "POST", request_path: "/mcp"} = conn, _opts),
+    do: Plug.Parsers.call(conn, @mcp_parsers)
+
+  defp parse_request_body(
+         %{method: "POST", path_info: ["api", "v1", "attachments"]} = conn,
+         _opts
+       ),
+       do: Plug.Parsers.call(conn, @attachment_parsers)
+
+  defp parse_request_body(conn, _opts), do: Plug.Parsers.call(conn, @default_parsers)
 
   # Plug.Telemetry observes resp_body before the adapter sends it. Credential
   # and signed download responses must not be published as event metadata.
