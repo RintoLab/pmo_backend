@@ -101,6 +101,27 @@ including their `review_id` field and error codes. New clients use `/api/v1/work
 
 For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
 
+### Image attachments over MCP
+
+Grant `tool:attachment_upload` and/or `tool:attachment_download_url` on a
+[scoped MCP credential](deploy/mcp-credentials.md). The grants are independent
+and are not added to existing credentials automatically.
+
+- `attachment_upload` takes standard padded `content_base64` and optional
+  `filename`. It applies the same image format, size and dimension limits as
+  REST, credits the credential's actor, and returns `{uri, attachment}`. Use
+  the durable `rinto://attachment/<id>` URI in Markdown or other records.
+- `attachment_download_url` takes `uri` and returns `{url, expires_in}` (300
+  seconds). It can resolve shared attachment references, not just one's own
+  uploads. Anyone holding the URL can GET the bytes until it expires, even if
+  the issuing credential is revoked in the meantime. Do not log or persist the
+  URL; exchange the durable URI again when needed.
+
+Downloads go directly to the private S3 bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
+if MCP clients cannot reach `RINTO_S3_ENDPOINT`. The alternate endpoint must
+support HTTPS and path-style signing for the same bucket; clients must use the
+returned URL without rewriting it.
+
 ### Workset static prototypes
 
 Worksets can also store and preview static website artifacts independently of

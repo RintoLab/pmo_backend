@@ -22,6 +22,8 @@ defmodule RintoPMO.Attachments do
     @callback delete_attachment(Attachment.t()) ::
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback read_attachment(Attachment.t()) :: {:ok, binary()} | {:error, atom(), map()}
+    @callback download_url(Attachment.t()) ::
+                {:ok, String.t(), pos_integer()} | {:error, atom(), map()}
   end
 
   @behaviour Behaviour
@@ -86,6 +88,15 @@ defmodule RintoPMO.Attachments do
   def read_attachment(%Attachment{} = attachment) do
     case Storage.read(attachment.id) do
       {:ok, bytes} -> {:ok, bytes}
+      {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
+    end
+  end
+
+  @doc "Returns a temporary, read-only download URL for a stored attachment."
+  @impl true
+  def download_url(%Attachment{} = attachment) do
+    case Storage.download_url(attachment.id, attachment.mime_type) do
+      {:ok, _, _} = signed -> signed
       {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
     end
   end

@@ -69,11 +69,11 @@ defmodule RintoPMOWeb.Endpoint do
   plug Plug.Session, @session_options
   plug RintoPMOWeb.Router
 
-  # Plug.Telemetry observes resp_body before the adapter sends it. The signing
-  # response must never be published as event metadata.
+  # Plug.Telemetry observes resp_body before the adapter sends it. Credential
+  # and signed download responses must not be published as event metadata.
   @request_telemetry Plug.Telemetry.init(event_prefix: [:phoenix, :endpoint])
   defp instrument_request(conn, _opts) do
-    if CredentialIngress.surface(conn) == :management do
+    if CredentialIngress.surface(conn) in [:management, :mcp] do
       conn
     else
       Plug.Telemetry.call(conn, @request_telemetry)

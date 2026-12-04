@@ -38,6 +38,7 @@ config :rinto_pmo, :injectors,
 
 config :rinto_pmo, RintoPMO.Attachments.Storage,
   endpoint: "https://s3.example.test",
+  download_endpoint: "https://download.example.test",
   bucket: "test-bucket",
   region: "us-east-1",
   access_key_id: "test-key",

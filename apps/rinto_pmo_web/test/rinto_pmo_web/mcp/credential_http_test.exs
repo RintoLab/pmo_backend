@@ -111,6 +111,37 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
   end
 
+  test "attachment capabilities are independent, and the signed response is not cacheable", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+    attachment = insert(:attachment)
+    uri = "rinto://attachment/#{attachment.id}"
+
+    {_upload_id, upload} = issue(base, agent, ["tool:attachment_upload"])
+    {download_id, download} = issue(base, agent, ["tool:attachment_download_url"])
+
+    assert names(mcp(base, upload, "tools/list")) == ["attachment_upload"]
+    assert names(mcp(base, download, "tools/list")) == ["attachment_download_url"]
+
+    unavailable = rejection(call(base, download, "unregistered_tool"))
+    assert rejection(call(base, upload, "attachment_download_url", %{uri: uri})) == unavailable
+
+    assert rejection(call(base, download, "attachment_upload", %{content_base64: ""})) ==
+             unavailable
+
+    expect(RintoPMO.AttachmentsMock, :get_attachment!, &RintoPMO.Attachments.get_attachment!/1)
+    expect(RintoPMO.AttachmentsMock, :download_url, &RintoPMO.Attachments.download_url/1)
+
+    response = call(base, download, "attachment_download_url", %{uri: uri})
+    assert %{headers: %{"cache-control" => ["no-store"]}} = response
+    assert %{"url" => url, "expires_in" => 300} = value(response)
+    assert URI.parse(url).path == "/test-bucket/attachments/#{attachment.id}"
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> download_id)
+    assert %{status: 401} = call(base, download, "attachment_download_url", %{uri: uri})
+  end
+
   test "MCP-saved Sketchbook designs reach the web reader and the previous draft remains readable",
        %{
          base: base,

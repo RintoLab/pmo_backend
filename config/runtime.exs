@@ -199,8 +199,10 @@ if ai_overrides != [] do
 end
 
 if config_env() != :test do
+  env = fn name -> String.trim(System.get_env(name, "")) end
+
   required = fn name ->
-    case String.trim(System.get_env(name, "")) do
+    case env.(name) do
       "" -> raise "environment variable #{name} is missing or blank"
       value -> value
     end
@@ -208,6 +210,7 @@ if config_env() != :test do
 
   config :rinto_pmo, RintoPMO.Attachments.Storage,
     endpoint: required.("RINTO_S3_ENDPOINT"),
+    download_endpoint: env.("RINTO_S3_DOWNLOAD_ENDPOINT"),
     bucket: required.("RINTO_S3_BUCKET"),
     region: required.("RINTO_S3_REGION"),
     access_key_id: required.("RINTO_S3_ACCESS_KEY_ID"),
