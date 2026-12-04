@@ -21,13 +21,13 @@ defmodule RintoPMO.RequirementMulticaIssueConcurrencyTest do
     parent = self()
 
     tasks =
-      for _ <- 1..2 do
+      for slug <- ["workspace-one", "workspace-two"] do
         Task.async(fn ->
           db(fn ->
             send(parent, {:ready, self()})
 
             receive do
-              :bind -> Requirements.bind_requirement_issue(requirement.id, issue_id)
+              :bind -> Requirements.bind_requirement_issue(requirement.id, issue_id, slug)
             end
           end)
         end)
@@ -41,7 +41,11 @@ defmodule RintoPMO.RequirementMulticaIssueConcurrencyTest do
 
     binding = %{requirement_id: requirement.id, issue_id: issue_id}
     assert Task.await_many(tasks) == [{:ok, binding}, {:ok, binding}]
-    assert db(fn -> Requirements.list_multica_issue_ids(requirement) end) == [issue_id]
+
+    assert [%{issue_id: ^issue_id, workspace_slug: slug}] =
+             db(fn -> Requirements.list_multica_issues(requirement) end)
+
+    assert slug in ["workspace-one", "workspace-two"]
   end
 
   defp db(fun), do: Sandbox.unboxed_run(Repo, fun)

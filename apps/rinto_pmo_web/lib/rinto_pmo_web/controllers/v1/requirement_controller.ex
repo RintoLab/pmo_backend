@@ -123,7 +123,7 @@ defmodule RintoPMOWeb.V1.RequirementController do
     render(conn, :show,
       requirement: requirement,
       documents: documents,
-      multica_issue_ids: Requirements.list_multica_issue_ids(requirement)
+      multica_issues: Requirements.list_multica_issues(requirement)
     )
   end
 end

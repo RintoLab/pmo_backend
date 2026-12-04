@@ -7,6 +7,7 @@ defmodule RintoPMO.Repo.Migrations.CreateRequirementMulticaIssues do
         primary_key: true
 
       add :issue_id, :uuid, primary_key: true
+      add :workspace_slug, :text, null: false
     end
   end
 end

@@ -93,6 +93,12 @@ dc config -q &&
 
 随后从原受限入口刷新页面，核对新配置和鉴权，不把 `/config.json` 正文打印到日志。修改后端 env 则按后端更新流程重建 `api`，也不是 `restart`。
 
+### 需求关联 Multica issue
+
+可在 `PMO_BACKEND_ENV` 设置 `RINTO_MULTICA_WEB_ORIGIN=https://multica.example.com`，使用浏览器可访问的 HTTP(S) origin，不带路径、凭据、查询参数或片段。不要用聊天 API 的 `RINTO_MULTICA_CHAT_ORIGIN` 代替，也不要在前端配置域名或设置全局工作区。未配置时详情只返回绑定的 issue UUID，链接为 `null`。
+
+同一需求可登记不同 Multica 工作区的 issue，每条绑定保存自己的 `workspace_slug`。同一套 Multica 更换网页域名时，只更新后端 env 并按后端更新流程重建 `api`；刷新需求详情即可取新链接，无需重绑、迁移数据或重建前端。首次上线先运行后端迁移并部署后端，再发布前端；用有权访问的浏览器核对链接是否打开对应 issue 详情。
+
 ## 已获授权的切换窗口
 
 以下是给操作员的步骤，不是自动发布脚本。先在脱敏副本演练恢复；禁用/冻结旧发布触发，避免 Actions 或其他节点自行启动旧 worker。

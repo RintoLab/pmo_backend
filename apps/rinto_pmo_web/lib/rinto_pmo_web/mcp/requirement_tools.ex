@@ -93,15 +93,18 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
       Tool.new("bind_requirement_issue", &__MODULE__.bind_requirement_issue/2,
         title: "Bind a Multica issue to a requirement",
         description:
-          "Registers an existing Multica issue UUID against a PMO requirement. " <>
-            "Retrying the same pair returns the same IDs. Does not contact Multica.",
+          "Registers an existing Multica issue UUID and its workspace slug against a PMO " <>
+            "requirement. Retrying the same ID pair returns the same IDs without changing " <>
+            "the stored workspace. Does not contact Multica.",
         input_schema:
           Schema.object(
             %{
               "requirement_id" => Schema.uuid("The PMO requirement's UUID"),
-              "issue_id" => Schema.uuid("The Multica issue UUID, not its issue number or URL")
+              "issue_id" => Schema.uuid("The Multica issue UUID, not its issue number or URL"),
+              "workspace_slug" =>
+                Schema.string("The issue's Multica workspace slug, not its hostname or URL")
             },
-            ["requirement_id", "issue_id"]
+            ["requirement_id", "issue_id", "workspace_slug"]
           ),
         annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true}
       )
@@ -186,8 +189,11 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   end
 
   @doc false
-  def bind_requirement_issue(%{"requirement_id" => requirement_id, "issue_id" => issue_id}, _ctx) do
-    Reply.run(fn -> Requirements.bind_requirement_issue(requirement_id, issue_id) end)
+  def bind_requirement_issue(
+        %{"requirement_id" => requirement_id, "issue_id" => issue_id, "workspace_slug" => slug},
+        _ctx
+      ) do
+    Reply.run(fn -> Requirements.bind_requirement_issue(requirement_id, issue_id, slug) end)
   end
 
   # The read behind `requirement show`: the requirement, and the documents
@@ -201,7 +207,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
         RequirementJSON.show(%{
           requirement: requirement,
           documents: documents,
-          multica_issue_ids: Requirements.list_multica_issue_ids(requirement)
+          multica_issues: Requirements.list_multica_issues(requirement)
         })
       )
 

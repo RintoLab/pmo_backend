@@ -1,5 +1,5 @@
 defmodule RintoPMOWeb.MCP.RequirementToolsTest do
-  use RintoPMOWeb.MCPHelpers, async: true
+  use RintoPMOWeb.MCPHelpers, async: false
 
   import RintoPMOWeb.MCPHelpers
 
@@ -71,38 +71,43 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   end
 
   describe "bind_requirement_issue" do
-    test "registers canonical IDs, allows sharing, and shows the same sorted refs across details" do
+    test "reads the same multi-workspace links across details and uses the current web origin" do
+      previous = Application.fetch_env(:rinto_pmo_web, :multica_web_origin)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, origin} -> Application.put_env(:rinto_pmo_web, :multica_web_origin, origin)
+          :error -> Application.delete_env(:rinto_pmo_web, :multica_web_origin)
+        end
+      end)
+
       a = insert(:requirement)
       child = insert(:requirement, project: a.project, parent_id: a.id)
       b = insert(:requirement)
       x = Ecto.UUID.generate()
       y = Ecto.UUID.generate()
 
-      for {requirement, issue_id} <- [{a, x}, {a, x}, {a, y}, {b, x}] do
-        assert call(@server, "bind_requirement_issue", %{
-                 "requirement_id" => String.upcase(requirement.id),
-                 "issue_id" => String.upcase(issue_id)
-               }) == {:ok, %{requirement_id: requirement.id, issue_id: issue_id}}
+      for {requirement, issue_id, slug} <- [
+            {a, x, "first-workspace"},
+            {a, x, "first-workspace"},
+            {a, x, "do-not-overwrite"},
+            {a, y, "second-workspace"},
+            {b, x, "first-workspace"}
+          ] do
+        args = bind_args(String.upcase(requirement.id), String.upcase(issue_id), slug)
+
+        assert call(@server, "bind_requirement_issue", args) ==
+                 {:ok, %{requirement_id: requirement.id, issue_id: issue_id}}
       end
 
-      for {requirement, ids} <- [{a, [x, y]}, {child, []}, {b, [x]}] do
-        expected = Enum.map(Enum.sort(ids), &%{"issue_id" => &1, "url" => nil})
+      for origin <- [nil, "https://multica-old.test", "https://multica-new.test"] do
+        Application.put_env(:rinto_pmo_web, :multica_web_origin, origin)
+        first = issue_ref(origin, "first-workspace", x)
+        second = issue_ref(origin, "second-workspace", y)
 
-        expect(DocumentsMock, :list_documents, fn args ->
-          assert args == %{requirement_id: requirement.id}
-          []
-        end)
-
-        assert {:ok, %{"multica_issues" => ^expected}} =
-                 call(@server, "requirement_show", %{"id" => requirement.id})
-
-        for path <- [
-              ~p"/api/v1/requirements/#{requirement.id}",
-              ~p"/api/v1/projects/#{requirement.project.slug}/requirements/#{requirement.id}"
-            ] do
-          assert %{"data" => %{"multica_issues" => ^expected}} =
-                   build_conn() |> authenticate() |> get(path) |> json_response(200)
-        end
+        assert_details(a, Enum.sort_by([first, second], & &1["issue_id"]))
+        assert_details(child, [])
+        assert_details(b, [first])
       end
 
       assert %{"data" => rows} =
@@ -115,17 +120,24 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       refute Enum.any?(rows, &Map.has_key?(&1, "multica_issues"))
     end
 
-    test "rejects missing params, invalid IDs and absent requirements without writing" do
+    test "rejects missing params, invalid IDs or slugs, and absent requirements without writing" do
       requirement = insert(:requirement)
-      issue_id = Ecto.UUID.generate()
-      args = %{"requirement_id" => requirement.id, "issue_id" => issue_id}
+      args = bind_args(requirement.id, Ecto.UUID.generate())
 
       for field <- Map.keys(args) do
         assert {:error, %FastestMCP.Error{code: :invalid_params}} =
                  call(@server, "bind_requirement_issue", Map.delete(args, field))
+      end
 
+      for field <- ["requirement_id", "issue_id"] do
         assert refusal!(call(@server, "bind_requirement_issue", %{args | field => "RINTO-129"})) =~
                  "400 (bad_request): The request is invalid.\n  #{field}: is invalid"
+      end
+
+      for invalid <- ["", "https://example.test", "example.test", "a/b", "..", "a%2Fb", "a\n"] do
+        assert refusal!(
+                 call(@server, "bind_requirement_issue", %{args | "workspace_slug" => invalid})
+               ) =~ "400 (bad_request): The request is invalid.\n  workspace_slug: is invalid"
       end
 
       assert refusal!(
@@ -135,7 +147,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
                })
              ) =~ "404 (not_found)"
 
-      assert Requirements.list_multica_issue_ids(requirement) == []
+      assert Requirements.list_multica_issues(requirement) == []
     end
 
     test "a credential without the new capability cannot register a binding", ctx do
@@ -151,18 +163,18 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
                call(
                  @server,
                  "bind_requirement_issue",
-                 %{"requirement_id" => requirement.id, "issue_id" => issue_id},
+                 bind_args(requirement.id, issue_id),
                  %{"authorization" => "Bearer #{token}"}
                )
 
-      assert Requirements.list_multica_issue_ids(requirement) == []
+      assert Requirements.list_multica_issues(requirement) == []
     end
 
     test "rejects new bindings after requirement or project archive but permits retries" do
       for archive <- [:requirement, :project] do
         requirement = insert(:requirement)
         issue_id = Ecto.UUID.generate()
-        args = %{"requirement_id" => requirement.id, "issue_id" => issue_id}
+        args = bind_args(requirement.id, issue_id)
         assert {:ok, binding} = call(@server, "bind_requirement_issue", args)
 
         case archive do
@@ -170,7 +182,11 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
           :project -> assert {:ok, _} = Projects.archive_project(requirement.project)
         end
 
-        assert {:ok, ^binding} = call(@server, "bind_requirement_issue", args)
+        assert {:ok, ^binding} =
+                 call(@server, "bind_requirement_issue", %{args | "workspace_slug" => "not-a-key"})
+
+        assert [%{issue_id: ^issue_id, workspace_slug: "test-workspace"}] =
+                 Requirements.list_multica_issues(requirement)
 
         assert refusal!(
                  call(@server, "bind_requirement_issue", %{
@@ -184,6 +200,32 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
         assert {:ok, %{"multica_issues" => [%{"issue_id" => ^issue_id, "url" => nil}]}} =
                  call(@server, "requirement_show", %{"id" => requirement.id})
       end
+    end
+  end
+
+  defp bind_args(requirement_id, issue_id, slug \\ "test-workspace") do
+    %{"requirement_id" => requirement_id, "issue_id" => issue_id, "workspace_slug" => slug}
+  end
+
+  defp issue_ref(origin, slug, id) do
+    %{"issue_id" => id, "url" => if(origin, do: "#{origin}/#{slug}/issues/#{id}")}
+  end
+
+  defp assert_details(requirement, expected) do
+    expect(DocumentsMock, :list_documents, fn args ->
+      assert args == %{requirement_id: requirement.id}
+      []
+    end)
+
+    assert {:ok, %{"multica_issues" => ^expected}} =
+             call(@server, "requirement_show", %{"id" => requirement.id})
+
+    for path <- [
+          ~p"/api/v1/requirements/#{requirement.id}",
+          ~p"/api/v1/projects/#{requirement.project.slug}/requirements/#{requirement.id}"
+        ] do
+      assert %{"data" => %{"multica_issues" => ^expected}} =
+               build_conn() |> authenticate() |> get(path) |> json_response(200)
     end
   end
 
