@@ -16,7 +16,7 @@
 
 ## 隐藏前源码索引
 
-附件的静态快照为后端 `origin/main@562bb110a6a5a9751a27aadfbd0fcbe253a6ce4b`。RINTO-132 更新到 `origin/main@dddbf467c9c49d1c6684ce61062b58035f4a7a0f` 后，唯一的工具名增量是 RINTO-129（后端 PR #45）的 `bind_requirement_issue`，同样不发布。本索引以新版基线为准，可据该提交还原签名、说明、处理逻辑与测试，不代表线上探测结果。
+附件的静态快照为后端 `origin/main@562bb110a6a5a9751a27aadfbd0fcbe253a6ce4b`。当前实施基线为 `origin/main@fa65a1a542c5e2eafc7c4e7377afe088719b456f`：RINTO-129（PR #45）增加 `bind_requirement_issue`，同样不发布；RINTO-130（PR #46）更新正文引用处理，不改变注册。本索引以当前基线为准，可据该提交还原签名、说明、处理逻辑与测试，不代表线上探测结果。
 
 历史组合入口 `/mcp`。下列文件均相对 `apps/rinto_pmo_web/lib/rinto_pmo_web/mcp/`。以 `server.ex` 的注册链和 `toolsets.ex` 名称并集取证：104 个工具名（含 12 个 review 兼容名），另有 2 个 Prompt；注册链未发现协议 Resource / Resource Template。指南是工具，不是第三个 Prompt。权限过滤与签发目录在 `capabilities.ex`；历史上认证后的 guidance Prompt 有独立路径（本次暂停不保留该旁路）。集成测试在 `apps/rinto_pmo_web/test/rinto_pmo_web/mcp/`。这里的 scope 是逐组审议的工作单元，不改变 token 的既有 action key。
 
