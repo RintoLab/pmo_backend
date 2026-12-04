@@ -10,10 +10,11 @@ change grants, or change the `/mcp` publish set.
   the entry point supplies the authenticated actor, not an actor selected by
   the client. Only `filename` is optional; use `application/octet-stream` for
   an unknown type. No `byte_size` or extension parameter is accepted by the
-  intended entry point. The generated key is `<uuid>.<extension>`, selecting a
-  fixed extension from the declared MIME type (without parameters); unknown
-  types use `.bin`. The supplied filename does not affect the key. Accepts
-  atom or string keys. Returns
+  intended entry point. The key uses the first MIME-mapped extension (without
+  Content-Type parameters), e.g. `<uuid>.json-api`. If MIME has no mapping,
+  the key is the bare UUID; an explicit library mapping such as
+  `application/octet-stream` to `.bin` is retained. Filename does not affect
+  the key. Accepts atom or string keys. Returns
   `{:ok, %{res_key: id, uri: uri, upload: %{method: "POST", url: url, fields: fields}, upload_expires_at: datetime, bind_expires_at: datetime}}`.
   Serialize both timestamps as UTC ISO 8601. Send a multipart form with every
   returned field unchanged, then the binary `file` part **last**. A successful
@@ -66,10 +67,12 @@ change grants, or change the `/mcp` publish set.
   handling for those rows.
 - The upload policy fixes the bucket, `attachment-uploads/<res_key>`, declared
   Content-Type and actual file length (1 through `max_bytes`, default
-  20,000,000). Upload and binding windows are separately configured on
-  `RintoPMO.Attachments` as `upload_expires_in` (600 s) and
-  `bind_expires_in` (86,400 s). Upload must expire no later than binding;
-  an already uploaded object can still bind after the grant expires.
+  20,000,000). Override the upload and binding windows through
+  `RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS` (default 600) and
+  `RINTO_ATTACHMENT_BIND_TTL_SECONDS` (default 86,400). Runtime configuration
+  refuses non-positive or non-integer values, and refuses an upload window
+  longer than the binding window. An already uploaded object can still bind
+  after the grant expires.
 - PMO checks the staged HEAD and copies server-to-server into
   `attachments/<res_key>` using the source ETag precondition **and**
   destination `If-None-Match: *`. The client never has write authority

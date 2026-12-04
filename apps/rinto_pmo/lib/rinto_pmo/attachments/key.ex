@@ -1,16 +1,13 @@
 defmodule RintoPMO.Attachments.Key do
   @moduledoc false
 
-  @extension ~r/\A[a-z0-9]{1,32}\z/
-
   def extension_for_type(type) do
     type
     |> String.split(";", parts: 2)
     |> hd()
     |> String.trim()
-    |> String.downcase()
     |> MIME.extensions()
-    |> Enum.find("bin", &valid_extension?/1)
+    |> List.first()
   end
 
   def parse(key) do
@@ -18,8 +15,11 @@ defmodule RintoPMO.Attachments.Key do
       [uuid] ->
         parse_uuid(uuid, nil)
 
+      [_uuid, ""] ->
+        :error
+
       [uuid, extension] ->
-        if valid_extension?(extension), do: parse_uuid(uuid, extension), else: :error
+        parse_uuid(uuid, extension)
     end
   end
 
@@ -40,6 +40,4 @@ defmodule RintoPMO.Attachments.Key do
   def from_record(%{id: id, extension: extension}), do: format(id, extension)
   def format(id, nil), do: id
   def format(id, extension), do: id <> "." <> extension
-
-  defp valid_extension?(extension), do: Regex.match?(@extension, extension)
 end

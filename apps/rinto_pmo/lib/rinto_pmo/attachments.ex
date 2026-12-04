@@ -144,16 +144,7 @@ defmodule RintoPMO.Attachments do
           | {:error, Ecto.Changeset.t() | :storage_unavailable}
           | {:error, :bad_request, map()}
   def prepare_upload(attrs) when is_map(attrs) do
-    upload_ttl = setting(:upload_expires_in)
-    bind_ttl = setting(:bind_expires_in)
-
-    unless is_integer(upload_ttl) and upload_ttl > 0 and is_integer(bind_ttl) and
-             bind_ttl >= upload_ttl do
-      raise ArgumentError,
-            "attachment deadlines must be positive, with binding no earlier than upload"
-    end
-
-    Lifecycle.prepare_upload(attrs, upload_ttl, bind_ttl)
+    Lifecycle.prepare_upload(attrs, setting(:upload_expires_in), setting(:bind_expires_in))
   end
 
   @doc """

@@ -80,14 +80,6 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert {:ok, {id, "pdf"}} = Key.parse(upload.res_key)
     assert Repo.get!(Upload, id).filename == "photo.png"
 
-    assert {:ok, unknown} =
-             Attachments.prepare_upload(%{
-               actor_id: actor.id,
-               content_type: "application/x-rinto-unknown"
-             })
-
-    assert {:ok, {_id, "bin"}} = Key.parse(unknown.res_key)
-
     bare = "rinto://attachment/#{id}"
     wrong = bare <> ".png"
     stage(objects, upload)
@@ -104,6 +96,36 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert {:error, :not_found} = Attachments.download_url(wrong)
     assert :ok = Resolver.validate("[file](#{upload.uri})")
     assert {:error, [^wrong]} = Resolver.validate("[file](#{wrong})")
+  end
+
+  test "persists keys exactly as mapped, or as a bare UUID when MIME has no mapping", %{
+    objects: objects
+  } do
+    actor = insert(:actor)
+    project = insert(:project)
+
+    for {type, extension} <- [
+          {"application/vnd.api+json", "json-api"},
+          {"application/json-patch+json", "json-patch"},
+          {"application/octet-stream", "bin"},
+          {"application/x-rinto-unknown", nil}
+        ] do
+      upload = application(actor, type)
+      id = Key.id(upload.res_key)
+      expected_key = if extension, do: id <> "." <> extension, else: id
+      assert upload.res_key == expected_key
+      assert upload.uri == "rinto://attachment/#{expected_key}"
+      assert upload.upload.fields["key"] == "attachment-uploads/#{expected_key}"
+      assert %Upload{extension: ^extension} = Repo.get!(Upload, id)
+
+      stage(objects, upload, "file", type)
+
+      assert {:ok, _document} = create_document(actor, project, "[file](#{upload.uri})")
+      assert %Attachment{extension: ^extension} = Repo.get!(Attachment, id)
+      assert {:ok, signed_get, 300} = Attachments.download_url(upload.uri)
+      assert URI.parse(signed_get).path == "/test-bucket/attachments/#{expected_key}"
+      assert %Attachment{id: ^id} = Attachments.get_attachment!(expected_key)
+    end
   end
 
   test "rejects invalid MIME parameters and invalid actors without creating applications" do

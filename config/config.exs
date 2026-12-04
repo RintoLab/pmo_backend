@@ -140,9 +140,7 @@ config :rinto_pmo, RintoPMO.References.Resolver,
 
 config :rinto_pmo, RintoPMO.Attachments,
   max_bytes: 20_000_000,
-  max_dimension: 8_000,
-  upload_expires_in: 600,
-  bind_expires_in: 86_400
+  max_dimension: 8_000
 
 # A 20,000,000-byte image becomes 26,666,668 Base64 characters. Both
 # route-specific HTTP limits include room for their respective envelopes.
