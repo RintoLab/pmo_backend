@@ -108,7 +108,7 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def create_document(attrs) do
-    attrs = normalize_link_attr(attrs, :markdown)
+    attrs = Web.normalize_fields(attrs, [:markdown, :change_summary])
 
     with :ok <- Guard.check(attr(attrs, :markdown, nil)) do
       Repo.transact(&create_document_record(&1, attrs))
@@ -334,7 +334,10 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def create_revision(%Document{} = document, attrs) do
-    attrs = update_attr(attrs, :block_ops, &normalize_op_contents/1)
+    attrs =
+      attrs
+      |> update_attr(:block_ops, &normalize_op_contents/1)
+      |> Web.normalize_fields([:change_summary])
 
     with :ok <- Guard.check_all(block_op_contents(attrs)) do
       insert_new_revision(document, attrs)
@@ -344,7 +347,7 @@ defmodule RintoPMO.Documents do
 
   defp normalize_op_contents(ops) when is_list(ops) do
     Enum.map(ops, fn
-      op when is_map(op) -> normalize_link_attr(op, :content)
+      op when is_map(op) -> Web.normalize_fields(op, [:content])
       other -> other
     end)
   end
@@ -457,7 +460,7 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def propose_block(%Document{} = document, attrs) do
-    attrs = normalize_link_attr(attrs, :content)
+    attrs = Web.normalize_fields(attrs, [:content])
 
     with :ok <- Guard.check(attr(attrs, :content, nil)) do
       propose(document, attrs, &block_intent/3)
@@ -499,7 +502,7 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def propose_document(%Document{} = document, attrs) do
-    attrs = normalize_link_attr(attrs, :content)
+    attrs = Web.normalize_fields(attrs, [:content])
 
     with :ok <- Guard.check(attr(attrs, :content, nil)) do
       propose(document, attrs, &document_intent/3)
@@ -786,7 +789,9 @@ defmodule RintoPMO.Documents do
       with {:ok, proposal} <- fetch_proposal(repo, locked_document, proposal_id, lock?: true),
            :ok <- ensure_live(proposal),
            {:ok, rejected} <-
-             decide_one(repo, proposal, :rejected, actor_id, DateTime.utc_now(), reason: reason) do
+             decide_one(repo, proposal, :rejected, actor_id, DateTime.utc_now(),
+               reason: Web.normalize(reason)
+             ) do
         {:ok, describe(repo, locked_document, rejected, revision)}
       end
     end)
@@ -1204,8 +1209,6 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  defp normalize_link_attr(attrs, key), do: update_attr(attrs, key, &Web.normalize/1)
-
   defp update_attr(attrs, key, update) do
     string_key = Atom.to_string(key)
 
@@ -1454,7 +1457,7 @@ defmodule RintoPMO.Documents do
         |> Map.merge(%{
           document_id: document.id,
           base_revision_id: base.id,
-          change_summary: attr(attrs, :change_summary, nil)
+          change_summary: Web.normalize(attr(attrs, :change_summary, nil))
         })
         |> BlockProposal.changeset()
 
@@ -1793,7 +1796,7 @@ defmodule RintoPMO.Documents do
   end
 
   defp proposal_change_summary(attrs, proposals) do
-    case attr(attrs, :change_summary, nil) do
+    case Web.normalize(attr(attrs, :change_summary, nil)) do
       summary when is_binary(summary) and summary != "" ->
         summary
 

@@ -41,7 +41,7 @@ defmodule RintoPMO.References.Web do
 
   def addresses(%Reference{}), do: %{}
 
-  @doc "Normalize only Markdown destinations recognized by the same rules as resolve/1."
+  @doc "Normalize Markdown links and pasted URLs recognized by the same rules as resolve/1."
   @spec normalize(term()) :: term()
   def normalize(markdown) when is_binary(markdown) do
     with {:ok, origin} <- origin(),
@@ -53,6 +53,20 @@ defmodule RintoPMO.References.Web do
   end
 
   def normalize(value), do: value
+
+  @doc "Normalize the explicitly selected prose fields without changing the input key format."
+  @spec normalize_fields(map(), [atom()]) :: map()
+  def normalize_fields(attrs, keys) do
+    Enum.reduce(keys, attrs, fn key, acc ->
+      string_key = Atom.to_string(key)
+
+      cond do
+        Map.has_key?(acc, key) -> Map.update!(acc, key, &normalize/1)
+        Map.has_key?(acc, string_key) -> Map.update!(acc, string_key, &normalize/1)
+        true -> acc
+      end
+    end)
+  end
 
   @doc false
   def parse_origin(input) when is_binary(input) do

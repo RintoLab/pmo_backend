@@ -6,6 +6,7 @@ defmodule RintoPMO.Requirements do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Projects.Project
+  alias RintoPMO.References.Web
   alias RintoPMO.Requirements.MulticaIssue
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Requirements.Workload
@@ -100,7 +101,7 @@ defmodule RintoPMO.Requirements do
       current_project = Repo.get!(Project, project.id)
 
       %Requirement{project_id: project.id}
-      |> Requirement.creation_changeset(attrs)
+      |> Requirement.creation_changeset(Web.normalize_fields(attrs, [:description]))
       |> validate_project(current_project)
       |> put_parent(attrs)
       |> Repo.insert()
@@ -116,7 +117,7 @@ defmodule RintoPMO.Requirements do
 
       with {:ok, updated} <-
              current
-             |> Requirement.changeset(attrs)
+             |> Requirement.changeset(Web.normalize_fields(attrs, [:description]))
              |> validate_project(project)
              |> validate_editable(current)
              |> Repo.update() do

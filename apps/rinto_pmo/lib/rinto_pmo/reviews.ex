@@ -13,6 +13,7 @@ defmodule RintoPMO.Reviews do
   use RintoPMO, :context
 
   alias Ecto.Changeset
+  alias RintoPMO.References.Web
   alias RintoPMO.Reviews.DocumentRevision
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Reviews.ReviewDocument
@@ -30,14 +31,17 @@ defmodule RintoPMO.Reviews do
 
   def create_review(attrs) do
     %Review{}
-    |> Review.changeset(attrs)
+    |> Review.changeset(Web.normalize_fields(attrs, [:description]))
     |> Repo.insert()
   end
 
   def update_review(id, attrs) do
     Repo.transact(fn ->
       review = lock_review!(id)
-      review |> Review.changeset(attrs) |> Repo.update()
+
+      review
+      |> Review.changeset(Web.normalize_fields(attrs, [:description]))
+      |> Repo.update()
     end)
   end
 
@@ -69,7 +73,7 @@ defmodule RintoPMO.Reviews do
 
       with {:ok, document} <-
              %ReviewDocument{review_id: review.id}
-             |> ReviewDocument.changeset(attrs)
+             |> ReviewDocument.changeset(Web.normalize_fields(attrs, [:markdown]))
              |> Repo.insert() do
         snapshot!(document)
         touch!(review)
@@ -82,7 +86,9 @@ defmodule RintoPMO.Reviews do
     Repo.transact(fn ->
       review = lock_review!(review_id)
       document = get_document!(review.id, id)
-      changeset = ReviewDocument.update_changeset(document, attrs)
+
+      changeset =
+        ReviewDocument.update_changeset(document, Web.normalize_fields(attrs, [:markdown]))
 
       with {:ok, _valid} <- Changeset.apply_action(changeset, :update),
            :ok <- check_version(document, Changeset.get_field(changeset, :base_version)) do

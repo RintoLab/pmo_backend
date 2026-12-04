@@ -4,6 +4,8 @@ defmodule RintoPMO.Knowledge.Facts do
 
   alias RintoPMO.Knowledge.{Change, Fact, FactIndex, FactLabel, FactRevision, Request}
 
+  alias RintoPMO.References.Web
+
   @library_scope "library"
 
   def register(%{request_id: request_id} = attrs, audit) do
@@ -18,7 +20,7 @@ defmodule RintoPMO.Knowledge.Facts do
 
   defp request_registration(actor_id, request_id, input, audit) do
     Request.run("fact_register", @library_scope, request_id, input, fn ->
-      create(%Fact{actor_id: actor_id}, input, audit)
+      create(%Fact{actor_id: actor_id}, normalize_revision(input), audit)
     end)
   end
 
@@ -57,9 +59,11 @@ defmodule RintoPMO.Knowledge.Facts do
     Request.run("fact_propose_correction", scope, request_id, input, fn ->
       with :ok <- active(fact),
            :ok <- check_current(fact, input.base_revision_id),
-           do: propose_current(fact, input, audit)
+           do: propose_current(fact, normalize_revision(input), audit)
     end)
   end
+
+  defp normalize_revision(input), do: Web.normalize_fields(input, [:statement, :evidence])
 
   defp propose_current(fact, input, audit) do
     current = fact.current_revision_id

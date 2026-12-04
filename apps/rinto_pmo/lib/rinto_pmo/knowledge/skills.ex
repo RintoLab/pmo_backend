@@ -5,13 +5,15 @@ defmodule RintoPMO.Knowledge.Skills do
   alias RintoPMO.EventBus
   alias RintoPMO.Knowledge.{Change, Habit, Request, Skill, SkillLabel, SkillSource}
 
+  alias RintoPMO.References.Web
+
   def submit(%{request_id: request_id} = attrs, audit) do
     input = Map.delete(attrs, :request_id)
 
     Request.run("skill_submit", "", request_id, input, fn ->
       with {:ok, actor_id} <- Change.creator(audit),
            :ok <- lock_source_versions(input.sources) do
-        insert_candidate(input, actor_id, audit)
+        insert_candidate(Web.normalize_fields(input, [:body]), actor_id, audit)
       end
     end)
   end
@@ -62,7 +64,7 @@ defmodule RintoPMO.Knowledge.Skills do
       with :ok <- lock_source_versions(input.sources),
            {:ok, skill} <- lock_skill(id),
            :ok <- check_seq(skill, seq) do
-        update_candidate(skill, input, audit)
+        update_candidate(skill, Web.normalize_fields(input, [:body]), audit)
       end
     end)
   end
