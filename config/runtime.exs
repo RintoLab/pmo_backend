@@ -11,6 +11,21 @@ config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
 if config_env() != :test do
+  case System.get_env("RINTO_FRONTEND_ORIGIN") do
+    value when value in [nil, ""] ->
+      if config_env() == :prod,
+        do: raise("RINTO_FRONTEND_ORIGIN is required for stable PMO links")
+
+    value ->
+      case RintoPMO.References.Web.parse_origin(value) do
+        {:ok, origin} ->
+          config :rinto_pmo, :reference_origin, origin
+
+        {:error, _} ->
+          raise "RINTO_FRONTEND_ORIGIN must be an absolute HTTPS origin without a path"
+      end
+  end
+
   case System.get_env("RINTO_PROTOTYPE_PREVIEW_ORIGIN") do
     origin when origin in [nil, ""] ->
       :ok
@@ -51,6 +66,32 @@ if config_env() != :test do
 
         _ ->
           raise "RINTO_INBOUND_WEBHOOK_ORIGIN must be an absolute HTTP(S) origin, without a path"
+      end
+  end
+
+  # Browser-facing origin for issue links, independent of the Multica chat API.
+  case "RINTO_MULTICA_WEB_ORIGIN" |> System.get_env("") |> String.trim() do
+    "" ->
+      :ok
+
+    value ->
+      case URI.new(value) do
+        {:ok,
+         %URI{
+           scheme: scheme,
+           host: host,
+           port: port,
+           path: path,
+           query: nil,
+           fragment: nil,
+           userinfo: nil
+         } = uri}
+        when scheme in ["http", "https"] and is_binary(host) and host != "" and
+               port in 1..65535 and path in [nil, "", "/"] ->
+          config :rinto_pmo_web, :multica_web_origin, URI.to_string(%{uri | path: nil})
+
+        _ ->
+          raise "RINTO_MULTICA_WEB_ORIGIN must be an absolute HTTP(S) origin, without a path or credentials"
       end
   end
 

@@ -19,7 +19,7 @@ defmodule RintoPMO.LinksTest do
   defp targets_of(source_type), do: Enum.map(links(source_type), & &1.target_id)
 
   describe "documents" do
-    test "document content can cite worksets without importing their temporary notes" do
+    test "document content can cite draft books without importing their temporary notes" do
       {:ok, workset} = Reviews.create_review(%{title: "Investigation"})
       actor = insert(:actor)
 
@@ -28,11 +28,11 @@ defmodule RintoPMO.LinksTest do
                  title: "Decision",
                  actor_id: actor.id,
                  project_id: insert(:project).id,
-                 markdown: "背景见 [调查工作集](#{uri("workset", workset.id)})"
+                 markdown: "背景见 [调查草稿本](#{uri("draft_book", workset.id)})"
                })
 
       assert [link] = links("document_block")
-      assert link.target_type == "workset"
+      assert link.target_type == "draft_book"
       assert link.target_id == workset.id
       assert link.source_document_id == document.id
     end

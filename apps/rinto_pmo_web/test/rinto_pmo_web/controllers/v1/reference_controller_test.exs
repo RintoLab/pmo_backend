@@ -23,6 +23,44 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
     )
   end
 
+  test "the public stable path is no longer a Phoenix controller route" do
+    assert :error =
+             Phoenix.Router.route_info(
+               RintoPMOWeb.Router,
+               "GET",
+               "/r/requirement/#{UUIDv7.generate()}",
+               "www.example.com"
+             )
+  end
+
+  test "GET target does not expose paths to missing or invalid Bearer credentials" do
+    %{id: id} = insert(:requirement)
+    path = ~p"/api/v1/references/target/requirement/#{id}"
+
+    for conn <- [
+          build_conn(),
+          put_req_header(build_conn(), "authorization", "Bearer wrong-token")
+        ] do
+      assert_no_target(get(conn, path), 401, "unauthorized")
+    end
+  end
+
+  test "GET target cannot be overridden by query parameters and refuses unsupported IDs", %{
+    conn: conn
+  } do
+    %{id: id} = insert(:requirement)
+    valid_path = ~p"/api/v1/references/target/requirement/#{id}"
+
+    for path <- [
+          valid_path <> "?type=document&id=#{id}",
+          valid_path <> "?target_path=https://elsewhere.test",
+          ~p"/api/v1/references/target/attachment/#{id}",
+          ~p"/api/v1/references/target/requirement/not-an-id"
+        ] do
+      assert_no_target(get(conn, path), 404, "not_found")
+    end
+  end
+
   test "POST resolve answers one entry per URI", %{conn: conn} do
     uris = ["rinto://task/a", "rinto://intel/b"]
 
@@ -43,36 +81,39 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
     assert second["state"] == "unknown_type"
   end
 
-  test "POST resolve carries the project needed to open a requirement", %{conn: conn} do
-    uri = "rinto://requirement/#{UUIDv7.generate()}"
+  test "POST resolve returns a stable requirement URL and preserves the batch positions", %{
+    conn: conn
+  } do
+    requirement = insert(:requirement, title: "登录")
+    uri = "rinto://requirement/#{requirement.id}"
+    expect(ResolverMock, :resolve, &Resolver.resolve/1)
 
-    expect(ResolverMock, :resolve, fn [^uri] ->
-      {:ok, [resolved(%{uri: uri, type: "requirement", title: "登录", project_slug: "product"})]}
-    end)
-
-    conn = post(conn, ~p"/api/v1/references/resolve", %{uris: [uri]})
-    assert [data] = json_response(conn, 200)["data"]
-    assert data["project_slug"] == "product"
+    conn = post(conn, ~p"/api/v1/references/resolve", %{uris: [uri, "invalid", uri]})
+    assert [data, %{"state" => "invalid"}, repeated] = json_response(conn, 200)["data"]
+    assert data == repeated
+    assert data["id"] == requirement.id
     assert data["type"] == "requirement"
+    assert data["project_slug"] == nil
+    assert data["web_url"] == "https://pmo.example.test:8443/r/requirement/#{requirement.id}"
   end
 
   test "POST resolve reads worksets through the real resolver", %{conn: conn} do
     {:ok, workset} = Reviews.create_review(%{title: "调查", description: "对照方案"})
     {:ok, _} = Reviews.set_archived(workset.id, true)
-    target = "rinto://workset/#{workset.id}"
-    missing = "rinto://workset/#{UUIDv7.generate()}"
+    target = "rinto://draft_book/#{workset.id}"
+    missing = "rinto://draft_book/#{UUIDv7.generate()}"
     expect(ResolverMock, :resolve, &Resolver.resolve/1)
 
     assert %{"data" => [active, absent, invalid]} =
              conn
              |> post(~p"/api/v1/references/resolve", %{
-               uris: [target, missing, "rinto://workset/not-an-id"]
+               uris: [target, missing, "rinto://draft_book/not-an-id"]
              })
              |> json_response(200)
 
     assert %{
              "uri" => ^target,
-             "type" => "workset",
+             "type" => "draft_book",
              "state" => "ok",
              "title" => "调查",
              "excerpt" => "对照方案",
@@ -148,5 +189,12 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
     conn = post(conn, ~p"/api/v1/references/resolve", %{uris: []})
 
     assert json_response(conn, 200)["data"] == []
+  end
+
+  defp assert_no_target(conn, status, error) do
+    assert %{"error" => ^error} = payload = json_response(conn, status)
+    refute Map.has_key?(payload, "target_path")
+    assert get_resp_header(conn, "location") == []
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
   end
 end

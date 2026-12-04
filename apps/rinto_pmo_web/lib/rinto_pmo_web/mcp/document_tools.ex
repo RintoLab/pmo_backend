@@ -528,6 +528,9 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
         {:ok, "title: #{title}\n#{length(contents)} block(s), nothing created:\n" <> lines}
 
+      {:error, :unresolvable_references, _details} = error ->
+        error
+
       {:error, _reason} ->
         Reply.input_error("body is not valid markdown")
     end

@@ -83,6 +83,8 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
              "project_id" => project_id,
              "document_id" => document_id,
              "revision_id" => revision_id,
+             "uri" => uri,
+             "web_url" => web_url,
              "accepted_proposal_ids" => ^ids
            } = JSON.decode!(body)
 
@@ -90,6 +92,9 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     assert project_id == project.id
     assert document_id == document.id
     assert revision_id == publication.revision.id
+    assert event_id == revision_id
+    assert uri == "rinto://document/#{document.id}"
+    assert web_url == "https://pmo.example.test:8443/r/document/#{document.id}"
 
     [id_a] = values(headers_a, "idempotency-key")
     [id_b] = values(headers_b, "idempotency-key")
@@ -365,6 +370,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
                } =
                  JSON.decode!(body)
 
+        assert Map.take(JSON.decode!(body), ["uri", "web_url"]) == %{}
         assert {:ok, _} = Ecto.UUID.cast(proposal_id)
         assert {:ok, _} = Ecto.UUID.cast(document_id)
         refute JSON.decode!(body)["event_id"] == JSON.decode!(second_body)["event_id"]

@@ -5,6 +5,37 @@ defmodule RintoPMO.Documents.MarkdownTest do
 
   doctest Markdown
 
+  test "keeps the source when a link cannot be patched and reference definitions may be in use" do
+    url = "https://pmo.example.test/r/block/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c1d"
+    uri = "rinto://block/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c1d"
+
+    rewrite = fn
+      ^url -> uri
+      other -> other
+    end
+
+    multiline = """
+    [multi](
+      #{url}
+      "multi title")
+    """
+
+    # With no definitions the existing render fallback may normalize the link.
+    assert String.trim(Markdown.rewrite_links(multiline, rewrite)) ==
+             "[multi](#{uri} \"multi title\")"
+
+    original =
+      multiline <>
+        """
+
+        [other][r] and ![img][r]
+
+        [r]: https://external.example.test/a/long/destination 'shared title'
+        """
+
+    assert Markdown.rewrite_links(original, rewrite) == original
+  end
+
   describe "split/1" do
     test "cuts at H1, H2 and H3" do
       assert {:ok, blocks} =

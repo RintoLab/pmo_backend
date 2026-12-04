@@ -7,6 +7,7 @@ defmodule RintoPMO.PublishWebhooks do
 
   alias Ecto.Changeset
   alias RintoPMO.PublishWebhooks.{Attempt, Delivery, Destination, Rule, Worker}
+  alias RintoPMO.References.{Reference, Web}
 
   @retention_days 30
 
@@ -56,6 +57,10 @@ defmodule RintoPMO.PublishWebhooks do
         document.id,
         revision.id,
         accepted_ids
+      )
+      |> Map.merge(
+        Web.addresses(%Reference{type: "document", key: document.id})
+        |> Map.take([:uri, :web_url])
       )
 
     Enum.reduce_while(rules, :ok, fn rule, :ok ->

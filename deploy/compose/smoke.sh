@@ -20,7 +20,7 @@ cleanup() {
   rm -rf -- "$sandbox"
 }
 trap cleanup EXIT
-printf 'DATABASE_URL=ecto://postgres:%s@db/smoke\nSECRET_KEY_BASE=%s\nRINTO_TOKEN=%s\nRINTO_OWNER_NAME=Smoke\nPMO_SMOKE_BACKEND_ONLY=backend-only-sentinel\n' \
+printf 'DATABASE_URL=ecto://postgres:%s@db/smoke\nSECRET_KEY_BASE=%s\nRINTO_TOKEN=%s\nRINTO_OWNER_NAME=Smoke\nRINTO_FRONTEND_ORIGIN=https://smoke.example.org\nPMO_SMOKE_BACKEND_ONLY=backend-only-sentinel\n' \
   "$SMOKE_DB_PASSWORD" "$(openssl rand -hex 64)" "$token" > "$PMO_BACKEND_ENV"
 write_frontend_env() {
   printf 'RESOURCE_LINK_ALLOWED_HOSTS=%s\nAPI_TOKEN=%s\n' "$1" "$token" > "$PMO_FRONTEND_ENV"

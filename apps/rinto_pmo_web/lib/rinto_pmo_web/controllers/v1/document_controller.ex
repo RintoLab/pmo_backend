@@ -53,6 +53,7 @@ defmodule RintoPMOWeb.V1.DocumentController do
   def preview_blocks(conn, %{"markdown" => markdown}) when is_binary(markdown) do
     case Utils.module(:documents).preview_blocks(markdown) do
       {:ok, contents} -> render(conn, :preview_blocks, contents: contents)
+      {:error, :unresolvable_references, _details} = error -> error
       {:error, _reason} -> {:error, :invalid_markdown, %{markdown: ["is invalid"]}}
     end
   end

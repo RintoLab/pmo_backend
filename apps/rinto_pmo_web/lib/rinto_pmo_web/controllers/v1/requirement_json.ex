@@ -1,6 +1,6 @@
 defmodule RintoPMOWeb.V1.RequirementJSON do
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Requirements.{Requirement, Tracking}
+  alias RintoPMO.Requirements.{MulticaIssue, Requirement, Tracking}
   alias RintoPMOWeb.V1.DocumentJSON
   alias RintoPMOWeb.V1.TaskJSON
 
@@ -13,17 +13,22 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
     %{data: Enum.map(requirements, &data(&1, tracking[&1.id]))}
   end
 
-  def show(%{requirement: requirement, documents: documents}) do
+  def show(%{requirement: requirement, documents: documents, multica_issues: issues}) do
     {:ok, tracking} = Tracking.summary(requirement.id)
+    origin = Application.get_env(:rinto_pmo_web, :multica_web_origin)
 
-    %{
-      data:
-        Map.put(
-          data(requirement, tracking),
-          :documents,
-          Enum.map(documents, &DocumentJSON.summary/1)
-        )
-    }
+    result =
+      requirement
+      |> data(tracking)
+      |> Map.put(:documents, Enum.map(documents, &DocumentJSON.summary/1))
+      |> Map.put(:multica_issues, Enum.map(issues, &issue_reference(&1, origin)))
+
+    %{data: result}
+  end
+
+  defp issue_reference(%MulticaIssue{issue_id: id, workspace_slug: slug}, origin) do
+    # The stored slug is a validated path segment and the ID is a UUID.
+    %{issue_id: id, url: if(origin, do: "#{origin}/#{slug}/issues/#{id}")}
   end
 
   defp data(%Requirement{} = requirement, tracking) do

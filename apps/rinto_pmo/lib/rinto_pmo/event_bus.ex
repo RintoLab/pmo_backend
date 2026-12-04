@@ -20,6 +20,7 @@ defmodule RintoPMO.EventBus do
     Status
   }
 
+  alias RintoPMO.References.{Reference, Web}
   alias RintoPMO.Repo
 
   @type admission :: {:ok, %{receipt_id: Ecto.UUID.t(), duplicate: boolean()}} | {:error, atom()}
@@ -58,8 +59,17 @@ defmodule RintoPMO.EventBus do
 
   # Called inside the document transaction. Neither the fact nor its routing job
   # can become visible if the document operation (including a batch) rolls back.
-  def record_document(type, payload) when type in ["document.created", "document.published"] do
+  def record_document(type, %{"document_id" => id} = payload)
+      when type in ["document.created", "document.published"] do
     true = Repo.in_transaction?()
+
+    links =
+      %Reference{type: "document", key: id}
+      |> Web.addresses()
+      |> Map.take([:uri, :web_url])
+      |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
+
+    payload = Map.merge(payload, links)
     with {:ok, _receipt} <- persist("pmo", Ecto.UUID.generate(), type, payload), do: :ok
   end
 

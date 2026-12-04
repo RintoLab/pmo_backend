@@ -106,6 +106,76 @@ tags:
 - name: Knowledge Library
   description: Habits, published skill provenance and project facts.
 paths:
+  /references/target/{type}/{id}:
+    get:
+      tags: [References]
+      operationId: resolveReferenceTarget
+      summary: Resolve a stable reference to its current same-origin target path
+      description: >
+        Called by the frontend /r/ entry page using the existing ActorToken Bearer
+        credential. Does not redirect or return resource data. Failures have
+        neither target_path nor Location. All responses from this endpoint use
+        Cache-Control no-store.
+      parameters:
+        - {in: path, name: type, required: true, schema: {type: string, enum: [document, block, annotation, proposal, requirement, draft_book]}}
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: The current page path and optional query for the exact resource
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [target_path]
+                additionalProperties: false
+                properties:
+                  target_path:
+                    type: string
+                    description: Site-relative path beginning with a single slash, never /r/.
+                    example: /documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10?block=01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c11
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {description: Frontend origin not configured}
+  /references/resolve:
+    post:
+      tags: [References]
+      operationId: resolveReferences
+      summary: Resolve an ordered batch of canonical internal URIs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResolveReferencesInput'}
+      responses:
+        '200':
+          description: One result per input, preserving order and duplicates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResolveReferencesResponse'}
+        '400': {description: Invalid batch input}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Batch exceeds the configured limit}
+  /documents/preview_blocks:
+    post:
+      tags: [Documents]
+      operationId: previewDocumentBlocks
+      summary: Normalize and preview document blocks without saving
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocumentPreviewBlocksInput'}
+      responses:
+        '200':
+          description: Normalized block contents
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocumentPreviewBlocksResponse'}
+        '400': {description: Missing Markdown}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Invalid Markdown or unresolvable references}
   /webhook:
     post:
       tags: [Notifications]
@@ -2650,10 +2720,11 @@ paths:
       operationId: getRequirementById
       summary: Read a requirement by ID, including its document summaries
       description: >-
-        Includes project, description, hierarchy metadata and every directly
-        associated unarchived document's summary. Document bodies, ancestors'
-        documents and descendants' documents are not included. Read a document
-        through GET /documents/{id}. Archived requirements remain readable.
+        Includes project, description, hierarchy, lifecycle tracking, Multica issue references
+        and every directly associated unarchived document's summary. No project slug is
+        required. Document bodies, ancestors' documents and descendants' documents are not
+        included. Read a document through GET /documents/{id}. Archived requirements
+        remain readable.
       responses:
         "200":
           description: Requirement detail
@@ -6388,6 +6459,8 @@ components:
         Idempotency-Key equal to the delivery ID. Retries reuse the original body
         and Idempotency-Key. Rules matching the same publication share event_id.
         Receivers can filter on test=false and deduplicate by Idempotency-Key.
+        Only real publications carry resource links. They identify the document,
+        while revision_id still identifies the version published by this event.
       required: [schema_version, event, event_id, occurred_at, test, project_id, document_id, revision_id, accepted_proposal_ids]
       properties:
         schema_version: {type: integer, enum: [1]}
@@ -6398,6 +6471,8 @@ components:
         project_id: {type: string, format: uuid, nullable: true}
         document_id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
+        uri: {type: string, description: Canonical internal document URI}
+        web_url: {type: string, format: uri, description: Stable HTTPS document link}
         accepted_proposal_ids:
           type: array
           minItems: 1
@@ -7982,7 +8057,7 @@ components:
         project:
           type: object
           readOnly: true
-          description: Included in global lists and every detail/create/update response, including archived projects. Omitted from project-scoped lists.
+          description: Included in global lists and all requirement detail or create/update responses, including archived projects. Omitted from project-scoped lists.
           required: [id, slug, name, status]
           properties:
             id:
@@ -8007,6 +8082,23 @@ components:
             share the same kind.
           items:
             $ref: "#/components/schemas/DocumentSummary"
+        multica_issues:
+          type: array
+          readOnly: true
+          description: Directly registered Multica issue references in UUID order. Present in every detail/create/update response; omitted from lists.
+          items:
+            type: object
+            required: [issue_id, url]
+            properties:
+              issue_id:
+                type: string
+                format: uuid
+              url:
+                type: string
+                format: uri
+                nullable: true
+                description: Multica issue permalink, or null when a web link is unavailable.
+            additionalProperties: false
         parent_id:
           type: string
           format: uuid
@@ -8056,7 +8148,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Requirement"
         - type: object
-          required: [project, documents]
+          required: [project, documents, multica_issues]
     RequirementScopedCreateInput:
       type: object
       required: [title]
@@ -8562,12 +8654,20 @@ components:
         uri:
           type: string
           description: The URI asked about, echoed back so results need no positional bookkeeping.
+        id:
+          type: string
+          format: uuid
+          description: Resource ID, present on a resolved stable-link type.
+        web_url:
+          type: string
+          format: uri
+          description: Stable HTTPS link, present on a resolved stable-link type when a frontend origin is configured.
         type:
           type: string
           nullable: true
           description: >
             The addressed type, or `null` when the URI did not parse. One of
-            `project`, `document`, `block`, `annotation`, `proposal`, `task`, `requirement`, `workset`,
+            `project`, `document`, `block`, `annotation`, `proposal`, `task`, `requirement`, `draft_book`,
             `attachment` -- or a type this build does not know,
             which is reported rather than refused.
           example: task
@@ -8599,7 +8699,7 @@ components:
           nullable: true
           description: >
             A one-line qualifier for a preview -- a status, a document title, a
-            mime type. Worksets return their `open` or `completed` status.
+            mime type. Draft books return their `open` or `completed` status.
         excerpt:
           type: string
           nullable: true
@@ -8622,7 +8722,7 @@ components:
         project_slug:
           type: string
           nullable: true
-          description: The owning project slug for a requirement, used to open its detail card.
+          description: Legacy response field; not used for requirement detail navigation.
         archived:
           type: boolean
           description: >

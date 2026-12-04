@@ -3,7 +3,64 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
 
   import RintoPMOWeb.MCPHelpers
 
+  alias RintoPMO.DocumentsMock
   alias RintoPMOWeb.MCP.{Reply, Servers.All}
+
+  test "binding a Multica issue leaves the lifecycle unchanged; both contracts share detail" do
+    rest = authenticate(build_conn())
+    project = insert(:project)
+
+    assert %{"data" => %{"id" => id, "multica_issues" => []}} =
+             rest
+             |> post(~p"/api/v1/requirements", %{project_slug: project.slug, title: "Linked"})
+             |> json_response(201)
+
+    issue_id = Ecto.UUID.generate()
+
+    binding = %{
+      "requirement_id" => id,
+      "issue_id" => issue_id,
+      "workspace_slug" => "test-workspace"
+    }
+
+    assert {:ok, %{requirement_id: ^id, issue_id: ^issue_id}} =
+             call(All, "bind_requirement_issue", binding)
+
+    path = ~p"/api/v1/requirements/#{id}"
+
+    assert %{
+             "data" => %{"status_sequence" => 1, "multica_issues" => [%{"issue_id" => ^issue_id}]}
+           } =
+             rest |> get(path) |> json_response(200)
+
+    assert %{"data" => %{"sequence" => 2}} =
+             rest
+             |> post(~p"/api/v1/requirements/#{id}/transitions", %{
+               command_id: Ecto.UUID.generate(),
+               expected_sequence: 1,
+               to_status: "analyzing"
+             })
+             |> json_response(200)
+
+    assert %{
+             "data" => %{
+               "status" => "analyzing",
+               "tracking" => %{"kind" => "leaf"},
+               "multica_issues" => refs
+             }
+           } =
+             rest |> get(path) |> json_response(200)
+
+    expect(DocumentsMock, :list_documents, fn %{requirement_id: ^id} -> [] end)
+
+    assert {:ok,
+            %{
+              "status" => "analyzing",
+              "tracking" => %{"kind" => "leaf"},
+              "multica_issues" => ^refs
+            }} =
+             call(All, "requirement_show", %{"id" => id})
+  end
 
   test "REST requests, MCP estimation and shared reads use one snapshot and attribution",
        %{current_actor: estimator, human_actor: owner} do

@@ -21,13 +21,13 @@ defmodule RintoPMO.References.ResolverTest do
   end
 
   describe "resolve/1 states" do
-    test "worksets resolve with their title, purpose, completion and archive state" do
+    test "draft books resolve with their title, purpose, completion and archive state" do
       {:ok, workset} = Reviews.create_review(%{title: "排查登录问题", description: "收集证据与验证方案"})
-      target = uri("workset", workset.id)
+      target = uri("draft_book", workset.id)
 
       assert %{
                state: :ok,
-               type: "workset",
+               type: "draft_book",
                title: "排查登录问题",
                subtitle: "open",
                excerpt: "收集证据与验证方案",
@@ -43,10 +43,10 @@ defmodule RintoPMO.References.ResolverTest do
       assert %{state: :ok, title: "已确认原因", subtitle: "completed", archived: true} =
                resolve_one(target)
 
-      missing = uri("workset", UUIDv7.generate())
+      missing = uri("draft_book", UUIDv7.generate())
       assert %{state: :broken, title: nil} = resolve_one(missing)
       assert {:error, [^missing]} = Resolver.validate("见 [工作集](#{missing})")
-      assert %{state: :invalid} = resolve_one("rinto://workset/not-a-uuid")
+      assert %{state: :invalid} = resolve_one("rinto://draft_book/not-a-uuid")
       assert {:ok, [first, second]} = Resolver.resolve([target, target])
       assert first == second
     end
@@ -62,7 +62,7 @@ defmodule RintoPMO.References.ResolverTest do
       refute resolved.archived
     end
 
-    test "resolves requirements with ownership, previews, and archived state" do
+    test "resolves requirements by their own identity and archived state" do
       project = insert(:project, name: "产品", slug: "product")
       requirement = insert(:requirement, project: project, title: "登录", description: "支持短信登录")
       archived = insert(:requirement, project: project, archived_at: DateTime.utc_now())
@@ -74,14 +74,14 @@ defmodule RintoPMO.References.ResolverTest do
                state: :ok,
                type: "requirement",
                title: "登录",
-               subtitle: "产品",
-               project_slug: "product",
+               subtitle: "waiting_analysis",
+               project_slug: nil,
                excerpt: "支持短信登录",
                archived: false
              } = resolve_one(target)
 
       assert %{state: :ok, archived: true} = resolve_one(uri("requirement", archived.id))
-      assert %{state: :ok, archived: true} = resolve_one(uri("requirement", inherited.id))
+      assert %{state: :ok, archived: false} = resolve_one(uri("requirement", inherited.id))
       assert :ok = Resolver.validate("见 [需求](#{target})")
 
       missing = uri("requirement", UUIDv7.generate())

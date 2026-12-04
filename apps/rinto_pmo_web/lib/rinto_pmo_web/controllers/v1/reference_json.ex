@@ -6,11 +6,11 @@ defmodule RintoPMOWeb.V1.ReferenceJSON do
   client lines these up against the occurrences in a body, and a collapsed list
   would misalign them.
 
-  **No URLs here, deliberately.** A result names a type and identifiers; where
-  those live in the client is the client's decision. Returning paths would bind
-  bodies stored in the database to the web application's routing, which is the
-  thing `rinto://` exists to avoid.
+  Successful supported references include a stable web URL, not a current page path.
   """
+
+  alias RintoPMO.References
+  alias RintoPMO.References.Web
 
   def resolve(%{references: references}), do: %{data: Enum.map(references, &data/1)}
 
@@ -18,7 +18,7 @@ defmodule RintoPMOWeb.V1.ReferenceJSON do
   One resolved reference.
   """
   def data(reference) do
-    %{
+    result = %{
       uri: reference.uri,
       type: reference.type,
       state: reference.state,
@@ -30,5 +30,12 @@ defmodule RintoPMOWeb.V1.ReferenceJSON do
       project_slug: Map.get(reference, :project_slug),
       archived: reference.archived
     }
+
+    with %{state: :ok} <- reference,
+         {:ok, address} <- References.parse(reference.uri) do
+      Map.merge(result, Map.take(Web.addresses(address), [:id, :web_url]))
+    else
+      _ -> result
+    end
   end
 end

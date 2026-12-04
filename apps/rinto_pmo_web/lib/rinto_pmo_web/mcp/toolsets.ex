@@ -17,7 +17,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     actor_list
     attachment_upload attachment_download_url
     project_list project_show
-    requirement_list requirement_show requirement_tracking requirement_status_log
+    requirement_list requirement_show bind_requirement_issue requirement_tracking requirement_status_log
     requirement_estimate_history requirement_estimate_request_show
     workset_list workset_show workset_create workset_update workset_archive workset_restore
     workset_document_list workset_document_show workset_document_create workset_document_update
@@ -27,6 +27,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     review_document_revisions review_document_revision
     task_list task_show task_stats
     doc_list doc_show doc_backlinks doc_annotations doc_annotation
+    reference_resolve reference_read
     search schedule
     habit_register habit_list habit_show habit_skill_read habit_archive habit_update habit_confirm habit_search
     label_list label_create label_cleanup
