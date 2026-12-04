@@ -20,7 +20,7 @@ defmodule RintoPMOWeb.MCP.JobTools do
   @max_wait_seconds 30
 
   @doc false
-  def register(server, toolset), do: Tool.register(server, tools(), toolset)
+  def register(server), do: Tool.register(server, tools())
 
   @doc false
   def tools do

@@ -10,7 +10,7 @@ defmodule RintoPMOWeb.MCP.ActorTools do
   alias RintoPMOWeb.V1.ActorJSON
 
   @doc false
-  def register(server, toolset), do: Tool.register(server, tools(), toolset)
+  def register(server), do: Tool.register(server, tools())
 
   @doc false
   def tools do

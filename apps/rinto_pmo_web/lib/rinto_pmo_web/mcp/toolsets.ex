@@ -1,10 +1,9 @@
 defmodule RintoPMOWeb.MCP.Toolsets do
   @moduledoc """
-  Tool registry for the combined MCP server and its constituent toolsets.
+  Tool classification and registry for the combined MCP server at `/mcp`.
 
-  Only the combined registry is served over HTTP, at `/mcp`. A toolset is
-  focus, not permission: the caller's credential grants still filter the
-  registered tools.
+  The combined server registers the union of all toolsets. These categories
+  organize the tools; only credential grants determine access.
 
   Each tool's definition lives beside its implementation. This table keeps
   tool membership and the guide text in sync. Tests check that every defined
@@ -68,7 +67,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @spec toolsets() :: [atom()]
   def toolsets, do: @toolsets
 
-  @doc "The tool names one server registers, sorted."
+  @doc "The sorted tool names in a category, or in the combined registry."
   @spec names(atom()) :: [String.t()]
   def names(:all) do
     @focused
@@ -81,26 +80,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   def names(toolset) when toolset in [:architect, :pm, :dev],
     do: @focused |> Map.fetch!(toolset) |> Enum.sort()
 
-  @doc "Whether `toolset` offers the tool called `name`."
-  @spec includes?(atom(), String.t()) :: boolean()
-  def includes?(:all, name), do: name in names(:all)
-  def includes?(toolset, name), do: name in names(toolset)
-
-  @doc "Whether any server offers a tool with this name."
+  @doc "Whether the combined registry includes a tool with this name."
   @spec known?(String.t()) :: boolean()
   def known?(name), do: name in names(:all)
-
-  @doc "The server module for `toolset`."
-  @spec server(atom()) :: module()
-  def server(:architect), do: RintoPMOWeb.MCP.Servers.Architect
-  def server(:pm), do: RintoPMOWeb.MCP.Servers.ProductManager
-  def server(:dev), do: RintoPMOWeb.MCP.Servers.Developer
-  def server(:all), do: RintoPMOWeb.MCP.Servers.All
-
-  @doc "How the toolset is named to a client."
-  @spec label(atom()) :: String.t()
-  def label(:architect), do: "architect"
-  def label(:pm), do: "product manager"
-  def label(:dev), do: "developer"
-  def label(:all), do: "all toolsets"
 end

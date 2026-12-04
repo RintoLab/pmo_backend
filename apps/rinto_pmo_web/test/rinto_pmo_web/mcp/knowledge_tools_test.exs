@@ -2,28 +2,25 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
   @read ~w(habit_list habit_show habit_skill_read habit_search skill_list skill_show fact_list fact_show fact_search fact_skill_read label_list habit_label_list skill_label_list fact_label_list)
   @write ~w(habit_register habit_archive habit_confirm habit_update skill_submit skill_update skill_confirm skill_review_source fact_register fact_propose_correction fact_confirm fact_archive fact_retry_embedding habit_label_bind habit_label_unbind skill_label_bind skill_label_unbind fact_label_bind fact_label_unbind label_create label_cleanup)
 
-  test "all four surfaces advertise strict schemas and separate approval tools" do
-    for toolset <- Toolsets.toolsets() do
-      server = Toolsets.server(toolset)
-      tools = server.server([]).tools |> Map.new(&{&1.name, &1})
+  test "the combined registry advertises strict schemas and separate approval tools" do
+    tools = All.server([]).tools |> Map.new(&{&1.name, &1})
 
-      for name <- @read ++ @write do
-        tool = Map.fetch!(tools, name)
-        assert tool.annotations[:readOnlyHint] == name in @read
-        assert tool.input_schema["additionalProperties"] == false
-      end
-
-      refute Map.has_key?(tools, "confirmation_session")
+    for name <- @read ++ @write do
+      tool = Map.fetch!(tools, name)
+      assert tool.annotations[:readOnlyHint] == name in @read
+      assert tool.input_schema["additionalProperties"] == false
     end
+
+    refute Map.has_key?(tools, "confirmation_session")
   end
 
   test "habit label tools preview and clean only unbound labels, preserving archived references" do
-    server = Toolsets.server(:all)
+    server = All
 
     assert {:ok, %{"habit_id" => habit}} =
              call(server, "habit_register", %{"body" => "rule", "request_id" => "labels"})
@@ -85,7 +82,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   end
 
   test "shared labels classify habits and skills independently of recorded provenance" do
-    server = Toolsets.server(:all)
+    server = All
 
     assert {:ok, %{"habit_id" => habit}} =
              call(server, "habit_register", %{"body" => "rule", "request_id" => "skill-label"})
@@ -145,7 +142,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   end
 
   test "skill label tools retain the habit selector, refusal and authentication contracts" do
-    server = Toolsets.server(:dev)
+    server = All
     unknown = UUIDv7.generate()
 
     skill = submit_skill(server, "Candidate skill", [])
@@ -179,7 +176,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   end
 
   test "MCP registration preserves channel and source and refuses governance fields" do
-    server = Toolsets.server(:dev)
+    server = All
     topic = UUIDv7.generate()
 
     input = %{

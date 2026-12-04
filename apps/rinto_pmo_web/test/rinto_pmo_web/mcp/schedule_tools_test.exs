@@ -4,9 +4,9 @@ defmodule RintoPMOWeb.MCP.ScheduleToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.Calendar
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
-  @server Toolsets.server(:pm)
+  @server All
 
   describe "schedule" do
     test "answers this week when asked nothing" do

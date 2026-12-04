@@ -1,14 +1,13 @@
 defmodule RintoPMOWeb.MCP.Server do
   @moduledoc """
-  Builds one of the MCP servers Rinto offers.
+  Builds the combined MCP server.
 
   Tools for agents, including directly editable cross-session review notes.
   They call the contexts the REST controllers call and render with the same
   JSON views, so an answer here is the answer `/api/v1` would give.
 
-  The combined server is the only HTTP entry point, at `/mcp`. The toolset
-  definitions select which tools and guides a server registers
-  (`RintoPMOWeb.MCP.Toolsets`); the authenticator is shared.
+  The server at `/mcp` registers every tool and guide. Credential grants
+  determine which tools a caller can discover and call.
 
   The `guide` tool serves the workflow guides: the server instructions list them, and a client reads one
   when it needs it. Nothing has to be installed on the client, and a guide can
@@ -33,19 +32,18 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.ScheduleTools
   alias RintoPMOWeb.MCP.SearchTools
   alias RintoPMOWeb.MCP.TaskTools
-  alias RintoPMOWeb.MCP.Toolsets
   alias RintoPMOWeb.MCP.WorksetTools
 
-  @doc "The definition of the server a `RintoPMOWeb.MCP.ToolsetServer` module serves."
-  @spec build(module(), atom(), keyword()) :: FastestMCP.Server.t()
-  def build(module, toolset, opts) do
+  @doc "Builds the combined registry for `RintoPMOWeb.MCP.Servers.All`."
+  @spec build(module(), keyword()) :: FastestMCP.Server.t()
+  def build(module, opts) do
     aliases = ReviewTools.aliases()
 
     opts
     |> Keyword.put_new(:metadata, %{
-      title: "Rinto (#{Toolsets.label(toolset)})",
+      title: "Rinto (all toolsets)",
       version: Application.spec(:rinto_pmo_web, :vsn) |> to_string(),
-      instructions: Guides.instructions(toolset)
+      instructions: Guides.instructions()
     })
     # A crash's message can carry a query or a path; the model gets a generic
     # one. Refusals from the domain are results, not crashes, and keep their
@@ -55,18 +53,18 @@ defmodule RintoPMOWeb.MCP.Server do
     |> FastestMCP.add_auth(&Caller.authenticate/2)
     |> FastestMCP.add_transform(&Capabilities.filter(&1, &2, aliases))
     |> FastestMCP.add_middleware(&Capabilities.describe_registry/2)
-    |> Guides.register(toolset)
+    |> Guides.register()
     |> HabitPrompts.register()
-    |> ActorTools.register(toolset)
-    |> ProjectTools.register(toolset)
-    |> RequirementTools.register(toolset)
-    |> WorksetTools.register(toolset)
-    |> ReviewTools.register(toolset)
-    |> TaskTools.register(toolset)
-    |> DocumentTools.register(toolset)
-    |> SearchTools.register(toolset)
-    |> ScheduleTools.register(toolset)
-    |> JobTools.register(toolset)
-    |> KnowledgeTools.register(toolset)
+    |> ActorTools.register()
+    |> ProjectTools.register()
+    |> RequirementTools.register()
+    |> WorksetTools.register()
+    |> ReviewTools.register()
+    |> TaskTools.register()
+    |> DocumentTools.register()
+    |> SearchTools.register()
+    |> ScheduleTools.register()
+    |> JobTools.register()
+    |> KnowledgeTools.register()
   end
 end

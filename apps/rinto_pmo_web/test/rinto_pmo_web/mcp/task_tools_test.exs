@@ -6,9 +6,9 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
   alias RintoPMO.DocumentsMock
   alias RintoPMO.ProjectsMock
   alias RintoPMO.TasksMock
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
-  @server Toolsets.server(:all)
+  @server All
 
   describe "task_list" do
     test "reads typed arguments through the REST filter parser" do

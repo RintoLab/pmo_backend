@@ -15,13 +15,11 @@ defmodule RintoPMOWeb.MCP.Guides do
   not every client puts the instructions into its prompt; every client shows
   the tools.
 
-  Each guide belongs to the toolsets that use it, so a server lists only its
-  own. When a body references tools outside the current toolset, its response
-  names those unavailable tools explicitly, using `Toolsets` as the authority.
+  Each guide is classified by the toolsets that use it. The combined server
+  advertises and serves all guides when the caller has the `guide` grant.
   """
 
   alias FastestMCP.Tools.Result
-  alias RintoPMOWeb.MCP.Toolsets
 
   @skills_root Path.expand("../../../../../skills", __DIR__)
   @pattern Path.join(@skills_root, "*/*/SKILL.md")
@@ -67,9 +65,7 @@ defmodule RintoPMOWeb.MCP.Guides do
              }}
           end)
 
-  # Which servers offer each guide. A new skill has to be placed here
-  # explicitly: `fetch!` makes an untagged guide a compile error rather than a
-  # guide no server can return.
+  # Workflow categories for each guide. They do not restrict discovery or access.
   @guide_toolsets %{
     "habit-lifecycle" => [:architect, :pm, :dev],
     "rinto-spec-workflow" => [:architect, :pm],
@@ -85,21 +81,19 @@ defmodule RintoPMOWeb.MCP.Guides do
   @doc false
   def __mix_recompile__?, do: @pattern |> Path.wildcard() |> Enum.sort() != @paths
 
-  @doc "Every guide's name, whatever server returns it."
+  @doc "Every guide served by the combined server, sorted."
   @spec all_names() :: [String.t()]
   def all_names, do: @names
 
-  @doc "The guides one server offers, sorted."
+  @doc "Guide names in a workflow category, sorted."
   @spec names(atom()) :: [String.t()]
-  def names(:all), do: @names
-
   def names(toolset) do
     Enum.filter(@names, &(toolset in Map.fetch!(@guide_toolsets, &1)))
   end
 
   @doc "The server instructions: what this server is, and its guides by when to read them."
-  @spec instructions(atom()) :: String.t()
-  def instructions(toolset) do
+  @spec instructions() :: String.t()
+  def instructions do
     """
     Rinto keeps a team's requirements, tasks and documents. These tools read and \
     change them as the actor the caller's token names.
@@ -152,28 +146,26 @@ defmodule RintoPMOWeb.MCP.Guides do
     when to claim, how to report, why document changes are proposals that a \
     person reviews.
 
-    This server registers #{offered(toolset)}. Your credential decides which tools you can \
+    This server registers every tool from every toolset. Your credential decides which tools you can \
     discover and call. If granted the `guide` tool, these are the guides it can read:
 
-    #{listing(toolset)}
+    #{listing()}
     """
   end
 
   @doc false
-  def register(server, toolset) do
-    names = names(toolset)
-
+  def register(server) do
     FastestMCP.add_tool(
       server,
       "guide",
-      fn args, ctx -> guide(args, ctx, toolset) end,
+      &guide/2,
       title: "Read a workflow guide",
       description:
         "Returns the full text of one workflow guide. Read the one that fits before " <>
-          "starting that work. This server's guides are:\n\n" <> listing(toolset),
+          "starting that work. This server's guides are:\n\n" <> listing(),
       input_schema: %{
         "type" => "object",
-        "properties" => %{"name" => %{"type" => "string", "enum" => names}},
+        "properties" => %{"name" => %{"type" => "string", "enum" => @names}},
         "required" => ["name"],
         "additionalProperties" => false
       },
@@ -182,51 +174,20 @@ defmodule RintoPMOWeb.MCP.Guides do
   end
 
   @doc false
-  def guide(%{"name" => name}, _ctx, toolset) do
-    if name in names(toolset) do
-      body = Map.fetch!(@guides, name).body
-      scope_notice(body, toolset) <> body
-    else
-      Result.new(
-        "no guide named #{name} is offered by this server; it has #{Enum.join(names(toolset), ", ")}",
-        is_error: true
-      )
+  def guide(%{"name" => name}, _ctx) do
+    case Map.fetch(@guides, name) do
+      {:ok, %{body: body}} ->
+        body
+
+      :error ->
+        Result.new(
+          "no guide named #{name} is offered by this server; it has #{Enum.join(@names, ", ")}",
+          is_error: true
+        )
     end
   end
 
-  defp listing(toolset) do
-    Enum.map_join(names(toolset), "\n", &"- #{&1}: #{Map.fetch!(@guides, &1).description}")
-  end
-
-  defp offered(:all), do: "every tool from every toolset"
-  defp offered(toolset), do: "the #{Toolsets.label(toolset)} tools"
-
-  defp scope_notice(body, toolset) do
-    unavailable =
-      ~r/`([^`\n]+)`/
-      |> Regex.scan(body, capture: :all_but_first)
-      |> Enum.flat_map(fn [code] ->
-        ~r/\b[a-z][a-z0-9_]*\b/ |> Regex.scan(code) |> List.flatten()
-      end)
-      |> Enum.filter(&Toolsets.known?/1)
-      |> Enum.uniq()
-      |> Enum.reject(&Toolsets.includes?(toolset, &1))
-      |> Enum.sort()
-
-    unavailable_notice(unavailable, toolset)
-  end
-
-  defp unavailable_notice([], _toolset), do: ""
-
-  defp unavailable_notice(tools, toolset) do
-    """
-    Toolset scope: #{Enum.map_join(tools, ", ", &"`#{&1}`")} mentioned in this guide \
-    are unavailable in the #{Toolsets.label(toolset)} toolset. Do not call them on \
-    this toolset; use `/mcp` with the required credential grants. This notice \
-    does not grant permission or bypass human review.
-
-    ---
-
-    """
+  defp listing do
+    Enum.map_join(@names, "\n", &"- #{&1}: #{Map.fetch!(@guides, &1).description}")
   end
 end

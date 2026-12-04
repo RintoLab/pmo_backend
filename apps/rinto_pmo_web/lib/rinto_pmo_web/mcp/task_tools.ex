@@ -95,7 +95,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
   }
 
   @doc false
-  def register(server, toolset), do: Tool.register(server, tools(), toolset)
+  def register(server), do: Tool.register(server, tools())
 
   @doc false
   def tools do

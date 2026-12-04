@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.MCP.ActorToolsTest do
 
   alias RintoPMO.ActorsMock
   alias RintoPMOWeb.MCP.Reply
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.V1.ActorJSON
 
   describe "actor_list" do
@@ -15,7 +15,7 @@ defmodule RintoPMOWeb.MCP.ActorToolsTest do
     } do
       expect(ActorsMock, :list_actors, fn -> RintoPMO.Actors.list_actors() end)
 
-      assert {:ok, %{actors: rows}} = call(Toolsets.server(:dev), "actor_list", %{})
+      assert {:ok, %{actors: rows}} = call(All, "actor_list", %{})
       assert Enum.sort(Enum.map(rows, & &1["id"])) == Enum.sort([actor.id, agent.id])
       row = Enum.find(rows, &(&1["id"] == actor.id))
 
@@ -30,7 +30,7 @@ defmodule RintoPMOWeb.MCP.ActorToolsTest do
     test "returns an empty list rather than inventing an actor" do
       expect(ActorsMock, :list_actors, fn -> [] end)
 
-      assert {:ok, %{actors: []}} = call(Toolsets.server(:all), "actor_list", %{})
+      assert {:ok, %{actors: []}} = call(All, "actor_list", %{})
     end
   end
 end

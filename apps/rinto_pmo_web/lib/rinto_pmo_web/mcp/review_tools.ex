@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.MCP.ReviewTools do
   alias RintoPMOWeb.MCP.Tool
   alias RintoPMOWeb.MCP.WorksetTools
 
-  def register(server, toolset), do: Tool.register(server, tools(), toolset)
+  def register(server), do: Tool.register(server, tools())
 
   def aliases do
     Map.new(WorksetTools.tools(), fn tool -> {alias_name(tool.name), tool.name} end)
