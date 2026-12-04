@@ -7,7 +7,7 @@ defmodule RintoPMOWeb.MCP.HabitPrompts do
   @review "review_habit_candidates"
   @prepare "prepare_skill"
 
-  @doc "RINTO-91's authenticated guidance templates; neither reads nor writes PMO data."
+  @doc "Identifies the historical RINTO-91 guidance templates; not an authorization rule."
   def guidance?(name), do: name in [@review, @prepare]
 
   def register(server) do

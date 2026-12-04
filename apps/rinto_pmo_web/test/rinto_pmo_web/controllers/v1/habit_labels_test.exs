@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   test "the Web projection shows direct labels and independent state filters after MCP changes" do
     first = register("first")

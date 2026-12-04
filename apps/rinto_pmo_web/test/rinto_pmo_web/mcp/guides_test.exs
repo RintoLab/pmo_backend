@@ -1,8 +1,8 @@
 defmodule RintoPMOWeb.MCP.GuidesTest do
   use ExUnit.Case, async: true
 
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCP.Guides
-  alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.MCP.Toolsets
 
   @skills_root Path.expand("../../../../../skills", __DIR__)

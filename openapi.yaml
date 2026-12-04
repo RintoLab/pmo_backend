@@ -1904,11 +1904,11 @@ paths:
     get:
       tags: [MCP Tokens]
       operationId: getMcpTokenCatalog
-      summary: List eligible human and agent actors and the current MCP capability catalog
+      summary: List eligible human and agent actors and the published MCP capability catalog
       description: Requires the existing human REST Bearer token; no source IP allowlist is required.
       responses:
         "200":
-          description: Catalog; unregistered protocol collections are empty arrays
+          description: Catalog of published capabilities; tools, resources and resource templates are currently empty arrays
           content:
             application/json:
               schema:
@@ -1927,6 +1927,7 @@ paths:
       tags: [MCP Tokens]
       operationId: listMcpTokens
       summary: List public credential metadata, including revoked credentials
+      description: Stored grant keys are shown unchanged and may include capabilities that are no longer published.
       responses:
         "200":
           description: Public metadata only
@@ -1962,7 +1963,7 @@ paths:
                   type: array
                   uniqueItems: true
                   items: {type: string}
-                  description: Canonical keys from the catalog, never an alias or wildcard. Empty grants nothing.
+                  description: Canonical keys from the published catalog, never an alias or wildcard. Only the empty array is accepted while publication is paused.
       responses:
         "201":
           description: A one-time secret; never returned by another request

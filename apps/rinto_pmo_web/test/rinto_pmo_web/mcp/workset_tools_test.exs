@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.MCP.WorksetToolsTest do
   use RintoPMOWeb.MCPHelpers, async: true
   import RintoPMOWeb.MCPHelpers
   alias RintoPMO.Reviews
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   setup do
     %{server: All}

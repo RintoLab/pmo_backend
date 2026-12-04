@@ -2,6 +2,8 @@
 
 依据 RINTO-90 v3（附件 `01a23b39-0732-702e-b1a3-a569959ca3d8`）及 Kenton 确认的 A1、A2。管理接口与现有网页 REST API 使用同一人类 Bearer，不另作来源 IP 限制，也不接收任何业务 MCP Token，即使该 Token 代表本人。前端继续用现有 `apiRequest` / REST Bearer，不新增登录、验证码、cookie 或身份参数。
 
+> RINTO-132 暂停发布所有业务能力。签发目录的三个业务数组均为空；历史凭据仍可查看和撤销，已存授权不变。见 [发布及恢复手册](mcp-publication.md)。
+
 ## HTTP
 
 前缀 `/api/v1/mcp-tokens`；请求/响应使用 JSON，DELETE 成功无响应体。管理响应带 `Cache-Control: no-store`。

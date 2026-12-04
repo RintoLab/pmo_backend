@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.MCP.AttachmentToolsTest do
 
   alias RintoPMO.{Attachments, AttachmentsMock, ImageFixtures, Repo}
   alias RintoPMO.Attachments.{Attachment, Storage}
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   test "uploads the exact validated bytes as the MCP actor and exchanges the durable reference",
        %{

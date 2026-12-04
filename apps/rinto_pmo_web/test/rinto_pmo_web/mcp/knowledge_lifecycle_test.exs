@@ -7,7 +7,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, Habit, Skill}
   alias RintoPMO.{MCPCredentials, Repo}
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   test "a granted non-creator acts as themselves; approving a stale habit never confirms its draft",
        context do

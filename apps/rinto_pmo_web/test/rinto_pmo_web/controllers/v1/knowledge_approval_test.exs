@@ -6,7 +6,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   alias RintoPMO.EventBus.{Delivery, Receipt, Routing, Targets}
   alias RintoPMO.Knowledge.Habits
   alias RintoPMO.Notify.Bot
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @secret "test-only-bot-secret"
 

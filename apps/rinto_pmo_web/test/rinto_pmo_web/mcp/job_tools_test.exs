@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.MCP.JobToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.Repo
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
 
