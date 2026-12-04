@@ -208,9 +208,43 @@ if config_env() != :test do
     end
   end
 
+  parse_endpoint = fn name, value ->
+    with {:ok,
+          %URI{scheme: scheme, host: host, port: port, query: nil, fragment: nil, userinfo: nil} =
+            uri}
+         when scheme in ["http", "https"] and is_binary(host) and host != "" and port in 1..65535 <-
+           URI.new(value),
+         true <-
+           Regex.match?(
+             ~r/\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?\z/i,
+             host
+           ) or
+             match?({:ok, _}, :inet.parse_ipv6_address(String.to_charlist(host))) do
+      # Build a canonical authority without an explicit default port and join
+      # the bucket onto the optional prefix with exactly one slash.
+      %{uri | path: String.trim_trailing(uri.path || "", "/")}
+    else
+      _ -> raise "#{name} must be an absolute HTTP(S) URL without credentials, query, or fragment"
+    end
+  end
+
+  endpoint_name = "RINTO_S3_ENDPOINT"
+  download_name = "RINTO_S3_DOWNLOAD_ENDPOINT"
+  endpoint = parse_endpoint.(endpoint_name, required.(endpoint_name))
+
+  download_endpoint =
+    case env.(download_name) do
+      "" -> endpoint
+      explicit -> parse_endpoint.(download_name, explicit)
+    end
+
+  if config_env() == :prod and download_endpoint.scheme != "https" do
+    raise "Production S3 download URLs require HTTPS via #{download_name} or its #{endpoint_name} fallback"
+  end
+
   config :rinto_pmo, RintoPMO.Attachments.Storage,
-    endpoint: required.("RINTO_S3_ENDPOINT"),
-    download_endpoint: env.("RINTO_S3_DOWNLOAD_ENDPOINT"),
+    endpoint: URI.to_string(endpoint),
+    download_endpoint: URI.to_string(download_endpoint),
     bucket: required.("RINTO_S3_BUCKET"),
     region: required.("RINTO_S3_REGION"),
     access_key_id: required.("RINTO_S3_ACCESS_KEY_ID"),

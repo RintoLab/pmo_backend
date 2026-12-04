@@ -74,7 +74,7 @@ defmodule RintoPMO.Attachments do
 
     case result do
       {:error, reason} when is_atom(reason) ->
-        {:error, :attachment_unwritable, %{"reason" => to_string(reason)}}
+        {:error, :attachment_undeletable, %{"reason" => to_string(reason)}}
 
       other ->
         other
@@ -180,14 +180,14 @@ defmodule RintoPMO.Attachments do
       })
 
     if changeset.valid? do
-      write_then_insert(id, bytes, changeset)
+      write_then_insert(id, bytes, info.mime_type, changeset)
     else
       {:error, changeset}
     end
   end
 
-  defp write_then_insert(id, bytes, changeset) do
-    case Storage.write(id, bytes) do
+  defp write_then_insert(id, bytes, mime_type, changeset) do
+    case Storage.write(id, bytes, mime_type) do
       :ok ->
         case Repo.insert(changeset) do
           {:ok, attachment} ->

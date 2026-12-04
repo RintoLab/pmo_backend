@@ -139,6 +139,8 @@ config :rinto_pmo, RintoPMO.References.Resolver,
   max_excerpt_chars: 200
 
 config :rinto_pmo, RintoPMO.Attachments,
+  # 4.5 MB becomes 6 MB in Base64. Leave room for the JSON-RPC envelope
+  # under the default 8 MB JSON body limit (Plug and the MCP transport).
   max_bytes: 4_500_000,
   max_dimension: 8_000
 

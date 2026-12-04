@@ -182,6 +182,9 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     not_a_preset:
       {422, "This prompt shortcut was not shipped with the system, so it has no default.", %{}},
     attachment_unwritable: {500, "The attachment could not be stored.", %{reason: "enospc"}},
+    attachment_undeletable:
+      {503, "The attachment could not be deleted from storage. Retry when storage is available.",
+       %{reason: "storage_unavailable"}},
     attachment_unreadable:
       {500, "The attachment bytes are missing or unreadable.", %{reason: "enoent"}}
   }

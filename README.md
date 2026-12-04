@@ -118,9 +118,10 @@ and are not added to existing credentials automatically.
   URL; exchange the durable URI again when needed.
 
 Downloads go directly to the private S3 bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
-if MCP clients cannot reach `RINTO_S3_ENDPOINT`. The alternate endpoint must
-support HTTPS and path-style signing for the same bucket; clients must use the
-returned URL without rewriting it.
+if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP
+in production. The effective download endpoint (including the fallback) must
+use HTTPS in production and support path-style signing for the same bucket.
+Clients must use the returned URL without rewriting it.
 
 ### Workset static prototypes
 

@@ -126,6 +126,26 @@ defmodule RintoPMOWeb.V1.AttachmentControllerTest do
 
       assert response(conn, 204) == ""
     end
+
+    test "reports a storage deletion failure with its own retryable error", %{conn: conn} do
+      attachment = insert(:attachment)
+
+      expect(AttachmentsMock, :get_attachment!, fn _id -> attachment end)
+
+      expect(AttachmentsMock, :delete_attachment, fn ^attachment ->
+        {:error, :attachment_undeletable, %{"reason" => "storage_failed"}}
+      end)
+
+      conn = delete(conn, ~p"/api/v1/attachments/#{attachment.id}")
+
+      assert %{
+               "error" => "attachment_undeletable",
+               "message" => message,
+               "details" => %{"reason" => "storage_failed"}
+             } = json_response(conn, 503)
+
+      assert message =~ "Retry when storage is available"
+    end
   end
 
   defp upload(filename, content) do

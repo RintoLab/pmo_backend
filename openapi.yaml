@@ -5173,12 +5173,25 @@ paths:
       operationId: deleteAttachment
       summary: Delete an attachment
       description: >
-        Removes the metadata and the stored bytes. Future reads of the attachment fail.
+        Removes the metadata and the stored bytes. If the object is already absent,
+        deletion succeeds. If storage cannot confirm deletion, the metadata is retained
+        and the client can retry when storage is available.
       responses:
         "204":
           description: Attachment deleted
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          description: Storage could not confirm deletion (attachment_undeletable).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+              example:
+                error: attachment_undeletable
+                message: The attachment could not be deleted from storage. Retry when storage is available.
+                details:
+                  reason: storage_unavailable
   /attachments/{id}/content:
     parameters:
       - $ref: "#/components/parameters/AttachmentId"
@@ -10265,6 +10278,7 @@ components:
       - chat_unavailable
       - chat_unexpected_response
       - attachment_unwritable
+      - attachment_undeletable
       - attachment_unreadable
     APIError:
       type: object
