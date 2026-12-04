@@ -13,7 +13,7 @@ defmodule RintoPMO.Reviews do
   use RintoPMO, :context
 
   alias Ecto.Changeset
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
   alias RintoPMO.Reviews.DocumentRevision
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Reviews.ReviewDocument
@@ -30,19 +30,24 @@ defmodule RintoPMO.Reviews do
   def get_review!(id), do: Repo.get!(review_query(), id)
 
   def create_review(attrs) do
-    %Review{}
-    |> Review.changeset(Web.normalize_fields(attrs, [:description]))
-    |> Repo.insert()
+    attrs = Web.normalize_fields(attrs, [:description])
+
+    Guard.save([], Guard.prose(attrs, [:description]), fn repo ->
+      %Review{} |> Review.changeset(attrs) |> repo.insert()
+    end)
   end
 
   def update_review(id, attrs) do
-    Repo.transact(fn ->
+    attrs = Web.normalize_fields(attrs, [:description])
+
+    Repo.transact(fn repo ->
       review = lock_review!(id)
 
-      review
-      |> Review.changeset(Web.normalize_fields(attrs, [:description]))
-      |> Repo.update()
+      with :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])) do
+        review |> Review.changeset(attrs) |> repo.update()
+      end
     end)
+    |> Guard.unwrap_error()
   end
 
   def set_archived(id, archived) when is_boolean(archived) do
@@ -68,33 +73,39 @@ defmodule RintoPMO.Reviews do
     do: Repo.get_by!(ReviewDocument, id: id, review_id: review_id)
 
   def create_document(review_id, attrs) do
-    Repo.transact(fn ->
+    attrs = Web.normalize_fields(attrs, [:markdown])
+
+    Repo.transact(fn repo ->
       review = lock_review!(review_id)
 
       with {:ok, document} <-
              %ReviewDocument{review_id: review.id}
-             |> ReviewDocument.changeset(Web.normalize_fields(attrs, [:markdown]))
-             |> Repo.insert() do
+             |> ReviewDocument.changeset(attrs)
+             |> repo.insert(),
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:markdown])) do
         snapshot!(document)
         touch!(review)
         {:ok, document}
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   def update_document(review_id, id, attrs) do
-    Repo.transact(fn ->
+    attrs = Web.normalize_fields(attrs, [:markdown])
+
+    Repo.transact(fn repo ->
       review = lock_review!(review_id)
       document = get_document!(review.id, id)
-
-      changeset =
-        ReviewDocument.update_changeset(document, Web.normalize_fields(attrs, [:markdown]))
+      changeset = ReviewDocument.update_changeset(document, attrs)
 
       with {:ok, _valid} <- Changeset.apply_action(changeset, :update),
-           :ok <- check_version(document, Changeset.get_field(changeset, :base_version)) do
+           :ok <- check_version(document, Changeset.get_field(changeset, :base_version)),
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:markdown])) do
         save_document(review, document, changeset)
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   def list_revisions(review_id, document_id) do

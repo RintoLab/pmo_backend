@@ -57,12 +57,11 @@ defmodule RintoPMO.Tasks do
   def create_task(%Project{} = project, attrs) do
     attrs = Web.normalize_fields(attrs, [:description])
 
-    with :ok <- Guard.check(description_of(attrs)),
-         {:ok, attrs} <- put_estimate(attrs),
+    with {:ok, attrs} <- put_estimate(attrs),
          {:ok, attrs} <- put_difficulty(attrs),
          {:ok, attrs} <- put_actual(attrs) do
       chset = Task.creation_changeset(%Task{project_id: project.id}, attrs)
-      Repo.transact(&insert_task(&1, chset))
+      Guard.save([description_of(attrs)], &insert_task(&1, chset))
     end
   end
 
@@ -75,13 +74,12 @@ defmodule RintoPMO.Tasks do
   def update_task(%Task{} = task, attrs) do
     attrs = Web.normalize_fields(attrs, [:description])
 
-    with :ok <- Guard.check(description_of(attrs)),
-         {:ok, attrs} <- put_estimate(attrs),
+    with {:ok, attrs} <- put_estimate(attrs),
          {:ok, attrs} <- put_difficulty(attrs),
          {:ok, attrs} <- put_actual(attrs),
          chset = Task.changeset(task, attrs),
          :ok <- check_schedule_move(task, chset) do
-      Repo.transact(&apply_update(&1, chset))
+      Guard.save([description_of(attrs)], &apply_update(&1, chset))
     end
   end
 
@@ -327,6 +325,7 @@ defmodule RintoPMO.Tasks do
 
       with :ok <- validate_legacy_filing(current),
            {:ok, filed} <- insert_chunks(chunks, current, spec, repo),
+           :ok <- Guard.bind_and_check(repo, [], Enum.map(filed, & &1.description)),
            {:ok, _applied} <- documents().apply_document(breakdown) do
         {:ok, filed}
       end

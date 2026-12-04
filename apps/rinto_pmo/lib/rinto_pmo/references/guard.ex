@@ -23,7 +23,45 @@ defmodule RintoPMO.References.Guard do
   the broken one simply does not become a link.
   """
 
+  alias RintoPMO.Attachments
   alias RintoPMO.References.Resolver
+  alias RintoPMO.Repo
+
+  @doc """
+  Checks existing reference rules and binds pending attachments in the same
+  transaction as the content write. Extra prose fields can bind attachments
+  without introducing the generic existence check for other resource types.
+  """
+  def save(checked, extra \\ [], save) do
+    Repo.transact(fn repo ->
+      with :ok <- bind_and_check(repo, checked, extra) do
+        save.(repo)
+      end
+    end)
+    |> unwrap_error()
+  end
+
+  @doc false
+  def bind_and_check(repo, checked, extra \\ []) do
+    with :ok <- Attachments.bind_references(repo, checked ++ extra),
+         :ok <- check_all(checked) do
+      :ok
+    else
+      {:error, code, details} -> {:error, {code, details}}
+      error -> error
+    end
+  end
+
+  @doc false
+  def prose(attrs, fields) do
+    Enum.map(fields, fn field -> Map.get(attrs, field, Map.get(attrs, Atom.to_string(field))) end)
+  end
+
+  @doc false
+  def unwrap_error({:error, {code, details}}) when is_atom(code) and is_map(details),
+    do: {:error, code, details}
+
+  def unwrap_error(result), do: result
 
   @doc """
   Returns `:ok`, or the refusal shape `RintoPMOWeb.FallbackController` renders.

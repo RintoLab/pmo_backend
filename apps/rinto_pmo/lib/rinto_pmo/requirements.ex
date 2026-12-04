@@ -6,7 +6,7 @@ defmodule RintoPMO.Requirements do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Projects.Project
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
   alias RintoPMO.Requirements.MulticaIssue
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Requirements.Workload
@@ -95,35 +95,46 @@ defmodule RintoPMO.Requirements do
   end
 
   @spec create_requirement(Project.t(), map()) ::
-          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
+          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
   def create_requirement(%Project{} = project, attrs) do
-    Repo.transact(fn ->
-      current_project = Repo.get!(Project, project.id)
+    attrs = Web.normalize_fields(attrs, [:description])
 
-      %Requirement{project_id: project.id}
-      |> Requirement.creation_changeset(Web.normalize_fields(attrs, [:description]))
-      |> validate_project(current_project)
-      |> put_parent(attrs)
-      |> Repo.insert()
+    Repo.transact(fn repo ->
+      current_project = repo.get!(Project, project.id)
+
+      with {:ok, requirement} <-
+             %Requirement{project_id: project.id}
+             |> Requirement.creation_changeset(attrs)
+             |> validate_project(current_project)
+             |> put_parent(attrs)
+             |> repo.insert(),
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])) do
+        {:ok, requirement}
+      end
     end)
+    |> Guard.unwrap_error()
   end
 
   @spec update_requirement(Requirement.t(), map()) ::
-          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
+          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
   def update_requirement(%Requirement{} = requirement, attrs) do
-    Repo.transact(fn ->
+    attrs = Web.normalize_fields(attrs, [:description])
+
+    Repo.transact(fn repo ->
       current = lock_requirement!(requirement)
-      project = Repo.get!(Project, current.project_id)
+      project = repo.get!(Project, current.project_id)
 
       with {:ok, updated} <-
              current
-             |> Requirement.changeset(Web.normalize_fields(attrs, [:description]))
+             |> Requirement.changeset(attrs)
              |> validate_project(project)
              |> validate_editable(current)
-             |> Repo.update() do
+             |> repo.update(),
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])) do
         {:ok, get_requirement!(project, updated.id)}
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   @spec archive_requirement(Requirement.t()) ::

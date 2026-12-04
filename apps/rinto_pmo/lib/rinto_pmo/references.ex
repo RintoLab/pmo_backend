@@ -169,8 +169,8 @@ defmodule RintoPMO.References do
   @doc """
   Finds every `rinto://` reference in a Markdown body, in document order.
 
-  Links that are not references are skipped, and so is anything inside a code
-  block -- see `RintoPMO.Documents.Markdown.links/1` for why that comes free.
+  Ordinary links and attachment images count. Links that are not references
+  and anything in a code block are skipped.
 
   ## Examples
 
@@ -181,7 +181,7 @@ defmodule RintoPMO.References do
   """
   @spec extract(String.t()) :: {:ok, [extracted()]} | {:error, term()}
   def extract(markdown) when is_binary(markdown) do
-    with {:ok, links} <- Markdown.links(markdown) do
+    with {:ok, links} <- Markdown.links(markdown, &String.starts_with?(&1, "rinto://attachment/")) do
       extracted =
         links
         |> Enum.flat_map(fn link ->

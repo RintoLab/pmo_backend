@@ -1,14 +1,16 @@
 defmodule RintoPMO.Attachments.Storage do
-  @moduledoc "Stores validated attachment bytes in a private, path-style S3 bucket."
+  @moduledoc "Stores attachment bytes in a private, path-style S3 bucket."
 
   require Logger
 
+  alias ExAws.Auth
   alias ExOss.Storage.S3Signer
 
   @expires_in 300
-  # DELETE runs while a database transaction holds the attachment row. Bound
+  @staging_prefix "attachment-uploads/"
+  # Lifecycle requests run while a database transaction holds the upload row. Bound
   # pool checkout, connect, inactivity and the whole HTTP/1 response, with no retries.
-  @delete_options [
+  @locked_options [
     finch: [
       protocols: [:http1],
       conn_opts: [transport_opts: [timeout: 2_000]],
@@ -20,11 +22,73 @@ defmodule RintoPMO.Attachments.Storage do
 
   @spec write(UUIDv7.t(), binary(), String.t()) :: :ok | {:error, atom()}
   def write(id, bytes, mime_type) do
-    request(:put, id, %{"content-type" => mime_type}, body: bytes)
+    request(:put, object_key(id), %{"content-type" => mime_type}, body: bytes)
   end
 
-  def read(id), do: request(:get, id, %{}, [])
-  def delete(id), do: request(:delete, id, %{}, @delete_options)
+  def read(id), do: request(:get, object_key(id), %{}, [])
+  def delete(id), do: request(:delete, object_key(id), %{}, @locked_options)
+  def delete_upload(id), do: request(:delete, staging_key(id), %{}, @locked_options)
+  def head_upload(id), do: request(:head, staging_key(id), %{}, @locked_options)
+  def head_attachment(id), do: request(:head, object_key(id), %{}, @locked_options)
+
+  @doc "Creates a signed S3 POST constrained to one staging key, one type and actual file size."
+  def prepare_upload(id, content_type, max_bytes, now, expires_at) do
+    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+
+    case Auth.validate_config(credentials(config)) do
+      {:ok, credentials} ->
+        datetime = {Date.to_erl(DateTime.to_date(now)), Time.to_erl(DateTime.to_time(now))}
+        bucket = config[:bucket]
+        fields = post_fields(credentials, datetime, staging_key(id), content_type)
+        conditions = [%{"bucket" => bucket}, ["content-length-range", 1, max_bytes]]
+        conditions = conditions ++ Enum.map(fields, fn {key, value} -> %{key => value} end)
+
+        policy =
+          %{"expiration" => DateTime.to_iso8601(expires_at), "conditions" => conditions}
+          |> JSON.encode!()
+          |> Base.encode64()
+
+        signature = Auth.Signatures.generate_signature_v4("s3", credentials, datetime, policy)
+
+        {:ok,
+         %{
+           method: "POST",
+           url: config[:download_endpoint] <> "/" <> bucket,
+           fields: Map.merge(fields, %{"Policy" => policy, "X-Amz-Signature" => signature})
+         }}
+
+      {:error, _reason} ->
+        failure(:prepare_upload, :signing, :storage_unavailable)
+    end
+  end
+
+  defp post_fields(credentials, datetime, key, content_type) do
+    %{
+      "key" => key,
+      "Content-Type" => content_type,
+      "X-Amz-Algorithm" => "AWS4-HMAC-SHA256",
+      "X-Amz-Credential" => Auth.Credentials.generate_credential_v4("s3", credentials, datetime),
+      "X-Amz-Date" => Auth.Utils.amz_date(datetime)
+    }
+  end
+
+  @doc "Copies the inspected staging object to the client-inaccessible attachment key."
+  def promote(id, etag) do
+    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+
+    headers = %{
+      "x-amz-copy-source" => "/#{config[:bucket]}/#{staging_key(id)}",
+      "x-amz-copy-source-if-match" => etag,
+      "if-none-match" => "*",
+      "x-amz-metadata-directive" => "REPLACE",
+      "x-amz-meta-rinto-source-etag" => source_marker(etag),
+      "content-type" => "application/octet-stream",
+      "content-disposition" => "attachment",
+      "cache-control" => "private, no-store"
+    }
+
+    request(:copy, object_key(id), headers, @locked_options)
+  end
 
   @doc "Signs a short-lived GET for a validated attachment, for use outside the backend."
   @spec download_url(UUIDv7.t(), String.t()) ::
@@ -38,16 +102,17 @@ defmodule RintoPMO.Attachments.Storage do
       {"response-content-type", mime_type}
     ]
 
-    case presign(:get, id, config[:download_endpoint], config, %{}, params) do
+    case presign(:get, object_key(id), config[:download_endpoint], config, %{}, params) do
       {:ok, url} -> {:ok, url, @expires_in}
       {:error, _} -> failure(:download_url, :signing, :storage_unavailable)
     end
   end
 
-  defp request(method, id, headers, options) do
+  defp request(operation, key, headers, options) do
     config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+    method = if operation == :copy, do: :put, else: operation
 
-    case presign(method, id, config[:endpoint], config, headers, []) do
+    case presign(method, key, config[:endpoint], config, headers, []) do
       {:ok, url} ->
         options =
           options ++
@@ -63,18 +128,18 @@ defmodule RintoPMO.Attachments.Storage do
 
         case http_request(options) do
           {:ok, response} ->
-            result(method, response)
+            result(operation, response)
 
           {:error, %Req.TransportError{reason: reason}}
           when reason in [:timeout, :request_timeout, :pool_timeout] ->
-            failure(method, :timeout, :storage_unavailable)
+            failure(operation, :timeout, :storage_unavailable)
 
           {:error, _} ->
-            failure(method, :transport, :storage_unavailable)
+            failure(operation, :transport, :storage_unavailable)
         end
 
       {:error, _} ->
-        failure(method, :signing, :storage_unavailable)
+        failure(operation, :signing, :storage_unavailable)
     end
   end
 
@@ -93,14 +158,66 @@ defmodule RintoPMO.Attachments.Storage do
       end
   end
 
-  defp presign(method, id, endpoint, config, headers, params) do
-    path = "/#{config[:bucket]}/attachments/#{id}"
-    credentials = Map.new(Keyword.take(config, [:region, :access_key_id, :secret_access_key]))
-    S3Signer.presign(method, endpoint, path, credentials, @expires_in, headers, params)
+  defp presign(method, key, endpoint, config, headers, params) do
+    S3Signer.presign(
+      method,
+      endpoint,
+      "/#{config[:bucket]}/#{key}",
+      credentials(config),
+      @expires_in,
+      headers,
+      params
+    )
   end
+
+  defp credentials(config),
+    do: Map.new(Keyword.take(config, [:region, :access_key_id, :secret_access_key]))
+
+  defp object_key(id), do: "attachments/#{id}"
+  defp staging_key(id), do: @staging_prefix <> id
+
+  @doc false
+  def source_marker(etag), do: Base.url_encode64(etag, padding: false)
 
   defp result(:get, %{status: 200, body: bytes}), do: {:ok, bytes}
   defp result(:get, %{status: 404}), do: failure(:get, 404, :enoent)
+
+  defp result(:head, %{status: 200} = response) do
+    with [size] <- Req.Response.get_header(response, "content-length"),
+         {size, ""} when size > 0 <- Integer.parse(size),
+         [type] <- Req.Response.get_header(response, "content-type"),
+         [etag] <- Req.Response.get_header(response, "etag") do
+      {:ok,
+       %{
+         size: size,
+         content_type: type,
+         etag: etag,
+         source_markers: Req.Response.get_header(response, "x-amz-meta-rinto-source-etag")
+       }}
+    else
+      _invalid -> failure(:head, :invalid_metadata, :invalid_object_metadata)
+    end
+  end
+
+  defp result(:head, %{status: 404}), do: {:error, :enoent}
+
+  # CopyObject can return HTTP 200 with an embedded S3 error. Only accept the
+  # success envelope; retries never publish metadata for a failed copy.
+  defp result(:copy, %{status: 200, body: body}) do
+    if Regex.match?(
+         ~r/\A\s*(?:<\?xml\s[^?]*\?>\s*)?<CopyObjectResult(?:\s[^>]*)?>[\s\S]*<\/CopyObjectResult>\s*\z/,
+         body
+       ) do
+      :ok
+    else
+      failure(:copy, :invalid_result, :storage_failed)
+    end
+  end
+
+  # A 412 can mean that a prior attempt already created the destination, or
+  # that the mutable source was replaced. Resolve that ambiguity with HEAD.
+  defp result(:copy, %{status: 412}), do: :precondition_failed
+  defp result(:copy, %{status: 404}), do: {:error, :object_changed}
 
   defp result(method, %{status: status}) when method in [:put, :delete] and status in 200..299,
     do: :ok

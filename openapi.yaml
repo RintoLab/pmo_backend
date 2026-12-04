@@ -5271,15 +5271,19 @@ paths:
     get:
       tags: [Attachments]
       operationId: getAttachmentContent
-      summary: Download the image bytes
+      summary: Download the attachment bytes
       description: >
-        Served with `Content-Disposition: inline` so it can back an `<img>` tag
-        directly. This is for rendering a transcript after a reload, when the
-        client holds attachment ids but no longer holds the bytes.
+        Server-validated images are served inline and can back an `<img>` tag.
+        Bound direct uploads are served as `application/octet-stream` with
+        `Content-Disposition: attachment`, regardless of their declared MIME type.
       responses:
         "200":
-          description: Raw image bytes
+          description: Raw attachment bytes
           content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
             image/png:
               schema:
                 type: string
@@ -10301,20 +10305,22 @@ components:
           description: Original upload name, kept for display only.
         mime_type:
           type: string
-          enum: [image/png, image/jpeg, image/gif, image/webp]
-          description: Detected from the bytes, not from the request.
+          description: Detected for REST image uploads; a declaration for direct uploads.
         byte_size:
           type: integer
           minimum: 1
         width:
           type: integer
+          nullable: true
           minimum: 1
         height:
           type: integer
+          nullable: true
           minimum: 1
         checksum:
           type: string
-          description: Lowercase hex SHA-256 of the stored bytes.
+          nullable: true
+          description: Lowercase hex SHA-256 for server-validated images; null for direct uploads.
         inserted_at:
           type: string
           format: date-time

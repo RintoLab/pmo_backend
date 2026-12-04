@@ -4,7 +4,7 @@ defmodule RintoPMO.Knowledge.Habits do
 
   alias RintoPMO.Knowledge.{Change, Habit, HabitLabel, Request, SemanticRead, Skills}
 
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
 
   def register(attrs, audit) do
     {request_id, input} = Map.pop!(attrs, :request_id)
@@ -14,17 +14,24 @@ defmodule RintoPMO.Knowledge.Habits do
         request_registration(actor_id, request_id, input, audit)
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   defp request_registration(actor_id, request_id, input, audit) do
-    Request.run("habit_register", "", request_id, input, fn -> create(actor_id, input, audit) end)
+    Request.run("habit_register", "", request_id, input, fn ->
+      normalized = Web.normalize_fields(input, [:body])
+
+      with :ok <- Guard.bind_and_check(Repo, [], [normalized.body]) do
+        create(actor_id, normalized, audit)
+      end
+    end)
   end
 
   defp create(actor_id, input, audit) do
     habit =
       Repo.insert!(%Habit{
         actor_id: actor_id,
-        body: Web.normalize(input.body),
+        body: input.body,
         reference: input.reference,
         registered_at: DateTime.utc_now(),
         registered_via: Map.put(audit, :source, input.source)
@@ -38,11 +45,15 @@ defmodule RintoPMO.Knowledge.Habits do
 
   def update(%{id: id, expected_content_seq: seq, body: body}, audit) do
     Repo.transact(fn ->
+      body = Web.normalize(body)
+
       with {:ok, [habit]} <- lock_habits([id]),
-           :ok <- check_seq(habit, seq) do
-        update_body(habit, Web.normalize(body), audit)
+           :ok <- check_seq(habit, seq),
+           :ok <- Guard.bind_and_check(Repo, [], [body]) do
+        update_body(habit, body, audit)
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   defp update_body(%{body: body} = habit, body, _audit), do: {:ok, habit_view(habit)}
