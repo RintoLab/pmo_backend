@@ -84,6 +84,65 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     end
   end
 
+  for form <- [:stable, :current_page] do
+    @tag reference_form: form
+    test "M1: preserves shared #{form} link and image targets across a block revision and proposal",
+         ctx do
+      target_id = ctx.block.block_id
+      uri = "rinto://block/#{target_id}"
+
+      url =
+        case ctx.reference_form do
+          :stable -> "#{@origin}/r/block/#{target_id}"
+          :current_page -> "#{@origin}/documents/#{ctx.document.id}?block=#{target_id}"
+        end
+
+      submitted = """
+      [a][r] and [b][r]
+
+      [r]: #{url} 'shared title'
+
+      ![img][r]
+      """
+
+      source = create_document(ctx.project.id, ctx.human_actor.id, "Before revision")
+      [block] = source.latest_revision.blocks
+      block_id = block.block_id
+      base_revision_id = source.latest_revision.id
+
+      assert {:ok, %{proposals: [proposal]}} =
+               Documents.propose_block(source, %{
+                 base_revision_id: base_revision_id,
+                 agent_id: ctx.current_actor.id,
+                 block_id: block_id,
+                 content: submitted
+               })
+
+      assert %{"resource" => %{"content" => proposed}} =
+               call!(ctx.server, "reference_read", "rinto://proposal/#{proposal.id}").structured_content
+
+      assert_shared_targets(proposed, uri, url)
+
+      assert {:ok, _} =
+               Documents.create_revision(source, %{
+                 base_revision_id: base_revision_id,
+                 block_ops: [
+                   %{
+                     op: :update,
+                     block_id: block_id,
+                     actor_id: ctx.human_actor.id,
+                     content: submitted
+                   }
+                 ]
+               })
+
+      assert %{"resource" => %{"block_id" => ^block_id, "content" => committed}} =
+               call!(ctx.server, "reference_read", "rinto://block/#{block_id}").structured_content
+
+      assert_shared_targets(committed, uri, url)
+    end
+  end
+
   test "a non-lossless URL stays literal and does not miss by falling back to its parent", ctx do
     doc = ctx.document.id
     block = ctx.block.block_id
@@ -140,9 +199,11 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     assert get_resp_header(missing, "location") == []
     assert get_resp_header(missing, "cache-control") == ["no-store"]
 
-    for input <- [uri, stable] do
-      markdown = "[Gone](#{input})"
-
+    for markdown <- [
+          "[Gone](#{uri})",
+          "[Gone](#{stable})",
+          "[Gone][r] and [Again][r]\n\n[r]: #{stable} 'shared title'\n\n![img][r]"
+        ] do
       assert {:error, :unresolvable_references, %{uris: [^uri]}} =
                Documents.preview_blocks(markdown)
 
@@ -228,6 +289,32 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
          refute inspect(data) =~ "Not expanded"
        end}
     ]
+  end
+
+  defp assert_shared_targets(markdown, uri, url) do
+    assert [links, definition, image] = String.split(markdown, "\n\n")
+    assert definition == "[r]: #{url} 'shared title'"
+    assert [first, second] = String.split(links, " and ")
+
+    # Parse each use with the actual saved definition: comrak can limit how
+    # often a long reference destination is expanded within one document.
+    assert %MDEx.Link{url: ^uri, title: "shared title", nodes: [%MDEx.Text{literal: "a"}]} =
+             parse_shared_use(first, definition)
+
+    assert %MDEx.Link{url: second_url, title: "shared title", nodes: [%MDEx.Text{literal: "b"}]} =
+             parse_shared_use(second, definition)
+
+    assert second_url in [uri, url]
+
+    assert %MDEx.Image{url: ^url, title: "shared title", nodes: [%MDEx.Text{literal: "img"}]} =
+             parse_shared_use(image, definition)
+  end
+
+  defp parse_shared_use(use, definition) do
+    assert {:ok, %MDEx.Document{nodes: [%MDEx.Paragraph{nodes: [node]}]}} =
+             MDEx.parse_document(use <> "\n\n" <> definition)
+
+    node
   end
 
   defp create_document(project, actor, markdown) do
