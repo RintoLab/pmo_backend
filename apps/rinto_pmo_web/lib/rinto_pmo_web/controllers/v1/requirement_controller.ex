@@ -35,7 +35,7 @@ defmodule RintoPMOWeb.V1.RequirementController do
 
   def show_by_id(conn, %{"id" => value}) do
     with {:ok, id} <- requirement_id(value) do
-      render_requirement(conn, Requirements.get_requirement!(id))
+      render_requirement(conn, Requirements.get_requirement_detail!(id))
     end
   end
 

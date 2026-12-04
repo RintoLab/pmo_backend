@@ -16,6 +16,19 @@ defmodule RintoPMOWeb.Router do
     get "/notify/:id", NotifyController, :show
   end
 
+  pipeline :reference_navigation do
+    plug :put_reference_cache_control
+    plug RintoPMOWeb.Plugs.ActorToken
+  end
+
+  scope "/", RintoPMOWeb do
+    pipe_through :reference_navigation
+    get "/r/:type/:id", StableReferenceController, :show
+  end
+
+  defp put_reference_cache_control(conn, _opts),
+    do: Plug.Conn.put_resp_header(conn, "cache-control", "no-store")
+
   pipeline :mcp_token_management do
     plug RintoPMOWeb.Plugs.CredentialIngress, :require_management
     plug :accepts, ["json"]

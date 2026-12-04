@@ -34,6 +34,11 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {401, "This installation has no human actor. Run `mix rinto.actors.setup_human`.", %{}},
     task_not_yours: {403, "The task is assigned to someone else.", %{assignee_id: "actor-1"}},
     not_found: {404, "The requested resource was not found.", %{}},
+    not_convertible:
+      {422, "This input cannot identify one supported PMO resource without loss.", %{}},
+    reference_read_forbidden: {403, "The credential cannot access this resource type.", %{}},
+    reference_origin_not_configured:
+      {503, "The PMO frontend HTTPS origin is not configured.", %{}},
     proposal_not_found:
       {404, "The proposal does not belong to this document.", %{proposal_ids: ["proposal-1"]}},
     image_too_large:

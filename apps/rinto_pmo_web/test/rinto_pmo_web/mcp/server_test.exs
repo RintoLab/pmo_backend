@@ -31,7 +31,8 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(names) == 99
+      assert length(names) == 101
+      assert "reference_read" in names and "reference_resolve" in names
       refute "requirement_estimate" in names
       refute "requirement_prioritize" in names
       refute "topic_create" in names
@@ -91,9 +92,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
   # Through the router and the endpoint, as a client reaches it.
   describe "over HTTP" do
     test "serves the combined registry and all guides at /mcp", %{conn: conn} do
-      conn = mcp_request(conn, "/mcp", "tools/list")
-      assert %{"result" => %{"tools" => tools}} = json_response(conn, 200)
-      assert Enum.sort(Enum.map(tools, & &1["name"])) == Toolsets.names(:all)
+      assert Enum.sort(list_tool_names(conn, %{})) == Toolsets.names(:all)
 
       conn = build_conn() |> mcp_authenticate() |> mcp_request("/mcp", "server/discover")
       assert %{"result" => %{"instructions" => instructions}} = json_response(conn, 200)
@@ -225,6 +224,20 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                json_response(conn, 200)
 
       assert text =~ "nothing to propose"
+    end
+  end
+
+  defp list_tool_names(conn, params) do
+    conn = mcp_request(conn, "/mcp", "tools/list", params)
+    assert %{"result" => %{"tools" => tools} = page} = json_response(conn, 200)
+    names = Enum.map(tools, & &1["name"])
+
+    case page do
+      %{"nextCursor" => cursor} ->
+        names ++ list_tool_names(mcp_authenticate(build_conn()), %{"cursor" => cursor})
+
+      _ ->
+        names
     end
   end
 
