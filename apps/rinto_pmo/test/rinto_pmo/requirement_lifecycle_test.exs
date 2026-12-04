@@ -52,6 +52,61 @@ defmodule RintoPMO.RequirementLifecycleTest do
     assert {:ok, %{effective_minutes: 150.0}} = Tracking.status_log(r.id)
   end
 
+  test "the whole-duration estimate is unchanged at completion and archive while actuals accrue",
+       ctx do
+    parent = requirement(ctx, %{title: "Parent"})
+    r = requirement(ctx, %{title: "Analyzed leaf", parent_id: parent.id})
+    requirement(ctx, %{title: "Unestimated open leaf", parent_id: parent.id})
+
+    step(ctx.owner, r, :analyzing, 0)
+    step(ctx.owner, r, :waiting_execution, 15)
+    assert {:ok, %{effective_minutes: 15.0, estimate: nil}} = Tracking.summary(r.id)
+
+    group = group(30, 60, 120, 5)
+    assert {:ok, estimate} = Estimates.replace(r.id, group)
+
+    assert estimate == %{
+             optimistic: 30,
+             likely: 60,
+             pessimistic: 120,
+             difficulty: 5,
+             expected: 65
+           }
+
+    assert {:ok, %{effective_minutes: 15.0, estimate: ^estimate}} = Tracking.summary(r.id)
+    assert {:ok, %{missing_estimates: 1, estimate: %{expected: 65}}} = Tracking.summary(parent.id)
+
+    step(ctx.owner, r, :executing, 35)
+    step(ctx.reviewer, r, :waiting_acceptance, 95, review())
+    step(ctx.owner, r, :accepting, 1500)
+    step(ctx.owner, r, :completed, 1520)
+
+    assert {:ok, %{effective_minutes: 95.0, estimate: ^estimate}} = Tracking.summary(r.id)
+    assert {:ok, %{effective_minutes: 95.0, status: :completed}} = Tracking.status_log(r.id)
+
+    assert {:ok, %{completed_leaves: 1, missing_estimates: 1, estimate: nil}} =
+             Tracking.summary(parent.id)
+
+    assert {:ok, _} = Requirements.archive_requirement(r)
+    assert {:ok, %{effective_minutes: 95.0, estimate: ^estimate}} = Tracking.summary(r.id)
+  end
+
+  test "cancelled leaves retain an estimate if present, without contributing to the parent",
+       ctx do
+    parent = requirement(ctx, %{title: "Parent"})
+    r = requirement(ctx, %{title: "Estimated", parent_id: parent.id})
+    other = requirement(ctx, %{title: "Unestimated", parent_id: parent.id})
+    assert {:ok, estimate} = Estimates.replace(r.id, group(0, 0, 0, 1))
+
+    step(ctx.owner, r, :cancelled, 0)
+    step(ctx.owner, other, :cancelled, 0)
+    assert {:ok, %{estimate: ^estimate}} = Tracking.summary(r.id)
+    assert {:ok, %{estimate: nil}} = Tracking.summary(other.id)
+
+    assert {:ok, %{cancelled_leaves: 2, missing_estimates: 0, estimate: %{expected: 0}}} =
+             Tracking.summary(parent.id)
+  end
+
   test "queued rework and an open interval count only effective processing time", ctx do
     r = requirement(ctx, %{title: "Queue"})
     step(ctx.owner, r, :analyzing, 0)

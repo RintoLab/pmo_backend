@@ -2505,11 +2505,13 @@ paths:
     put:
       tags: [Requirements]
       operationId: replaceRequirementEstimate
-      summary: Replace the entire current leaf estimate
+      summary: Replace the current whole-duration leaf estimate
       description: >-
         The last successfully committed group wins, including a valid replay.
-        All four fields are required; no revisions, status changes, history or
-        automatic estimation. Reads use tracking.estimate.
+        All four fields are required. The three points estimate total effective
+        time from start to delivery, including work already done, excluding waits.
+        Does not change updated_at or status, start estimation, or create history.
+        Reads use tracking.estimate.
       requestBody:
         required: true
         content:
@@ -7734,7 +7736,10 @@ components:
       additionalProperties: false
     RequirementEstimateInput:
       type: object
-      description: Remaining effective minutes, ordered optimistic <= likely <= pessimistic.
+      description: >-
+        Total effective minutes from start to delivery, including completed and
+        forecast analysis, implementation and acceptance, excluding waiting.
+        Applies even when estimating midstream. Ordered optimistic <= likely <= pessimistic.
       required: [optimistic, likely, pessimistic, difficulty]
       properties:
         optimistic: {type: integer, minimum: 0, maximum: 2147483647}
@@ -7745,6 +7750,10 @@ components:
     RequirementLeafEstimate:
       type: object
       nullable: true
+      description: >-
+        Latest whole-duration estimate, returned unchanged after completion,
+        cancellation or archive. Null means the leaf has no estimate, not zero.
+        Not a remaining-time prediction. Read actuals independently from the log.
       required: [optimistic, likely, pessimistic, difficulty, expected]
       properties:
         optimistic: {type: integer, minimum: 0}
@@ -7756,6 +7765,11 @@ components:
     RequirementAggregateEstimate:
       type: object
       nullable: true
+      description: >-
+        Whole-duration sum of known estimates for open, unarchived descendant
+        leaves only. Sum each point before rounding PERT; exclude ended leaves
+        and difficulty. See missing_estimates to distinguish a known subtotal
+        from a complete sum. Null means open leaves exist but none is estimated.
       required: [optimistic, likely, pessimistic, expected]
       properties:
         optimistic: {type: integer, minimum: 0}

@@ -1,5 +1,5 @@
 defmodule RintoPMO.Requirements.Estimates do
-  @moduledoc "Last successfully written, complete remaining-time estimate for a leaf."
+  @moduledoc "Last complete estimate of a leaf's total effective processing time."
   import Ecto.Query
 
   alias RintoPMO.Repo
@@ -46,6 +46,7 @@ defmodule RintoPMO.Requirements.Estimates do
   defp store(id, estimate) do
     # A single update replaces the whole group. No timestamps, counters, event
     # receipts or other business writes are needed to accept an estimate.
+    # In particular, updated_at and the requirement sort order stay unchanged.
     {1, _} =
       Repo.update_all(from(r in Requirement, where: r.id == ^id),
         set: [
@@ -78,6 +79,7 @@ defmodule RintoPMO.Requirements.Estimates do
     :ok
   end
 
+  # A leaf's estimate is independent of its lifecycle and elapsed time.
   def current(%Requirement{estimate_optimistic: nil}), do: nil
 
   def current(%Requirement{} = requirement) do

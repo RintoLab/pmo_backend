@@ -9,7 +9,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
     [
       tool(
         "requirement_tracking",
-        "Current leaf estimate or descendant leaf rollup",
+        "Read a leaf's latest whole-duration estimate or the sum for open descendant leaves, plus independent actual time.",
         &tracking/2,
         %{},
         [],
@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
       ),
       tool(
         "requirement_set_estimate",
-        "Replace all three remaining-time points and independent difficulty for a leaf. Last successful write wins.",
+        "Replace a leaf's whole-duration estimate and independent difficulty. Include all analysis, implementation and acceptance, even work already done; exclude waiting. Last successful write wins; it does not change updated_at.",
         &replace_estimate/2,
         estimate_properties(),
         ~w(optimistic likely pessimistic difficulty),
@@ -73,9 +73,14 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
 
   defp estimate_properties do
     %{
-      "optimistic" => minutes("Optimistic remaining effective minutes"),
-      "likely" => minutes("Most likely remaining effective minutes, at least optimistic"),
-      "pessimistic" => minutes("Pessimistic remaining effective minutes, at least likely"),
+      "optimistic" =>
+        minutes(
+          "Optimistic total effective minutes from start to delivery, including work already done"
+        ),
+      "likely" =>
+        minutes("Most likely total effective minutes from start to delivery, at least optimistic"),
+      "pessimistic" =>
+        minutes("Pessimistic total effective minutes from start to delivery, at least likely"),
       "difficulty" => %{"type" => "integer", "enum" => Estimates.difficulties()}
     }
   end

@@ -140,7 +140,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_id, second} = seed_grant(insert(:multica_agent), ["tool:" <> tool])
     project = insert(:project)
 
-    assert %{status: 201, body: %{"data" => %{"id" => id}}} =
+    assert %{status: 201, body: %{"data" => %{"id" => id, "updated_at" => initial_updated_at}}} =
              web(base, :post, "/api/v1/requirements", %{
                project_slug: project.slug,
                title: "No task"
@@ -159,6 +159,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              body: %{
                "data" => %{
                  "tracking" => %{"estimate" => ^last},
+                 "updated_at" => ^initial_updated_at,
                  "workload" => %{"task_count" => 0}
                }
              }
