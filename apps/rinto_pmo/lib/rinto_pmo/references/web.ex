@@ -20,7 +20,7 @@ defmodule RintoPMO.References.Web do
     end
   end
 
-  @doc "Returns the authenticated browser's current page, not another stable link."
+  @doc "Returns the current same-origin page path for an exact stable reference."
   @spec location(String.t(), String.t()) :: {:ok, String.t()} | {:error, error()}
   def location(type, id) do
     with {:ok, _origin} <- origin(),

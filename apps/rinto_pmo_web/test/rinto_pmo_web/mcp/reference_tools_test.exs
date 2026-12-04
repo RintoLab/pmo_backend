@@ -50,9 +50,10 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       path = "/r/#{type}/#{id}"
       web_url = @origin <> path
 
-      redirect = get(human_conn(), path)
-      assert redirected_to(redirect, 302) == page
-      assert get_resp_header(redirect, "cache-control") == ["no-store"]
+      conn = get(human_conn(), ~p"/api/v1/references/target/#{type}/#{id}")
+      assert json_response(conn, 200) == %{"target_path" => page}
+      assert get_resp_header(conn, "location") == []
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
 
       for input <- [uri, web_url, @origin <> page] do
         resolved = call!(ctx.server, "reference_resolve", input)
@@ -133,8 +134,9 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       assert refusal(ctx.server, "reference_read", input) =~ "(not_found)"
     end
 
-    missing = get(human_conn(), "/r/block/#{block}")
-    assert response(missing, 404)
+    missing = get(human_conn(), ~p"/api/v1/references/target/block/#{block}")
+    assert %{"error" => "not_found"} = payload = json_response(missing, 404)
+    refute Map.has_key?(payload, "target_path")
     assert get_resp_header(missing, "location") == []
     assert get_resp_header(missing, "cache-control") == ["no-store"]
 
@@ -154,14 +156,8 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     end
   end
 
-  test "navigation and generic reads do not reveal targets without the existing credentials",
-       ctx do
-    path = "/r/annotation/#{ctx.annotation.id}"
-    input = @origin <> path
-    conn = get(build_conn(), path)
-    assert response(conn, 401)
-    assert get_resp_header(conn, "location") == []
-    assert get_resp_header(conn, "cache-control") == ["no-store"]
+  test "generic reads do not reveal targets without the corresponding capability", ctx do
+    input = "#{@origin}/r/annotation/#{ctx.annotation.id}"
 
     {:ok, _, token} =
       MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [

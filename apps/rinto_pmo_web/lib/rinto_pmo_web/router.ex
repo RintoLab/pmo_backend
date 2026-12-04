@@ -16,14 +16,14 @@ defmodule RintoPMOWeb.Router do
     get "/notify/:id", NotifyController, :show
   end
 
-  pipeline :reference_navigation do
+  pipeline :reference_no_store do
     plug :put_reference_cache_control
-    plug RintoPMOWeb.Plugs.ActorToken
   end
 
-  scope "/", RintoPMOWeb do
-    pipe_through :reference_navigation
-    get "/r/:type/:id", StableReferenceController, :show
+  scope "/api/v1/references", RintoPMOWeb.V1 do
+    # Include the header on refusals from :api as well as on successful targets.
+    pipe_through [:reference_no_store, :api]
+    get "/target/:type/:id", ReferenceController, :target
   end
 
   defp put_reference_cache_control(conn, _opts),

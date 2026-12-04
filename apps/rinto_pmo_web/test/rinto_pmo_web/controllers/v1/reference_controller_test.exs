@@ -23,6 +23,44 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
     )
   end
 
+  test "the public stable path is no longer a Phoenix controller route" do
+    assert :error =
+             Phoenix.Router.route_info(
+               RintoPMOWeb.Router,
+               "GET",
+               "/r/requirement/#{UUIDv7.generate()}",
+               "www.example.com"
+             )
+  end
+
+  test "GET target does not expose paths to missing or invalid Bearer credentials" do
+    %{id: id} = insert(:requirement)
+    path = ~p"/api/v1/references/target/requirement/#{id}"
+
+    for conn <- [
+          build_conn(),
+          put_req_header(build_conn(), "authorization", "Bearer wrong-token")
+        ] do
+      assert_no_target(get(conn, path), 401, "unauthorized")
+    end
+  end
+
+  test "GET target cannot be overridden by query parameters and refuses unsupported IDs", %{
+    conn: conn
+  } do
+    %{id: id} = insert(:requirement)
+    valid_path = ~p"/api/v1/references/target/requirement/#{id}"
+
+    for path <- [
+          valid_path <> "?type=document&id=#{id}",
+          valid_path <> "?target_path=https://elsewhere.test",
+          ~p"/api/v1/references/target/attachment/#{id}",
+          ~p"/api/v1/references/target/requirement/not-an-id"
+        ] do
+      assert_no_target(get(conn, path), 404, "not_found")
+    end
+  end
+
   test "POST resolve answers one entry per URI", %{conn: conn} do
     uris = ["rinto://task/a", "rinto://intel/b"]
 
@@ -151,5 +189,12 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
     conn = post(conn, ~p"/api/v1/references/resolve", %{uris: []})
 
     assert json_response(conn, 200)["data"] == []
+  end
+
+  defp assert_no_target(conn, status, error) do
+    assert %{"error" => ^error} = payload = json_response(conn, status)
+    refute Map.has_key?(payload, "target_path")
+    assert get_resp_header(conn, "location") == []
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
   end
 end
