@@ -4,7 +4,10 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.DocumentsMock
+  alias RintoPMO.MCPCredentials
+  alias RintoPMO.Projects
   alias RintoPMO.ProjectsMock
+  alias RintoPMO.Requirements
   alias RintoPMOWeb.MCP.Servers.All
 
   @server All
@@ -62,7 +65,125 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert shown["title"] == "Export"
       assert shown["project"]["slug"] == requirement.project.slug
       assert shown["documents"] == []
+      assert shown["multica_issues"] == []
       assert shown["child_count"] == 0
+    end
+  end
+
+  describe "bind_requirement_issue" do
+    test "registers canonical IDs, allows sharing, and shows the same sorted refs across details" do
+      a = insert(:requirement)
+      child = insert(:requirement, project: a.project, parent_id: a.id)
+      b = insert(:requirement)
+      x = Ecto.UUID.generate()
+      y = Ecto.UUID.generate()
+
+      for {requirement, issue_id} <- [{a, x}, {a, x}, {a, y}, {b, x}] do
+        assert call(@server, "bind_requirement_issue", %{
+                 "requirement_id" => String.upcase(requirement.id),
+                 "issue_id" => String.upcase(issue_id)
+               }) == {:ok, %{requirement_id: requirement.id, issue_id: issue_id}}
+      end
+
+      for {requirement, ids} <- [{a, [x, y]}, {child, []}, {b, [x]}] do
+        expected = Enum.map(Enum.sort(ids), &%{"issue_id" => &1, "url" => nil})
+
+        expect(DocumentsMock, :list_documents, fn args ->
+          assert args == %{requirement_id: requirement.id}
+          []
+        end)
+
+        assert {:ok, %{"multica_issues" => ^expected}} =
+                 call(@server, "requirement_show", %{"id" => requirement.id})
+
+        for path <- [
+              ~p"/api/v1/requirements/#{requirement.id}",
+              ~p"/api/v1/projects/#{requirement.project.slug}/requirements/#{requirement.id}"
+            ] do
+          assert %{"data" => %{"multica_issues" => ^expected}} =
+                   build_conn() |> authenticate() |> get(path) |> json_response(200)
+        end
+      end
+
+      assert %{"data" => rows} =
+               build_conn()
+               |> authenticate()
+               |> get(~p"/api/v1/requirements")
+               |> json_response(200)
+
+      assert Enum.any?(rows, &(&1["id"] == a.id))
+      refute Enum.any?(rows, &Map.has_key?(&1, "multica_issues"))
+    end
+
+    test "rejects missing params, invalid IDs and absent requirements without writing" do
+      requirement = insert(:requirement)
+      issue_id = Ecto.UUID.generate()
+      args = %{"requirement_id" => requirement.id, "issue_id" => issue_id}
+
+      for field <- Map.keys(args) do
+        assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+                 call(@server, "bind_requirement_issue", Map.delete(args, field))
+
+        assert refusal!(call(@server, "bind_requirement_issue", %{args | field => "RINTO-129"})) =~
+                 "400 (bad_request): The request is invalid.\n  #{field}: is invalid"
+      end
+
+      assert refusal!(
+               call(@server, "bind_requirement_issue", %{
+                 args
+                 | "requirement_id" => UUIDv7.generate()
+               })
+             ) =~ "404 (not_found)"
+
+      assert Requirements.list_multica_issue_ids(requirement) == []
+    end
+
+    test "a credential without the new capability cannot register a binding", ctx do
+      requirement = insert(:requirement)
+      issue_id = Ecto.UUID.generate()
+
+      assert {:ok, _, token} =
+               MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [
+                 "tool:requirement_show"
+               ])
+
+      assert {:error, %FastestMCP.Error{code: :filtered}} =
+               call(
+                 @server,
+                 "bind_requirement_issue",
+                 %{"requirement_id" => requirement.id, "issue_id" => issue_id},
+                 %{"authorization" => "Bearer #{token}"}
+               )
+
+      assert Requirements.list_multica_issue_ids(requirement) == []
+    end
+
+    test "rejects new bindings after requirement or project archive but permits retries" do
+      for archive <- [:requirement, :project] do
+        requirement = insert(:requirement)
+        issue_id = Ecto.UUID.generate()
+        args = %{"requirement_id" => requirement.id, "issue_id" => issue_id}
+        assert {:ok, binding} = call(@server, "bind_requirement_issue", args)
+
+        case archive do
+          :requirement -> assert {:ok, _} = Requirements.archive_requirement(requirement)
+          :project -> assert {:ok, _} = Projects.archive_project(requirement.project)
+        end
+
+        assert {:ok, ^binding} = call(@server, "bind_requirement_issue", args)
+
+        assert refusal!(
+                 call(@server, "bind_requirement_issue", %{
+                   args
+                   | "issue_id" => Ecto.UUID.generate()
+                 })
+               ) =~ "422 (validation_error)"
+
+        expect(DocumentsMock, :list_documents, fn _ -> [] end)
+
+        assert {:ok, %{"multica_issues" => [%{"issue_id" => ^issue_id, "url" => nil}]}} =
+                 call(@server, "requirement_show", %{"id" => requirement.id})
+      end
     end
   end
 

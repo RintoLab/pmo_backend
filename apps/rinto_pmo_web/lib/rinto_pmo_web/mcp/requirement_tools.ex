@@ -89,6 +89,21 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
             },
             ["id"]
           )
+      ),
+      Tool.new("bind_requirement_issue", &__MODULE__.bind_requirement_issue/2,
+        title: "Bind a Multica issue to a requirement",
+        description:
+          "Registers an existing Multica issue UUID against a PMO requirement. " <>
+            "Retrying the same pair returns the same IDs. Does not contact Multica.",
+        input_schema:
+          Schema.object(
+            %{
+              "requirement_id" => Schema.uuid("The PMO requirement's UUID"),
+              "issue_id" => Schema.uuid("The Multica issue UUID, not its issue number or URL")
+            },
+            ["requirement_id", "issue_id"]
+          ),
+        annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true}
       )
     ]
   end
@@ -170,6 +185,11 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     end
   end
 
+  @doc false
+  def bind_requirement_issue(%{"requirement_id" => requirement_id, "issue_id" => issue_id}, _ctx) do
+    Reply.run(fn -> Requirements.bind_requirement_issue(requirement_id, issue_id) end)
+  end
+
   # The read behind `requirement show`: the requirement, and the documents
   # filed under it, as the controller renders both.
   defp detail(id) do
@@ -177,7 +197,13 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     documents = Utils.module(:documents).list_documents(%{requirement_id: requirement.id})
 
     %{"data" => requirement} =
-      Reply.as_json(RequirementJSON.show(%{requirement: requirement, documents: documents}))
+      Reply.as_json(
+        RequirementJSON.show(%{
+          requirement: requirement,
+          documents: documents,
+          multica_issue_ids: Requirements.list_multica_issue_ids(requirement)
+        })
+      )
 
     requirement
   end

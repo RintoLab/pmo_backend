@@ -10,8 +10,17 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
 
   def index(%{requirements: requirements}), do: %{data: Enum.map(requirements, &data/1)}
 
-  def show(%{requirement: requirement, documents: documents}) do
-    %{data: Map.put(data(requirement), :documents, Enum.map(documents, &DocumentJSON.summary/1))}
+  def show(%{requirement: requirement, documents: documents, multica_issue_ids: issue_ids}) do
+    # Do not emit a guessed permalink while the deployment's UUID route is unverified.
+    multica_issues = Enum.map(issue_ids, &%{issue_id: &1, url: nil})
+
+    result =
+      requirement
+      |> data()
+      |> Map.put(:documents, Enum.map(documents, &DocumentJSON.summary/1))
+      |> Map.put(:multica_issues, multica_issues)
+
+    %{data: result}
   end
 
   defp data(%Requirement{} = requirement) do

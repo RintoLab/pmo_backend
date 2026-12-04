@@ -18,6 +18,12 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 只按用户要求拆子需求。已有任务的叶子需求不能再添加子需求，不能绕过限制。分批交付不要求新增子需求或状态；保留剩余范围，不因部分交付标记整个需求完成。创建结果不明确时先查已有记录，避免重复。
 
+## 登记 Multica issue
+
+用 `bind_requirement_issue(requirement_id, issue_id)` 显式登记已知关联，也可事后补登。第二个参数是 Multica issue 的 UUID，不是编号或链接；先在 Multica 核对正确的 issue。调用需要 `tool:bind_requirement_issue` 能力，旧凭证不会自动获得。相同 ID 对重试返回相同结果；同一 issue 可以分别登记到多个需求，不传播给父子需求。需求或项目归档后不能新增，已有绑定可读、可重试。
+
+`requirement_show` 的 `multica_issues` 返回登记结果。登记成功不代表 PMO 已验证 Multica issue 存在或可访问；PMO 不联网校验，也不会创建 Task 或同步 issue 状态。
+
 ## 文档归属
 
 从 `requirement_show` 的 documents 中取 ID，再用 `doc_show` 读完整正文。`doc_list` 传 `requirement_id`、可选 `kind` 筛选。父子需求文档不会自动合并，所需约束要显式读取。同类型允许多篇，按范围选择而非只取第一篇。
