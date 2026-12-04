@@ -57,7 +57,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
     fact_label_unbind: {"Remove only the specified binding, not the label", false}
   ]
 
-  def register(server, toolset) do
+  def register(server) do
     tools =
       Enum.map(@tools, fn {name, {description, read_only}} ->
         Tool.new(Atom.to_string(name), fn args, ctx -> call(name, args, ctx) end,
@@ -67,7 +67,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
         )
       end)
 
-    Tool.register(server, tools, toolset)
+    Tool.register(server, tools)
   end
 
   defp call(operation, args, ctx) do

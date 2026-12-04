@@ -4,9 +4,9 @@ defmodule RintoPMOWeb.MCP.ProjectToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.ProjectsMock
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
-  @server Toolsets.server(:all)
+  @server All
 
   describe "project_list" do
     test "lists projects with the fields the next call needs" do

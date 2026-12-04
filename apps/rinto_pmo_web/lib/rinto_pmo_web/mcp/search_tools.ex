@@ -25,7 +25,7 @@ defmodule RintoPMOWeb.MCP.SearchTools do
   @kinds Document.kinds() |> Enum.map(&Atom.to_string/1) |> Enum.sort()
 
   @doc false
-  def register(server, toolset), do: Tool.register(server, tools(), toolset)
+  def register(server), do: Tool.register(server, tools())
 
   @doc false
   def tools do

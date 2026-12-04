@@ -8,7 +8,7 @@ defmodule RintoPMOWeb.MCP.WorksetTools do
   alias RintoPMOWeb.V1.ReviewFilter
   alias RintoPMOWeb.V1.WorksetJSON
 
-  def register(server, toolset), do: Tool.register(server, tools(), toolset)
+  def register(server), do: Tool.register(server, tools())
 
   def tools do
     workset = %{"workset_id" => Schema.uuid("The workset's id")}

@@ -5,9 +5,9 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
   alias RintoPMO.DocumentsMock
   alias RintoPMO.ProjectsMock
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
-  @server Toolsets.server(:all)
+  @server All
 
   describe "requirement_list" do
     test "lists one project's roots and says which project they belong to" do

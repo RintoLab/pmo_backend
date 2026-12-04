@@ -4,9 +4,9 @@ defmodule RintoPMOWeb.MCP.JobToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.Repo
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
-  @server Toolsets.server(:architect)
+  @server All
 
   defp insert_job(state, errors \\ []) do
     Repo.insert!(%Oban.Job{

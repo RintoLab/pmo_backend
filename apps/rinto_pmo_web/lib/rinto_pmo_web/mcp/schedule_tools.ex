@@ -27,7 +27,7 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
   @project_id %{"type" => "string", "description" => "Only this project"}
 
   @doc false
-  def register(server, toolset), do: Tool.register(server, tools(), toolset)
+  def register(server), do: Tool.register(server, tools())
 
   @doc false
   def tools do

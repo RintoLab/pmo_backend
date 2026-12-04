@@ -6,9 +6,9 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   alias RintoPMO.AnnotationsMock
   alias RintoPMO.DocumentsMock
   alias RintoPMO.LinksMock
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
-  @server Toolsets.server(:all)
+  @server All
 
   describe "doc_list" do
     test "lists the document's own summary, passed through the shared filters" do

@@ -1,5 +1,10 @@
 defmodule RintoPMOWeb.MCP.Servers.All do
-  @moduledoc "Every tool, for a session that moves between toolsets."
+  @moduledoc "The combined PMO MCP server at `/mcp`."
 
-  use RintoPMOWeb.MCP.ToolsetServer, toolset: :all
+  use FastestMCP.ServerModule
+
+  alias RintoPMOWeb.MCP.Server
+
+  @impl FastestMCP.ServerModule
+  def server(opts), do: Server.build(__MODULE__, opts)
 end

@@ -2,10 +2,10 @@ defmodule RintoPMOWeb.MCP.WorksetToolsTest do
   use RintoPMOWeb.MCPHelpers, async: true
   import RintoPMOWeb.MCPHelpers
   alias RintoPMO.Reviews
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
   setup do
-    %{server: Toolsets.server(:all)}
+    %{server: All}
   end
 
   test "legacy aliases share worksets and preserve arbitrary metadata", %{server: server} do
@@ -34,28 +34,25 @@ defmodule RintoPMOWeb.MCP.WorksetToolsTest do
              call(server, "review_document_list", %{"review_id" => id})
   end
 
-  test "every toolset can save and discover cross-session meta as JSON" do
-    for toolset <- Toolsets.toolsets() do
-      server = Toolsets.server(toolset)
-      title = "Meta for #{toolset}"
-      meta = %{"repository" => "rinto/pmo", "branch" => "main", "refs" => ["task-1", nil]}
+  test "saves and discovers cross-session meta as JSON", %{server: server} do
+    title = "Follow-up context"
+    meta = %{"repository" => "rinto/pmo", "branch" => "main", "refs" => ["task-1", nil]}
 
-      assert {:ok, %{"id" => id, "meta" => ^meta}} =
-               call(server, "workset_create", %{"title" => title, "meta" => meta})
+    assert {:ok, %{"id" => id, "meta" => ^meta}} =
+             call(server, "workset_create", %{"title" => title, "meta" => meta})
 
-      assert {:ok, %{"worksets" => [%{"id" => ^id, "meta" => ^meta}]}} =
+    assert {:ok, %{"worksets" => [%{"id" => ^id, "meta" => ^meta}]}} =
+             call(server, "workset_list", %{"q" => title})
+
+    assert {:ok, %{"meta" => ^meta}} =
+             call(server, "workset_update", %{"workset_id" => id, "description" => "Updated"})
+
+    for replacement <- [%{"purpose" => "Follow-up"}, ["main", 1], false, 0, "", nil] do
+      assert {:ok, %{"meta" => ^replacement}} =
+               call(server, "workset_update", %{"workset_id" => id, "meta" => replacement})
+
+      assert {:ok, %{"worksets" => [%{"meta" => ^replacement}]}} =
                call(server, "workset_list", %{"q" => title})
-
-      assert {:ok, %{"meta" => ^meta}} =
-               call(server, "workset_update", %{"workset_id" => id, "description" => "Updated"})
-
-      for replacement <- [%{"purpose" => "Follow-up"}, ["main", 1], false, 0, "", nil] do
-        assert {:ok, %{"meta" => ^replacement}} =
-                 call(server, "workset_update", %{"workset_id" => id, "meta" => replacement})
-
-        assert {:ok, %{"worksets" => [%{"meta" => ^replacement}]}} =
-                 call(server, "workset_list", %{"q" => title})
-      end
     end
   end
 
@@ -84,38 +81,34 @@ defmodule RintoPMOWeb.MCP.WorksetToolsTest do
     end
   end
 
-  test "every toolset defaults to open and supports completed or all statuses" do
+  test "defaults to open and supports completed or all statuses", %{server: server} do
     {:ok, open} = Reviews.create_review(%{title: "Open review"})
     {:ok, completed} = Reviews.create_review(%{title: "Finished review", status: :completed})
     {:ok, archived} = Reviews.create_review(%{title: "Archived review"})
     {:ok, _} = Reviews.set_archived(archived.id, true)
 
-    for toolset <- Toolsets.toolsets() do
-      server = Toolsets.server(toolset)
+    for args <- [%{}, %{"status" => "open"}] do
+      assert {:ok, %{"worksets" => [%{"id" => id, "status" => "open"}]}} =
+               call(server, "workset_list", args)
 
-      for args <- [%{}, %{"status" => "open"}] do
-        assert {:ok, %{"worksets" => [%{"id" => id, "status" => "open"}]}} =
-                 call(server, "workset_list", args)
-
-        assert id == open.id
-      end
-
-      assert {:ok, %{"worksets" => [%{"id" => id, "status" => "completed"}]}} =
-               call(server, "workset_list", %{"status" => "completed"})
-
-      assert id == completed.id
-
-      assert {:ok, %{"worksets" => reviews}} = call(server, "workset_list", %{"status" => "all"})
-      assert Enum.sort(Enum.map(reviews, & &1["id"])) == Enum.sort([open.id, completed.id])
-
-      for status <- ["pending", nil] do
-        assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-                 call(server, "workset_list", %{"status" => status})
-      end
-
-      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-               call(server, "workset_create", %{"title" => "Invalid status", "status" => "all"})
+      assert id == open.id
     end
+
+    assert {:ok, %{"worksets" => [%{"id" => id, "status" => "completed"}]}} =
+             call(server, "workset_list", %{"status" => "completed"})
+
+    assert id == completed.id
+
+    assert {:ok, %{"worksets" => reviews}} = call(server, "workset_list", %{"status" => "all"})
+    assert Enum.sort(Enum.map(reviews, & &1["id"])) == Enum.sort([open.id, completed.id])
+
+    for status <- ["pending", nil] do
+      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+               call(server, "workset_list", %{"status" => status})
+    end
+
+    assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+             call(server, "workset_create", %{"title" => "Invalid status", "status" => "all"})
   end
 
   test "status filters compose with archive and text filters", %{server: server} do
@@ -156,49 +149,45 @@ defmodule RintoPMOWeb.MCP.WorksetToolsTest do
     assert id == completed.id
   end
 
-  test "every toolset can maintain review notes without a topic" do
-    for toolset <- Toolsets.toolsets() do
-      server = Toolsets.server(toolset)
+  test "maintains review notes without a topic", %{server: server} do
+    assert {:ok, %{"id" => id, "documents" => [], "status" => "open"}} =
+             call(server, "workset_create", %{
+               "title" => "Review"
+             })
 
-      assert {:ok, %{"id" => id, "documents" => [], "status" => "open"}} =
-               call(server, "workset_create", %{
-                 "title" => "Review"
-               })
+    assert {:ok, %{"id" => document_id, "version" => 1}} =
+             call(server, "workset_document_create", %{
+               "workset_id" => id,
+               "title" => "Roadmap",
+               "markdown" => "# Start"
+             })
 
-      assert {:ok, %{"id" => document_id, "version" => 1}} =
-               call(server, "workset_document_create", %{
-                 "workset_id" => id,
-                 "title" => "Roadmap",
-                 "markdown" => "# Start"
-               })
+    args = %{"workset_id" => id, "document_id" => document_id}
 
-      args = %{"workset_id" => id, "document_id" => document_id}
+    assert {:ok, %{"version" => 2}} =
+             call(
+               server,
+               "workset_document_update",
+               Map.merge(args, %{"base_version" => 1, "markdown" => "# Continue"})
+             )
 
-      assert {:ok, %{"version" => 2}} =
-               call(
-                 server,
-                 "workset_document_update",
-                 Map.merge(args, %{"base_version" => 1, "markdown" => "# Continue"})
-               )
+    assert {:ok, %{"markdown" => "# Continue", "version" => 2}} =
+             call(server, "workset_document_show", args)
 
-      assert {:ok, %{"markdown" => "# Continue", "version" => 2}} =
-               call(server, "workset_document_show", args)
+    assert {:ok, %{"documents" => [summary]}} =
+             call(server, "workset_show", %{"workset_id" => id})
 
-      assert {:ok, %{"documents" => [summary]}} =
-               call(server, "workset_show", %{"workset_id" => id})
+    refute Map.has_key?(summary, "markdown")
 
-      refute Map.has_key?(summary, "markdown")
+    assert {:ok, %{"revisions" => [_, %{"id" => revision_id}]}} =
+             call(server, "workset_document_revisions", args)
 
-      assert {:ok, %{"revisions" => [_, %{"id" => revision_id}]}} =
-               call(server, "workset_document_revisions", args)
-
-      assert {:ok, %{"markdown" => "# Start"}} =
-               call(
-                 server,
-                 "workset_document_revision",
-                 Map.put(args, "revision_id", revision_id)
-               )
-    end
+    assert {:ok, %{"markdown" => "# Start"}} =
+             call(
+               server,
+               "workset_document_revision",
+               Map.put(args, "revision_id", revision_id)
+             )
 
     assert RintoPMO.Repo.aggregate("documents", :count) == 0
     assert RintoPMO.Repo.aggregate("oban_jobs", :count) == 0

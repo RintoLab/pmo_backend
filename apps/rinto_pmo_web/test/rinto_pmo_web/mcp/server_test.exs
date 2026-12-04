@@ -4,13 +4,14 @@ defmodule RintoPMOWeb.MCP.ServerTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMOWeb.MCP.Guides
+  alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.MCP.Toolsets
 
   describe "authentication" do
     test "refuses a call without the token" do
       assert {:error, %FastestMCP.Error{code: :unauthorized}} =
                call(
-                 Toolsets.server(:all),
+                 All,
                  "task_show",
                  %{"task_id" => UUIDv7.generate()},
                  %{"headers" => %{}}
@@ -19,75 +20,37 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
     test "refuses a wrong token" do
       assert {:error, %FastestMCP.Error{code: :unauthorized}} =
-               call(Toolsets.server(:all), "task_show", %{"task_id" => UUIDv7.generate()}, %{
+               call(All, "task_show", %{"task_id" => UUIDv7.generate()}, %{
                  "authorization" => "Bearer not-the-token"
                })
     end
   end
 
-  describe "toolsets" do
-    test "offer the tools the design assigns, and every definition has a home" do
-      for toolset <- Toolsets.toolsets() do
-        server = Toolsets.server(toolset)
+  describe "registry" do
+    test "registers every classified tool and no others" do
+      names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
-        names =
-          server.server([])
-          |> Map.fetch!(:tools)
-          |> Enum.map(& &1.name)
-          |> Enum.sort()
+      assert names == Toolsets.names(:all)
+      assert length(names) == 99
+      refute "requirement_estimate" in names
+      refute "requirement_prioritize" in names
+      refute "topic_create" in names
+    end
 
-        assert names == Toolsets.names(toolset)
-      end
-
-      tools = Toolsets.names(:all)
-      assert length(tools) == 99
-      refute "requirement_estimate" in tools
-      refute "requirement_prioritize" in tools
-      assert Toolsets.names(:dev) -- Toolsets.names(:all) == []
+    test "retains the toolset classifications" do
       assert "doc_propose" in Toolsets.names(:architect)
       refute "doc_propose" in Toolsets.names(:dev)
 
       for toolset <- Toolsets.toolsets() do
         assert "actor_list" in Toolsets.names(toolset)
       end
-
-      refute "topic_create" in Toolsets.names(:all)
-    end
-
-    test "guides are listed only on the servers that offer them" do
-      assert Guides.names(:dev) == [
-               "habit-lifecycle",
-               "rinto-task-cancellation",
-               "rinto-task-execution"
-             ]
-
-      assert "rinto-code-reference" in Guides.names(:architect)
-      refute "rinto-code-reference" in Guides.names(:pm)
-      assert Guides.names(:all) == Guides.all_names()
-    end
-
-    test "each toolset's instructions list its own guides" do
-      instructions = Guides.instructions(:dev)
-
-      assert instructions =~ "- rinto-task-execution: "
-      assert instructions =~ "- rinto-task-cancellation: "
-      refute instructions =~ "rinto-document-authoring"
-      assert instructions =~ "developer tools"
     end
   end
 
   describe "guide" do
-    test "the guide tool's description carries the list, because not every client shows instructions" do
-      description = guide_tool(:dev).description
-
-      assert description =~ "rinto-task-execution: "
-      assert description =~ "rinto-task-cancellation: "
-      refute description =~ "rinto-requirements"
-    end
-
     test "serves native MCP workflow text for the tools this server has" do
       assert {:ok, guide} =
-               call(Toolsets.server(:dev), "guide", %{"name" => "rinto-task-execution"})
+               call(All, "guide", %{"name" => "rinto-task-execution"})
 
       assert guide =~ "`task_claim`"
       assert guide =~ "# 执行 Rinto 任务与查阅依据"
@@ -100,7 +63,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
     test "serves native document guidance with topic creation and human review boundaries" do
       assert {:ok, guide} =
-               call(Toolsets.server(:all), "guide", %{"name" => "rinto-document-authoring"})
+               call(All, "guide", %{"name" => "rinto-document-authoring"})
 
       assert guide =~ "# 在 MCP 中写文档"
       assert guide =~ "`doc_create`"
@@ -111,7 +74,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
     test "code guidance directs source access outside PMO" do
       assert {:ok, guide} =
-               call(Toolsets.server(:architect), "guide", %{"name" => "rinto-code-reference"})
+               call(All, "guide", %{"name" => "rinto-code-reference"})
 
       assert guide =~ "# 通过 MCP 确认代码依据"
       assert guide =~ "`project_show`"
@@ -119,9 +82,9 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       refute guide =~ "rinto-pmo "
     end
 
-    test "a guide from another toolset fails schema validation" do
+    test "an unknown guide fails schema validation" do
       assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-               call(Toolsets.server(:dev), "guide", %{"name" => "rinto-code-reference"})
+               call(All, "guide", %{"name" => "not-a-registered-guide"})
     end
   end
 
@@ -173,7 +136,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       end
 
       assert {:ok, guide} =
-               call(Toolsets.server(:all), "guide", %{"name" => "habit-lifecycle"})
+               call(All, "guide", %{"name" => "habit-lifecycle"})
 
       assert guide =~ "review_habit_candidates"
       assert guide =~ "prepare_skill"
@@ -182,7 +145,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert guide =~ "`fact_skill_read`"
       assert guide =~ "`habit_archive`"
 
-      server = Toolsets.server(:all)
+      server = All
       assert {:ok, []} = call(server, "habit_list", %{})
       assert {:ok, []} = call(server, "skill_list", %{})
       assert {:ok, []} = call(server, "label_list", %{})
@@ -263,14 +226,6 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
       assert text =~ "nothing to propose"
     end
-  end
-
-  defp guide_tool(toolset) do
-    server = Toolsets.server(toolset)
-
-    server.server([])
-    |> Map.fetch!(:tools)
-    |> Enum.find(&(&1.name == "guide"))
   end
 
   defp mcp_request(conn, path, method, params \\ %{}) do

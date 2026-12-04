@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
   use ExUnit.Case, async: true
 
   alias RintoPMOWeb.MCP.Guides
+  alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.MCP.Toolsets
 
   @skills_root Path.expand("../../../../../skills", __DIR__)
@@ -18,12 +19,8 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
           assert File.regular?(companion), "missing MCP-native companion: #{companion}"
           body = companion |> File.read!() |> String.trim()
           assert body != ""
-          assert Guides.guide(%{"name" => fields["name"]}, %{}, :all) == body
-
-          for toolset <- Toolsets.toolsets(), fields["name"] in Guides.names(toolset) do
-            assert Guides.instructions(toolset) =~
-                     "- #{fields["name"]}: #{fields["description"]}"
-          end
+          assert Guides.guide(%{"name" => fields["name"]}, %{}) == body
+          assert Guides.instructions() =~ "- #{fields["name"]}: #{fields["description"]}"
 
           fields["name"]
         end)
@@ -34,7 +31,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
 
     test "native guides contain no CLI commands or translation preamble" do
       for name <- Guides.all_names() do
-        body = Guides.guide(%{"name" => name}, %{}, :all)
+        body = Guides.guide(%{"name" => name}, %{})
         refute body =~ ~r/rinto-pmo[ \t]+[a-z]/, name
         refute body =~ "| CLI | Tool |", name
         refute body =~ "This guide was written for", name
@@ -106,7 +103,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
 
       assert fixture.all_names() == ["rinto-task-execution"]
 
-      assert fixture.guide(%{"name" => "rinto-task-execution"}, %{}, :all) ==
+      assert fixture.guide(%{"name" => "rinto-task-execution"}, %{}) ==
                "Native fixture body."
 
       refute fixture.__mix_recompile__?()
@@ -127,10 +124,10 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
     end
 
     test "guide tool references resolve to registered tools" do
-      registered = Toolsets.server(:all).server([]).tools |> Enum.map(& &1.name) |> MapSet.new()
+      registered = All.server([]).tools |> Enum.map(& &1.name) |> MapSet.new()
 
       for name <- Guides.all_names() do
-        body = Guides.guide(%{"name" => name}, %{}, :all)
+        body = Guides.guide(%{"name" => name}, %{})
         references = referenced_tools(body)
         assert references != [], "#{name} should reference the tools its workflow uses"
 
@@ -152,82 +149,67 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
       assert explicit_calls(body) == ["unknown_tool"]
       refute Toolsets.known?("unknown_tool")
     end
+  end
 
-    test "focused responses name exactly the referenced tools unavailable in that toolset" do
-      for toolset <- Toolsets.toolsets(), name <- Guides.names(toolset) do
-        body = Guides.guide(%{"name" => name}, %{}, :all)
-        response = Guides.guide(%{"name" => name}, %{}, toolset)
+  describe "guide classification" do
+    test "all guides are classified by workflow without restricting the combined registry" do
+      assert Guides.names(:dev) == [
+               "habit-lifecycle",
+               "rinto-task-cancellation",
+               "rinto-task-execution"
+             ]
 
-        unavailable =
-          body
-          |> referenced_tools()
-          |> Enum.reject(&Toolsets.includes?(toolset, &1))
-          |> Enum.sort()
+      assert "rinto-code-reference" in Guides.names(:architect)
+      refute "rinto-code-reference" in Guides.names(:pm)
 
-        case unavailable do
-          [] ->
-            assert response == body
+      names =
+        Toolsets.toolsets()
+        |> Enum.reject(&(&1 == :all))
+        |> Enum.flat_map(&Guides.names/1)
+        |> Enum.uniq()
+        |> Enum.sort()
 
-          tools ->
-            [notice, ^body] = String.split(response, "\n---\n\n", parts: 2)
-            assert notice =~ "Toolset scope:"
-            assert notice =~ "unavailable in the #{Toolsets.label(toolset)} toolset"
-            assert notice =~ "Do not call them on this toolset"
-            assert notice =~ "`/mcp`"
-            assert inline_code(notice) -- ["/mcp"] == tools
-        end
-      end
+      assert names == Guides.all_names()
     end
   end
 
   describe "guide registration" do
-    test "each endpoint's schema and description advertise only its guides" do
-      for toolset <- Toolsets.toolsets() do
-        tool = Toolsets.server(toolset).server([]).tools |> Enum.find(&(&1.name == "guide"))
-        names = Guides.names(toolset)
-        assert names == Enum.sort(names)
-        assert tool.input_schema["properties"]["name"]["enum"] == names
-        assert tool.input_schema["required"] == ["name"]
-        assert tool.input_schema["additionalProperties"] == false
+    test "the combined server advertises every guide in its schema and description" do
+      tool = Enum.find(All.server([]).tools, &(&1.name == "guide"))
+      names = Guides.all_names()
 
-        for name <- names, do: assert(tool.description =~ "- #{name}: ")
+      assert names == Enum.sort(names)
+      assert tool.input_schema["properties"]["name"]["enum"] == names
+      assert tool.input_schema["required"] == ["name"]
+      assert tool.input_schema["additionalProperties"] == false
 
-        for name <- Guides.all_names() -- names do
-          refute tool.description =~ "- #{name}: "
-
-          assert %FastestMCP.Tools.Result{is_error: true} =
-                   Guides.guide(%{"name" => name}, %{}, toolset)
-        end
-      end
+      for name <- names, do: assert(tool.description =~ "- #{name}: ")
     end
 
     test "an unknown guide returns an error rather than another guide" do
       assert %FastestMCP.Tools.Result{is_error: true} =
-               Guides.guide(%{"name" => "not-a-registered-guide"}, %{}, :all)
+               Guides.guide(%{"name" => "not-a-registered-guide"}, %{})
     end
   end
 
   describe "instructions" do
-    test "explain actor discovery and topic creation only where offered" do
-      for toolset <- Toolsets.toolsets() do
-        instructions = Guides.instructions(toolset)
-        assert instructions =~ "`actor_list`"
-        assert instructions =~ "before assigning tasks"
-        assert instructions =~ "does not change the caller's identity"
-        refute instructions =~ "choosing an AI actor"
-        refute instructions =~ "discovered AI actor"
-
-        refute instructions =~ "`topic_create`"
-      end
+    test "explains actor discovery without advertising topic creation" do
+      instructions = Guides.instructions()
+      assert instructions =~ "`actor_list`"
+      assert instructions =~ "before assigning tasks"
+      assert instructions =~ "does not change the caller's identity"
+      refute instructions =~ "choosing an AI actor"
+      refute instructions =~ "discovered AI actor"
+      refute instructions =~ "`topic_create`"
     end
 
-    test "preserve topic attribution, the fixed topic header and human review" do
-      for toolset <- Toolsets.toolsets() do
-        instructions = Guides.instructions(toolset)
-        assert instructions =~ "as the actor the caller's token names"
-        assert instructions =~ "independent candidates until human review"
-        assert instructions =~ "call `guide` with its name"
-      end
+    test "preserves credential attribution and human review boundaries" do
+      instructions = Guides.instructions()
+      assert instructions =~ "as the actor the caller's token names"
+      assert instructions =~ "every tool from every toolset"
+      assert instructions =~ "Your credential decides which tools you can"
+      assert instructions =~ "independent candidates until human review"
+      assert instructions =~ "call `guide` with its name"
     end
   end
 

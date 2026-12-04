@@ -1,11 +1,9 @@
 defmodule RintoPMOWeb.MCP.Tool do
   @moduledoc """
-  One tool definition, and the filtering that puts it on the right servers.
+  One tool definition and its registration on the combined MCP server.
 
   A tool's handler, title, description and schema stay in the module that
-  implements it. `RintoPMOWeb.MCP.Toolsets` decides which servers offer it; this
-  module is the join between the two, so no definition has to repeat its
-  assignments.
+  implements it. `RintoPMOWeb.MCP.Toolsets` tracks the expected registry.
   """
 
   alias RintoPMOWeb.MCP.Toolsets
@@ -22,13 +20,10 @@ defmodule RintoPMOWeb.MCP.Tool do
   end
 
   @doc """
-  Registers the definitions `toolset` offers.
-
-  Raises when a definition has no assignment: silently leaving a tool off every
-  server is the kind of mistake that is only found by the model that needed it.
+  Registers the tool definitions, raising if any is missing from the registry.
   """
-  @spec register(FastestMCP.Server.t(), [t()], atom()) :: FastestMCP.Server.t()
-  def register(server, tools, toolset) do
+  @spec register(FastestMCP.Server.t(), [t()]) :: FastestMCP.Server.t()
+  def register(server, tools) do
     Enum.each(tools, fn tool ->
       unless Toolsets.known?(tool.name) do
         raise ArgumentError,
@@ -36,9 +31,7 @@ defmodule RintoPMOWeb.MCP.Tool do
       end
     end)
 
-    tools
-    |> Enum.filter(&Toolsets.includes?(toolset, &1.name))
-    |> Enum.reduce(server, fn tool, server ->
+    Enum.reduce(tools, server, fn tool, server ->
       FastestMCP.add_tool(server, tool.name, tool.handler, tool.opts)
     end)
   end

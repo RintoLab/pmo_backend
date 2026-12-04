@@ -4,9 +4,9 @@ defmodule RintoPMOWeb.MCP.SearchToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.SearchMock
-  alias RintoPMOWeb.MCP.Toolsets
+  alias RintoPMOWeb.MCP.Servers.All
 
-  @server Toolsets.server(:all)
+  @server All
 
   defp result(fields) do
     Map.merge(
