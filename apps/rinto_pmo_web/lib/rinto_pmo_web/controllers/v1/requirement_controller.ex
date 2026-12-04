@@ -119,6 +119,11 @@ defmodule RintoPMOWeb.V1.RequirementController do
         else: Requirements.get_requirement!(requirement.id)
 
     documents = Documents.list_documents(%{requirement_id: requirement.id})
-    render(conn, :show, requirement: requirement, documents: documents)
+
+    render(conn, :show,
+      requirement: requirement,
+      documents: documents,
+      multica_issues: Requirements.list_multica_issues(requirement)
+    )
   end
 end
