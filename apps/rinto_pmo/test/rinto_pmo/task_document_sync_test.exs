@@ -86,7 +86,8 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     target_doc = insert(:document, project: ctx.project)
     target_revision = insert(:document_revision, document: target_doc)
     target = insert(:document_block, revision: target_revision)
-    expected = "See <rinto://block/#{target.block_id}>"
+    uri = "rinto://block/#{target.block_id}"
+    expected = "See [#{uri}](#{uri})"
     stable = "See #{origin}/r/block/#{target.block_id}"
     current = "See #{origin}/documents/#{target_doc.id}?block=#{target.block_id}"
 

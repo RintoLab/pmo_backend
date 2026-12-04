@@ -17,6 +17,6 @@
 | 项目、操作者（仍有写入入口的基线） | 作者提供的 `description` | `Projects.create_project` / `update_project`、`Actors.create_actor` / `update_actor` | `References.WebTest`：新建和编辑；头像 URL 保留原样 |
 | 自定义提示快捷方式 | `prompt` | `PromptShortcuts.create_shortcut` / `update_shortcut` | `References.WebTest`：新建和编辑；部署预设及其复位快照不是用户正文 |
 
-Markdown 链接保留标签、标题；裸粘贴没有作者标签，保存为 `<rinto://…>`，让稳定地址与地址栏地址的等价粘贴得到相同正文。共享引用定义不修改，正文链接的使用处转换成行内链接；代码、图片本身和未识别 URL 不改。原有权限、并发校验、确认及链接校验/索引策略均保留，未给其他资源新增 Guard 或反链约束。知识注册的请求指纹仍使用原始请求，内容比较则用规范正文。
+显式 Markdown 链接保留作者标签和标题。裸粘贴和尖括号自动链接没有作者标签：统一保存为 `[rinto://…](rinto://…)`，以规范 URI 作为默认标签，不把会变动的资源标题写进正文。稳定地址、地址栏地址的等价粘贴得到相同正文；共享文档渲染器仍可用资源标题展示默认标签。共享引用定义不修改，正文链接的使用处转换成行内链接；代码、图片本身和未识别 URL 不改。原有权限、并发校验、确认及链接校验/索引策略均保留，未给其他资源新增 Guard 或反链约束。知识注册的请求指纹仍使用原始请求，内容比较则用规范正文。
 
 不规范化标题、标签、ID、机器元数据、选区/块原文快照、同步接收的外部记录、Habit `reference`、Webhook URL/投递报文、附件链接字段、原型源码（包括草稿中用于原型的 HTML 围栏）。`References.WebTest` 和 `BodyReferenceWritesTest` 覆盖混入外站、不能表达的页面定位、代码、图片及共享定义的输入。

@@ -39,7 +39,7 @@ defmodule RintoPMO.References.WebTest do
         change_summary: "See #{ctx.stable}"
       })
 
-    summary = "See <#{uri}>"
+    summary = "See [#{uri}](#{uri})"
     assert source.latest_revision.change_summary == summary
     [block] = source.latest_revision.blocks
     assert block.content == stored
@@ -132,11 +132,11 @@ defmodule RintoPMO.References.WebTest do
     """
 
     original = "[author][same] and <#{current}>\n" <> rest
-    expected = "[author](#{uri} \"tooltip\") and [#{current}](#{uri})\n" <> rest
+    expected = "[author](#{uri} \"tooltip\") and [#{uri}](#{uri})\n" <> rest
     assert Web.normalize(original) == expected
   end
 
-  test "a bare address has one stored form and does not change mixed prose", ctx do
+  test "bare and angle addresses have one stored form without changing authored labels", ctx do
     tail = """
 
     `#{ctx.current}`
@@ -149,13 +149,16 @@ defmodule RintoPMO.References.WebTest do
     https://other.example.test:8443/r/block/#{String.split(ctx.uri, "/") |> List.last()}
     """
 
-    expected = "中文 <#{ctx.uri}>. Then [target](#{ctx.uri} 'keep').\n" <> tail
+    canonical = "[#{ctx.uri}](#{ctx.uri})"
+    expected = "中文 #{canonical}. Then [target](#{ctx.uri} 'keep').\n" <> tail
 
-    for url <- [ctx.current, ctx.stable] do
-      assert Web.normalize("中文 #{url}. Then [target](#{url} 'keep').\n" <> tail) == expected
+    for url <- [ctx.current, ctx.stable], pasted <- [url, "<#{url}>"] do
+      assert Web.normalize("中文 #{pasted}. Then [target](#{url} 'keep').\n" <> tail) == expected
     end
 
     assert Web.normalize(expected) == expected
+    assert Web.normalize("<#{ctx.uri}>") == "<#{ctx.uri}>"
+    assert Web.normalize("[#{ctx.current}](#{ctx.uri})") == "[#{ctx.current}](#{ctx.uri})"
   end
 
   test "shared definitions with capped expansions stay intact and all visible prose links converge",
@@ -187,7 +190,7 @@ defmodule RintoPMO.References.WebTest do
   end
 
   test "other authored descriptions and prompts normalize without changing metadata", ctx do
-    expected = "Read <#{ctx.uri}>"
+    expected = "Read [#{ctx.uri}](#{ctx.uri})"
     stable = "Read #{ctx.stable}"
     current = "Read #{ctx.current}"
     changed = "Updated " <> expected

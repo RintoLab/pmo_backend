@@ -257,29 +257,29 @@ defmodule RintoPMO.Documents.Markdown do
     end
   end
 
-  # A bare paste has no authored label. Use a canonical autolink so the stable
-  # and address-bar spellings of the same paste also have the same stored text.
-  defp explicit_destination(url, offset, %Link{url: url, title: ""}, replacement) do
-    {{offset, byte_size(url), "<#{replacement}>"}, {replacement, replacement, ""}}
+  # Neither a bare paste nor an angle autolink has an authored label. Use
+  # the canonical URI as the default label, independent of the input spelling.
+  defp explicit_destination(source, offset, %Link{url: url} = link, replacement) do
+    if link.title == "" and (source == url or source == "<#{url}>") do
+      patch = {offset, byte_size(source), "[#{replacement}](#{replacement})"}
+      {patch, {replacement, replacement, ""}}
+    else
+      reference_use_patch(source, offset, link, replacement)
+    end
   end
 
-  # A reference-style link or angle autolink needs an explicit destination.
-  # Render only the link; adjacent spans and shared definitions stay intact.
-  defp explicit_destination(source, offset, link, replacement) do
+  # Render only the reference use; the adjacent source and shared definition
+  # (which may still be used e.g. by an image) stay intact.
+  defp reference_use_patch(source, offset, link, replacement) do
     paragraph = %MDEx.Paragraph{nodes: [%{link | url: replacement}]}
 
-    with true <- standalone_label?(source, link.url),
+    with true <- String.starts_with?(source, "[") and String.ends_with?(source, "]"),
          {:ok, rendered} <- MDEx.to_markdown(%Document{nodes: [paragraph]}, @options) do
       patch = {offset, byte_size(source), String.trim_trailing(rendered, "\n")}
       {patch, {replacement, label_of(link), link.title}}
     else
       _ -> nil
     end
-  end
-
-  defp standalone_label?(source, url) do
-    source == "<#{url}>" or
-      (String.starts_with?(source, "[") and String.ends_with?(source, "]"))
   end
 
   defp link_signature(%Link{} = link), do: {link.url, label_of(link), link.title}

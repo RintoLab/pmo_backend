@@ -31,7 +31,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
      current: current,
      stable_body: body(stable, stable),
      current_body: body(current, stable),
-     expected: "[**作者标签**](#{uri} '标题')\n\nPasted: <#{uri}>\n\n" <> untouched(stable),
+     expected: "[**作者标签**](#{uri} '标题')\n\nPasted: [#{uri}](#{uri})\n\n" <> untouched(stable),
      web: authenticate(build_conn())}
   end
 
@@ -100,8 +100,12 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     assert {:ok, %{body: ^expected, reference: ^raw_url, content_seq: 1}} =
              call(All, "habit_show", %{"id" => id})
 
-    args = %{"id" => id, "expected_content_seq" => 1, "body" => t.current_body}
-    assert {:ok, %{content_seq: 1}} = call(All, "habit_update", args)
+    assert {:ok, %{status: "confirmed"}} =
+             call(All, "habit_confirm", %{"id" => id, "expected_content_seq" => 1})
+
+    angle_body = String.replace(t.current_body, "Pasted: #{t.current}", "Pasted: <#{t.current}>")
+    args = %{"id" => id, "expected_content_seq" => 1, "body" => angle_body}
+    assert {:ok, %{content_seq: 1, confirmed: true}} = call(All, "habit_update", args)
 
     updated = "Updated\n\n" <> expected
 
