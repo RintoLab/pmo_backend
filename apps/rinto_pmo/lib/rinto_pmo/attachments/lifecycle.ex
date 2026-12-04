@@ -4,7 +4,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
   use RintoPMO, :context
 
   alias RintoPMO.Attachments
-  alias RintoPMO.Attachments.{Attachment, Storage, Upload}
+  alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
   alias RintoPMO.References
   alias RintoPMO.References.Reference
 
@@ -30,21 +30,19 @@ defmodule RintoPMO.Attachments.Lifecycle do
     |> issue(now, upload_deadline)
   end
 
-  defp issue(changeset, now, deadline) do
+  defp issue(%Ecto.Changeset{valid?: true} = changeset, now, deadline) do
+    type = Ecto.Changeset.get_field(changeset, :content_type)
+    changeset = Ecto.Changeset.put_change(changeset, :extension, Key.extension_for_type(type))
+
     Repo.transact(fn repo ->
       with {:ok, upload} <- repo.insert(changeset),
+           key = Key.from_record(upload),
            {:ok, grant} <-
-             Storage.prepare_upload(
-               upload.id,
-               upload.content_type,
-               Attachments.max_bytes(),
-               now,
-               deadline
-             ) do
+             Storage.prepare_upload(key, type, Attachments.max_bytes(), now, deadline) do
         {:ok,
          %{
-           res_key: upload.id,
-           uri: uri(upload.id),
+           res_key: key,
+           uri: uri(key),
            upload: grant,
            upload_expires_at: deadline,
            bind_expires_at: upload.bind_expires_at
@@ -53,19 +51,23 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end)
   end
 
+  defp issue(changeset, _now, _deadline), do: {:error, changeset}
+
   def download_url(uri) when is_binary(uri) do
     case References.parse(uri) do
-      {:ok, %Reference{type: "attachment", key: id}} when byte_size(id) == 36 -> sign(id)
+      {:ok, %Reference{type: "attachment", key: key}} -> sign(key)
       _invalid -> invalid_uri()
     end
   end
 
   def download_url(_uri), do: invalid_uri()
 
-  defp sign(id) do
+  defp sign(key) do
+    {:ok, {id, extension}} = Key.parse(key)
+
     case Repo.get(Attachment, id) do
-      nil -> {:error, :not_found}
-      attachment -> Attachments.download_url(attachment)
+      %Attachment{extension: ^extension} = attachment -> Attachments.download_url(attachment)
+      _missing_or_different_suffix -> {:error, :not_found}
     end
   end
 
@@ -76,60 +78,66 @@ defmodule RintoPMO.Attachments.Lifecycle do
     unless repo.in_transaction?(),
       do: raise(ArgumentError, "attachment binding requires a transaction")
 
-    with {:ok, ids} <- extract_ids(texts) do
-      bind_ids(repo, ids)
+    with {:ok, keys} <- collect(texts, &new_keys/1) do
+      bind_keys(repo, Enum.sort(keys))
     end
   end
 
-  defp extract_ids(texts) do
-    texts
-    |> Enum.filter(&(is_binary(&1) and &1 != ""))
-    |> Enum.reduce_while({:ok, MapSet.new()}, &collect_ids/2)
-    |> case do
-      {:ok, ids} -> {:ok, Enum.sort(ids)}
-      error -> error
+  defp collect(items, extract) do
+    Enum.reduce_while(items, {:ok, MapSet.new()}, fn item, {:ok, keys} ->
+      case extract.(item) do
+        {:ok, next} -> {:cont, {:ok, MapSet.union(keys, next)}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp new_keys({previous, current}) do
+    with {:ok, old} <- collect(List.wrap(previous), &attachment_keys/1),
+         {:ok, new} <- attachment_keys(current) do
+      {:ok, MapSet.difference(new, old)}
     end
   end
 
-  defp collect_ids(text, {:ok, ids}) do
+  defp new_keys(text), do: attachment_keys(text)
+
+  defp attachment_keys(text) when is_binary(text) and text != "" do
     case References.extract(text) do
       {:ok, found} ->
-        {:cont, {:ok, Enum.reduce(found, ids, &put_attachment_id/2)}}
+        {:ok,
+         MapSet.new(for %{reference: %Reference{type: "attachment", key: key}} <- found, do: key)}
 
       {:error, _parse_error} ->
-        {:halt, {:error, {:invalid_markdown, %{markdown: ["is invalid"]}}}}
+        {:error, {:invalid_markdown, %{markdown: ["is invalid"]}}}
     end
   end
 
-  defp put_attachment_id(%{reference: %Reference{type: "attachment", key: key}}, ids) do
-    {:ok, id} = Ecto.UUID.cast(key)
-    MapSet.put(ids, id)
-  end
+  defp attachment_keys(_text), do: {:ok, MapSet.new()}
 
-  defp put_attachment_id(_not_attachment, ids), do: ids
+  defp bind_keys(_repo, []), do: :ok
 
-  defp bind_ids(_repo, []), do: :ok
+  defp bind_keys(repo, keys) do
+    ids = Enum.map(keys, &Key.id/1)
 
-  defp bind_ids(repo, ids) do
     uploads =
       Upload
       |> where([upload], upload.id in ^ids)
       |> order_by([upload], asc: upload.id)
       |> lock("FOR UPDATE")
       |> repo.all()
-      |> Map.new(&{&1.id, &1})
+      |> Map.new(&{Key.from_record(&1), &1})
 
     # Read AFTER acquiring the locks. A competing bind may have removed its
     # pending row while we were waiting; its committed permanent row is visible now.
     bound =
       Attachment
       |> where([attachment], attachment.id in ^ids)
-      |> select([attachment], attachment.id)
+      |> select([attachment], map(attachment, [:id, :extension]))
       |> repo.all()
-      |> MapSet.new()
+      |> MapSet.new(&Key.from_record/1)
 
-    case Enum.reject(ids, &(Map.has_key?(uploads, &1) or MapSet.member?(bound, &1))) do
-      [] -> bind_uploads(repo, Enum.map(ids, &uploads[&1]))
+    case Enum.reject(keys, &(Map.has_key?(uploads, &1) or MapSet.member?(bound, &1))) do
+      [] -> bind_uploads(repo, Enum.map(keys, &uploads[&1]))
       missing -> refusal(missing, :attachment_not_found)
     end
   end
@@ -140,7 +148,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
     |> Enum.reduce_while(:ok, fn upload, :ok ->
       case bind_upload(repo, upload) do
         :ok -> {:cont, :ok}
-        {:error, reason} -> {:halt, refusal([upload.id], reason)}
+        {:error, reason} -> {:halt, refusal([Key.from_record(upload)], reason)}
       end
     end)
   end
@@ -153,6 +161,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
         id: upload.id,
         actor_id: upload.actor_id,
         filename: upload.filename,
+        extension: upload.extension,
         mime_type: upload.content_type,
         byte_size: size
       })
@@ -167,10 +176,12 @@ defmodule RintoPMO.Attachments.Lifecycle do
   end
 
   defp promote(upload) do
-    with {:ok, source} <- Storage.head_upload(upload.id),
+    key = Key.from_record(upload)
+
+    with {:ok, source} <- Storage.head_upload(key),
          :ok <- validate_metadata(source, upload.content_type) do
-      case Storage.promote(upload.id, source.etag) do
-        result when result in [:ok, :precondition_failed] -> validate_copy(upload.id, source)
+      case Storage.promote(key, source.etag) do
+        result when result in [:ok, :precondition_failed] -> validate_copy(key, source)
         error -> error
       end
     else
@@ -273,8 +284,10 @@ defmodule RintoPMO.Attachments.Lifecycle do
   # readable via PMO until a permanent row exists. Both deletes must succeed
   # before throwing away the only durable record of these keys.
   defp delete_unbound(repo, upload) do
-    with :ok <- Storage.delete_upload(upload.id),
-         :ok <- Storage.delete(upload.id),
+    key = Key.from_record(upload)
+
+    with :ok <- Storage.delete_upload(key),
+         :ok <- Storage.delete(key),
          {:ok, _deleted} <- repo.delete(upload) do
       {:ok, :reclaimed_or_skipped}
     end

@@ -43,7 +43,7 @@ defmodule RintoPMO.Reviews do
     Repo.transact(fn repo ->
       review = lock_review!(id)
 
-      with :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])) do
+      with :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], review)) do
         review |> Review.changeset(attrs) |> repo.update()
       end
     end)
@@ -101,7 +101,7 @@ defmodule RintoPMO.Reviews do
 
       with {:ok, _valid} <- Changeset.apply_action(changeset, :update),
            :ok <- check_version(document, Changeset.get_field(changeset, :base_version)),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:markdown])) do
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:markdown], document)) do
         save_document(review, document, changeset)
       end
     end)

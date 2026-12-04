@@ -130,7 +130,7 @@ defmodule RintoPMO.Requirements do
              |> validate_project(project)
              |> validate_editable(current)
              |> repo.update(),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])) do
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)) do
         {:ok, get_requirement!(project, updated.id)}
       end
     end)

@@ -9,7 +9,11 @@ change grants, or change the `/mcp` publish set.
 - `RintoPMO.Attachments.prepare_upload(%{actor_id: id, content_type: type, filename: name})`:
   the entry point supplies the authenticated actor, not an actor selected by
   the client. Only `filename` is optional; use `application/octet-stream` for
-  an unknown type. Accepts atom or string keys. Returns
+  an unknown type. No `byte_size` or extension parameter is accepted by the
+  intended entry point. The generated key is `<uuid>.<extension>`, selecting a
+  fixed extension from the declared MIME type (without parameters); unknown
+  types use `.bin`. The supplied filename does not affect the key. Accepts
+  atom or string keys. Returns
   `{:ok, %{res_key: id, uri: uri, upload: %{method: "POST", url: url, fields: fields}, upload_expires_at: datetime, bind_expires_at: datetime}}`.
   Serialize both timestamps as UTC ISO 8601. Send a multipart form with every
   returned field unchanged, then the binary `file` part **last**. A successful
@@ -24,7 +28,11 @@ change grants, or change the `/mcp` publish set.
   including Markdown for documents/revisions, proposals, drafts, annotations
   and tasks, and the normalized author-prose fields in RINTO-130. It accepts
   ordinary Markdown links and attachment image nodes, not code examples,
-  chat, titles or machine metadata. At public save boundaries the error is
+  chat, titles or machine metadata. When editing, only newly introduced
+  attachment keys in the saved body are checked; an existing dangling key
+  neither blocks an unrelated edit nor becomes valid through that edit. It
+  can be removed or replaced. Previews do not validate attachment binding.
+  Other resource kinds retain their existing reference checks. At public save boundaries the error is
   `{:error, :unresolvable_references, %{uris: [...], reason: reason}}`.
   Reasons distinguish `attachment_not_found`, `binding_expired` (apply again),
   `object_missing` (upload first), `object_too_large`,
@@ -43,7 +51,12 @@ change grants, or change the `/mcp` publish set.
 ## Storage, migration and operations
 
 - Pending applications live in `attachment_uploads`; formal objects remain in
-  `attachments`. The migration does not reclassify or rewrite existing data.
+  `attachments`. The UUID remains the database identity and the suffix is
+  persisted at issue time. Historical bare UUIDs and their S3 paths are not
+  rewritten. The suffix must match exactly for a new reference or URL signing;
+  it is not recalculated later or treated as evidence of file content. REST
+  still accepts the UUID as a record identifier and also accepts the exact
+  suffixed key used by document clients.
   Only direct uploads have null width, height and SHA-256 checksum; MIME is
   then a declaration, not proof of content. REST keeps serving inspected
   historical images inline. Direct uploads are served as octet-stream with
@@ -51,14 +64,14 @@ change grants, or change the `/mcp` publish set.
   have been bound, an application rollback may leave this additive migration in
   place; reversing the migration's non-null constraints needs separate data
   handling for those rows.
-- The upload policy fixes the bucket, `attachment-uploads/<id>`, declared
+- The upload policy fixes the bucket, `attachment-uploads/<res_key>`, declared
   Content-Type and actual file length (1 through `max_bytes`, default
   20,000,000). Upload and binding windows are separately configured on
   `RintoPMO.Attachments` as `upload_expires_in` (600 s) and
   `bind_expires_in` (86,400 s). Upload must expire no later than binding;
   an already uploaded object can still bind after the grant expires.
 - PMO checks the staged HEAD and copies server-to-server into
-  `attachments/<id>` using the source ETag precondition **and**
+  `attachments/<res_key>` using the source ETag precondition **and**
   destination `If-None-Match: *`. The client never has write authority
   there. The final HEAD verifies size and the marker for the inspected
   source. Only the DB transaction makes the final key a readable attachment.
@@ -80,7 +93,9 @@ change grants, or change the `/mcp` publish set.
 - One Oban Cron entry runs at 03:38 UTC. The worker walks the pending deadline
   index, locks and rechecks each row, then deletes the staging key and any
   inaccessible copy left by a failed save before deleting the pending row.
-  Missing S3 objects are idempotent; failed deletes leave the row to retry.
+  Delete success and an explicit missing-object result are both terminal;
+  no extra HEAD/GET confirmation is needed. Transport or permission errors
+  leave the pending row to retry.
   Expiry is checked on attempted saves even if no sweep has run. The sweep
   never scans revisions, counts backlinks, or deletes a bound object.
 

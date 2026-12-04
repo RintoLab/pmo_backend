@@ -13,6 +13,7 @@ defmodule RintoPMO.Attachments.Upload do
 
   schema "attachment_uploads" do
     field :filename, :string
+    field :extension, :string
     field :content_type, :string
     field :bind_expires_at, :utc_datetime_usec
 

@@ -70,7 +70,7 @@ defmodule RintoPMO.Knowledge.Skills do
       with :ok <- lock_source_versions(input.sources),
            {:ok, skill} <- lock_skill(id),
            :ok <- check_seq(skill, seq),
-           :ok <- Guard.bind_and_check(Repo, [], [normalized.body]) do
+           :ok <- Guard.bind_and_check(Repo, [], [{skill.body, normalized.body}]) do
         update_candidate(skill, normalized, audit)
       end
     end)

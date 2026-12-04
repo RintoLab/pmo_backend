@@ -49,7 +49,7 @@ defmodule RintoPMO.Knowledge.Habits do
 
       with {:ok, [habit]} <- lock_habits([id]),
            :ok <- check_seq(habit, seq),
-           :ok <- Guard.bind_and_check(Repo, [], [body]) do
+           :ok <- Guard.bind_and_check(Repo, [], [{habit.body, body}]) do
         update_body(habit, body, audit)
       end
     end)

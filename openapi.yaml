@@ -5772,10 +5772,10 @@ components:
       name: id
       in: path
       required: true
-      description: Attachment UUIDv7 identifier.
+      description: Attachment UUIDv7 identifier or the exact suffixed direct-upload resource key.
       schema:
         type: string
-        format: uuid
+        pattern: '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(\.[a-z0-9]{1,32})?$'
   responses:
     WorksetPrototypeSaved:
       description: Saved prototype summary

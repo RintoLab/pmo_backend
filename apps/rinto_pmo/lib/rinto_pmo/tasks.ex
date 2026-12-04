@@ -79,7 +79,7 @@ defmodule RintoPMO.Tasks do
          {:ok, attrs} <- put_actual(attrs),
          chset = Task.changeset(task, attrs),
          :ok <- check_schedule_move(task, chset) do
-      Guard.save([description_of(attrs)], &apply_update(&1, chset))
+      Guard.save(Guard.prose(attrs, [:description], task), &apply_update(&1, chset))
     end
   end
 

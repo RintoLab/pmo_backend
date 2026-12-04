@@ -8,6 +8,7 @@ defmodule RintoPMO.Attachments do
 
   alias RintoPMO.Attachments.Attachment
   alias RintoPMO.Attachments.ImageInfo
+  alias RintoPMO.Attachments.Key
   alias RintoPMO.Attachments.Lifecycle
   alias RintoPMO.Attachments.Storage
 
@@ -18,7 +19,7 @@ defmodule RintoPMO.Attachments do
 
     @callback create_attachment(map()) ::
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
-    @callback get_attachment!(UUIDv7.t()) :: Attachment.t()
+    @callback get_attachment!(String.t()) :: Attachment.t()
     @callback delete_attachment(Attachment.t()) ::
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback read_attachment(Attachment.t()) :: {:ok, binary()} | {:error, atom(), map()}
@@ -50,10 +51,16 @@ defmodule RintoPMO.Attachments do
   end
 
   @doc """
-  Fetches an attachment's metadata.
+  Fetches metadata by the REST UUID or by an exact suffixed resource key.
   """
   @impl true
-  def get_attachment!(id), do: Repo.get!(Attachment, id)
+  def get_attachment!(id_or_key) do
+    case Key.parse(id_or_key) do
+      {:ok, {id, nil}} -> Repo.get!(Attachment, id)
+      {:ok, {id, extension}} -> Repo.get_by!(Attachment, id: id, extension: extension)
+      :error -> raise Ecto.NoResultsError, queryable: Attachment
+    end
+  end
 
   @doc """
   Deletes the row and its bytes.
@@ -65,7 +72,7 @@ defmodule RintoPMO.Attachments do
     result =
       Repo.transaction(fn ->
         with {:ok, deleted} <- Repo.delete(attachment),
-             :ok <- Storage.delete(attachment.id) do
+             :ok <- Storage.delete(Key.from_record(attachment)) do
           deleted
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -86,7 +93,7 @@ defmodule RintoPMO.Attachments do
   """
   @impl true
   def read_attachment(%Attachment{} = attachment) do
-    case Storage.read(attachment.id) do
+    case Storage.read(Key.from_record(attachment)) do
       {:ok, bytes} -> {:ok, bytes}
       {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
     end
@@ -97,7 +104,7 @@ defmodule RintoPMO.Attachments do
           {:ok, String.t(), pos_integer()} | {:error, :not_found} | {:error, atom(), map()}
   @impl true
   def download_url(%Attachment{} = attachment) do
-    case Storage.download_url(attachment.id, served_content_type(attachment)) do
+    case Storage.download_url(Key.from_record(attachment), served_content_type(attachment)) do
       {:ok, _, _} = signed -> signed
       {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
     end
@@ -124,7 +131,7 @@ defmodule RintoPMO.Attachments do
         }
 
   @type upload_application :: %{
-          res_key: UUIDv7.t(),
+          res_key: String.t(),
           uri: String.t(),
           upload: upload_grant(),
           upload_expires_at: DateTime.t(),
@@ -149,7 +156,10 @@ defmodule RintoPMO.Attachments do
     Lifecycle.prepare_upload(attrs, upload_ttl, bind_ttl)
   end
 
-  @doc "Binds attachment URIs found in new prose, in the caller's content transaction."
+  @doc """
+  Binds new attachment URIs in a content transaction. A body can be passed as
+  `{previous, current}` to leave attachments already present in it alone.
+  """
   @spec bind_references(Ecto.Repo.t(), [term()]) :: :ok | {:error, {atom(), map()}}
   defdelegate bind_references(repo, texts), to: Lifecycle
 

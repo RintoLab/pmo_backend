@@ -142,7 +142,7 @@ defmodule RintoPMO.Annotations do
   def update_annotation(%Annotation{} = annotation, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    Guard.save([content_of(attrs)], fn repo ->
+    Guard.save(Guard.prose(attrs, [:content], annotation), fn repo ->
       annotation
       |> Annotation.update_changeset(attrs)
       |> repo.update()
@@ -257,7 +257,7 @@ defmodule RintoPMO.Annotations do
   def update_reply(%AnnotationReply{} = reply, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    Guard.save([content_of(attrs)], fn repo ->
+    Guard.save(Guard.prose(attrs, [:content], reply), fn repo ->
       reply
       |> AnnotationReply.update_changeset(attrs)
       |> repo.update()

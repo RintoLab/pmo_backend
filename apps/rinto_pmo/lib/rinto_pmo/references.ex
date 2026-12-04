@@ -31,6 +31,9 @@ defmodule RintoPMO.References do
   The legible address is bought with that refusal, and it only stays paid for
   as long as the refusal is there.
 
+  Direct attachment keys have a MIME-derived suffix; historical attachment
+  keys remain bare UUIDs. Both still index by UUID.
+
   **Nothing is nested under its parent.** A block's document is not in the URI
   even though a block always has one: `RintoPMO.Links` resolves the parent when
   it indexes the reference and stores it there. The index carries the parent pointer so the address does not
@@ -54,6 +57,7 @@ defmodule RintoPMO.References do
   mistakes, not futures.
   """
 
+  alias RintoPMO.Attachments.Key, as: AttachmentKey
   alias RintoPMO.Documents.Markdown
   alias RintoPMO.References.Reference
 
@@ -147,7 +151,7 @@ defmodule RintoPMO.References do
     with [type, key] <- String.split(rest, "/"),
          true <- Regex.match?(@type_format, type),
          true <- valid_key?(type, key) do
-      {:ok, %Reference{type: type, key: key}}
+      {:ok, %Reference{type: type, key: canonical_key(type, key)}}
     else
       _no -> :error
     end
@@ -222,6 +226,7 @@ defmodule RintoPMO.References do
   The reference's key when its type is addressed by id, otherwise `nil`.
   """
   @spec id(Reference.t()) :: String.t() | nil
+  def id(%Reference{type: "attachment", key: key}), do: AttachmentKey.id(key)
   def id(%Reference{type: type, key: key}), do: if(key_kind(type) == :id, do: key)
 
   @doc """
@@ -246,6 +251,15 @@ defmodule RintoPMO.References do
 
   # An unknown type has no declared key, so there is nothing to check it
   # against and the address is taken as written.
+  defp canonical_key("attachment", key) do
+    {:ok, {id, extension}} = AttachmentKey.parse(key)
+    AttachmentKey.format(id, extension)
+  end
+
+  defp canonical_key(_type, key), do: key
+
+  defp valid_key?("attachment", key), do: match?({:ok, _}, AttachmentKey.parse(key))
+
   defp valid_key?(type, key) do
     case key_kind(type) do
       :id -> match?({:ok, _uuid}, Ecto.UUID.cast(key))

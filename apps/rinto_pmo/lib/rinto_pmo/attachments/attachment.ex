@@ -28,6 +28,7 @@ defmodule RintoPMO.Attachments.Attachment do
 
   schema "attachments" do
     field :filename, :string
+    field :extension, :string
     field :mime_type, :string
     field :byte_size, :integer
     field :width, :integer

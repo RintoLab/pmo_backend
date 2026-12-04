@@ -96,7 +96,7 @@ defmodule RintoPMO.PromptShortcuts do
   def update_shortcut(%PromptShortcut{} = shortcut, attrs) do
     attrs = Web.normalize_fields(attrs, [:prompt])
 
-    Guard.save([], Guard.prose(attrs, [:prompt]), fn repo ->
+    Guard.save([], Guard.prose(attrs, [:prompt], shortcut), fn repo ->
       shortcut |> PromptShortcut.changeset(attrs) |> repo.update()
     end)
   end

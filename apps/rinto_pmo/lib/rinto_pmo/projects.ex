@@ -113,7 +113,7 @@ defmodule RintoPMO.Projects do
   def update_project(%Project{} = project, attrs) do
     attrs = Web.normalize_fields(attrs, [:description])
 
-    Guard.save([], Guard.prose(attrs, [:description]), fn repo ->
+    Guard.save([], Guard.prose(attrs, [:description], project), fn repo ->
       project |> Project.update_changeset(attrs) |> repo.update()
     end)
   end

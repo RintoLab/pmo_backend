@@ -44,7 +44,7 @@ defmodule RintoPMO.References.Guard do
   @doc false
   def bind_and_check(repo, checked, extra \\ []) do
     with :ok <- Attachments.bind_references(repo, checked ++ extra),
-         :ok <- check_all(checked) do
+         :ok <- check_all(Enum.map(checked, &current_body/1), ["attachment"]) do
       :ok
     else
       {:error, code, details} -> {:error, {code, details}}
@@ -53,9 +53,14 @@ defmodule RintoPMO.References.Guard do
   end
 
   @doc false
-  def prose(attrs, fields) do
-    Enum.map(fields, fn field -> Map.get(attrs, field, Map.get(attrs, Atom.to_string(field))) end)
+  def prose(attrs, fields, previous \\ %{}) do
+    Enum.map(fields, fn field ->
+      {Map.get(previous, field), Map.get(attrs, field, Map.get(attrs, Atom.to_string(field)))}
+    end)
   end
+
+  defp current_body({_previous, current}), do: current
+  defp current_body(current), do: current
 
   @doc false
   def unwrap_error({:error, {code, details}}) when is_atom(code) and is_map(details),
@@ -67,12 +72,10 @@ defmodule RintoPMO.References.Guard do
   Returns `:ok`, or the refusal shape `RintoPMOWeb.FallbackController` renders.
   """
   @spec check(String.t() | nil) :: :ok | {:error, :unresolvable_references, map()}
-  def check(text) do
-    case Resolver.validate(text) do
-      :ok -> :ok
-      {:error, uris} -> {:error, :unresolvable_references, %{uris: uris}}
-    end
-  end
+  def check(text), do: check_all([text])
+
+  @doc "Checks preview prose without applying save-time attachment rules."
+  def check_preview(text), do: check_all([text], ["attachment"])
 
   @doc """
   Checks several bodies at once, answering every bad address across all of them.
@@ -80,11 +83,12 @@ defmodule RintoPMO.References.Guard do
   A revision carries one body per block it touches, and a caller told about the
   first bad address would fix it and be refused again for the second.
   """
-  @spec check_all([String.t() | nil]) :: :ok | {:error, :unresolvable_references, map()}
-  def check_all(texts) when is_list(texts) do
+  @spec check_all([String.t() | nil], [String.t()]) ::
+          :ok | {:error, :unresolvable_references, map()}
+  def check_all(texts, excluded_types \\ []) when is_list(texts) do
     texts
     |> Enum.flat_map(fn text ->
-      case Resolver.validate(text) do
+      case Resolver.validate(text, excluded_types) do
         :ok -> []
         {:error, uris} -> uris
       end

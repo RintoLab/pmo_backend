@@ -89,7 +89,14 @@ defmodule RintoPMO.Knowledge.Facts do
 
     case existing do
       nil ->
-        with :ok <- Guard.bind_and_check(Repo, [], Guard.prose(input, [:statement, :evidence])) do
+        previous = if current, do: Repo.get!(FactRevision, current), else: %{}
+
+        with :ok <-
+               Guard.bind_and_check(
+                 Repo,
+                 [],
+                 Guard.prose(input, [:statement, :evidence], previous)
+               ) do
           insert_candidate(fact, input, audit)
         end
 

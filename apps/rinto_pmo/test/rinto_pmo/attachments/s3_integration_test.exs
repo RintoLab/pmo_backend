@@ -3,7 +3,7 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
 
   alias ExOss.Storage.S3Signer
   alias RintoPMO.Attachments
-  alias RintoPMO.Attachments.{Attachment, Storage, Upload}
+  alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
   alias RintoPMO.Documents
 
   @endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
@@ -62,8 +62,8 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
 
     clean_objects_on_exit(ctx.storage, upload.res_key)
 
-    assert Repo.get!(Upload, upload.res_key).content_type == "application/pdf"
-    refute Repo.get(Attachment, upload.res_key)
+    assert Repo.get!(Upload, Key.id(upload.res_key)).content_type == "application/pdf"
+    refute Repo.get(Attachment, Key.id(upload.res_key))
     assert {:error, :not_found} = Attachments.download_url(upload.uri)
 
     final_key = "attachments/#{upload.res_key}"
@@ -86,7 +86,9 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
                markdown: "[PDF](#{upload.uri})"
              })
 
-    assert %Attachment{byte_size: size, width: nil} = Repo.get!(Attachment, upload.res_key)
+    assert %Attachment{byte_size: size, width: nil} =
+             Repo.get!(Attachment, Key.id(upload.res_key))
+
     assert size == byte_size(@pdf)
     assert {:ok, url, 300} = Attachments.download_url(upload.uri)
     assert %Req.Response{status: 200, body: @pdf} = Req.get!(url, retry: false)

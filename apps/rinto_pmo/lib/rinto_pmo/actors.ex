@@ -118,7 +118,7 @@ defmodule RintoPMO.Actors do
   def update_actor(%Actor{} = actor, attrs) do
     attrs = Web.normalize_fields(attrs, [:description])
 
-    Guard.save([], Guard.prose(attrs, [:description]), fn repo ->
+    Guard.save([], Guard.prose(attrs, [:description], actor), fn repo ->
       actor |> Actor.changeset(attrs) |> repo.update()
     end)
   end
