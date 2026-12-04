@@ -1,0 +1,308 @@
+defmodule RintoPMOWeb.BodyReferenceWritesTest do
+  use RintoPMOWeb.MCPHelpers, async: true
+
+  import RintoPMOWeb.MCPHelpers
+
+  alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock, Projects, ProjectsMock}
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
+
+  @origin "https://pmo.example.test:8443"
+
+  setup %{human_actor: human} do
+    project = insert(:project)
+
+    {:ok, doc} =
+      Documents.create_document(%{
+        project_id: project.id,
+        actor_id: human.id,
+        title: "D",
+        markdown: "The exact block B"
+      })
+
+    [block] = doc.latest_revision.blocks
+    stable = "#{@origin}/r/block/#{block.block_id}"
+    current = "#{@origin}/documents/#{doc.id}?block=#{block.block_id}"
+    uri = "rinto://block/#{block.block_id}"
+
+    {:ok,
+     doc: doc,
+     project: project,
+     stable: stable,
+     current: current,
+     stable_body: body(stable, stable),
+     current_body: body(current, stable),
+     expected: "[**作者标签**](#{uri} '标题')\n\nPasted: [#{uri}](#{uri})\n\n" <> untouched(stable),
+     web: authenticate(build_conn())}
+  end
+
+  test "Fact statements and evidence normalize on registration and correction, not at approval",
+       t do
+    first = t.expected
+    second = "Revised\n\n" <> t.expected
+
+    assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
+             call(All, "fact_register", %{
+               "subject" => "Deployment",
+               "statement" => t.stable_body,
+               "evidence" => t.current_body,
+               "request_id" => "fact"
+             })
+
+    assert {:ok, %{current: nil, pending: [%{statement: ^first, evidence: ^first}]}} =
+             call(All, "fact_show", %{"id" => id})
+
+    assert %{"status" => "confirmed"} =
+             t.web
+             |> post("/api/v1/facts/#{id}/confirm", %{
+               revision_id: revision,
+               expected_current_revision_id: nil
+             })
+             |> json_response(200)
+
+    correction = %{
+      "id" => id,
+      "base_revision_id" => revision,
+      "statement" => "Revised\n\n" <> t.current_body,
+      "evidence" => "Revised\n\n" <> t.stable_body,
+      "request_id" => "correction"
+    }
+
+    assert {:ok, %{"revision_id" => next}} = call(All, "fact_propose_correction", correction)
+
+    assert {:ok,
+            %{
+              current: %{id: ^revision, statement: ^first},
+              pending: [%{id: ^next, statement: ^second, evidence: ^second}]
+            }} = call(All, "fact_show", %{"id" => id})
+
+    equivalent = %{
+      correction
+      | "statement" => second,
+        "evidence" => second,
+        "request_id" => "same"
+    }
+
+    assert {:ok, %{"revision_id" => ^next, "status" => "unchanged"}} =
+             call(All, "fact_propose_correction", equivalent)
+  end
+
+  test "Habit normalizes its body, not the original source/reference URL", t do
+    expected = t.expected
+    raw_url = t.stable
+
+    assert {:ok, %{"habit_id" => id}} =
+             call(All, "habit_register", %{
+               "body" => t.stable_body,
+               "reference" => raw_url,
+               "request_id" => "habit"
+             })
+
+    assert {:ok, %{body: ^expected, reference: ^raw_url, content_seq: 1}} =
+             call(All, "habit_show", %{"id" => id})
+
+    assert {:ok, %{status: "confirmed"}} =
+             call(All, "habit_confirm", %{"id" => id, "expected_content_seq" => 1})
+
+    angle_body = String.replace(t.current_body, "Pasted: #{t.current}", "Pasted: <#{t.current}>")
+    args = %{"id" => id, "expected_content_seq" => 1, "body" => angle_body}
+    assert {:ok, %{content_seq: 1, confirmed: true}} = call(All, "habit_update", args)
+
+    updated = "Updated\n\n" <> expected
+
+    assert {:ok, %{content_seq: 2}} =
+             call(All, "habit_update", %{args | "body" => "Updated\n\n" <> t.current_body})
+
+    assert {:ok, %{body: ^updated, reference: ^raw_url, content_seq: 2}} =
+             call(All, "habit_show", %{"id" => id})
+  end
+
+  test "Skill uses the stored body for artifact identity on submit and update", t do
+    expected = t.expected
+    raw_update = "Updated\n\n" <> t.current_body
+    expected_update = "Updated\n\n" <> expected
+    body = %{"name" => "Checks", "body" => t.stable_body, "sources" => []}
+
+    assert {:ok, %{"skill_id" => id}} =
+             call(All, "skill_submit", Map.put(body, "request_id", "skill"))
+
+    assert {:ok, %{"skill_id" => ^id}} =
+             call(
+               All,
+               "skill_submit",
+               Map.merge(body, %{"request_id" => "same", "body" => t.current_body})
+             )
+
+    assert {:ok, %{body: ^expected}} =
+             call(All, "skill_show", %{"id" => id, "include_pending" => true})
+
+    body = Map.merge(body, %{"id" => id, "expected_content_seq" => 1, "body" => raw_update})
+    assert {:ok, %{content_seq: 2}} = call(All, "skill_update", body)
+
+    assert {:ok, %{body: ^expected_update}} =
+             call(All, "skill_show", %{"id" => id, "include_pending" => true})
+  end
+
+  test "draft-book snapshots have the same Markdown whether saved through REST or MCP", t do
+    expected = t.expected
+    edited = "Updated\n\n" <> expected
+
+    assert %{"data" => %{"id" => book}} =
+             t.web
+             |> post("/api/v1/worksets", %{title: "Draft book", description: t.current_body})
+             |> json_response(201)
+
+    path = "/api/v1/worksets/#{book}"
+    assert %{"data" => %{"description" => ^expected}} = t.web |> get(path) |> json_response(200)
+
+    assert {:ok, %{"description" => ^edited}} =
+             call(All, "workset_update", %{
+               "workset_id" => book,
+               "description" => "Updated\n\n" <> t.stable_body
+             })
+
+    assert %{"data" => %{"id" => rest}} =
+             t.web
+             |> post(path <> "/documents", %{title: "REST", markdown: t.stable_body})
+             |> json_response(201)
+
+    assert {:ok, %{"id" => mcp}} =
+             call(All, "workset_document_create", %{
+               "workset_id" => book,
+               "title" => "MCP",
+               "markdown" => t.current_body
+             })
+
+    assert {:ok, %{"version" => 2}} =
+             call(All, "workset_document_update", %{
+               "workset_id" => book,
+               "document_id" => rest,
+               "base_version" => 1,
+               "markdown" => "Updated\n\n" <> t.current_body
+             })
+
+    assert %{"data" => %{"version" => 2}} =
+             t.web
+             |> patch(path <> "/documents/#{mcp}", %{
+               base_version: 1,
+               markdown: "Updated\n\n" <> t.stable_body
+             })
+             |> json_response(200)
+
+    for id <- [rest, mcp] do
+      document = path <> "/documents/#{id}"
+      assert %{"data" => %{"markdown" => ^edited}} = t.web |> get(document) |> json_response(200)
+
+      assert %{"data" => [%{"id" => v2}, %{"id" => v1}]} =
+               t.web |> get(document <> "/revisions") |> json_response(200)
+
+      assert %{"data" => %{"markdown" => ^expected}} =
+               t.web |> get(document <> "/revisions/#{v1}") |> json_response(200)
+
+      assert %{"data" => %{"markdown" => ^edited}} =
+               t.web |> get(document <> "/revisions/#{v2}") |> json_response(200)
+    end
+  end
+
+  test "requirement description is normalized from both REST and MCP", t do
+    expected = t.expected
+    stub(ProjectsMock, :get_project_by_slug!, &Projects.get_project_by_slug!/1)
+    stub(DocumentsMock, :list_documents, &Documents.list_documents/1)
+
+    assert %{"data" => %{"id" => parent, "description" => ^expected}} =
+             t.web
+             |> post("/api/v1/projects/#{t.project.slug}/requirements", %{
+               title: "Parent",
+               description: t.stable_body
+             })
+             |> json_response(201)
+
+    assert {:ok, %{"id" => child, "description" => ^expected}} =
+             call(All, "requirement_create", %{
+               "parent_id" => parent,
+               "title" => "Child",
+               "description" => t.current_body
+             })
+
+    assert {:ok, %{"description" => ^expected}} =
+             call(All, "requirement_update", %{"id" => parent, "description" => t.current_body})
+
+    assert %{"data" => %{"description" => ^expected}} =
+             t.web
+             |> patch("/api/v1/requirements/#{child}", %{description: t.stable_body})
+             |> json_response(200)
+
+    for id <- [parent, child] do
+      assert %{"data" => %{"description" => ^expected}} =
+               t.web |> get("/api/v1/requirements/#{id}") |> json_response(200)
+    end
+  end
+
+  test "annotation and reply writes normalize prose but not the captured selection", t do
+    stub(DocumentsMock, :get_document!, &Documents.get_document!/1)
+    stub(AnnotationsMock, :create_annotation, &Annotations.create_annotation/2)
+    stub(AnnotationsMock, :get_annotation!, &Annotations.get_annotation!/2)
+    stub(AnnotationsMock, :update_annotation, &Annotations.update_annotation/2)
+    stub(AnnotationsMock, :create_reply, &Annotations.create_reply/2)
+    stub(AnnotationsMock, :get_reply!, &Annotations.get_reply!/2)
+    stub(AnnotationsMock, :update_reply, &Annotations.update_reply/2)
+
+    expected = t.expected
+    raw = t.stable
+    revised = "Revised\n\n" <> expected
+    annotations = "/api/v1/documents/#{t.doc.id}/annotations"
+
+    assert %{"data" => %{"id" => id, "content" => ^expected, "selected_text" => ^raw}} =
+             t.web
+             |> post(annotations, %{content: t.stable_body, selected_text: raw})
+             |> json_response(201)
+
+    assert {:ok, report} =
+             call(All, "doc_annotate", %{"document_id" => t.doc.id, "body" => t.current_body})
+
+    [other | _] = String.split(report)
+
+    assert %{"data" => %{"content" => ^expected}} =
+             t.web |> get(annotations <> "/#{other}") |> json_response(200)
+
+    assert {:ok, report} =
+             call(All, "doc_annotation_reply", %{
+               "document_id" => t.doc.id,
+               "annotation_id" => id,
+               "body" => t.current_body
+             })
+
+    ["replied", "to", ^id, mcp_reply] = String.split(report)
+    annotation = annotations <> "/#{id}"
+    replies = annotation <> "/replies"
+
+    assert %{"data" => %{"id" => rest_reply, "content" => ^expected}} =
+             t.web |> post(replies, %{content: t.stable_body}) |> json_response(201)
+
+    assert %{"data" => %{"content" => ^revised}} =
+             t.web
+             |> patch(annotation, %{content: "Revised\n\n" <> t.current_body})
+             |> json_response(200)
+
+    assert %{"data" => %{"content" => ^revised}} =
+             t.web
+             |> patch(replies <> "/#{rest_reply}", %{content: "Revised\n\n" <> t.current_body})
+             |> json_response(200)
+
+    assert %{
+             "data" => %{
+               "content" => ^revised,
+               "selected_text" => ^raw,
+               "replies" => [
+                 %{"id" => ^mcp_reply, "content" => ^expected},
+                 %{"id" => ^rest_reply, "content" => ^revised}
+               ]
+             }
+           } = t.web |> get(annotation) |> json_response(200)
+  end
+
+  defp body(url, stable), do: "[**作者标签**](#{url} '标题')\n\nPasted: #{url}\n\n" <> untouched(stable)
+
+  defp untouched(stable) do
+    "`[code](#{stable})`\n\n[offsite](https://outside.example.test/test)\n"
+  end
+end

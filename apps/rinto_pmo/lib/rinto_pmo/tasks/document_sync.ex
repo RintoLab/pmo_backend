@@ -12,6 +12,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Projects.Project
+  alias RintoPMO.References.Web
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Tasks
@@ -112,7 +113,9 @@ defmodule RintoPMO.Tasks.DocumentSync do
 
   defp sync_item(document, project, revision_id, item) do
     desired =
-      Map.new(@fields, fn key -> {key, Map.fetch!(item, String.to_existing_atom(key))} end)
+      @fields
+      |> Map.new(fn key -> {key, Map.fetch!(item, String.to_existing_atom(key))} end)
+      |> Web.normalize_fields([:description])
 
     entry = Repo.get_by(DocumentEntry, document_id: document.id, key: item.key)
 
@@ -153,6 +156,9 @@ defmodule RintoPMO.Tasks.DocumentSync do
   end
 
   defp merge_item(document, revision_id, entry, desired, task) do
+    # An older import may have kept the raw HTTPS spelling. Compare in the
+    # same form without changing the task unless this save edits its content.
+    entry = %{entry | baseline: Web.normalize_fields(entry.baseline, [:description])}
     changes = Map.reject(desired, fn {key, value} -> entry.baseline[key] == value end)
 
     with :ok <- validate_interpretation(entry, revision_id, changes),
@@ -178,7 +184,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
   defp validate_existing(document, entry, task, changes) do
     conflicts =
       Enum.filter(Map.keys(changes), fn key ->
-        current = Map.fetch!(task, String.to_existing_atom(key))
+        current = comparable_field(task, key)
         current != entry.baseline[key] and current != changes[key]
       end)
 
@@ -199,6 +205,9 @@ defmodule RintoPMO.Tasks.DocumentSync do
         :ok
     end
   end
+
+  defp comparable_field(task, "description"), do: Web.normalize(task.description)
+  defp comparable_field(task, "title"), do: task.title
 
   defp update_task(task, changes) when map_size(changes) == 0, do: {:ok, Tasks.get_task!(task.id)}
   defp update_task(task, changes), do: Tasks.update_task(task, changes)

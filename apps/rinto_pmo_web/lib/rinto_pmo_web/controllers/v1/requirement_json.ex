@@ -43,7 +43,6 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
         :priority,
         :status,
         :status_sequence,
-        :scope_revision,
         :stage,
         :archived_at,
         :inserted_at,

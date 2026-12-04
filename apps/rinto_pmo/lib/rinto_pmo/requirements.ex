@@ -6,7 +6,8 @@ defmodule RintoPMO.Requirements do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Requirements.{Lifecycle, MulticaIssue, Requirement, Tree, Workload}
+  alias RintoPMO.References.Web
+  alias RintoPMO.Requirements.{Estimates, Lifecycle, MulticaIssue, Requirement, Tree, Workload}
 
   # Match Multica's workspace slug syntax; only one literal URL path segment.
   @workspace_slug_pattern ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
@@ -101,23 +102,16 @@ defmodule RintoPMO.Requirements do
 
       changeset =
         %Requirement{project_id: project.id}
-        |> Requirement.creation_changeset(attrs)
+        |> Requirement.creation_changeset(Web.normalize_fields(attrs, [:description]))
         |> validate_project(current_project)
         |> put_parent(attrs)
 
       with {:ok, requirement} <- Repo.insert(changeset),
            {:ok, _} <- Lifecycle.record_creation(requirement, actor_id, channel) do
-        bump_parent_scope(requirement)
+        Estimates.clear_parent(requirement.parent_id)
         {:ok, requirement}
       end
     end)
-  end
-
-  defp bump_parent_scope(%Requirement{parent_id: nil}), do: :ok
-
-  defp bump_parent_scope(%Requirement{parent_id: parent_id}) do
-    Repo.update_all(from(r in Requirement, where: r.id == ^parent_id), inc: [scope_revision: 1])
-    :ok
   end
 
   @spec update_requirement(Requirement.t(), map()) ::
@@ -129,10 +123,9 @@ defmodule RintoPMO.Requirements do
 
       with {:ok, updated} <-
              current
-             |> Requirement.changeset(attrs)
+             |> Requirement.changeset(Web.normalize_fields(attrs, [:description]))
              |> validate_project(project)
              |> validate_editable(current)
-             |> revise_scope()
              |> Repo.update() do
         {:ok, get_requirement!(project, updated.id)}
       end
@@ -366,13 +359,5 @@ defmodule RintoPMO.Requirements do
       :status,
       "only open, unarchived requirements can be edited"
     )
-  end
-
-  defp revise_scope(changeset) do
-    if Enum.any?([:title, :description], &Ecto.Changeset.changed?(changeset, &1)) do
-      Ecto.Changeset.put_change(changeset, :scope_revision, changeset.data.scope_revision + 1)
-    else
-      changeset
-    end
   end
 end

@@ -9,7 +9,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   alias RintoPMO.ProjectsMock
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.Lifecycle
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
 
@@ -284,7 +284,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert shown["title"] == "New"
       assert shown["priority"] == 3
       assert shown["status"] == "waiting_analysis"
-      assert shown["scope_revision"] == 2
+      assert shown["status_sequence"] == 1
 
       assert {:error, %FastestMCP.Error{code: :invalid_params}} =
                call(@server, "requirement_update", %{

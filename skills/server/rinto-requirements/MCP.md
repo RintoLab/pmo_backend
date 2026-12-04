@@ -6,7 +6,7 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 开始完善需求前，按 `guide` 的 habit-lifecycle 筛选适用习惯与正式 skill；复盘时按同一指南处理候选。
 
-用 `project_list` 获取真实项目 slug。`requirement_list` 默认列未归档的根需求；传 `project_slug` 限定项目，`parent_id` 指定直接子需求，`"all"` 查看各层。`requirement_show` 返回描述、层级、文档、状态序号、范围修订和 `tracking`。`workload` 仍是旧 Task 排期口径，不表示需求历时。
+用 `project_list` 获取真实项目 slug。`requirement_list` 默认列未归档的根需求；传 `project_slug` 限定项目，`parent_id` 指定直接子需求，`"all"` 查看各层。`requirement_show` 返回描述、层级、文档、状态序号和 `tracking`。`workload` 仍是旧 Task 排期口径，不表示需求历时。
 
 修改前读详情，完善子需求时读取父需求及其约束。语义 `search` 暂不支持 requirement 类型，不尝试不存在的搜索参数。需求链接用 `rinto://requirement/{id}`，ID 来自工具返回；引用链接不能代替文档的 `requirement_id` 归属。
 
@@ -14,7 +14,7 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 `requirement_create` 传 `title` 和可选 Markdown `description`，`project_slug` 与 `parent_id` 二选一。子需求继承项目。`requirement_update` 省略的字段保持不变；description 替换完整描述，要保留未要求删除的内容。
 
-标题、描述和优先级只允许编辑活跃项目中的未归档开放需求。标题或描述实质改变会推进 `scope_revision`，不改状态。优先级为 1–5，1 最高，任务实时继承需求优先级；不能给任务单独设优先级。项目与父需求不可通过编辑改写。
+标题、描述和优先级只允许编辑活跃项目中的未归档开放需求。标题或描述变更不改状态，也不清空估值。优先级为 1–5，1 最高，任务实时继承需求优先级；不能给任务单独设优先级。项目与父需求不可通过编辑改写。
 
 只按用户要求拆子需求。已有旧 Task 不阻止拆出子需求，也不会被搬到新叶子。分批交付不要求新增子需求或状态；保留剩余范围，不因部分交付标记整个需求完成。创建结果不明确时先查已有记录，避免重复。
 
@@ -34,8 +34,8 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 - 使用 `requirement_transition`，传 `id`、UUID `command_id`、`expected_sequence` 和 `to_status`；重试复用同一 ID 和期望序号。冲突先重读 `requirement_status_log`。创建日志始于 `waiting_analysis`；任务、文档、PR 及子需求的进展都不替代显式状态命令。
 - 受授权的交验负责人只在 Multica 主 issue 确认整项 review pass 后，调用叶子 `executing → waiting_acceptance`，同时传 `review_evidence: {issue_id, evidence}`；证据列出验收标准、可验版本和验证结果。单 PR 过审不足以推进。只有人类 owner 可标记 `completed`；父级进度不自动关闭父级。
-- 估时由人显式调用 `requirement_estimate_request`（初估 `kind=initial`，重估 `kind=reestimate`），传 `request_id`、`expected_sequence`、`expected_scope_revision`。工具不自动调用模型。受授权的估时 agent 用 `requirement_estimate_request_show` 读取冻结输入；运行估时 skill 后用 `requirement_estimate_resolve` 回填当前 `attempt` 的成功判断或失败原因。没有可比参照时说明冷启动并传空引用数组，勿把固定分钟数、等待或已用时间当预测。人类用 `requirement_estimate_retry` 重试失败的同一请求。
-- `requirement_tracking` 分别返回叶子估值和父级叶子汇总；`requirement_estimate_history` 返回旧快照、同口径实际或不可比原因。估算和读操作均不启动规格、排期或实施。
+- 估时在 Multica 中完成。业务工具经批准发布后，获授 `tool:requirement_set_estimate` 的调用方一次提交叶子 `id` 和 `optimistic / likely / pessimistic / difficulty`。三点是依次不减的非负整数剩余有效分钟，难度用 Fibonacci 点；不要提交派生的 `expected`。只保留最后成功写入的一组，不设请求、等待、失败、历史或估值版本。
+- `requirement_tracking` 的 `estimate` 返回叶子的当前整组，或父级逐列相加后计算 PERT 的合计。`null` 表示无可用估值；有部分值时结合 `missing_estimates` 解读。估值、读取均不启动规格、排期或实施。
 
 ## 旧 Task 排期与同步（仅在明确维护旧流程时使用）
 

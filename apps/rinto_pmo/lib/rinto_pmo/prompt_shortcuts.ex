@@ -42,6 +42,7 @@ defmodule RintoPMO.PromptShortcuts do
   use RintoPMO, :context
 
   alias RintoPMO.PromptShortcuts.PromptShortcut
+  alias RintoPMO.References.Web
 
   @doc """
   Every shortcut, oldest first.
@@ -76,6 +77,7 @@ defmodule RintoPMO.PromptShortcuts do
   @spec create_shortcut(map()) :: {:ok, PromptShortcut.t()} | {:error, Ecto.Changeset.t()}
   def create_shortcut(attrs) do
     attrs
+    |> Web.normalize_fields([:prompt])
     |> PromptShortcut.changeset()
     |> Repo.insert()
   end
@@ -91,7 +93,7 @@ defmodule RintoPMO.PromptShortcuts do
           {:ok, PromptShortcut.t()} | {:error, Ecto.Changeset.t()}
   def update_shortcut(%PromptShortcut{} = shortcut, attrs) do
     shortcut
-    |> PromptShortcut.changeset(attrs)
+    |> PromptShortcut.changeset(Web.normalize_fields(attrs, [:prompt]))
     |> Repo.update()
   end
 

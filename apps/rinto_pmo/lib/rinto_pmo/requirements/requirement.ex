@@ -27,7 +27,10 @@ defmodule RintoPMO.Requirements.Requirement do
 
     field :status, Ecto.Enum, values: @statuses, default: :waiting_analysis
     field :status_sequence, :integer, default: 1
-    field :scope_revision, :integer, default: 1
+    field :estimate_optimistic, :integer
+    field :estimate_likely, :integer
+    field :estimate_pessimistic, :integer
+    field :estimate_difficulty, :integer
 
     field :archived_at, :utc_datetime_usec
     belongs_to :project, Project
@@ -61,7 +64,16 @@ defmodule RintoPMO.Requirements.Requirement do
     |> check_constraint(:priority, name: :requirements_priority_check)
     |> validate_length(:title, min: 1, max: 255)
     |> validate_description()
-    |> reject_fields(attrs, [:project_id, :archived_at, :status_sequence, :scope_revision])
+    |> reject_fields(attrs, [
+      :project_id,
+      :archived_at,
+      :status_sequence,
+      :estimate,
+      :estimate_optimistic,
+      :estimate_likely,
+      :estimate_pessimistic,
+      :estimate_difficulty
+    ])
     |> foreign_key_constraint(:project_id)
     |> foreign_key_constraint(:parent_id)
     |> check_constraint(:parent_id, name: :requirements_parent_not_self)

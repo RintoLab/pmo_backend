@@ -11,7 +11,6 @@ defmodule RintoPMO.Requirements.StatusEntry do
     belongs_to :requirement, Requirement
     belongs_to :actor, Actor
     field :sequence, :integer
-    field :scope_revision, :integer
     field :from_status, Ecto.Enum, values: @statuses
     field :to_status, Ecto.Enum, values: @statuses
     field :occurred_at, :utc_datetime_usec
@@ -24,7 +23,7 @@ defmodule RintoPMO.Requirements.StatusEntry do
   def view(entry) do
     Map.take(
       entry,
-      ~w(id requirement_id actor_id sequence scope_revision from_status to_status occurred_at command_id source review_evidence leaf_at_transition)a
+      ~w(id requirement_id actor_id sequence from_status to_status occurred_at command_id source review_evidence leaf_at_transition)a
     )
   end
 end

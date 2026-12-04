@@ -620,7 +620,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert json_response(created, 422)["details"]["project_id"]
   end
 
-  test "scope revision advances on description edits without a status event", %{
+  test "description edits do not record a state transition", %{
     conn: conn,
     project: project
   } do
@@ -632,7 +632,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
 
     assert changed.status == :analyzing
     assert changed.status_sequence == 2
-    assert changed.scope_revision == 2
+    assert changed.description == "Clarified"
   end
 
   test "unknown project or requirement returns 404", %{conn: conn, project: project} do

@@ -7,7 +7,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
   alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, Habit, HabitIndex, HabitLabel, Label}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   for kind <- [:fact, :habit] do
     @kind kind

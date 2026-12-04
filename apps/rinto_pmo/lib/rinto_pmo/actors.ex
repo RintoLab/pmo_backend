@@ -31,6 +31,7 @@ defmodule RintoPMO.Actors do
   use RintoPMO, :context
 
   alias RintoPMO.Actors.Actor
+  alias RintoPMO.References.Web
 
   defmodule Behaviour do
     @moduledoc false
@@ -104,6 +105,7 @@ defmodule RintoPMO.Actors do
   @impl true
   def create_actor(attrs) do
     attrs
+    |> Web.normalize_fields([:description])
     |> Actor.changeset()
     |> Repo.insert()
   end
@@ -114,7 +116,7 @@ defmodule RintoPMO.Actors do
   @impl true
   def update_actor(%Actor{} = actor, attrs) do
     actor
-    |> Actor.changeset(attrs)
+    |> Actor.changeset(Web.normalize_fields(attrs, [:description]))
     |> Repo.update()
   end
 

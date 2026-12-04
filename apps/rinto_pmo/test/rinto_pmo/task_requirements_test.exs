@@ -154,7 +154,7 @@ defmodule RintoPMO.TaskRequirementsTest do
     assert Tasks.get_task!(task.id).requirement_id == task.requirement_id
   end
 
-  test "open requirements can change priority and revise their scope" do
+  test "open requirements can change priority and edit their title" do
     project = insert(:project)
     assert {:ok, draft} = Requirements.create_requirement(project, %{title: "Default"})
     assert draft.priority == 3
@@ -163,9 +163,9 @@ defmodule RintoPMO.TaskRequirementsTest do
       requirement = insert(:requirement, project: project, status: status)
       assert {:ok, updated} = Requirements.update_requirement(requirement, %{priority: 1})
       assert updated.priority == 1
-      assert updated.scope_revision == requirement.scope_revision
       assert {:ok, changed} = Requirements.update_requirement(requirement, %{title: "Changed"})
-      assert changed.scope_revision == requirement.scope_revision + 1
+      assert changed.title == "Changed"
+      assert changed.status_sequence == requirement.status_sequence
       assert changed.status == status
 
       for priority <- [nil, 0, 6] do

@@ -2,8 +2,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @moduledoc """
   Tool classification and registry for the combined MCP server at `/mcp`.
 
-  The combined server registers the union of all toolsets. These categories
-  organize the tools; only credential grants determine access.
+  The combined server definition includes the union of all toolsets. These
+  categories organize the implementation, not public exposure or token grants.
 
   Each tool's definition lives beside its implementation. This table keeps
   tool membership and the guide text in sync. Tests check that every defined
@@ -18,7 +18,6 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     attachment_upload attachment_download_url
     project_list project_show
     requirement_list requirement_show bind_requirement_issue requirement_tracking requirement_status_log
-    requirement_estimate_history requirement_estimate_request_show
     workset_list workset_show workset_create workset_update workset_archive workset_restore
     workset_document_list workset_document_show workset_document_create workset_document_update
     workset_document_revisions workset_document_revision
@@ -52,7 +51,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
           doc_create doc_classify doc_propose doc_proposals doc_proposal
           doc_contentions doc_annotate doc_annotation_reply
           requirement_create requirement_update requirement_transition job_show
-          requirement_estimate_request requirement_estimate_retry requirement_estimate_resolve
+          requirement_set_estimate
           history calibration
           task_create task_update task_sync task_assign task_cancel
           task_reopen task_delete

@@ -175,16 +175,7 @@ defmodule RintoPMOWeb.Router do
     post "/requirements/:id/transitions", RequirementTrackingController, :transition
     get "/requirements/:id/status-log", RequirementTrackingController, :status_log
     get "/requirements/:id/tracking", RequirementTrackingController, :summary
-    get "/requirements/:id/estimate-history", RequirementTrackingController, :history
-    post "/requirements/:id/estimate-requests", RequirementTrackingController, :request_estimate
-
-    get "/requirements/:id/estimate-requests/:request_id",
-        RequirementTrackingController,
-        :estimate_request
-
-    post "/requirements/:id/estimate-requests/:request_id/retry",
-         RequirementTrackingController,
-         :retry_estimate
+    put "/requirements/:id/estimate", RequirementTrackingController, :replace_estimate
 
     get "/requirements/:id", RequirementController, :show_by_id
     patch "/requirements/:id", RequirementController, :update_by_id

@@ -22,7 +22,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   alias RintoPMOWeb.V1.RequirementFilter
   alias RintoPMOWeb.V1.RequirementJSON
 
-  @summary_fields ~w(id project_id parent_id title status status_sequence scope_revision priority child_count updated_at tracking)
+  @summary_fields ~w(id project_id parent_id title status status_sequence priority child_count updated_at tracking)
 
   @doc false
   def register(server), do: Tool.register(server, tools() ++ RequirementTrackingTools.tools())

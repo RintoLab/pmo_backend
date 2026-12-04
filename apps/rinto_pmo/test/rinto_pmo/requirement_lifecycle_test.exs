@@ -12,67 +12,44 @@ defmodule RintoPMO.RequirementLifecycleTest do
     %{
       project: insert(:project),
       owner: insert(:human_profile),
-      reviewer: insert(:multica_agent),
-      estimator: insert(:multica_agent)
+      reviewer: insert(:multica_agent)
     }
   end
 
-  test "section 6: 135 total, 120 from initial, 60 from reestimate, with immutable pairing",
-       ctx do
+  test "rework still totals 135 minutes and replacing estimates adds no status events", ctx do
     r = requirement(ctx, %{title: "Export", description: "Export and verify the CSV"})
     retime(hd(Lifecycle.entries(r.id)), 0)
     step(ctx.owner, r, :analyzing, 0)
     step(ctx.owner, r, :waiting_execution, 15)
 
-    initial = estimate(ctx, r, "initial", 90)
-    assert initial.effective_seconds_at_cutoff == 900
-    assert initial.result["skill_version"] == "estimator/v1"
-    assert initial.input["description"] == "Export and verify the CSV"
+    assert {:ok, %{expected: 33}} = Estimates.replace(r.id, group(15, 30, 60, 3))
+    assert Repo.aggregate(Receipt, :count) == 2
 
     step(ctx.owner, r, :executing, 15)
     step(ctx.reviewer, r, :waiting_acceptance, 75, review())
-    reestimate = estimate(ctx, r, "reestimate", 70, "estimator/v2")
-    assert reestimate.effective_seconds_at_cutoff == 4500
+    assert {:ok, estimate} = Estimates.replace(r.id, group(30, 60, 120, 5))
+    assert %{optimistic: 30, likely: 60, pessimistic: 120, expected: 65, difficulty: 5} = estimate
+    assert Repo.aggregate(Receipt, :count) == 4
 
     step(ctx.owner, r, :accepting, 1500)
     step(ctx.owner, r, :executing, 1520)
     step(ctx.reviewer, r, :waiting_acceptance, 1550, review())
     step(ctx.owner, r, :accepting, 1550)
-    completed = step(ctx.owner, r, :completed, 1560)
+    step(ctx.owner, r, :completed, 1560)
 
     assert {:ok, %{effective_minutes: 135.0, entries: entries}} = Tracking.status_log(r.id)
     assert Enum.map(entries, & &1.sequence) == Enum.to_list(1..10)
     assert Enum.count(entries, &(&1.to_status == :executing)) == 2
-
-    assert {:ok, %{snapshots: [first, second], calibration: calibration} = history} =
-             Tracking.history(r.id)
-
-    assert first.snapshot == initial
-    assert second.snapshot == reestimate
-
-    assert first.comparison == %{
-             state: :comparable,
-             completion_sequence: completed.sequence,
-             actual_minutes: 120.0,
-             error_minutes: -30.0
-           }
-
-    assert second.comparison.actual_minutes == 60.0
-    assert second.comparison.error_minutes == 10.0
-
-    assert [
-             %{sample_count: 1, mean_absolute_error_minutes: 30.0},
-             %{sample_count: 1, mean_absolute_error_minutes: 10.0}
-           ] = calibration
+    assert {:ok, %{estimate: ^estimate}} = Tracking.summary(r.id)
+    refute Repo.exists?(RintoPMO.Tasks.Task)
 
     step(ctx.owner, r, :waiting_execution, 1600)
-    assert {:ok, %{current_estimate: nil, remaining_minutes: nil}} = Tracking.summary(r.id)
+    assert {:ok, %{estimate: ^estimate}} = Tracking.summary(r.id)
     step(ctx.owner, r, :executing, 1700)
     step(ctx.reviewer, r, :waiting_acceptance, 1710, review())
     step(ctx.owner, r, :accepting, 1720)
     step(ctx.owner, r, :completed, 1725)
     assert {:ok, %{effective_minutes: 150.0}} = Tracking.status_log(r.id)
-    assert {:ok, ^history} = Tracking.history(r.id)
   end
 
   test "queued rework and an open interval count only effective processing time", ctx do
@@ -143,114 +120,69 @@ defmodule RintoPMO.RequirementLifecycleTest do
     assert Repo.get!(Requirement, r.id).status == :executing
   end
 
-  test "only explicit estimate requests; a scope change preserves history and blocks stale activation",
+  test "estimate writes reject incomplete and invalid groups and metadata edits keep the value",
        ctx do
     r = requirement(ctx, %{title: "Original"})
+    assert {:ok, %{estimate: nil}} = Tracking.summary(r.id)
+    attrs = group(30, 60, 120, 5)
+    assert {:ok, estimate} = Estimates.replace(r.id, attrs)
 
-    assert {:error, :invalid_requirement_estimate} =
-             Estimates.request(r.id, ctx.owner, estimate_command(r, "initial"))
-
-    advance(ctx.owner, r, [:analyzing, :waiting_execution])
-    req_attrs = estimate_command(r, "initial")
-
-    assert {:error, :requirement_actor_forbidden} =
-             Estimates.request(r.id, ctx.estimator, req_attrs)
-
-    assert {:ok, request} = Estimates.request(r.id, ctx.owner, req_attrs)
-    assert {:ok, ^request} = Estimates.request(r.id, ctx.owner, req_attrs)
-
-    assert {:error, :requirement_actor_forbidden} =
-             Estimates.resolve(r.id, request.id, ctx.owner, result(request, 60))
-
-    assert {:ok, %{state: :failed, result: nil}} =
-             Estimates.resolve(r.id, request.id, ctx.estimator, %{
-               "state" => "succeeded",
-               "result" => %{},
-               "attempt" => 1
-             })
-
-    assert {:ok, %{current_estimate: nil, latest_request: %{state: :failed}}} =
-             Tracking.summary(r.id)
-
-    assert {:ok, retry} = Estimates.retry(r.id, request.id, ctx.owner, %{"expected_attempt" => 1})
-    assert retry.attempt == 2
-    assert retry.cutoff_at == request.cutoff_at
-    assert retry.input == request.input
-
-    assert {:error, :requirement_version_conflict} =
-             Estimates.resolve(r.id, request.id, ctx.estimator, result(request, 60))
-
-    advance(ctx.owner, r, [:analyzing])
-    assert {:ok, updated} = Requirements.update_requirement(r, %{description: "Changed scope"})
-    assert updated.scope_revision > request.scope_revision
-    advance(ctx.owner, r, [:waiting_execution])
-    assert {:ok, snapshot} = Estimates.resolve(r.id, request.id, ctx.estimator, result(retry, 60))
-
-    assert {:ok, ^snapshot} =
-             Estimates.resolve(r.id, request.id, ctx.estimator, result(retry, 60))
-
-    assert snapshot.input == request.input
-    refute snapshot.current_at_submission
-    assert {:ok, %{current_estimate: nil, remaining_minutes: nil}} = Tracking.summary(r.id)
-
-    assert {:error, :invalid_requirement_estimate} =
-             Estimates.request(r.id, ctx.owner, estimate_command(r, "initial"))
-
-    advance(ctx.owner, r, [:executing])
+    for invalid <- [
+          Map.delete(attrs, "difficulty"),
+          Map.put(attrs, "likely", nil),
+          Map.put(attrs, "likely", 10),
+          Map.put(attrs, "optimistic", -1),
+          Map.put(attrs, "difficulty", 4),
+          Map.put(attrs, "expected", 70),
+          Map.put(attrs, "likely", "60"),
+          Map.put(attrs, "pessimistic", 2_147_483_648)
+        ] do
+      assert {:error, :invalid_requirement_estimate} = Estimates.replace(r.id, invalid)
+      assert {:ok, %{estimate: ^estimate}} = Tracking.summary(r.id)
+    end
 
     assert {:ok, _} =
-             Lifecycle.transition(
-               r.id,
-               ctx.reviewer,
-               :mcp,
-               fresh(r, :waiting_acceptance, review())
-             )
+             Requirements.update_requirement(r, %{title: "Renamed", description: "Edited"})
 
-    advance(ctx.owner, r, [:accepting, :completed])
+    assert {:ok, %{estimate: ^estimate}} = Tracking.summary(r.id)
+    assert [%{sequence: 1}] = Lifecycle.entries(r.id)
+    refute Repo.exists?(Receipt)
 
-    assert {:ok,
-            %{
-              snapshots: [
-                %{
-                  snapshot: ^snapshot,
-                  comparison: %{state: :incomparable, reason: :scope_changed}
-                }
-              ],
-              calibration: []
-            }} =
-             Tracking.history(r.id)
+    assert {:ok, %{expected: 0}} = Estimates.replace(r.id, group(0, 0, 0, 1))
   end
 
-  test "nested rollups count each active leaf, preserve former leaf history and do not complete parents",
+  test "nested rollups round after summing, count missing leaves and never complete parents",
        ctx do
     p = requirement(ctx, %{title: "Parent"})
     advance(ctx.owner, p, [:analyzing, :waiting_execution])
-    old = estimate(ctx, p, "initial", 999)
+    assert {:ok, _} = Estimates.replace(p.id, group(999, 999, 999, 21))
     a = requirement(ctx, %{title: "A", parent_id: p.id})
     b = requirement(ctx, %{title: "B", parent_id: p.id})
     c = requirement(ctx, %{title: "C", parent_id: b.id})
+    assert Repo.get!(Requirement, p.id).estimate_optimistic == nil
+    assert {:error, :requirement_not_leaf} = Estimates.replace(p.id, group(0, 0, 0, 1))
 
-    assert {:error, :requirement_not_leaf} =
-             Estimates.request(p.id, ctx.owner, estimate_command(p, "reestimate"))
-
-    for r <- [a, c], do: advance(ctx.owner, r, [:analyzing, :waiting_execution])
-    estimate(ctx, a, "initial", 60)
-
-    assert {:ok,
-            %{kind: :aggregate, total_leaves: 2, missing_estimates: 1, remaining_minutes: 60.0}} =
+    assert {:ok, %{kind: :aggregate, total_leaves: 2, missing_estimates: 2, estimate: nil}} =
              Tracking.summary(p.id)
 
-    estimate(ctx, c, "initial", 90)
+    assert {:ok, %{expected: 1}} = Estimates.replace(a.id, group(0, 0, 3, 3))
 
     assert {:ok,
-            %{kind: :aggregate, total_leaves: 1, remaining_minutes: 90.0, missing_estimates: 0}} =
+            %{
+              missing_estimates: 1,
+              estimate: %{optimistic: 0, likely: 0, pessimistic: 3, expected: 1}
+            }} =
+             Tracking.summary(p.id)
+
+    assert {:ok, %{expected: 2}} = Estimates.replace(c.id, group(0, 1, 5, 5))
+
+    assert {:ok, %{total_leaves: 1, missing_estimates: 0, estimate: %{expected: 2}}} =
              Tracking.summary(b.id)
 
-    assert {:ok,
-            %{kind: :aggregate, total_leaves: 2, remaining_minutes: 150.0, missing_estimates: 0}} =
+    assert {:ok, %{total_leaves: 2, missing_estimates: 0, estimate: rolled}} =
              Tracking.summary(p.id)
 
-    assert {:ok, %{snapshots: [%{snapshot: ^old}]}} = Tracking.history(p.id)
+    assert rolled == %{optimistic: 0, likely: 1, pessimistic: 8, expected: 2}
 
     advance(ctx.owner, p, [:executing, :waiting_acceptance, :accepting])
 
@@ -260,7 +192,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
     parent_entries = Lifecycle.entries(p.id)
 
     for r <- [a, c] do
-      advance(ctx.owner, r, [:executing])
+      advance(ctx.owner, r, [:analyzing, :waiting_execution, :executing])
 
       assert {:ok, _} =
                Lifecycle.transition(
@@ -273,7 +205,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
       advance(ctx.owner, r, [:accepting, :completed])
     end
 
-    assert {:ok, %{completed_leaves: 2, remaining_minutes: 0}} = Tracking.summary(p.id)
+    assert {:ok, %{completed_leaves: 2, estimate: %{expected: 0}}} = Tracking.summary(p.id)
     assert Lifecycle.entries(p.id) == parent_entries
     assert Repo.get!(Requirement, p.id).status == :accepting
 
@@ -340,41 +272,8 @@ defmodule RintoPMO.RequirementLifecycleTest do
     r
   end
 
-  defp estimate(ctx, r, kind, minutes, version \\ "estimator/v1") do
-    assert {:ok, request} = Estimates.request(r.id, ctx.owner, estimate_command(r, kind))
-
-    assert {:ok, snapshot} =
-             Estimates.resolve(r.id, request.id, ctx.estimator, result(request, minutes, version))
-
-    assert snapshot.state == :succeeded
-    snapshot
-  end
-
-  defp estimate_command(r, kind) do
-    current = Repo.get!(Requirement, r.id)
-
-    %{
-      "request_id" => Ecto.UUID.generate(),
-      "kind" => kind,
-      "expected_sequence" => current.status_sequence,
-      "expected_scope_revision" => current.scope_revision
-    }
-  end
-
-  defp result(request, minutes, version \\ "estimator/v1") do
-    %{
-      "attempt" => request.attempt,
-      "state" => "succeeded",
-      "result" => %{
-        "estimated_minutes" => minutes,
-        "difficulty" => "moderate",
-        "rationale" => "Scope and verification effort",
-        "uncertainty" => "Cold start: no comparable references",
-        "skill_version" => version,
-        "reference_snapshot_ids" => []
-      }
-    }
-  end
+  defp group(o, l, p, d),
+    do: %{"optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d}
 
   defp advance(actor, r, phases) do
     Enum.each(phases, fn phase ->

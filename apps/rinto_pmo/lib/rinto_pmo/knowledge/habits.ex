@@ -4,6 +4,8 @@ defmodule RintoPMO.Knowledge.Habits do
 
   alias RintoPMO.Knowledge.{Change, Habit, HabitLabel, Request, SemanticRead, Skills}
 
+  alias RintoPMO.References.Web
+
   def register(attrs, audit) do
     {request_id, input} = Map.pop!(attrs, :request_id)
 
@@ -22,7 +24,7 @@ defmodule RintoPMO.Knowledge.Habits do
     habit =
       Repo.insert!(%Habit{
         actor_id: actor_id,
-        body: input.body,
+        body: Web.normalize(input.body),
         reference: input.reference,
         registered_at: DateTime.utc_now(),
         registered_via: Map.put(audit, :source, input.source)
@@ -38,7 +40,7 @@ defmodule RintoPMO.Knowledge.Habits do
     Repo.transact(fn ->
       with {:ok, [habit]} <- lock_habits([id]),
            :ok <- check_seq(habit, seq) do
-        update_body(habit, body, audit)
+        update_body(habit, Web.normalize(body), audit)
       end
     end)
   end

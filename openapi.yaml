@@ -1904,11 +1904,11 @@ paths:
     get:
       tags: [MCP Tokens]
       operationId: getMcpTokenCatalog
-      summary: List eligible human and agent actors and the current MCP capability catalog
+      summary: List eligible human and agent actors and the published MCP capability catalog
       description: Requires the existing human REST Bearer token; no source IP allowlist is required.
       responses:
         "200":
-          description: Catalog; unregistered protocol collections are empty arrays
+          description: Catalog of published capabilities; tools, resources and resource templates are currently empty arrays
           content:
             application/json:
               schema:
@@ -1927,6 +1927,7 @@ paths:
       tags: [MCP Tokens]
       operationId: listMcpTokens
       summary: List public credential metadata, including revoked credentials
+      description: Stored grant keys are shown unchanged and may include capabilities that are no longer published.
       responses:
         "200":
           description: Public metadata only
@@ -1962,7 +1963,7 @@ paths:
                   type: array
                   uniqueItems: true
                   items: {type: string}
-                  description: Canonical keys from the catalog, never an alias or wildcard. Empty grants nothing.
+                  description: Canonical keys from the published catalog, never an alias or wildcard. Only the empty array is accepted while publication is paused.
       responses:
         "201":
           description: A one-time secret; never returned by another request
@@ -2495,55 +2496,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
-  /requirements/{id}/estimate-history:
+  /requirements/{id}/estimate:
     parameters:
       - name: id
         in: path
         required: true
         schema: {type: string, format: uuid}
-    get:
+    put:
       tags: [Requirements]
-      operationId: getRequirementEstimateHistory
-      summary: Read immutable snapshots and comparisons
-      responses:
-        "200":
-          description: Result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementEstimateHistory"
-        "400":
-          description: Malformed ID
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "401":
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "404":
-          description: Not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  /requirements/{id}/estimate-requests:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-    post:
-      tags: [Requirements]
-      operationId: requestRequirementEstimate
-      summary: Freeze a human-requested estimate; no automatic AI invocation
+      operationId: replaceRequirementEstimate
+      summary: Replace the entire current leaf estimate
+      description: >-
+        The last successfully committed group wins, including a valid replay.
+        All four fields are required; no revisions, status changes, history or
+        automatic estimation. Reads use tracking.estimate.
       requestBody:
         required: true
         content:
@@ -2551,69 +2517,8 @@ paths:
             schema:
               $ref: "#/components/schemas/RequirementEstimateInput"
       responses:
-        "202":
-          description: Request accepted; inspect state for replays
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementEstimateRequest"
-        "400":
-          description: Malformed ID
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "401":
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "403":
-          description: Actor not permitted
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "404":
-          description: Not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "409":
-          description: State, version or request ID conflict
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "422":
-          description: Invalid request or transition
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  /requirements/{id}/estimate-requests/{request_id}:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: request_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-    get:
-      tags: [Requirements]
-      operationId: getRequirementEstimateRequest
-      summary: Read request status and frozen estimator input
-      responses:
         "200":
-          description: Result
+          description: The group that this write committed, including computed expected minutes
           content:
             application/json:
               schema:
@@ -2621,7 +2526,7 @@ paths:
                 required: [data]
                 properties:
                   data:
-                    $ref: "#/components/schemas/RequirementEstimateRequest"
+                    $ref: "#/components/schemas/RequirementLeafEstimate"
         "400":
           description: Malformed ID
           content:
@@ -2635,74 +2540,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "404":
-          description: Not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  /requirements/{id}/estimate-requests/{request_id}/retry:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-      - name: request_id
-        in: path
-        required: true
-        schema: {type: string, format: uuid}
-    post:
-      tags: [Requirements]
-      operationId: retryRequirementEstimate
-      summary: Retry the failed attempt without changing the frozen cutoff
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RequirementEstimateRetryInput"
-      responses:
-        "202":
-          description: Request accepted; inspect state for replays
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementEstimateRequest"
-        "400":
-          description: Malformed ID
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "401":
-          description: Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "403":
-          description: Actor not permitted
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "404":
-          description: Not found
+          description: Unknown requirement
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
         "409":
-          description: State, version or request ID conflict
+          description: Archived requirement or project
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
         "422":
-          description: Invalid request or transition
+          description: Invalid group or not a leaf
           content:
             application/json:
               schema:
@@ -7844,13 +7694,12 @@ components:
       additionalProperties: false
     RequirementStatusEntry:
       type: object
-      required: [id, requirement_id, actor_id, sequence, scope_revision, from_status, to_status, occurred_at, command_id, source, review_evidence, leaf_at_transition]
+      required: [id, requirement_id, actor_id, sequence, from_status, to_status, occurred_at, command_id, source, review_evidence, leaf_at_transition]
       properties:
         id: {type: string, format: uuid}
         requirement_id: {type: string, format: uuid}
         actor_id: {type: string, format: uuid, nullable: true}
         sequence: {type: integer, format: int64, minimum: 1}
-        scope_revision: {type: integer, format: int64, minimum: 1}
         from_status:
           type: string
           nullable: true
@@ -7870,13 +7719,12 @@ components:
       additionalProperties: false
     RequirementStatusLog:
       type: object
-      required: [requirement_id, status, status_sequence, scope_revision, as_of, effective_minutes, entries]
+      required: [requirement_id, status, status_sequence, as_of, effective_minutes, entries]
       properties:
         requirement_id: {type: string, format: uuid}
         status:
           $ref: "#/components/schemas/RequirementStatus"
         status_sequence: {type: integer, format: int64}
-        scope_revision: {type: integer, format: int64}
         as_of: {type: string, format: date-time}
         effective_minutes: {type: number, minimum: 0}
         entries:
@@ -7886,63 +7734,34 @@ components:
       additionalProperties: false
     RequirementEstimateInput:
       type: object
-      required: [request_id, kind, expected_sequence, expected_scope_revision]
+      description: Remaining effective minutes, ordered optimistic <= likely <= pessimistic.
+      required: [optimistic, likely, pessimistic, difficulty]
       properties:
-        request_id: {type: string, format: uuid}
-        kind: {type: string, enum: [initial, reestimate]}
-        expected_sequence: {type: integer, format: int64, minimum: 1}
-        expected_scope_revision: {type: integer, format: int64, minimum: 1}
+        optimistic: {type: integer, minimum: 0, maximum: 2147483647}
+        likely: {type: integer, minimum: 0, maximum: 2147483647}
+        pessimistic: {type: integer, minimum: 0, maximum: 2147483647}
+        difficulty: {type: integer, enum: [1, 2, 3, 5, 8, 13, 21]}
       additionalProperties: false
-    RequirementEstimateRetryInput:
-      type: object
-      required: [expected_attempt]
-      properties:
-        expected_attempt: {type: integer, minimum: 1}
-      additionalProperties: false
-    RequirementEstimateResult:
+    RequirementLeafEstimate:
       type: object
       nullable: true
-      required: [estimated_minutes, difficulty, rationale, uncertainty, skill_version, reference_snapshot_ids]
+      required: [optimistic, likely, pessimistic, difficulty, expected]
       properties:
-        estimated_minutes: {type: integer, minimum: 0}
-        difficulty: {type: string}
-        rationale: {type: string}
-        uncertainty: {type: string}
-        skill_version: {type: string}
-        reference_snapshot_ids:
-          type: array
-          items: {type: string, format: uuid}
+        optimistic: {type: integer, minimum: 0}
+        likely: {type: integer, minimum: 0}
+        pessimistic: {type: integer, minimum: 0}
+        difficulty: {type: integer, enum: [1, 2, 3, 5, 8, 13, 21]}
+        expected: {type: integer, minimum: 0, readOnly: true, description: Rounded PERT of the three points}
       additionalProperties: false
-    RequirementEstimateRequest:
+    RequirementAggregateEstimate:
       type: object
       nullable: true
-      required: [id, requirement_id, requested_by, estimated_by, kind, basis, state, attempt, scope_revision, status_sequence, cutoff_at, effective_seconds_at_cutoff, input, result, current_at_submission, resolved_at, failure_reason]
+      required: [optimistic, likely, pessimistic, expected]
       properties:
-        id: {type: string, format: uuid, description: Request ID and, after success, immutable snapshot ID}
-        requirement_id: {type: string, format: uuid}
-        requested_by: {type: string, format: uuid}
-        estimated_by: {type: string, format: uuid, nullable: true}
-        kind: {type: string, enum: [initial, reestimate]}
-        basis: {type: string, enum: [remaining]}
-        state: {type: string, enum: [pending, failed, succeeded]}
-        attempt: {type: integer, minimum: 1}
-        scope_revision: {type: integer, format: int64}
-        status_sequence: {type: integer, format: int64}
-        cutoff_at: {type: string, format: date-time}
-        effective_seconds_at_cutoff: {type: number, minimum: 0}
-        input:
-          type: object
-          required: [title, description, status]
-          properties:
-            title: {type: string}
-            description: {type: string}
-            status:
-              $ref: "#/components/schemas/RequirementStatus"
-        result:
-          $ref: "#/components/schemas/RequirementEstimateResult"
-        current_at_submission: {type: boolean, nullable: true}
-        resolved_at: {type: string, format: date-time, nullable: true}
-        failure_reason: {type: string, nullable: true}
+        optimistic: {type: integer, minimum: 0}
+        likely: {type: integer, minimum: 0}
+        pessimistic: {type: integer, minimum: 0}
+        expected: {type: integer, minimum: 0, readOnly: true, description: Rounded PERT of the three points}
       additionalProperties: false
     RequirementTracking:
       oneOf:
@@ -7950,71 +7769,29 @@ components:
         - $ref: "#/components/schemas/RequirementAggregateTracking"
     RequirementLeafTracking:
       type: object
-      required: [kind, as_of, status_since, effective_minutes, remaining_minutes, current_estimate, latest_request]
+      required: [kind, as_of, status_since, effective_minutes, estimate]
       properties:
         kind: {type: string, enum: [leaf]}
         as_of: {type: string, format: date-time}
         status_since: {type: string, format: date-time, nullable: true}
         effective_minutes: {type: number, minimum: 0}
-        remaining_minutes: {type: number, minimum: 0, nullable: true}
-        current_estimate:
-          $ref: "#/components/schemas/RequirementEstimateRequest"
-        latest_request:
-          type: object
-          nullable: true
-          required: [id, state, attempt, failure_reason]
-          properties:
-            id: {type: string, format: uuid}
-            state: {type: string, enum: [pending, failed, succeeded]}
-            attempt: {type: integer, minimum: 1}
-            failure_reason: {type: string, nullable: true}
+        estimate:
+          $ref: "#/components/schemas/RequirementLeafEstimate"
       additionalProperties: false
     RequirementAggregateTracking:
       type: object
-      required: [kind, as_of, total_leaves, completed_leaves, cancelled_leaves, missing_estimates, remaining_minutes, effective_minutes]
+      required: [kind, as_of, total_leaves, completed_leaves, cancelled_leaves, missing_estimates, estimate, effective_minutes]
       properties:
         kind: {type: string, enum: [aggregate]}
         as_of: {type: string, format: date-time}
         total_leaves: {type: integer, minimum: 0}
         completed_leaves: {type: integer, minimum: 0}
         cancelled_leaves: {type: integer, minimum: 0}
-        missing_estimates: {type: integer, minimum: 0}
-        remaining_minutes: {type: number, minimum: 0, description: Partial sum if missing_estimates is nonzero}
+        missing_estimates: {type: integer, minimum: 0, description: Open descendant leaves without an estimate}
+        estimate:
+          $ref: "#/components/schemas/RequirementAggregateEstimate"
         effective_minutes: {type: number, minimum: 0}
       additionalProperties: false
-    RequirementEstimateHistory:
-      type: object
-      required: [requirement_id, snapshots, calibration]
-      properties:
-        requirement_id: {type: string, format: uuid}
-        snapshots:
-          type: array
-          items:
-            type: object
-            required: [snapshot, comparison]
-            properties:
-              snapshot:
-                $ref: "#/components/schemas/RequirementEstimateRequest"
-              comparison:
-                type: object
-                required: [state]
-                properties:
-                  state: {type: string, enum: [awaiting_completion, comparable, incomparable]}
-                  reason: {type: string, enum: [scope_changed]}
-                  completion_sequence: {type: integer, format: int64}
-                  actual_minutes: {type: number, minimum: 0}
-                  error_minutes: {type: number, description: Estimate minus actual}
-        calibration:
-          type: array
-          items:
-            type: object
-            required: [kind, skill_version, sample_count, mean_error_minutes, mean_absolute_error_minutes]
-            properties:
-              kind: {type: string, enum: [initial, reestimate]}
-              skill_version: {type: string}
-              sample_count: {type: integer}
-              mean_error_minutes: {type: number}
-              mean_absolute_error_minutes: {type: number}
     RequirementStatusChangedWebhook:
       type: object
       required: [source, type, event_id, payload]
@@ -8039,7 +7816,7 @@ components:
       additionalProperties: false
     Requirement:
       type: object
-      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, status_sequence, scope_revision, tracking, stage, archived_at, inserted_at, updated_at]
+      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, status_sequence, tracking, stage, archived_at, inserted_at, updated_at]
       properties:
         workload:
           $ref: "#/components/schemas/RequirementWorkload"
@@ -8119,7 +7896,6 @@ components:
         status:
           $ref: "#/components/schemas/RequirementStatus"
         status_sequence: {type: integer, format: int64, minimum: 1}
-        scope_revision: {type: integer, format: int64, minimum: 1}
         tracking:
           $ref: "#/components/schemas/RequirementTracking"
         stage:

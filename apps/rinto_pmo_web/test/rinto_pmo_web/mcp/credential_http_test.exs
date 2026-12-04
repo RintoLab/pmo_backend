@@ -10,8 +10,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     AttachmentsMock,
     Documents,
     ImageFixtures,
+    MCPCredentials,
     Projects,
     Repo,
+    Requirements,
     Tasks
   }
 
@@ -21,7 +23,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
-  alias RintoPMOWeb.MCP.{ReviewTools, Toolsets}
+  alias RintoPMOWeb.MCP.FixtureEndpoint
+  alias RintoPMOWeb.MCP.Servers.All
 
   @management "/api/v1/mcp-tokens"
   @modern "2026-07-28"
@@ -30,11 +33,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   setup :set_mox_global
 
-  setup do
+  setup tags do
+    plug = if tags[:fixture], do: FixtureEndpoint, else: @endpoint
+
     listener =
-      start_supervised!(
-        {Bandit, plug: @endpoint, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
-      )
+      start_supervised!({Bandit, plug: plug, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
 
     {:ok, {{127, 0, 0, 1}, port}} = ThousandIsland.listener_info(listener)
     {:ok, base: "http://localhost:#{port}"}
@@ -42,13 +45,174 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   test "retired and unknown MCP subpaths return 404 even with a valid token", %{base: base} do
     agent = insert(:multica_agent)
-    {_id, token} = issue(base, agent, ["tool:project_list"])
+    {_id, token} = seed_grant(agent, ["tool:project_list"])
 
     for path <- ~w(/mcp/all /mcp/architect /mcp/pm /mcp/dev /mcp/unknown) do
       assert %{status: 404} = mcp(base, token, "tools/list", %{}, path: path)
     end
   end
 
+  test "the public registry and dispatch stay empty despite historical grants", %{base: base} do
+    assert %{tools: [], prompts: [], resources: [], resource_templates: [], providers: []} =
+             All.server([])
+
+    agent = insert(:multica_agent)
+    grants = ~w(tool:guide tool:workset_create tool:project_list tool:reference_read
+                tool:bind_requirement_issue tool:requirement_set_estimate)
+    {id, token} = seed_grant(agent, grants)
+    {_id, empty} = seed_grant(agent, [])
+    project = insert(:project)
+    requirement = insert(:requirement, project: project)
+    uri = "rinto://project/#{project.id}"
+
+    binding = %{
+      "requirement_id" => requirement.id,
+      "issue_id" => Ecto.UUID.generate(),
+      "workspace_slug" => "test-workspace"
+    }
+
+    for credential <- [token, empty] do
+      assert %{status: 200, body: %{"result" => discovery}} =
+               mcp(base, credential, "server/discover")
+
+      assert_no_business_capabilities(discovery)
+      assert names(mcp(base, credential, "tools/list")) == []
+
+      for {method, family} <- [
+            {"prompts/list", "prompts"},
+            {"resources/list", "resources"},
+            {"resources/templates/list", "resourceTemplates"}
+          ] do
+        assert %{status: 200, body: %{"result" => %{^family => []}}} =
+                 mcp(base, credential, method)
+      end
+    end
+
+    before_writes = Repo.aggregate(Review, :count)
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    for {name, args} <- [
+          {"guide", %{"name" => "rinto-task-execution"}},
+          {"project_list", %{}},
+          {"reference_read", %{"uri" => uri}},
+          {"workset_create", %{"title" => "Not created"}},
+          {"review_create", %{"title" => "Not created by alias"}},
+          {"bind_requirement_issue", binding},
+          {"requirement_set_estimate", estimate_group(requirement.id, 15, 30, 60, 3)}
+        ] do
+      assert rejection(call(base, token, name, args)) == unavailable
+    end
+
+    assert Repo.aggregate(Review, :count) == before_writes
+    assert Requirements.list_multica_issues(requirement) == []
+
+    for {name, args} <- [
+          {"review_habit_candidates", %{"source" => "RINTO-132"}},
+          {"prepare_skill", %{"habit_ids" => UUIDv7.generate()}}
+        ] do
+      assert %{status: 200, body: %{"error" => %{"code" => -32_602}}} =
+               mcp(base, token, "prompts/get", %{"name" => name, "arguments" => args})
+    end
+
+    assert %{body: %{"error" => %{"data" => %{"fastestmcp" => %{"code" => "not_found"}}}}} =
+             mcp(base, token, "resources/read", %{"uri" => uri})
+
+    assert %{status: 401} = call(base, "invalid", "workset_create", %{"title" => "Not created"})
+    assert %{status: 401} = mcp(base, "invalid", "prompts/get", %{"name" => "prepare_skill"})
+    assert %{status: 401} = mcp(base, "invalid", "resources/read", %{"uri" => uri})
+
+    assert %{status: 200, body: %{"tokens" => listed}} = web(base, :get, @management)
+
+    assert %{"status" => "active", "capability_keys" => keys} =
+             Enum.find(listed, &(&1["id"] == id))
+
+    assert keys == Enum.sort(grants)
+
+    assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
+  end
+
+  @tag :fixture
+  test "two granted MCP writers replace a leaf estimate read through real REST HTTP", %{
+    base: base
+  } do
+    tool = "requirement_set_estimate"
+    {_id, first} = seed_grant(insert(:multica_agent), ["tool:" <> tool])
+    {_id, second} = seed_grant(insert(:multica_agent), ["tool:" <> tool])
+    project = insert(:project)
+
+    assert %{status: 201, body: %{"data" => %{"id" => id}}} =
+             web(base, :post, "/api/v1/requirements", %{
+               project_slug: project.slug,
+               title: "No task"
+             })
+
+    assert %{"expected" => 33} = value(call(base, first, tool, estimate_group(id, 15, 30, 60, 3)))
+
+    assert %{"expected" => 65} =
+             value(call(base, second, tool, estimate_group(id, 30, 60, 120, 5)))
+
+    path = "/api/v1/requirements/#{id}"
+    last = estimate_group(id, 30, 60, 120, 5) |> Map.delete("id") |> Map.put("expected", 65)
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "tracking" => %{"estimate" => ^last},
+                 "workload" => %{"task_count" => 0}
+               }
+             }
+           } =
+             web(base, :get, path)
+
+    assert %{
+             status: 200,
+             body: %{"data" => %{"status_sequence" => 1, "tracking" => %{"estimate" => ^last}}}
+           } =
+             web(base, :patch, path, %{title: "New title"})
+
+    assert %{status: 404} = web(base, :get, path <> "/estimate-history")
+    refute Repo.exists?(RintoPMO.EventBus.Receipt)
+  end
+
+  defp estimate_group(id, o, l, p, d),
+    do: %{"id" => id, "optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d}
+
+  test "legacy negotiation and credential revocation still work on the closed endpoint", %{
+    base: base
+  } do
+    {id, token} = seed_grant(insert(:multica_agent), ["tool:project_list"])
+
+    assert %{
+             status: 200,
+             body: %{"result" => %{"serverInfo" => %{"name" => _}} = initialized},
+             headers: %{"mcp-session-id" => [session]}
+           } =
+             mcp(
+               base,
+               token,
+               "initialize",
+               %{
+                 "protocolVersion" => @legacy,
+                 "capabilities" => %{},
+                 "clientInfo" => %{"name" => "rinto-test", "version" => "1"}
+               },
+               version: @legacy
+             )
+
+    assert_no_business_capabilities(initialized)
+    opts = [version: @legacy, session: session]
+
+    assert %{status: 202} =
+             mcp(base, token, "notifications/initialized", %{}, opts ++ [notification: true])
+
+    assert %{status: 200} = mcp(base, token, "ping", %{}, opts)
+    assert {_status, -32_601} = rejection(mcp(base, token, "tools/list", %{}, opts))
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
+    assert %{status: 401} = mcp(base, token, "ping", %{}, opts)
+  end
+
+  @tag :fixture
   test "two credentials on one URL have independent discovery and dispatch; revoke invalidates the original session",
        %{base: base} do
     a = insert(:multica_agent)
@@ -56,10 +220,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     projects = [insert(:project), insert(:project)]
     expect(RintoPMO.ProjectsMock, :list_projects, fn -> Projects.list_projects() end)
 
-    {a_id, a_token} = issue(base, a, ["tool:project_list"])
-    {_b_id, b_token} = issue(base, b, ["tool:workset_list"])
-    {_other_id, other_token} = issue(base, a, ["tool:workset_list"])
-    {_empty_id, empty_token} = issue(base, a, [])
+    {a_id, a_token} = seed_grant(a, ["tool:project_list"])
+    {_b_id, b_token} = seed_grant(b, ["tool:workset_list"])
+    {_other_id, other_token} = seed_grant(a, ["tool:workset_list"])
+    {_empty_id, empty_token} = seed_grant(a, [])
 
     assert names(mcp(base, a_token, "tools/list")) == ["project_list"]
     assert names(mcp(base, b_token, "tools/list")) == ["review_list", "workset_list"]
@@ -124,6 +288,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
   end
 
+  @tag :fixture
   test "attachment capabilities are independent, and the signed response is not cacheable", %{
     base: base
   } do
@@ -131,8 +296,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     attachment = insert(:attachment)
     uri = "rinto://attachment/#{attachment.id}"
 
-    {_upload_id, upload} = issue(base, agent, ["tool:attachment_upload"])
-    {download_id, download} = issue(base, agent, ["tool:attachment_download_url"])
+    {_upload_id, upload} = seed_grant(agent, ["tool:attachment_upload"])
+    {download_id, download} = seed_grant(agent, ["tool:attachment_download_url"])
 
     assert names(mcp(base, upload, "tools/list")) == ["attachment_upload"]
     assert names(mcp(base, download, "tools/list")) == ["attachment_download_url"]
@@ -159,9 +324,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base
   } do
     agent = insert(:multica_agent)
-    {_id, token} = issue(base, agent, ["tool:attachment_download_url"])
-    attachment = insert(:attachment)
-    uri = "rinto://attachment/#{attachment.id}"
+    {_id, token} = seed_grant(agent, ["tool:attachment_download_url"])
     listener = self()
 
     # The endpoint skips Plug.Telemetry for /mcp so a signed URL in a response
@@ -177,11 +340,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     on_exit(fn -> :telemetry.detach("credential-http-endpoint-telemetry") end)
 
-    expect(RintoPMO.AttachmentsMock, :get_attachment!, &RintoPMO.Attachments.get_attachment!/1)
-    expect(RintoPMO.AttachmentsMock, :download_url, &RintoPMO.Attachments.download_url/1)
+    assert names(mcp(base, token, "tools/list")) == []
 
-    assert %{status: 200} = mcp(base, token, "tools/list")
-    assert %{status: 200} = call(base, token, "attachment_download_url", %{uri: uri})
+    denied =
+      call(base, token, "attachment_download_url", %{
+        uri: "rinto://attachment/#{UUIDv7.generate()}"
+      })
+
+    assert rejection(denied) == rejection(call(base, token, "unregistered_tool"))
 
     # Telemetry fires before the adapter sends the response, so the silence
     # is already complete once the client has the answer.
@@ -192,9 +358,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert_received {:endpoint_stop, "/api/v1/actors/me"}
   end
 
+  @tag :fixture
   test "MCP JSON uploads accept exactly 20 MB decoded and refuse one byte more", %{base: base} do
     agent = insert(:multica_agent)
-    {_id, token} = issue(base, agent, ["tool:attachment_upload"])
+    {_id, token} = seed_grant(agent, ["tool:attachment_upload"])
     bytes = ImageFixtures.png_of_size(@image_limit)
     expect_one_image_write(bytes)
 
@@ -271,6 +438,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  @tag :fixture
   test "MCP-saved Sketchbook designs reach the web reader and the previous draft remains readable",
        %{
          base: base,
@@ -279,7 +447,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     keys = ~w(workset_create workset_document_create workset_document_show
               workset_document_update workset_document_revisions workset_document_revision)
 
-    {_id, token} = issue(base, human, Enum.map(keys, &"tool:#{&1}"))
+    {_id, token} = seed_grant(human, Enum.map(keys, &"tool:#{&1}"))
 
     %{"id" => book} = value(call(base, token, "workset_create", %{title: "Prototype review"}))
 
@@ -335,7 +503,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     agent = insert(:multica_agent)
     archived = insert(:multica_agent, enabled: false, archived_at: DateTime.utc_now())
     historical = insert(:actor)
-    payload = %{"actor_id" => agent.id, "capability_keys" => ["tool:workset_list"]}
+    payload = %{"actor_id" => agent.id, "capability_keys" => []}
 
     assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
 
@@ -346,20 +514,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ])
 
     refute Map.has_key?(catalog, "agents")
-    aliases = ReviewTools.aliases()
-    expected = Enum.reject(Toolsets.names(:all), &Map.has_key?(aliases, &1))
-    assert Enum.map(catalog["tools"], & &1["name"]) == expected
-    assert Enum.sum(Enum.map(catalog["tools"], &length(&1["aliases"]))) == map_size(aliases)
-    assert catalog["resources"] == [] and catalog["resource_templates"] == []
-
-    assert Enum.find(catalog["tools"], &(&1["key"] == "tool:workset_list"))["aliases"] == [
-             "review_list"
-           ]
+    assert %{"tools" => [], "resources" => [], "resource_templates" => []} = catalog
 
     for bad_keys <- [
           ["tool:*"],
           ["tool:review_list"],
           ["tool:unknown"],
+          ["tool:workset_list"],
           ["tool:workset_list", "tool:workset_list"],
           ["tool:workset_list", "tool:unknown"]
         ] do
@@ -395,7 +556,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         assert %{status: 401} = web(base, :get, "/api/v1/actors/me", nil, token)
         assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
         assert %{status: 401} = web(base, :get, "/api/v1/%6dcp-tokens", nil, nil)
-        assert names(mcp(base, token, "tools/list")) == ["review_list", "workset_list"]
+        assert names(mcp(base, token, "tools/list")) == []
       end)
 
     assert_received {:issued, id, token}
@@ -433,8 +594,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     current_actor: human
   } do
     assert %{status: 200} = web(base, :get, @management <> "/catalog")
-    {id, _token} = issue(base, human, [])
     payload = %{actor_id: human.id, capability_keys: []}
+
+    assert %{status: 201, body: %{"credential" => %{"id" => id}}} =
+             web(base, :post, @management, payload)
+
     revoke_path = @management <> "/" <> id
 
     for bearer <- [nil, "not-the-web-credential"] do
@@ -456,6 +620,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 204} = web(base, :delete, revoke_path)
   end
 
+  @tag :fixture
   test "a tool grant does not bypass task ownership or allow proposal impersonation or publication",
        %{base: base} do
     holder = insert(:multica_agent)
@@ -463,8 +628,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     task = insert(:task, assignee_id: holder.id)
     revision = insert(:document_revision)
     keys = ["tool:task_start", "tool:doc_propose"]
-    {_, holder_token} = issue(base, holder, keys)
-    {_, other_token} = issue(base, other, keys)
+    {_, holder_token} = seed_grant(holder, keys)
+    {_, other_token} = seed_grant(other, keys)
 
     expect(RintoPMO.TasksMock, :get_task!, 2, &Tasks.get_task!/1)
     expect(RintoPMO.TasksMock, :transition_task, 2, &Tasks.transition_task/4)
@@ -505,14 +670,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Repo.aggregate(DocumentRevision, :count) == 1
   end
 
+  @tag :fixture
   test "human and agent grants preserve their attribution and can be revoked independently", %{
     base: base,
     current_actor: human
   } do
     agent = insert(:multica_agent)
     revision = insert(:document_revision)
-    {agent_id, agent_token} = issue(base, agent, ["tool:doc_annotation_reply"])
-    {human_id, human_token} = issue(base, human, ["tool:doc_annotate"])
+    {agent_id, agent_token} = seed_grant(agent, ["tool:doc_annotation_reply"])
+    {human_id, human_token} = seed_grant(human, ["tool:doc_annotate"])
 
     assert names(mcp(base, human_token, "tools/list")) == ["doc_annotate"]
     assert names(mcp(base, agent_token, "tools/list")) == ["doc_annotation_reply"]
@@ -576,12 +742,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
            }
   end
 
+  @tag :fixture
   test "a human grant does not override the existing agent-only proposal rule", %{
     base: base,
     current_actor: human
   } do
     revision = insert(:document_revision)
-    {_, human_token} = issue(base, human, ["tool:doc_propose"])
+    {_, human_token} = seed_grant(human, ["tool:doc_propose"])
     expect(RintoPMO.DocumentsMock, :get_document!, &Documents.get_document!/1)
     expect(RintoPMO.DocumentsMock, :propose_title, &Documents.propose_title/2)
 
@@ -600,8 +767,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base,
     current_actor: human
   } do
-    {id, token} = issue(base, human, ["tool:project_list"])
-    assert names(mcp(base, token, "tools/list")) == ["project_list"]
+    {id, token} = seed_grant(human, ["tool:project_list"])
+    assert names(mcp(base, token, "tools/list")) == []
     human |> Ecto.Changeset.change(enabled: false) |> Repo.update!()
 
     assert %{status: 401} = mcp(base, token, "tools/list")
@@ -618,7 +785,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   test "empty, stale, ambiguous and old shared credentials receive no handshake", %{base: base} do
     agent = insert(:multica_agent)
-    {_id, token} = issue(base, agent, ["tool:project_list"])
+    {_id, token} = seed_grant(agent, ["tool:project_list"])
 
     for invalid <- [nil, "invalid", Actors.configured_token(), "#{token}, #{token}"] do
       assert %{status: 401, headers: %{"www-authenticate" => [_]}} =
@@ -663,18 +830,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     )
   end
 
-  defp issue(base, actor, keys) do
-    actor_id = actor.id
-
-    assert %{
-             status: 201,
-             body: %{
-               "token" => token,
-               "credential" => %{"id" => id, "actor" => %{"id" => ^actor_id}}
-             }
-           } = web(base, :post, @management, %{actor_id: actor_id, capability_keys: keys})
-
-    {id, token}
+  # Seed historical grant records directly: the real management API no longer
+  # issues those keys. The HTTP tests still exercise DB-backed authentication.
+  defp seed_grant(actor, keys) do
+    assert {:ok, credential, token} = MCPCredentials.issue(Actors.get_owner(), actor.id, keys)
+    {credential.id, token}
   end
 
   defp web(base, method, path, body \\ nil, token \\ Actors.configured_token()) do
@@ -713,7 +873,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     }
 
     headers = [{"mcp-protocol-version", @modern}, {"mcp-method", method} | headers]
-    headers = if params["name"], do: [{"mcp-name", params["name"]} | headers], else: headers
+    name = params["name"] || params["uri"]
+    headers = if name, do: [{"mcp-name", name} | headers], else: headers
     {headers, put_in(envelope["params"], Map.put(params, "_meta", meta))}
   end
 
@@ -723,25 +884,35 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   defp call(base, token, name, args \\ %{}),
     do: mcp(base, token, "tools/call", %{"name" => name, "arguments" => args})
 
-  defp names(%{status: 200, body: body}) when is_binary(body) do
+  defp names(%{status: 200, body: body}) do
+    assert %{"result" => %{"tools" => tools}} = rpc_body(body)
+    Enum.sort(Enum.map(tools, & &1["name"]))
+  end
+
+  defp rpc_body(body) when is_binary(body) do
     assert ["data: " <> json] =
              Enum.filter(String.split(body, "\n"), &String.starts_with?(&1, "data: {"))
 
-    names(%{status: 200, body: JSON.decode!(json)})
+    JSON.decode!(json)
   end
 
-  defp names(response) do
-    assert %{status: 200, body: %{"result" => %{"tools" => tools}}} = response
-    Enum.sort(Enum.map(tools, & &1["name"]))
-  end
+  defp rpc_body(body) when is_map(body), do: body
 
   defp value(response) do
     assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => text}]}}} = response
     JSON.decode!(text)
   end
 
-  defp rejection(response) do
-    assert %{status: status, body: %{"error" => %{"code" => code}}} = response
+  defp assert_no_business_capabilities(handshake) do
+    refute Map.has_key?(handshake, "instructions")
+
+    for family <- ~w(tools prompts resources completions) do
+      refute Map.has_key?(handshake["capabilities"], family)
+    end
+  end
+
+  defp rejection(%{status: status, body: body}) do
+    assert %{"error" => %{"code" => code}} = rpc_body(body)
     {status, code}
   end
 end

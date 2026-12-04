@@ -3,8 +3,10 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
   import RintoPMOWeb.MCPHelpers
 
+  alias RintoPMOWeb.MCP.Capabilities
+  alias RintoPMOWeb.MCP.FixtureEndpoint
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCP.Guides
-  alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.MCP.Toolsets
 
   describe "authentication" do
@@ -31,17 +33,30 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(names) == 112
+      assert length(names) == 108
 
       for tool <- ~w(attachment_upload attachment_download_url reference_read reference_resolve
                       bind_requirement_issue requirement_transition requirement_tracking
-                      requirement_estimate_resolve) do
+                      requirement_set_estimate) do
         assert tool in names
       end
 
-      refute "requirement_estimate" in names
+      refute Enum.any?(names, &String.starts_with?(&1, "requirement_estimate"))
       refute "requirement_prioritize" in names
       refute "topic_create" in names
+    end
+
+    test "publishing a canonical tool does not publish or advertise its old alias" do
+      definition = All.server([])
+      server = Capabilities.publish(definition, ["tool:workset_list"])
+
+      assert [%{name: "workset_list"}] = server.tools
+      assert %{tools: [%{key: "tool:workset_list", aliases: []}]} = Capabilities.catalog(server)
+
+      both = Capabilities.publish(definition, ["tool:workset_list", "tool:review_list"])
+
+      assert %{tools: [%{key: "tool:workset_list", aliases: ["review_list"]}]} =
+               Capabilities.catalog(both)
     end
 
     test "retains the toolset classifications" do
@@ -95,7 +110,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
     end
   end
 
-  # Through the router and the endpoint, as a client reaches it.
+  # Through FastestMCP's HTTP transport on the isolated fixture server.
   describe "over HTTP" do
     test "serves the combined registry and all guides at /mcp", %{conn: conn} do
       first = conn |> mcp_request("/mcp", "tools/list") |> json_response(200)
@@ -264,6 +279,6 @@ defmodule RintoPMOWeb.MCP.ServerTest do
     |> put_req_header("content-type", "application/json")
     |> put_req_header("mcp-protocol-version", "2026-07-28")
     |> put_req_header("mcp-method", method)
-    |> post(path, JSON.encode!(body))
+    |> dispatch(FixtureEndpoint, :post, path, JSON.encode!(body))
   end
 end
