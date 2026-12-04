@@ -63,6 +63,13 @@ defmodule RintoPMO.EventBus do
     with {:ok, _receipt} <- persist("pmo", Ecto.UUID.generate(), type, payload), do: :ok
   end
 
+  def record_requirement_status(event_id, payload) do
+    true = Repo.in_transaction?()
+
+    with {:ok, _receipt} <- persist("pmo", event_id, "requirement.status_changed", payload),
+         do: :ok
+  end
+
   def submit_declared(
         %{"source" => source, "event_id" => id, "type" => type, "payload" => payload} = envelope
       )

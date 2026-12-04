@@ -44,6 +44,21 @@ defmodule RintoPMOWeb.ErrorJSON do
     skill_artifact_conflict: {409, "The artifact is already registered with different sources."},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly."},
     request_id_conflict: {409, "This request ID is already used with different parameters."},
+    requirement_version_conflict:
+      {409, "Read the current requirement or estimate request version before retrying."},
+    requirement_read_only: {409, "Archived requirements and projects are read-only."},
+    requirement_open_descendants:
+      {409, "Finish or cancel open descendants before completing the parent."},
+    requirement_estimate_pending: {409, "This requirement has an estimate request in progress."},
+    requirement_actor_forbidden: {403, "This operation requires a different kind of actor."},
+    requirement_not_leaf: {422, "Only leaves have independent estimates."},
+    requirement_review_evidence:
+      {422,
+       "Whole-requirement review evidence is required only when submitting a leaf for acceptance."},
+    invalid_requirement_transition: {422, "This requirement transition is not allowed."},
+    invalid_requirement_estimate:
+      {422,
+       "This estimate is not available at the current stage or without a prior initial estimate."},
     fact_revision_conflict: {409, "The fact no longer has the expected current revision."},
     fact_archived: {409, "The fact has been archived."},
     skill_source_conflict:

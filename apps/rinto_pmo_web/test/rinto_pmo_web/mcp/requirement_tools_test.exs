@@ -83,7 +83,8 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
       assert shown["title"] == "Export"
       assert shown["priority"] == 2
-      assert shown["status"] == "draft"
+      assert shown["status"] == "waiting_analysis"
+      assert shown["status_sequence"] == 1
       assert shown["project_id"] == project.id
     end
 
@@ -102,13 +103,19 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert {:ok, shown} =
                call(@server, "requirement_update", %{
                  "id" => requirement.id,
-                 "title" => "New",
-                 "status" => "active"
+                 "title" => "New"
                })
 
       assert shown["title"] == "New"
       assert shown["priority"] == 3
-      assert shown["status"] == "active"
+      assert shown["status"] == "waiting_analysis"
+      assert shown["scope_revision"] == 2
+
+      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+               call(@server, "requirement_update", %{
+                 "id" => requirement.id,
+                 "status" => "analyzing"
+               })
     end
 
     test "needs something to change" do

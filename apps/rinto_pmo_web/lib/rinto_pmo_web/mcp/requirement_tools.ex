@@ -16,18 +16,16 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
 
   alias RintoPMO.Requirements
   alias RintoPMO.Utils
-  alias RintoPMOWeb.MCP.Reply
+  alias RintoPMOWeb.MCP.{Caller, Reply, RequirementTrackingTools}
   alias RintoPMOWeb.MCP.Schema
   alias RintoPMOWeb.MCP.Tool
   alias RintoPMOWeb.V1.RequirementFilter
   alias RintoPMOWeb.V1.RequirementJSON
 
-  @statuses ~w(draft analyzed active completed)
-
-  @summary_fields ~w(id project_id parent_id title status priority child_count updated_at)
+  @summary_fields ~w(id project_id parent_id title status status_sequence scope_revision priority child_count updated_at tracking)
 
   @doc false
-  def register(server), do: Tool.register(server, tools())
+  def register(server), do: Tool.register(server, tools() ++ RequirementTrackingTools.tools())
 
   @doc false
   def tools do
@@ -57,7 +55,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
       Tool.new("requirement_create", &__MODULE__.requirement_create/2,
         title: "Create a requirement",
         description:
-          "Creates a draft requirement, as a project's root or under an open parent. " <>
+          "Creates a requirement in waiting_analysis, as a project's root or under an open parent. " <>
             "Pass exactly one of `project_slug` and `parent_id`; a child inherits its " <>
             "parent's project. `priority` is 1 (highest) to 5.",
         input_schema:
@@ -75,17 +73,14 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
       Tool.new("requirement_update", &__MODULE__.requirement_update/2,
         title: "Update a requirement",
         description:
-          "Changes a requirement's title, description, priority or progress marker. " <>
-            "Absent fields are left alone. The progress marker is reversible and never " <>
-            "changes the work under it.",
+          "Changes a requirement's title, description or priority. For a state change use requirement_transition.",
         input_schema:
           Schema.object(
             %{
               "id" => Schema.uuid("The requirement's id"),
               "title" => Schema.string("Replacement title"),
               "description" => Schema.string("Replacement description as Markdown"),
-              "priority" => Schema.integer("1 highest to 5", minimum: 1, maximum: 5),
-              "status" => Schema.enum("The progress marker", @statuses)
+              "priority" => Schema.integer("1 highest to 5", minimum: 1, maximum: 5)
             },
             ["id"]
           )
@@ -124,25 +119,25 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   end
 
   @doc false
-  def requirement_create(args, _ctx) do
-    Reply.run(fn -> create(args) end)
+  def requirement_create(args, ctx) do
+    Reply.run(fn -> create(args, Caller.actor(ctx).id) end)
   end
 
-  defp create(args) do
+  defp create(args, actor_id) do
     with {:ok, project} <- creation_project(args),
-         {:ok, requirement} <- create_requirement(project, args) do
+         {:ok, requirement} <- create_requirement(project, args, actor_id) do
       {:ok, detail(requirement.id)}
     end
   end
 
-  defp create_requirement(project, args) do
+  defp create_requirement(project, args, actor_id) do
     attrs =
       args
       |> Map.take(["title", "description", "priority", "parent_id"])
       |> Enum.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.new()
 
-    Requirements.create_requirement(project, attrs)
+    Requirements.create_requirement(project, attrs, actor_id, :mcp)
   end
 
   @doc false
@@ -155,7 +150,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
 
     if attrs == %{} do
       Reply.input_error(
-        "nothing to update: pass title, description, priority or status to change a requirement"
+        "nothing to update: pass title, description or priority to change a requirement"
       )
     else
       Reply.run(fn -> update(id, attrs) end)

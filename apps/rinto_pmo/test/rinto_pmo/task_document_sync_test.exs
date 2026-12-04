@@ -41,14 +41,14 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     }
   end
 
-  test "analyzed requirements can synchronize tasks without becoming active", ctx do
-    ctx.requirement |> Ecto.Changeset.change(status: :analyzed) |> Repo.update!()
+  test "waiting_execution requirements can synchronize tasks without entering executing", ctx do
+    ctx.requirement |> Ecto.Changeset.change(status: :waiting_execution) |> Repo.update!()
 
     assert {:ok, result} =
              Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))
 
     assert [%{action: :created}] = result.items
-    assert RintoPMO.Requirements.get_requirement!(ctx.requirement.id).status == :analyzed
+    assert RintoPMO.Requirements.get_requirement!(ctx.requirement.id).status == :waiting_execution
   end
 
   test "creates distinct tasks in a project and retries reuse IDs and execution data", ctx do

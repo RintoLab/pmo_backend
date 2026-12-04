@@ -7,8 +7,8 @@ defmodule RintoPMO.TaskRequirementsTest do
   alias RintoPMO.Tasks
   alias RintoPMO.Tasks.Task
 
-  test "starting activates only the draft or analyzed leaf, while completion stays manual" do
-    for status <- [:draft, :analyzed] do
+  test "legacy task start and completion never infer a requirement status" do
+    for status <- [:waiting_analysis, :waiting_execution] do
       project = insert(:project)
       parent = insert(:requirement, project: project, status: status)
       requirement = insert(:requirement, project: project, parent: parent, status: status)
@@ -20,21 +20,22 @@ defmodule RintoPMO.TaskRequirementsTest do
 
       assert Requirements.get_requirement!(requirement.id).status == status
       assert {:ok, started} = Tasks.transition_task(task, :start, actor.id)
-      assert Requirements.get_requirement!(requirement.id).status == :active
+      assert Requirements.get_requirement!(requirement.id).status == status
       assert Requirements.get_requirement!(parent.id).status == status
       assert {:ok, _done} = Tasks.transition_task(started, :complete, actor.id)
-      assert Requirements.get_requirement!(requirement.id).status == :active
+      assert Requirements.get_requirement!(requirement.id).status == status
+      assert Requirements.Lifecycle.entries(requirement.id) == []
     end
   end
 
-  test "starting preserves active, closed or archived markers without blocking the task" do
+  test "starting preserves executing, closed or archived statuses without blocking the task" do
     actor = insert(:actor)
 
     for attrs <- [
-          %{status: :active},
+          %{status: :executing},
           %{status: :completed},
-          %{status: :draft, archived_at: DateTime.utc_now()},
-          %{status: :analyzed, archived_at: DateTime.utc_now()}
+          %{status: :cancelled, archived_at: DateTime.utc_now()},
+          %{status: :completed, archived_at: DateTime.utc_now()}
         ] do
       project = insert(:project)
       requirement = insert(:requirement, Map.put(attrs, :project, project))
@@ -70,7 +71,7 @@ defmodule RintoPMO.TaskRequirementsTest do
       assert errors_on(chset).requirement_id
     end
 
-    requirement = insert(:requirement, project: project, priority: 2, status: :analyzed)
+    requirement = insert(:requirement, project: project, priority: 2, status: :waiting_execution)
 
     assert {:ok, task} =
              Tasks.create_task(project, %{
@@ -78,7 +79,7 @@ defmodule RintoPMO.TaskRequirementsTest do
                requirement_id: requirement.id
              })
 
-    assert Requirements.get_requirement!(requirement.id).status == :analyzed
+    assert Requirements.get_requirement!(requirement.id).status == :waiting_execution
     assert task.requirement_id == requirement.id
     assert task.priority == 2
     refute :priority in Task.__schema__(:fields)
@@ -139,32 +140,33 @@ defmodule RintoPMO.TaskRequirementsTest do
     assert Enum.map(plan.allocations, & &1.task.id) == [second.id, first.id]
   end
 
-  test "a requirement with tasks cannot acquire child requirements" do
+  test "a legacy task does not block breaking a requirement down into results" do
     project = insert(:project)
     task = insert(:task, project: project)
 
-    assert {:error, chset} =
+    assert {:ok, child} =
              Requirements.create_requirement(project, %{
                title: "Child",
                parent_id: task.requirement_id
              })
 
-    assert errors_on(chset).parent_id == [
-             "already has tasks; only leaf requirements can own tasks"
-           ]
+    assert child.parent_id == task.requirement_id
+    assert Tasks.get_task!(task.id).requirement_id == task.requirement_id
   end
 
-  test "analyzed and active requirements can be reprioritized, but content stays protected" do
+  test "open requirements can change priority and revise their scope" do
     project = insert(:project)
     assert {:ok, draft} = Requirements.create_requirement(project, %{title: "Default"})
     assert draft.priority == 3
 
-    for status <- [:analyzed, :active] do
+    for status <- [:waiting_execution, :executing] do
       requirement = insert(:requirement, project: project, status: status)
       assert {:ok, updated} = Requirements.update_requirement(requirement, %{priority: 1})
       assert updated.priority == 1
-      assert {:error, chset} = Requirements.update_requirement(requirement, %{title: "Changed"})
-      assert errors_on(chset).status
+      assert updated.scope_revision == requirement.scope_revision
+      assert {:ok, changed} = Requirements.update_requirement(requirement, %{title: "Changed"})
+      assert changed.scope_revision == requirement.scope_revision + 1
+      assert changed.status == status
 
       for priority <- [nil, 0, 6] do
         assert {:error, chset} =

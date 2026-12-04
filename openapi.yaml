@@ -2144,7 +2144,7 @@ paths:
       summary: Atomically schedule a requirement's live backlog tasks
       description: >-
         Expands the requirement and its open descendants within the project. The selected
-        requirement and all ancestors must be open (draft, analyzed or active) and unarchived
+        requirement and all ancestors must be open and unarchived
         in an active project. Closed or archived descendant branches are excluded entirely.
         Only open/in_progress tasks with a null planned_start_on are changed. Existing plans,
         done/cancelled tasks and tasks outside this hierarchy are preserved. Skipped tasks
@@ -2248,11 +2248,11 @@ paths:
       description: >-
         Supply project_slug for a root or parent_id for a child, not both.
         Children inherit their parent's project. The project must be active,
-        and the parent must be an unarchived draft, analyzed or active requirement.
+        and the parent and its ancestors must be open and unarchived.
         Missing or conflicting scope and malformed parent IDs return 400;
         unknown projects or parents return 404. Closed or archived parents,
         archived projects and invalid metadata return 422. The system always
-        creates a draft; project_id, status and archived_at are not writable.
+        starts at waiting_analysis; project_id, status and archived_at are not writable.
       requestBody:
         required: true
         content:
@@ -2278,6 +2278,365 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /requirements/{id}/transitions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Requirements]
+      operationId: transitionRequirement
+      summary: Record a state change or replay an identical command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequirementTransitionInput"
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementStatusEntry"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "403":
+          description: Actor not permitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "409":
+          description: State, version or request ID conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "422":
+          description: Invalid request or transition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "503":
+          description: State event admission unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/status-log:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      operationId: getRequirementStatusLog
+      summary: Read the ordered status log and effective duration
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementStatusLog"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/tracking:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      operationId: getRequirementTracking
+      summary: Read the leaf estimate or descendant leaf rollup
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementTracking"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/estimate-history:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      operationId: getRequirementEstimateHistory
+      summary: Read immutable snapshots and comparisons
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementEstimateHistory"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/estimate-requests:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Requirements]
+      operationId: requestRequirementEstimate
+      summary: Freeze a human-requested estimate; no automatic AI invocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequirementEstimateInput"
+      responses:
+        "202":
+          description: Request accepted; inspect state for replays
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementEstimateRequest"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "403":
+          description: Actor not permitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "409":
+          description: State, version or request ID conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "422":
+          description: Invalid request or transition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/estimate-requests/{request_id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: request_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      operationId: getRequirementEstimateRequest
+      summary: Read request status and frozen estimator input
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementEstimateRequest"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/estimate-requests/{request_id}/retry:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: request_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Requirements]
+      operationId: retryRequirementEstimate
+      summary: Retry the failed attempt without changing the frozen cutoff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequirementEstimateRetryInput"
+      responses:
+        "202":
+          description: Request accepted; inspect state for replays
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementEstimateRequest"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "403":
+          description: Actor not permitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "409":
+          description: State, version or request ID conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "422":
+          description: Invalid request or transition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /requirements/{id}:
     parameters:
       - name: id
@@ -2315,14 +2674,11 @@ paths:
     patch:
       tags: [Requirements]
       operationId: updateRequirementById
-      summary: Edit requirement metadata or progress marker by ID
+      summary: Edit requirement metadata by ID
       description: >-
-        Titles and descriptions are editable only on unarchived drafts in active projects. Priority can also be changed on unarchived analyzed or active requirements. Updates only
-        supplied fields. Priority is an integer from 1 (highest) to 5, inherited
-        by the requirement's tasks. An empty description clears it; null is invalid.
-        Project and parent cannot be changed. Status can be set to draft,
-        analyzed, active or completed on any unarchived requirement in an active project, including parents.
-        It is reversible, has no document or task prerequisites, and does not change tasks.
+        Updates only supplied metadata fields in an open, non-archived requirement of an active project.
+        Project and parent assignment are immutable. Status writes on this endpoint return 422;
+        use POST /requirements/{id}/transitions instead.
       requestBody:
         required: true
         content:
@@ -2393,11 +2749,11 @@ paths:
     post:
       tags: [Requirements]
       operationId: createRequirement
-      summary: Create a requirement draft
+      summary: Create a requirement in waiting_analysis
       description: >-
-        The project comes from the path and must be active. Status always starts as draft. Supplying
+        The project comes from the path and must be active. Status always starts as waiting_analysis. Supplying
         project_id, status or archived_at in the body returns 422. An optional
-        parent_id creates a child under a draft, analyzed or active, unarchived requirement
+        parent_id creates a child under an open, unarchived requirement with open ancestry
         in the same project. Unknown, closed or cross-project parents return 422.
       requestBody:
         required: true
@@ -2446,12 +2802,11 @@ paths:
     patch:
       tags: [Requirements]
       operationId: updateRequirement
-      summary: Edit requirement metadata or progress marker
+      summary: Edit requirement metadata
       description: >-
-        Titles and descriptions are editable only on unarchived drafts in active projects. Priority can also be changed on unarchived analyzed or active requirements. Both PUT and
-        PATCH update only supplied fields. Project is not writable. Parent assignment is create-only; supplying parent_id returns
-        422, including null or the current value. Archived requirements return 422. Status-only updates to draft, analyzed, active or completed
-        are allowed regardless of current status, without document/task prerequisites or task changes.
+        Updates only supplied metadata fields in a non-archived requirement of an active project.
+        Project and parent assignment are immutable. Status writes on this endpoint return 422;
+        use POST /requirements/{id}/transitions instead.
       requestBody:
         required: true
         content:
@@ -2474,12 +2829,11 @@ paths:
     put:
       tags: [Requirements]
       operationId: replaceRequirementMetadata
-      summary: Edit requirement metadata or progress marker
+      summary: Edit requirement metadata
       description: >-
-        Titles and descriptions are editable only on unarchived drafts in active projects. Priority can also be changed on unarchived analyzed or active requirements. Both PUT and
-        PATCH update only supplied fields. Project is not writable. Parent assignment is create-only; supplying parent_id returns
-        422, including null or the current value. Archived requirements return 422. Status-only updates to draft, analyzed, active or completed
-        are allowed regardless of current status, without document/task prerequisites or task changes.
+        Updates only supplied metadata fields in a non-archived requirement of an active project.
+        Project and parent assignment are immutable. Status writes on this endpoint return 422;
+        use POST /requirements/{id}/transitions instead.
       requestBody:
         required: true
         content:
@@ -2505,7 +2859,7 @@ paths:
       summary: Archive a requirement
       description: >-
         Idempotent soft archive. Does not change business status or delete
-        content, the project. Direct GET remains available.
+        content. Direct GET remains available. Open requirements must first complete or cancel.
         Returns 422 with a children error while any direct child is unarchived;
         descendants are never implicitly archived or detached.
       responses:
@@ -6115,7 +6469,7 @@ components:
     BusEventType:
       oneOf:
         - {$ref: '#/components/schemas/BusGiteaEventType'}
-        - {type: string, enum: [conversation.stage_completed, document.created, document.published]}
+        - {type: string, enum: [conversation.stage_completed, document.created, document.published, requirement.status_changed]}
     BusInboundWebhook:
       type: object
       required: [id, name, path, url, supported_events]
@@ -7390,9 +7744,227 @@ components:
                 additionalProperties: false
           additionalProperties: false
       additionalProperties: false
+    RequirementStatus:
+      type: string
+      enum: [waiting_analysis, analyzing, waiting_execution, executing, waiting_acceptance, accepting, completed, cancelled]
+    RequirementReviewEvidence:
+      type: object
+      required: [issue_id, evidence]
+      properties:
+        issue_id: {type: string, format: uuid}
+        evidence:
+          type: string
+          description: Whole-item review pass with testable version, acceptance criteria and verification; not a single PR pass.
+      additionalProperties: false
+    RequirementTransitionInput:
+      type: object
+      required: [command_id, expected_sequence, to_status]
+      properties:
+        command_id: {type: string, format: uuid}
+        expected_sequence: {type: integer, format: int64, minimum: 1}
+        to_status:
+          $ref: "#/components/schemas/RequirementStatus"
+        review_evidence:
+          $ref: "#/components/schemas/RequirementReviewEvidence"
+      additionalProperties: false
+    RequirementStatusEntry:
+      type: object
+      required: [id, requirement_id, actor_id, sequence, scope_revision, from_status, to_status, occurred_at, command_id, source, review_evidence, leaf_at_transition]
+      properties:
+        id: {type: string, format: uuid}
+        requirement_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid, nullable: true}
+        sequence: {type: integer, format: int64, minimum: 1}
+        scope_revision: {type: integer, format: int64, minimum: 1}
+        from_status:
+          type: string
+          nullable: true
+          enum: [waiting_analysis, analyzing, waiting_execution, executing, waiting_acceptance, accepting, completed, cancelled, null]
+        to_status:
+          $ref: "#/components/schemas/RequirementStatus"
+        occurred_at: {type: string, format: date-time}
+        command_id: {type: string, format: uuid, nullable: true}
+        source: {type: string, enum: [rest, mcp, internal, multica_review_pass]}
+        review_evidence:
+          type: object
+          nullable: true
+          properties:
+            issue_id: {type: string, format: uuid}
+            evidence: {type: string}
+        leaf_at_transition: {type: boolean}
+      additionalProperties: false
+    RequirementStatusLog:
+      type: object
+      required: [requirement_id, status, status_sequence, scope_revision, as_of, effective_minutes, entries]
+      properties:
+        requirement_id: {type: string, format: uuid}
+        status:
+          $ref: "#/components/schemas/RequirementStatus"
+        status_sequence: {type: integer, format: int64}
+        scope_revision: {type: integer, format: int64}
+        as_of: {type: string, format: date-time}
+        effective_minutes: {type: number, minimum: 0}
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequirementStatusEntry"
+      additionalProperties: false
+    RequirementEstimateInput:
+      type: object
+      required: [request_id, kind, expected_sequence, expected_scope_revision]
+      properties:
+        request_id: {type: string, format: uuid}
+        kind: {type: string, enum: [initial, reestimate]}
+        expected_sequence: {type: integer, format: int64, minimum: 1}
+        expected_scope_revision: {type: integer, format: int64, minimum: 1}
+      additionalProperties: false
+    RequirementEstimateRetryInput:
+      type: object
+      required: [expected_attempt]
+      properties:
+        expected_attempt: {type: integer, minimum: 1}
+      additionalProperties: false
+    RequirementEstimateResult:
+      type: object
+      nullable: true
+      required: [estimated_minutes, difficulty, rationale, uncertainty, skill_version, reference_snapshot_ids]
+      properties:
+        estimated_minutes: {type: integer, minimum: 0}
+        difficulty: {type: string}
+        rationale: {type: string}
+        uncertainty: {type: string}
+        skill_version: {type: string}
+        reference_snapshot_ids:
+          type: array
+          items: {type: string, format: uuid}
+      additionalProperties: false
+    RequirementEstimateRequest:
+      type: object
+      nullable: true
+      required: [id, requirement_id, requested_by, estimated_by, kind, basis, state, attempt, scope_revision, status_sequence, cutoff_at, effective_seconds_at_cutoff, input, result, current_at_submission, resolved_at, failure_reason]
+      properties:
+        id: {type: string, format: uuid, description: Request ID and, after success, immutable snapshot ID}
+        requirement_id: {type: string, format: uuid}
+        requested_by: {type: string, format: uuid}
+        estimated_by: {type: string, format: uuid, nullable: true}
+        kind: {type: string, enum: [initial, reestimate]}
+        basis: {type: string, enum: [remaining]}
+        state: {type: string, enum: [pending, failed, succeeded]}
+        attempt: {type: integer, minimum: 1}
+        scope_revision: {type: integer, format: int64}
+        status_sequence: {type: integer, format: int64}
+        cutoff_at: {type: string, format: date-time}
+        effective_seconds_at_cutoff: {type: number, minimum: 0}
+        input:
+          type: object
+          required: [title, description, status]
+          properties:
+            title: {type: string}
+            description: {type: string}
+            status:
+              $ref: "#/components/schemas/RequirementStatus"
+        result:
+          $ref: "#/components/schemas/RequirementEstimateResult"
+        current_at_submission: {type: boolean, nullable: true}
+        resolved_at: {type: string, format: date-time, nullable: true}
+        failure_reason: {type: string, nullable: true}
+      additionalProperties: false
+    RequirementTracking:
+      oneOf:
+        - $ref: "#/components/schemas/RequirementLeafTracking"
+        - $ref: "#/components/schemas/RequirementAggregateTracking"
+    RequirementLeafTracking:
+      type: object
+      required: [kind, as_of, status_since, effective_minutes, remaining_minutes, current_estimate, latest_request]
+      properties:
+        kind: {type: string, enum: [leaf]}
+        as_of: {type: string, format: date-time}
+        status_since: {type: string, format: date-time, nullable: true}
+        effective_minutes: {type: number, minimum: 0}
+        remaining_minutes: {type: number, minimum: 0, nullable: true}
+        current_estimate:
+          $ref: "#/components/schemas/RequirementEstimateRequest"
+        latest_request:
+          type: object
+          nullable: true
+          required: [id, state, attempt, failure_reason]
+          properties:
+            id: {type: string, format: uuid}
+            state: {type: string, enum: [pending, failed, succeeded]}
+            attempt: {type: integer, minimum: 1}
+            failure_reason: {type: string, nullable: true}
+      additionalProperties: false
+    RequirementAggregateTracking:
+      type: object
+      required: [kind, as_of, total_leaves, completed_leaves, cancelled_leaves, missing_estimates, remaining_minutes, effective_minutes]
+      properties:
+        kind: {type: string, enum: [aggregate]}
+        as_of: {type: string, format: date-time}
+        total_leaves: {type: integer, minimum: 0}
+        completed_leaves: {type: integer, minimum: 0}
+        cancelled_leaves: {type: integer, minimum: 0}
+        missing_estimates: {type: integer, minimum: 0}
+        remaining_minutes: {type: number, minimum: 0, description: Partial sum if missing_estimates is nonzero}
+        effective_minutes: {type: number, minimum: 0}
+      additionalProperties: false
+    RequirementEstimateHistory:
+      type: object
+      required: [requirement_id, snapshots, calibration]
+      properties:
+        requirement_id: {type: string, format: uuid}
+        snapshots:
+          type: array
+          items:
+            type: object
+            required: [snapshot, comparison]
+            properties:
+              snapshot:
+                $ref: "#/components/schemas/RequirementEstimateRequest"
+              comparison:
+                type: object
+                required: [state]
+                properties:
+                  state: {type: string, enum: [awaiting_completion, comparable, incomparable]}
+                  reason: {type: string, enum: [scope_changed]}
+                  completion_sequence: {type: integer, format: int64}
+                  actual_minutes: {type: number, minimum: 0}
+                  error_minutes: {type: number, description: Estimate minus actual}
+        calibration:
+          type: array
+          items:
+            type: object
+            required: [kind, skill_version, sample_count, mean_error_minutes, mean_absolute_error_minutes]
+            properties:
+              kind: {type: string, enum: [initial, reestimate]}
+              skill_version: {type: string}
+              sample_count: {type: integer}
+              mean_error_minutes: {type: number}
+              mean_absolute_error_minutes: {type: number}
+    RequirementStatusChangedWebhook:
+      type: object
+      required: [source, type, event_id, payload]
+      properties:
+        source: {type: string, enum: [pmo]}
+        type: {type: string, enum: [requirement.status_changed]}
+        event_id: {type: string, format: uuid}
+        payload:
+          type: object
+          required: [requirement_id, parent_id, is_leaf, from_status, to_status, sequence, occurred_at]
+          properties:
+            requirement_id: {type: string, format: uuid}
+            parent_id: {type: string, format: uuid, nullable: true}
+            is_leaf: {type: boolean}
+            from_status:
+              $ref: "#/components/schemas/RequirementStatus"
+            to_status:
+              $ref: "#/components/schemas/RequirementStatus"
+            sequence: {type: integer, format: int64}
+            occurred_at: {type: string, format: date-time}
+          additionalProperties: false
+      additionalProperties: false
     Requirement:
       type: object
-      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, stage, archived_at, inserted_at, updated_at]
+      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, status_sequence, scope_revision, tracking, stage, archived_at, inserted_at, updated_at]
       properties:
         workload:
           $ref: "#/components/schemas/RequirementWorkload"
@@ -7453,13 +8025,11 @@ components:
           type: string
           description: Requirement description, optionally containing Markdown. May be empty.
         status:
-          type: string
-          enum: [draft, analyzed, active, completed, cancelled]
-          description: >-
-            Reversible progress marker. New requirements start as draft. analyzed means
-            documents and planning are ready for implementation, which has not started.
-            Starting a task changes its unarchived draft or analyzed requirement to active.
-            Marking analyzed is manual and does not validate documents or record analysis approval.
+          $ref: "#/components/schemas/RequirementStatus"
+        status_sequence: {type: integer, format: int64, minimum: 1}
+        scope_revision: {type: integer, format: int64, minimum: 1}
+        tracking:
+          $ref: "#/components/schemas/RequirementTracking"
         stage:
           type: string
           enum: [spec, plan, task, null]
@@ -7540,7 +8110,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Omit or null for a root. A child must name an open parent in the same project that has no tasks.
+          description: Omit or null for a root. A child must name an open parent with open ancestry in the same project. Legacy tasks do not prevent splitting.
         title:
           type: string
           minLength: 1
@@ -7553,10 +8123,6 @@ components:
     RequirementUpdateInput:
       type: object
       properties:
-        status:
-          type: string
-          enum: [draft, analyzed, active, completed]
-          description: Reversible progress marker; does not change tasks or aggregate children.
         priority:
           type: integer
           enum: [1, 2, 3, 4, 5]

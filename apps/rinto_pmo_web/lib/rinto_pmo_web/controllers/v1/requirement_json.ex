@@ -1,6 +1,6 @@
 defmodule RintoPMOWeb.V1.RequirementJSON do
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Requirements.Requirement
+  alias RintoPMO.Requirements.{Requirement, Tracking}
   alias RintoPMOWeb.V1.DocumentJSON
   alias RintoPMOWeb.V1.TaskJSON
 
@@ -8,13 +8,25 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
     %{data: Map.update!(result, :tasks, &Enum.map(&1, fn task -> TaskJSON.data(task) end))}
   end
 
-  def index(%{requirements: requirements}), do: %{data: Enum.map(requirements, &data/1)}
-
-  def show(%{requirement: requirement, documents: documents}) do
-    %{data: Map.put(data(requirement), :documents, Enum.map(documents, &DocumentJSON.summary/1))}
+  def index(%{requirements: requirements}) do
+    tracking = Tracking.summaries(requirements)
+    %{data: Enum.map(requirements, &data(&1, tracking[&1.id]))}
   end
 
-  defp data(%Requirement{} = requirement) do
+  def show(%{requirement: requirement, documents: documents}) do
+    {:ok, tracking} = Tracking.summary(requirement.id)
+
+    %{
+      data:
+        Map.put(
+          data(requirement, tracking),
+          :documents,
+          Enum.map(documents, &DocumentJSON.summary/1)
+        )
+    }
+  end
+
+  defp data(%Requirement{} = requirement, tracking) do
     fields =
       Map.take(requirement, [
         :id,
@@ -25,12 +37,15 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
         :description,
         :priority,
         :status,
+        :status_sequence,
+        :scope_revision,
         :stage,
         :archived_at,
         :inserted_at,
         :updated_at
       ])
       |> Map.put(:workload, requirement.workload)
+      |> Map.put(:tracking, tracking)
 
     case requirement.project do
       %Project{} = project ->

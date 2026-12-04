@@ -6,9 +6,7 @@ defmodule RintoPMO.Requirements do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Requirements.Requirement
-  alias RintoPMO.Requirements.Workload
-  alias RintoPMO.Tasks.Task
+  alias RintoPMO.Requirements.{Lifecycle, Requirement, Tree, Workload}
 
   @spec list_requirements(
           Project.t() | :all,
@@ -50,30 +48,47 @@ defmodule RintoPMO.Requirements do
 
   @spec create_requirement(Project.t(), map()) ::
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
-  def create_requirement(%Project{} = project, attrs) do
-    Repo.transact(fn ->
-      current_project = Repo.get!(Project, project.id)
+  def create_requirement(%Project{} = project, attrs),
+    do: create_requirement(project, attrs, nil, :internal)
 
-      %Requirement{project_id: project.id}
-      |> Requirement.creation_changeset(attrs)
-      |> validate_project(current_project)
-      |> put_parent(attrs)
-      |> Repo.insert()
+  def create_requirement(%Project{} = project, attrs, actor_id, channel) do
+    Repo.transact(fn ->
+      current_project = Lifecycle.lock_project(project.id)
+
+      changeset =
+        %Requirement{project_id: project.id}
+        |> Requirement.creation_changeset(attrs)
+        |> validate_project(current_project)
+        |> put_parent(attrs)
+
+      with {:ok, requirement} <- Repo.insert(changeset),
+           {:ok, _} <- Lifecycle.record_creation(requirement, actor_id, channel) do
+        bump_parent_scope(requirement)
+        {:ok, requirement}
+      end
     end)
+  end
+
+  defp bump_parent_scope(%Requirement{parent_id: nil}), do: :ok
+
+  defp bump_parent_scope(%Requirement{parent_id: parent_id}) do
+    Repo.update_all(from(r in Requirement, where: r.id == ^parent_id), inc: [scope_revision: 1])
+    :ok
   end
 
   @spec update_requirement(Requirement.t(), map()) ::
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
   def update_requirement(%Requirement{} = requirement, attrs) do
     Repo.transact(fn ->
+      project = Lifecycle.lock_project(requirement.project_id)
       current = lock_requirement!(requirement)
-      project = Repo.get!(Project, current.project_id)
 
       with {:ok, updated} <-
              current
              |> Requirement.changeset(attrs)
              |> validate_project(project)
              |> validate_editable(current)
+             |> revise_scope()
              |> Repo.update() do
         {:ok, get_requirement!(project, updated.id)}
       end
@@ -84,10 +99,12 @@ defmodule RintoPMO.Requirements do
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
   def archive_requirement(%Requirement{} = requirement) do
     Repo.transact(fn ->
+      project = Lifecycle.lock_project(requirement.project_id)
       current = lock_requirement!(requirement)
 
       current
       |> Ecto.Changeset.change(archived_at: current.archived_at || DateTime.utc_now())
+      |> validate_project(project)
       |> validate_archivable(current)
       |> Repo.update()
     end)
@@ -176,26 +193,37 @@ defmodule RintoPMO.Requirements do
     assign_parent(changeset, parent)
   end
 
-  defp assign_parent(changeset, %Requirement{archived_at: nil, status: status} = parent)
-       when status in [:draft, :analyzed, :active] do
-    if Repo.exists?(from task in Task, where: task.requirement_id == ^parent.id) do
+  defp assign_parent(changeset, parent) do
+    if open_parent?(parent) do
+      Ecto.Changeset.put_change(changeset, :parent_id, parent.id)
+    else
       Ecto.Changeset.add_error(
         changeset,
         :parent_id,
-        "already has tasks; only leaf requirements can own tasks"
+        "must have an open ancestry in this project"
       )
-    else
-      Ecto.Changeset.put_change(changeset, :parent_id, parent.id)
     end
   end
 
-  defp assign_parent(changeset, _parent),
-    do:
-      Ecto.Changeset.add_error(
-        changeset,
-        :parent_id,
-        "must be an open requirement in this project"
-      )
+  defp open_parent?(nil), do: false
+
+  defp open_parent?(parent) do
+    [parent.project_id]
+    |> Tree.load()
+    |> Tree.ancestry(parent.id)
+    |> Enum.all?(&Tree.open?/1)
+  end
+
+  @open Requirement.open_statuses()
+
+  defp validate_archivable(changeset, %Requirement{archived_at: nil, status: status})
+       when status in @open do
+    Ecto.Changeset.add_error(
+      changeset,
+      :status,
+      "complete or cancel the requirement before archiving"
+    )
+  end
 
   defp validate_archivable(changeset, %Requirement{archived_at: nil, id: id}) do
     children =
@@ -222,30 +250,23 @@ defmodule RintoPMO.Requirements do
     Ecto.Changeset.add_error(changeset, :project_id, "is archived")
   end
 
-  # Status-only changes are allowed in either direction, including on parents.
-  defp validate_editable(%Ecto.Changeset{changes: changes} = changeset, %Requirement{
-         archived_at: nil
-       })
-       when map_size(changes) == 0 or (map_size(changes) == 1 and is_map_key(changes, :status)),
+  defp validate_editable(changeset, %Requirement{archived_at: nil, status: status})
+       when status in @open,
        do: changeset
 
-  defp validate_editable(changeset, %Requirement{archived_at: nil, status: :draft}),
-    do: changeset
+  defp validate_editable(changeset, %Requirement{}) do
+    Ecto.Changeset.add_error(
+      changeset,
+      :status,
+      "only open, unarchived requirements can be edited"
+    )
+  end
 
-  defp validate_editable(changeset, %Requirement{archived_at: nil, status: status})
-       when status in [:analyzed, :active] do
+  defp revise_scope(changeset) do
     if Enum.any?([:title, :description], &Ecto.Changeset.changed?(changeset, &1)) do
-      Ecto.Changeset.add_error(
-        changeset,
-        :status,
-        "only priority can be edited on #{status} requirements"
-      )
+      Ecto.Changeset.put_change(changeset, :scope_revision, changeset.data.scope_revision + 1)
     else
       changeset
     end
-  end
-
-  defp validate_editable(changeset, %Requirement{}) do
-    Ecto.Changeset.add_error(changeset, :status, "only unarchived drafts can be edited")
   end
 end

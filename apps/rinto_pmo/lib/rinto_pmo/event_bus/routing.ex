@@ -19,6 +19,7 @@ defmodule RintoPMO.EventBus.Routing do
              %{
                "document.created" => "pmo",
                "document.published" => "pmo",
+               "requirement.status_changed" => "pmo",
                "conversation.stage_completed" => "external/multica"
              },
              Map.new(
@@ -108,7 +109,7 @@ defmodule RintoPMO.EventBus.Routing do
 
     with {:ok, rule} <- locked(id),
          true <- compatible_update?(mode, rule) and valid_sources?(inputs),
-         true <- Targets.selectable?(ids) do
+         true <- Targets.selectable?(ids) and valid_channels?(inputs, ids) do
       rule =
         rule |> Ecto.Changeset.change(name: name, enabled: enabled) |> Repo.insert_or_update!()
 
@@ -162,6 +163,13 @@ defmodule RintoPMO.EventBus.Routing do
     Enum.all?(concrete, fn {id, type} ->
       MapSet.member?(sources, id) and type in InboundWebhooks.supported_events()
     end)
+  end
+
+  defp valid_channels?(inputs, ids) do
+    not Enum.any?(inputs, &match?({_, "requirement.status_changed"}, &1)) or
+      not Repo.exists?(
+        from t in RintoPMO.EventBus.Target, where: t.id in ^ids and t.channel != "webhook"
+      )
   end
 
   defp locked(nil), do: {:ok, %NotificationRule{}}

@@ -7,15 +7,27 @@ defmodule RintoPMO.Requirements.Requirement do
   alias RintoPMO.Projects.Project
 
   @type t :: %__MODULE__{}
+  @open_statuses [
+    :waiting_analysis,
+    :analyzing,
+    :waiting_execution,
+    :executing,
+    :waiting_acceptance,
+    :accepting
+  ]
+  @statuses @open_statuses ++ [:completed, :cancelled]
+
+  def statuses, do: @statuses
+  def open_statuses, do: @open_statuses
 
   schema "requirements" do
     field :title, :string
     field :description, :string, default: ""
     field :priority, :integer, default: 3
 
-    field :status, Ecto.Enum,
-      values: [:draft, :analyzed, :active, :completed, :cancelled],
-      default: :draft
+    field :status, Ecto.Enum, values: @statuses, default: :waiting_analysis
+    field :status_sequence, :integer, default: 1
+    field :scope_revision, :integer, default: 1
 
     field :archived_at, :utc_datetime_usec
     belongs_to :project, Project
@@ -30,10 +42,7 @@ defmodule RintoPMO.Requirements.Requirement do
   def changeset(requirement, attrs) do
     requirement
     |> metadata_changeset(attrs)
-    |> cast(attrs, [:status], empty_values: [])
-    |> validate_required([:status])
-    |> validate_inclusion(:status, [:draft, :analyzed, :active, :completed])
-    |> reject_fields(attrs, [:parent_id])
+    |> reject_fields(attrs, [:parent_id, :status])
   end
 
   @doc false
@@ -52,7 +61,7 @@ defmodule RintoPMO.Requirements.Requirement do
     |> check_constraint(:priority, name: :requirements_priority_check)
     |> validate_length(:title, min: 1, max: 255)
     |> validate_description()
-    |> reject_fields(attrs, [:project_id, :archived_at])
+    |> reject_fields(attrs, [:project_id, :archived_at, :status_sequence, :scope_revision])
     |> foreign_key_constraint(:project_id)
     |> foreign_key_constraint(:parent_id)
     |> check_constraint(:parent_id, name: :requirements_parent_not_self)
