@@ -4,7 +4,20 @@ networks:
     internal: true
 
 services:
+  s3:
+    image: adobe/s3mock:3.12.0
+    environment:
+      initialBuckets: pmo-smoke
+      root: /data
+      retainFilesOnExit: "true"
+    volumes: [smoke-s3:/data]
   api:
+    environment:
+      RINTO_S3_ENDPOINT: http://s3:9090
+      RINTO_S3_REGION: us-east-1
+      RINTO_S3_BUCKET: pmo-smoke
+      RINTO_S3_ACCESS_KEY_ID: smoke
+      RINTO_S3_SECRET_ACCESS_KEY: smoke
     ports: !reset []
   web:
     ports: !reset []
@@ -21,3 +34,4 @@ services:
       retries: 30
 volumes:
   smoke-db: {}
+  smoke-s3: {}

@@ -139,8 +139,6 @@ config :rinto_pmo, RintoPMO.References.Resolver,
   max_excerpt_chars: 200
 
 config :rinto_pmo, RintoPMO.Attachments,
-  # Where uploaded image bytes live is set at runtime from RINTO_STORAGE_ROOT.
-  # It must differ by machine and must never be baked into a release.
   max_bytes: 4_500_000,
   max_dimension: 8_000
 

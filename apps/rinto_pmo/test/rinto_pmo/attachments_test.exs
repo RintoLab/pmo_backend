@@ -6,7 +6,31 @@ defmodule RintoPMO.AttachmentsTest do
   alias RintoPMO.ImageFixtures
 
   setup do
-    {:ok, actor: insert(:actor)}
+    objects = start_supervised!({Agent, fn -> %{} end})
+
+    Req.Test.stub(Storage, fn conn ->
+      assert ["test-bucket", "attachments", id] = conn.path_info
+      assert Map.has_key?(URI.decode_query(conn.query_string), "X-Amz-Signature")
+
+      case conn.method do
+        "PUT" ->
+          {:ok, bytes, conn} = Plug.Conn.read_body(conn)
+          Agent.update(objects, &Map.put(&1, id, bytes))
+          Plug.Conn.send_resp(conn, 200, "")
+
+        "GET" ->
+          case Agent.get(objects, &Map.fetch(&1, id)) do
+            {:ok, bytes} -> Plug.Conn.send_resp(conn, 200, bytes)
+            :error -> Plug.Conn.send_resp(conn, 404, "")
+          end
+
+        "DELETE" ->
+          Agent.update(objects, &Map.delete(&1, id))
+          Plug.Conn.send_resp(conn, 204, "")
+      end
+    end)
+
+    {:ok, actor: insert(:actor), objects: objects}
   end
 
   describe "create_attachment/1" do
@@ -44,7 +68,7 @@ defmodule RintoPMO.AttachmentsTest do
       assert {:ok, attachment} =
                Attachments.create_attachment(%{"actor_id" => actor.id, "content" => bytes})
 
-      assert File.read!(Storage.path(attachment.id)) == bytes
+      assert {:ok, ^bytes} = Attachments.read_attachment(attachment)
     end
 
     test "accepts a file on disk, which is what an upload gives us", %{actor: actor} do
@@ -89,16 +113,14 @@ defmodule RintoPMO.AttachmentsTest do
       assert details["width"] == too_wide
     end
 
-    test "leaves no bytes behind when the row is rejected" do
-      # Dimensions no other test uses, so these bytes are unique in a storage
-      # root that async tests share.
+    test "leaves no bytes behind when the row is rejected", %{objects: objects} do
       bytes = ImageFixtures.png(1234, 567)
 
       assert {:error, changeset} =
                Attachments.create_attachment(%{"actor_id" => nil, "content" => bytes})
 
       assert %{actor_id: ["can't be blank"]} = errors_on(changeset)
-      refute stored?(bytes)
+      assert Agent.get(objects, &map_size/1) == 0
     end
 
     test "reports a missing source rather than storing an empty file", %{actor: actor} do
@@ -108,22 +130,24 @@ defmodule RintoPMO.AttachmentsTest do
   end
 
   describe "delete_attachment/1" do
+    test "keeps the row for retry when S3 refuses deletion", %{actor: actor} do
+      {:ok, attachment} =
+        Attachments.create_attachment(%{actor_id: actor.id, content: ImageFixtures.png()})
+
+      Req.Test.stub(Storage, &Plug.Conn.send_resp(&1, 503, "unavailable"))
+
+      assert {:error, :attachment_unwritable, _} = Attachments.delete_attachment(attachment)
+      assert Attachments.get_attachment!(attachment.id).id == attachment.id
+    end
+
     test "removes the row and the bytes", %{actor: actor} do
       {:ok, attachment} =
         Attachments.create_attachment(%{"actor_id" => actor.id, "content" => ImageFixtures.png()})
 
       assert {:ok, _deleted} = Attachments.delete_attachment(attachment)
-      refute File.exists?(Storage.path(attachment.id))
+      assert {:error, :enoent} = Storage.read(attachment.id)
 
       assert_raise Ecto.NoResultsError, fn -> Attachments.get_attachment!(attachment.id) end
     end
-  end
-
-  defp stored?(bytes) do
-    Storage.root()
-    |> Path.join("**/*")
-    |> Path.wildcard()
-    |> Enum.filter(&File.regular?/1)
-    |> Enum.any?(&(File.read!(&1) == bytes))
   end
 end

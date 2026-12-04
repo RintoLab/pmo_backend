@@ -45,6 +45,7 @@ defmodule RintoPMO.MixProject do
       {:uuidv7, "~> 1.0"},
       {:mdex, "~> 0.13"},
       {:pgvector, "~> 0.3"},
+      {:ex_oss, "~> 1.2.0"},
       {:req, "~> 0.5"},
       {:finch, "~> 0.23"},
       {:mint_web_socket, "~> 1.0"},

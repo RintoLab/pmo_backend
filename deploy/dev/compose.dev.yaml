@@ -8,7 +8,11 @@ services:
       DB_HOST: db
       DB_USER: pilot
       DB_PASSWORD: ${PMO_DEV_DB_PASSWORD:?set a sandbox database password}
-      RINTO_STORAGE_ROOT: /var/lib/pmo-dev/storage
+      RINTO_S3_ENDPOINT: http://s3:9090
+      RINTO_S3_REGION: us-east-1
+      RINTO_S3_BUCKET: pmo-dev
+      RINTO_S3_ACCESS_KEY_ID: sandbox
+      RINTO_S3_SECRET_ACCESS_KEY: sandbox
       RINTO_INSTANCE_ID: ${PMO_DEV_INSTANCE:?set a distinct sandbox instance ID}
       RINTO_WORKTREE_SHA: ${PMO_DEV_SHA:?set the source checkout Git SHA}
       RINTO_TOKEN: ${PMO_DEV_TOKEN:?set a sandbox API token}
@@ -30,13 +34,20 @@ services:
       private: {}
       pairing:
         aliases: ["api-${PMO_DEV_INSTANCE:?set a distinct sandbox instance ID}"]
-    volumes:
-      - data:/var/lib/pmo-dev
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "--max-time", "3", "http://127.0.0.1:4000/tidewave/config"]
       interval: 2s
       timeout: 4s
       retries: 60
+
+  s3:
+    image: adobe/s3mock:3.12.0
+    environment:
+      initialBuckets: pmo-dev
+      root: /data
+      retainFilesOnExit: "true"
+    networks: [private]
+    volumes: [data:/data]
 
   db:
     image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd

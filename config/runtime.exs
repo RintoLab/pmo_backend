@@ -198,21 +198,20 @@ if ai_overrides != [] do
   config :rinto_pmo, :ai, ai_overrides
 end
 
-# Attachment bytes are machine-local data and must outlive a release deploy,
-# so their location is supplied when the application starts rather than baked
-# into the release. Tests keep using the isolated scratch root from test.exs;
-# a developer's or CI worker's environment must not override it.
 if config_env() != :test do
-  storage_root =
-    "RINTO_STORAGE_ROOT"
-    |> System.get_env("")
-    |> String.trim()
-
-  if storage_root == "" do
-    raise "environment variable RINTO_STORAGE_ROOT is missing or blank"
+  required = fn name ->
+    case String.trim(System.get_env(name, "")) do
+      "" -> raise "environment variable #{name} is missing or blank"
+      value -> value
+    end
   end
 
-  config :rinto_pmo, RintoPMO.Attachments, root: storage_root
+  config :rinto_pmo, RintoPMO.Attachments.Storage,
+    endpoint: required.("RINTO_S3_ENDPOINT"),
+    bucket: required.("RINTO_S3_BUCKET"),
+    region: required.("RINTO_S3_REGION"),
+    access_key_id: required.("RINTO_S3_ACCESS_KEY_ID"),
+    secret_access_key: required.("RINTO_S3_SECRET_ACCESS_KEY")
 end
 
 if config_env() == :prod do

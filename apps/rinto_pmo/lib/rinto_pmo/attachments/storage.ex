@@ -1,62 +1,37 @@
 defmodule RintoPMO.Attachments.Storage do
-  @moduledoc """
-  Where attachment bytes live on disk.
+  @moduledoc "Stores validated attachment bytes in a private, path-style S3 bucket."
 
-  Files are addressed by attachment id, fanned out one level so a directory
-  never accumulates every upload ever made. Addressing by id rather than by
-  content hash means deleting a row can delete its file unconditionally -- with
-  content addressing the same blob may back several rows, and a delete would
-  first have to prove nobody else still points at it.
+  alias ExOss.Storage.S3Signer
 
-  The root is loaded at startup from `RINTO_STORAGE_ROOT` by
-  `config/runtime.exs`.
-  """
+  def write(id, bytes), do: request(:put, id, body: bytes)
+  def read(id), do: request(:get, id, [])
+  def delete(id), do: request(:delete, id, [])
 
-  @doc """
-  Absolute path of `attachment_id`'s blob. The file need not exist.
-  """
-  @spec path(UUIDv7.t()) :: String.t()
-  def path(attachment_id) when is_binary(attachment_id) do
-    Path.join([root(), String.slice(attachment_id, 0, 2), attachment_id])
-  end
+  defp request(method, id, options) do
+    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+    path = "/#{config[:bucket]}/attachments/#{id}"
+    credentials = Map.new(Keyword.take(config, [:region, :access_key_id, :secret_access_key]))
 
-  @doc """
-  Writes `bytes` for `attachment_id`, creating the fan-out directory.
-  """
-  @spec write(UUIDv7.t(), binary()) :: :ok | {:error, File.posix()}
-  def write(attachment_id, bytes) do
-    path = path(attachment_id)
-
-    with :ok <- path |> Path.dirname() |> File.mkdir_p() do
-      File.write(path, bytes)
+    # Keep signed URLs inside the backend. Never return them in errors or follow redirects.
+    with {:ok, url} <-
+           S3Signer.presign(method, config[:endpoint], path, credentials, 300, %{}),
+         {:ok, response} <-
+           Req.request(
+             options ++
+               [url: url, method: method, redirect: false, retry: false, decode_body: false] ++
+               Keyword.get(config, :req_options, [])
+           ) do
+      result(method, response)
+    else
+      {:error, _} -> {:error, :storage_unavailable}
     end
   end
 
-  @doc """
-  Reads the bytes back.
-  """
-  @spec read(UUIDv7.t()) :: {:ok, binary()} | {:error, File.posix()}
-  def read(attachment_id), do: attachment_id |> path() |> File.read()
+  defp result(:get, %{status: 200, body: bytes}), do: {:ok, bytes}
+  defp result(:get, %{status: 404}), do: {:error, :enoent}
 
-  @doc """
-  Removes the blob. A file that is already gone is a success: the caller is
-  deleting the attachment either way, and a missing blob is the state it wants.
-  """
-  @spec delete(UUIDv7.t()) :: :ok | {:error, File.posix()}
-  def delete(attachment_id) do
-    case attachment_id |> path() |> File.rm() do
-      {:error, :enoent} -> :ok
-      other -> other
-    end
-  end
+  defp result(method, %{status: status}) when method in [:put, :delete] and status in 200..299,
+    do: :ok
 
-  @doc """
-  The configured storage root.
-  """
-  @spec root() :: String.t()
-  def root do
-    :rinto_pmo
-    |> Application.fetch_env!(RintoPMO.Attachments)
-    |> Keyword.fetch!(:root)
-  end
+  defp result(_, _), do: {:error, :storage_failed}
 end
