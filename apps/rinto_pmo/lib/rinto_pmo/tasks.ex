@@ -11,6 +11,7 @@ defmodule RintoPMO.Tasks do
   alias RintoPMO.References
   alias RintoPMO.References.Guard
   alias RintoPMO.References.Reference
+  alias RintoPMO.References.Web
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Schedule
   alias RintoPMO.Tasks.Behaviour
@@ -54,6 +55,8 @@ defmodule RintoPMO.Tasks do
   @doc "Creates an open executable task under a leaf requirement."
   @impl true
   def create_task(%Project{} = project, attrs) do
+    attrs = Web.normalize_fields(attrs, [:description])
+
     with :ok <- Guard.check(description_of(attrs)),
          {:ok, attrs} <- put_estimate(attrs),
          {:ok, attrs} <- put_difficulty(attrs),
@@ -70,6 +73,8 @@ defmodule RintoPMO.Tasks do
   """
   @impl true
   def update_task(%Task{} = task, attrs) do
+    attrs = Web.normalize_fields(attrs, [:description])
+
     with :ok <- Guard.check(description_of(attrs)),
          {:ok, attrs} <- put_estimate(attrs),
          {:ok, attrs} <- put_difficulty(attrs),
@@ -426,7 +431,7 @@ defmodule RintoPMO.Tasks do
     }
     |> Task.creation_changeset(%{
       title: node.title,
-      description: node.description,
+      description: Web.normalize(node.description),
       document_id: spec && spec.id
     })
     |> validate_requirement()

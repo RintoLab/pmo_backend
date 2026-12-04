@@ -80,6 +80,52 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     assert Repo.get!(RintoPMO.Documents.Document, ctx.document.id).status == :formal
   end
 
+  test "task synchronization compares canonical descriptions and stores a canonical baseline",
+       ctx do
+    origin = "https://pmo.example.test:8443"
+    target_doc = insert(:document, project: ctx.project)
+    target_revision = insert(:document_revision, document: target_doc)
+    target = insert(:document_block, revision: target_revision)
+    expected = "See <rinto://block/#{target.block_id}>"
+    stable = "See #{origin}/r/block/#{target.block_id}"
+    current = "See #{origin}/documents/#{target_doc.id}?block=#{target.block_id}"
+
+    input = fn description ->
+      payload(ctx.revision, [%{ctx.item | "description" => description}])
+    end
+
+    assert {:ok, %{items: [%{action: :created, task: task}]}} =
+             Tasks.sync_document(ctx.document, input.(stable))
+
+    assert task.description == expected
+
+    assert {:ok, %{items: [%{action: :unchanged}]}} =
+             Tasks.sync_document(ctx.document, input.(current))
+
+    entry = Repo.get_by!(DocumentEntry, task_id: task.id)
+    assert entry.baseline["description"] == expected
+
+    # Simulate rows written before normalization. An equivalent retry of that
+    # revision must not be rejected or rewrite the task's historical wording.
+    entry
+    |> Ecto.Changeset.change(baseline: %{entry.baseline | "description" => stable})
+    |> Repo.update!()
+
+    task |> Ecto.Changeset.change(description: stable) |> Repo.update!()
+
+    assert {:ok, %{items: [%{action: :unchanged, task: %{description: ^stable}}]}} =
+             Tasks.sync_document(ctx.document, input.(current))
+
+    next = insert_revision_after(ctx.revision, document: ctx.document)
+    changed = %{ctx.item | "description" => "Revised " <> current}
+    revised = "Revised " <> expected
+
+    assert {:ok, %{items: [%{action: :updated, task: %{description: ^revised}}]}} =
+             Tasks.sync_document(ctx.document, payload(next, [changed]))
+
+    assert {:ok, %{description: ^expected}} = Tasks.update_task(task, %{description: stable})
+  end
+
   test "new revisions update source changes but preserve manual edits to other fields", ctx do
     assert {:ok, %{items: [%{task: task}]}} =
              Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))

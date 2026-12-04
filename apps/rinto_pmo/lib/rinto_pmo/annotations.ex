@@ -36,7 +36,7 @@ defmodule RintoPMO.Annotations do
   alias RintoPMO.Annotations.AnnotationReply
   alias RintoPMO.Documents.Document
   alias RintoPMO.Links
-  alias RintoPMO.References.Guard
+  alias RintoPMO.References.{Guard, Web}
 
   defmodule Behaviour do
     @moduledoc false
@@ -123,6 +123,8 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def create_annotation(%Document{} = document, attrs) do
+    attrs = Web.normalize_fields(attrs, [:content])
+
     with :ok <- Guard.check(content_of(attrs)) do
       attrs = anchor(attrs, document, attr(attrs, :block_id, nil))
 
@@ -140,6 +142,8 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def update_annotation(%Annotation{} = annotation, attrs) do
+    attrs = Web.normalize_fields(attrs, [:content])
+
     with :ok <- Guard.check(content_of(attrs)) do
       Repo.transact(fn repo ->
         annotation
@@ -209,6 +213,8 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def create_reply(%Annotation{} = annotation, attrs) do
+    attrs = Web.normalize_fields(attrs, [:content])
+
     with :ok <- Guard.check(content_of(attrs)) do
       Repo.transact(fn repo ->
         locked =
@@ -252,6 +258,8 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def update_reply(%AnnotationReply{} = reply, attrs) do
+    attrs = Web.normalize_fields(attrs, [:content])
+
     with :ok <- Guard.check(content_of(attrs)) do
       Repo.transact(fn repo ->
         reply

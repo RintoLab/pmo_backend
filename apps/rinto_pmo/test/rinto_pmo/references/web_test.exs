@@ -1,7 +1,7 @@
 defmodule RintoPMO.References.WebTest do
   use RintoPMO.DataCase, async: true
 
-  alias RintoPMO.Documents
+  alias RintoPMO.{Actors, Documents, Projects, PromptShortcuts}
   alias RintoPMO.References.Web
 
   @origin "https://pmo.example.test:8443"
@@ -35,10 +35,14 @@ defmodule RintoPMO.References.WebTest do
         project_id: project.id,
         actor_id: actor.id,
         title: "Source",
-        markdown: stored
+        markdown: String.replace(stored, uri, ctx.stable),
+        change_summary: "See #{ctx.stable}"
       })
 
+    summary = "See <#{uri}>"
+    assert source.latest_revision.change_summary == summary
     [block] = source.latest_revision.blocks
+    assert block.content == stored
     base = %{base_revision_id: source.latest_revision.id, agent_id: insert(:multica_agent).id}
 
     for url <- [ctx.current, ctx.stable] do
@@ -58,8 +62,14 @@ defmodule RintoPMO.References.WebTest do
     input = "## Section\n\nRevised [标题](#{ctx.current})"
     revised = String.replace(input, ctx.current, uri)
 
-    assert {:ok, %{proposals: [%{content: ^revised}]}} =
-             Documents.propose_document(source, Map.put(base, :content, input))
+    assert {:ok, %{proposals: [%{id: proposal, content: ^revised, change_summary: ^summary}]}} =
+             Documents.propose_document(
+               source,
+               Map.merge(base, %{content: input, change_summary: "See #{ctx.current}"})
+             )
+
+    assert {:ok, %{proposal: %{decided_reason: ^summary}}} =
+             Documents.reject_proposal(source, proposal, actor.id, "See #{ctx.stable}")
 
     assert {:ok, %{proposals: [%{content: ^revised}]}} =
              Documents.propose_block(
@@ -70,6 +80,7 @@ defmodule RintoPMO.References.WebTest do
     assert {:ok, revision} =
              Documents.create_revision(source, %{
                "base_revision_id" => base.base_revision_id,
+               "change_summary" => "See #{ctx.current}",
                "block_ops" => [
                  %{
                    "op" => "update",
@@ -81,6 +92,7 @@ defmodule RintoPMO.References.WebTest do
              })
 
     assert [%{content: ^revised}] = revision.blocks
+    assert revision.change_summary == summary
   end
 
   test "normalization changes the link destination only, not code, titles or external markdown",
@@ -122,6 +134,97 @@ defmodule RintoPMO.References.WebTest do
     original = "[author][same] and <#{current}>\n" <> rest
     expected = "[author](#{uri} \"tooltip\") and [#{current}](#{uri})\n" <> rest
     assert Web.normalize(original) == expected
+  end
+
+  test "a bare address has one stored form and does not change mixed prose", ctx do
+    tail = """
+
+    `#{ctx.current}`
+
+    ~~~txt
+    #{ctx.stable}
+    ~~~
+
+    #{ctx.current}&revision=123
+    https://other.example.test:8443/r/block/#{String.split(ctx.uri, "/") |> List.last()}
+    """
+
+    expected = "中文 <#{ctx.uri}>. Then [target](#{ctx.uri} 'keep').\n" <> tail
+
+    for url <- [ctx.current, ctx.stable] do
+      assert Web.normalize("中文 #{url}. Then [target](#{url} 'keep').\n" <> tail) == expected
+    end
+
+    assert Web.normalize(expected) == expected
+  end
+
+  test "shared definitions with capped expansions stay intact and all visible prose links converge",
+       ctx do
+    uses = "[one][same] [two][same] [same][] [same]"
+
+    tail =
+      "\n\n![image][same] [unrelated][other]\n\n[same]: #{ctx.current}\n[other]: https://example.com\n"
+
+    normalized = Web.normalize(uses <> tail)
+
+    assert normalized ==
+             "[one](#{ctx.uri}) [two](#{ctx.uri}) [same](#{ctx.uri}) [same](#{ctx.uri})" <> tail
+
+    assert Web.normalize(normalized) == normalized
+  end
+
+  test "a multiline Markdown link preserves its layout and title alongside a definition", ctx do
+    original = "[label\nline](\n  #{ctx.current}\n  'title')\n\n[other]: https://example.com\n"
+    assert Web.normalize(original) == String.replace(original, ctx.current, ctx.uri)
+  end
+
+  test "a linked image and its enclosing link may share the same URL", ctx do
+    label = "![image](#{ctx.current})"
+    title = "Keep [this example](#{ctx.current})"
+    original = ~s{[#{label}](#{ctx.current} "#{title}")}
+    expected = ~s{[#{label}](#{ctx.uri} "#{title}")}
+    assert Web.normalize(original) == expected
+  end
+
+  test "other authored descriptions and prompts normalize without changing metadata", ctx do
+    expected = "Read <#{ctx.uri}>"
+    stable = "Read #{ctx.stable}"
+    current = "Read #{ctx.current}"
+    changed = "Updated " <> expected
+
+    assert {:ok, project} =
+             Projects.create_project(%{name: "Other", slug: "other", description: stable})
+
+    assert project.description == expected
+
+    assert {:ok, %{description: ^changed}} =
+             Projects.update_project(project, %{"description" => "Updated " <> current})
+
+    assert {:ok, actor} =
+             Actors.create_actor(%{
+               kind: :human,
+               name: "Operator",
+               description: current,
+               avatar_url: ctx.stable
+             })
+
+    assert %{description: ^expected, avatar_url: avatar} = actor
+    assert avatar == ctx.stable
+
+    assert {:ok, %{description: ^changed, avatar_url: ^avatar}} =
+             Actors.update_actor(actor, %{description: "Updated " <> stable})
+
+    assert {:ok, shortcut} =
+             PromptShortcuts.create_shortcut(%{
+               label: "Review",
+               resource_type: "document",
+               prompt: current
+             })
+
+    assert shortcut.prompt == expected
+
+    assert {:ok, %{prompt: ^changed}} =
+             PromptShortcuts.update_shortcut(shortcut, %{"prompt" => "Updated " <> stable})
   end
 
   test "the frontend origin must be HTTPS and must not carry URL data" do

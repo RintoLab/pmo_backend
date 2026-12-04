@@ -167,68 +167,87 @@ defmodule RintoPMO.Documents.Markdown do
   @doc "Changes link destinations, not their labels, titles, images or code literals."
   @spec rewrite_links(String.t(), (String.t() -> String.t())) :: String.t()
   def rewrite_links(markdown, rewrite) do
-    with {:ok, document} <- MDEx.parse_document(markdown, @options),
-         replacements when map_size(replacements) > 0 <- link_replacements(document, rewrite) do
-      rewrite_document(document, replacements, markdown)
-    else
-      _unchanged -> markdown
+    case MDEx.parse_document(markdown, @options) do
+      {:ok, document} -> rewrite_document(markdown, document, rewrite, %{})
+      {:error, _reason} -> markdown
     end
   end
 
-  defp link_replacements(document, rewrite) do
-    document
-    |> Enum.flat_map(fn
-      %Link{url: url} -> [url]
-      _node -> []
-    end)
-    |> Enum.uniq()
-    |> Map.new(&{&1, rewrite.(&1)})
-    |> Map.reject(fn {before, after_url} -> before == after_url end)
-  end
-
-  defp rewrite_document(document, replacements, original) do
+  defp rewrite_document(original, document, rewrite, urls) do
     lines = source_lines(original)
-    # A definition requires a closing bracket immediately followed by a colon.
-    # This is a conservative guard, not an attempt to parse definitions: the
-    # AST can omit them, even when the original still has reference-style uses.
-    possible_definition? = String.contains?(original, "]:")
 
-    patches =
-      for %Link{url: url} = link <- document, replacement = replacements[url] do
-        destination_patch(link, replacement, lines)
+    {patches, expected, urls} =
+      Enum.reduce(document, {[], [], urls}, fn
+        %Link{url: url} = link, {patches, expected, urls} ->
+          urls = Map.put_new_lazy(urls, url, fn -> rewrite.(url) end)
+          replacement = Map.fetch!(urls, url)
+
+          case replacement != url && destination_patch(link, replacement, lines, original) do
+            {patch, signature} -> {[patch | patches], [signature | expected], urls}
+            _ -> {patches, [link_signature(link) | expected], urls}
+          end
+
+        _node, acc ->
+          acc
+      end)
+
+    with [_ | _] <- patches,
+         {:ok, updated} <- apply_patches(original, Enum.sort(patches)),
+         {:ok, parsed} <- MDEx.parse_document(updated, @options) do
+      actual = for %Link{} = link <- parsed, do: link_signature(link)
+      # comrak can cap reference expansions based on input length. Converting
+      # a reference use to inline syntax leaves the definition alone and may
+      # reveal more uses. Process those in the same write, never at the cost
+      # of dropping or changing any previously visible link.
+      expected = Enum.reverse(expected)
+
+      cond do
+        expected == actual ->
+          updated
+
+        String.contains?(original, "]:") and subsequence?(expected, actual) ->
+          rewrite_document(updated, parsed, rewrite, urls)
+
+        true ->
+          original
       end
-
-    with true <- Enum.all?(patches, &match?({_, _, _}, &1)),
-         patched <- Enum.reduce(Enum.sort_by(patches, &elem(&1, 0), :desc), original, &patch/2),
-         {:ok, parsed} <- MDEx.parse_document(patched, @options),
-         expected = link_signatures(document, replacements),
-         actual = link_signatures(parsed, %{}),
-         true <- preserved_links?(expected, actual, replacements, possible_definition?) do
-      patched
     else
-      _ when possible_definition? -> original
-      _ -> render_rewritten(document, replacements, original)
+      _ -> original
     end
   end
 
-  # MDEx uses byte columns. Prefer a source edit so blocks that otherwise
-  # store Markdown verbatim don't reformat the prose around a changed link.
-  # The parser remains authoritative when a source position is approximate.
-  defp destination_patch(%Link{sourcepos: pos} = link, replacement, lines) do
-    with %{start: {line, start}, end: {line, last}} when start > 0 <- pos,
-         {offset, text} <- Map.get(lines, line),
-         true <- last >= start and last <= byte_size(text) do
-      source = binary_part(text, start - 1, last - start + 1)
-      source_patch(source, offset + start - 1, link, replacement)
+  # Source positions are byte columns. The destination may be on a later line;
+  # comrak sometimes counts it in the last label line's column. Limit edits to
+  # link spans and reparse to verify their labels, titles and destinations.
+  defp destination_patch(%Link{sourcepos: pos} = link, replacement, lines, original) do
+    with %{start: {line, column}, end: {last_line, last}} when column > 0 and last > 0 <- pos,
+         {offset, length} when column <= length <- Map.get(lines, line),
+         {finish, end_length} <- Map.get(lines, last_line),
+         start = offset + column - 1,
+         stop = source_end(original, finish, last, end_length),
+         true <- stop > start do
+      source = binary_part(original, start, stop - start)
+      source_patch(source, start, link, replacement)
     else
       _ -> nil
+    end
+  end
+
+  defp source_end(_original, finish, last, length) when last <= length, do: finish + last
+
+  defp source_end(original, finish, last, _length) do
+    offset = min(finish + last, byte_size(original))
+
+    case :binary.match(original, "\n", scope: {offset, byte_size(original) - offset}) do
+      {newline, 1} -> newline + 1
+      :nomatch -> byte_size(original)
     end
   end
 
   defp source_patch(source, offset, %Link{url: url} = link, replacement) do
     case inline_destinations(source, url) do
       [{relative, size}] ->
-        {offset + relative, size, replacement}
+        {{offset + relative, size, replacement}, {replacement, label_of(link), link.title}}
 
       [] ->
         explicit_destination(source, offset, link, replacement)
@@ -238,87 +257,92 @@ defmodule RintoPMO.Documents.Markdown do
     end
   end
 
-  # A reference-style link or autolink needs an explicit destination. Render
-  # only the link; adjacent spans and shared link definitions stay intact.
+  # A bare paste has no authored label. Use a canonical autolink so the stable
+  # and address-bar spellings of the same paste also have the same stored text.
+  defp explicit_destination(url, offset, %Link{url: url, title: ""}, replacement) do
+    {{offset, byte_size(url), "<#{replacement}>"}, {replacement, replacement, ""}}
+  end
+
+  # A reference-style link or angle autolink needs an explicit destination.
+  # Render only the link; adjacent spans and shared definitions stay intact.
   defp explicit_destination(source, offset, link, replacement) do
     paragraph = %MDEx.Paragraph{nodes: [%{link | url: replacement}]}
 
     with true <- standalone_label?(source, link.url),
          {:ok, rendered} <- MDEx.to_markdown(%Document{nodes: [paragraph]}, @options) do
-      {offset, byte_size(source), String.trim_trailing(rendered, "\n")}
+      patch = {offset, byte_size(source), String.trim_trailing(rendered, "\n")}
+      {patch, {replacement, label_of(link), link.title}}
     else
       _ -> nil
     end
   end
 
   defp standalone_label?(source, url) do
-    source == url or source == "<#{url}>" or
+    source == "<#{url}>" or
       (String.starts_with?(source, "[") and String.ends_with?(source, "]"))
   end
 
-  defp link_signatures(document, replacements) do
-    for %Link{} = link <- document do
-      {Map.get(replacements, link.url, link.url), label_of(link), link.title}
-    end
-  end
+  defp link_signature(%Link{} = link), do: {link.url, label_of(link), link.title}
 
-  defp preserved_links?(expected, actual, _replacements, false), do: expected == actual
-
-  defp preserved_links?(expected, actual, replacements, true),
-    do: preserves_known_links?(expected, actual, replacements)
-
-  # comrak may cap how often it expands a long reference definition. Turning
-  # its first use into an inline link can reveal another use on reparse. Accept
-  # such additions only for the untouched original URLs, keeping every known
-  # link (with its rewritten URL, label and title) in the same order.
-  defp preserves_known_links?([], [], _replacements), do: true
-
-  defp preserves_known_links?([link | expected], [link | actual], replacements),
-    do: preserves_known_links?(expected, actual, replacements)
-
-  defp preserves_known_links?(expected, [{url, _label, _title} | actual], replacements),
-    do: Map.has_key?(replacements, url) and preserves_known_links?(expected, actual, replacements)
-
-  defp preserves_known_links?(_expected, _actual, _replacements), do: false
+  defp subsequence?([], _actual), do: true
+  defp subsequence?([link | tail], [link | actual]), do: subsequence?(tail, actual)
+  defp subsequence?(expected, [_extra | actual]), do: subsequence?(expected, actual)
+  defp subsequence?(_expected, []), do: false
 
   defp inline_destinations(source, url) do
-    ~r/\]\([ \t]*<?(https:\/\/[^\s<>()]+)(?=>|[ \t]|\))/
+    ~r/\]\([ \t\r\n]*<?(https:\/\/[^\s<>()]+)(?=>|\s|\))/
     |> Regex.scan(source, return: :index, capture: :all_but_first)
     |> List.flatten()
     |> Enum.filter(fn {start, size} -> binary_part(source, start, size) == url end)
+    |> disambiguate_destinations(source)
   end
+
+  defp disambiguate_destinations([_, _ | _] = candidates, source) do
+    # A linked image or the title itself can contain the same URL. Only the
+    # outer destination is followed by the optional title and final paren.
+    Enum.filter(candidates, fn {start, size} ->
+      offset = start + size
+      tail = binary_part(source, offset, byte_size(source) - offset)
+
+      Regex.match?(
+        ~r/\A>?\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\))?\s*\)\z/s,
+        tail
+      )
+    end)
+  end
+
+  defp disambiguate_destinations(candidates, _source), do: candidates
 
   defp source_lines(markdown) do
     {lines, _offset} =
       markdown
-      |> String.split("\n")
+      |> :binary.split("\n", [:global])
       |> Enum.with_index(1)
       |> Enum.map_reduce(0, fn {line, index}, offset ->
-        {{index, {offset, line}}, offset + byte_size(line) + 1}
+        {{index, {offset, byte_size(line)}}, offset + byte_size(line) + 1}
       end)
 
     Map.new(lines)
   end
 
-  defp patch({start, size, replacement}, original) do
-    <<prefix::binary-size(^start), _destination::binary-size(^size), suffix::binary>> = original
-    prefix <> replacement <> suffix
-  end
+  defp apply_patches(original, patches) do
+    Enum.reduce_while(patches, {0, []}, fn {start, size, replacement}, {offset, acc} ->
+      if start >= offset do
+        prefix = binary_part(original, offset, start - offset)
+        {:cont, {start + size, [replacement, prefix | acc]}}
+      else
+        {:halt, :overlap}
+      end
+    end)
+    |> case do
+      {offset, acc} ->
+        {:ok,
+         IO.iodata_to_binary(
+           Enum.reverse(acc, [binary_part(original, offset, byte_size(original) - offset)])
+         )}
 
-  defp render_rewritten(document, replacements, original) do
-    updated =
-      MDEx.Document.update_nodes(document, Link, fn link ->
-        %{link | url: Map.get(replacements, link.url, link.url)}
-      end)
-
-    case MDEx.to_markdown(updated, @options) do
-      {:ok, rendered} ->
-        if String.ends_with?(original, "\n"),
-          do: rendered,
-          else: String.trim_trailing(rendered, "\n")
-
-      {:error, _reason} ->
-        original
+      :overlap ->
+        :error
     end
   end
 
