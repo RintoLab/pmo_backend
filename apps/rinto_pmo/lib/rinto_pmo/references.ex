@@ -17,7 +17,7 @@ defmodule RintoPMO.References do
   One shape, no exceptions:
 
       rinto://project/{slug}        rinto://task/{id}
-      rinto://requirement/{id}      rinto://workset/{id}
+      rinto://requirement/{id}      rinto://draft_book/{id}
       rinto://document/{id}
       rinto://block/{id}            rinto://attachment/{id}
       rinto://annotation/{id}       rinto://proposal/{id}
@@ -104,8 +104,8 @@ defmodule RintoPMO.References do
     "task" => %{key: :id, linkable: true, expandable: true, searchable: true},
     # Requirements are discovered through their list/show APIs, not the vector index.
     "requirement" => %{key: :id, linkable: true, expandable: true, searchable: false},
-    # A workset is a purpose-scoped collection; its notes are read explicitly via workset tools.
-    "workset" => %{key: :id, linkable: true, expandable: false, searchable: false},
+    # A draft book is read as a directory without expanding its notes.
+    "draft_book" => %{key: :id, linkable: true, expandable: true, searchable: false},
 
     # Two types are linkable without a projection of their own, for opposite
     # reasons. An attachment has almost no text -- a filename -- and embedding

@@ -17,6 +17,7 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
       "SECRET_KEY_BASE" => String.duplicate("a", 64),
       "PORT" => "4000",
       "POOL_SIZE" => "10",
+      "RINTO_FRONTEND_ORIGIN" => "https://pmo.example.test",
       "RINTO_PROTOTYPE_PREVIEW_ORIGIN" => "",
       "RINTO_INBOUND_WEBHOOK_ORIGIN" => ""
     }

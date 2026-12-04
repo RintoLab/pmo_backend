@@ -16,6 +16,19 @@ defmodule RintoPMOWeb.Router do
     get "/notify/:id", NotifyController, :show
   end
 
+  pipeline :reference_no_store do
+    plug :put_reference_cache_control
+  end
+
+  scope "/api/v1/references", RintoPMOWeb.V1 do
+    # Include the header on refusals from :api as well as on successful targets.
+    pipe_through [:reference_no_store, :api]
+    get "/target/:type/:id", ReferenceController, :target
+  end
+
+  defp put_reference_cache_control(conn, _opts),
+    do: Plug.Conn.put_resp_header(conn, "cache-control", "no-store")
+
   pipeline :mcp_token_management do
     plug RintoPMOWeb.Plugs.CredentialIngress, :require_management
     plug :accepts, ["json"]

@@ -1,0 +1,65 @@
+{
+  "origin": "https://pmo.example.test:8443",
+  "cases": [
+    {
+      "type": "document",
+      "id": "01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10",
+      "label": "文档",
+      "uri": "rinto://document/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10",
+      "web_url": "https://pmo.example.test:8443/r/document/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10",
+      "location": "/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10",
+      "current_url": "https://pmo.example.test:8443/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10",
+      "requires_tool": "tool:doc_show"
+    },
+    {
+      "type": "block",
+      "id": "01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c11",
+      "label": "文档块",
+      "uri": "rinto://block/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c11",
+      "web_url": "https://pmo.example.test:8443/r/block/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c11",
+      "location": "/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10?block=01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c11",
+      "current_url": "https://pmo.example.test:8443/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10?block=01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c11",
+      "requires_tool": "tool:doc_show"
+    },
+    {
+      "type": "annotation",
+      "id": "01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c12",
+      "label": "批注",
+      "uri": "rinto://annotation/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c12",
+      "web_url": "https://pmo.example.test:8443/r/annotation/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c12",
+      "location": "/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10?annotation=01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c12",
+      "current_url": "https://pmo.example.test:8443/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10?annotation=01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c12",
+      "requires_tool": "tool:doc_annotation"
+    },
+    {
+      "type": "proposal",
+      "id": "01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c13",
+      "label": "修改提案",
+      "uri": "rinto://proposal/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c13",
+      "web_url": "https://pmo.example.test:8443/r/proposal/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c13",
+      "location": "/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10/proposals/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c13",
+      "current_url": "https://pmo.example.test:8443/documents/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c10/proposals/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c13",
+      "requires_tool": "tool:doc_proposal"
+    },
+    {
+      "type": "requirement",
+      "id": "01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c14",
+      "label": "需求",
+      "uri": "rinto://requirement/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c14",
+      "web_url": "https://pmo.example.test:8443/r/requirement/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c14",
+      "location": "/requirements/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c14",
+      "current_url": "https://pmo.example.test:8443/requirements/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c14",
+      "requires_tool": "tool:requirement_show"
+    },
+    {
+      "type": "draft_book",
+      "id": "01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c15",
+      "label": "草稿本",
+      "uri": "rinto://draft_book/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c15",
+      "web_url": "https://pmo.example.test:8443/r/draft_book/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c15",
+      "location": "/draft-books/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c15",
+      "current_url": "https://pmo.example.test:8443/draft-books/01936f2a-1c4e-7c3a-9f1b-2d4e6a8b0c15",
+      "requires_tool": "tool:workset_show"
+    }
+  ]
+}

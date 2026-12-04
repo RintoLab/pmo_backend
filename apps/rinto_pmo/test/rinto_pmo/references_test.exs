@@ -18,7 +18,7 @@ defmodule RintoPMO.ReferencesTest do
         "rinto://proposal/#{@id}",
         "rinto://task/#{@id}",
         "rinto://requirement/#{@id}",
-        "rinto://workset/#{@id}",
+        "rinto://draft_book/#{@id}",
         "rinto://conversation/#{@id}",
         "rinto://attachment/#{@id}"
       ]
@@ -67,7 +67,7 @@ defmodule RintoPMO.ReferencesTest do
     test "rejects a known type whose key is not shaped like its identifier" do
       assert References.parse("rinto://task/not-a-uuid") == :error
       assert References.parse("rinto://requirement/not-a-uuid") == :error
-      assert References.parse("rinto://workset/not-a-uuid") == :error
+      assert References.parse("rinto://draft_book/not-a-uuid") == :error
       assert References.parse("rinto://project/not a slug") == :error
     end
   end
@@ -102,7 +102,7 @@ defmodule RintoPMO.ReferencesTest do
 
   describe "types/0" do
     test "every linkable type is searchable, apart from types without a vector projection" do
-      unsearchable = ["proposal", "attachment", "requirement", "workset"]
+      unsearchable = ["proposal", "attachment", "requirement", "draft_book"]
 
       for {type, capabilities} <- References.types(),
           capabilities.linkable,
@@ -119,12 +119,14 @@ defmodule RintoPMO.ReferencesTest do
       refute Map.has_key?(References.types(), "conversation")
     end
 
-    test "worksets are addressable without expanding their temporary documents" do
-      assert {:ok, reference} = References.parse("rinto://workset/#{@id}")
+    test "draft books are addressable and old workset references have no alias" do
+      assert {:ok, reference} = References.parse("rinto://draft_book/#{@id}")
       assert References.linkable?(reference)
       assert References.id(reference) == @id
-      refute References.expandable?(reference)
+      assert References.expandable?(reference)
       refute References.searchable?(reference)
+      assert {:ok, old_reference} = References.parse("rinto://workset/#{@id}")
+      refute References.linkable?(old_reference)
     end
   end
 

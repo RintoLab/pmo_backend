@@ -53,6 +53,9 @@ defmodule RintoPMOWeb.ErrorJSON do
       {422, "The complete result exceeds the transfer budget. Narrow the filters."},
     task_not_yours: {403, "The task is assigned to someone else."},
     not_found: {404, "The requested resource was not found."},
+    not_convertible: {422, "This input cannot identify one supported PMO resource without loss."},
+    reference_read_forbidden: {403, "The credential cannot access this resource type."},
+    reference_origin_not_configured: {503, "The PMO frontend HTTPS origin is not configured."},
     # An id that names nothing, or names something in another document. A 404
     # rather than a validation error: the request is well formed and the thing
     # it asks for is simply not there.

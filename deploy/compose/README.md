@@ -79,7 +79,7 @@ dc config -q &&
 ## 配置、密钥与磁盘
 
 1. 将 `deploy/compose/deploy.env.example` 复制为部署目录中的 `deploy.env`，填写两个**已验证且不可变**的镜像引用（推荐 `registry/path@sha256:…`）。记录成对的前后端 Git SHA、镜像 digest、配置版本和备份位置。正常应用不需要访问镜像仓库的凭据。
-2. `PMO_BACKEND_ENV` 是主机上的受限文件（部署用户可读、0600），不是构建参数。从当前受保护的配置源（原生部署为 `/etc/pmo_backend/env`）交付 `KEY=value`，无 `export`、引号或 shell 展开；美元符号按字面保留。保留 `DATABASE_URL`、`SECRET_KEY_BASE`、`RINTO_TOKEN`；如果原来设置了 `RINTO_WEBHOOK_SECRET_KEY_BASE`，沿用原值。保持 PHX_HOST 为 API/MCP 域名、BROWSER_ORIGINS 为允许的浏览器 origin。核对原有 AI、Multica、webhook 与连接池等配置，见 `config/runtime.exs`、`deploy/nacos-config.example.env`。不要打印 `docker compose config` 渲染结果、容器 env 或将其附在工单中；Docker 管理员可以读取容器凭据。
+2. `PMO_BACKEND_ENV` 是主机上的受限文件（部署用户可读、0600），不是构建参数。从当前受保护的配置源（原生部署为 `/etc/pmo_backend/env`）交付 `KEY=value`，无 `export`、引号或 shell 展开；美元符号按字面保留。保留 `DATABASE_URL`、`SECRET_KEY_BASE`、`RINTO_TOKEN`；如果原来设置了 `RINTO_WEBHOOK_SECRET_KEY_BASE`，沿用原值。保持 PHX_HOST 为 API/MCP 域名、BROWSER_ORIGINS 为允许的浏览器 origin。设置 `RINTO_FRONTEND_ORIGIN` 为公开的 HTTPS 前端 origin，供[稳定资源链接](../stable-references.md)使用。核对原有 AI、Multica、webhook 与连接池等配置，见 `config/runtime.exs`、`deploy/nacos-config.example.env`。不要打印 `docker compose config` 渲染结果、容器 env 或将其附在工单中；Docker 管理员可以读取容器凭据。
 3. `DATABASE_URL` 必须**从容器内可达**，不能沿用指向容器自身的 `localhost`；检查 DNS、TLS、pg_hba 和角色权限。数据库须预先存在并能使用所需扩展。在后端 env 设置 `RINTO_S3_ENDPOINT`（支持 path-style 的 HTTP(S) 服务地址，不含桶名）、`RINTO_S3_REGION`、`RINTO_S3_BUCKET`、`RINTO_S3_ACCESS_KEY_ID`、`RINTO_S3_SECRET_ACCESS_KEY`。预建私有桶，仅授权后端对 `attachments/*` 读、写和删除。切换不迁移旧附件，也不会自动清空历史记录或文件。MCP 签发地址在生产环境必须是 HTTPS，未设置 `RINTO_S3_DOWNLOAD_ENDPOINT` 时回退到内部端点。内部端点使用 HTTP 或客户端无法访问时，须另配客户端可访问的同桶 path-style HTTPS 下载地址；代理须保留签名请求的 Host、路径及查询串。代理不得缓存 MCP 下载换链响应或记录签名查询串。
 4. 新部署不挂载飞书密钥。若库里已有旧 bot 或扫码会话，在常规数据库准备后、启动应用前，执行[飞书凭据离线转换及验证](../notify-relay.md#已有飞书凭据升级与回退-rinto-75)。原密钥只在一次性命令中挂载，留存受限备份。镜像已带 Node 和锁定的监听器 SDK。开放可信入口前确认外部不能访问通知路径。
 5. 从 `deploy/compose/frontend.env.example` 单独准备 `frontend.env`（部署用户可读、0600）。和后端一样，使用 raw `KEY=value`：不加 `export`、引号或 shell 展开。`web` **只读取这一份 env**。使用支持新契约的前端镜像（RINTO-76 或更新）：镜像启动时按白名单生成浏览器读取的 `/config.json`，不手写或挂载 JS/JSON。只设置实际需要的 `RESOURCE_LINK_ALLOWED_HOSTS`（逗号分隔的 hostname）和已提供给受信浏览器的 `API_TOKEN`（如无需鉴权则留空）；API `/api/v1` 和 WebSocket `/socket` 默认同源。JSON 对原入口的访问者可见，不能放私密后端 env 或任何数据库、Multica、AI、通知凭据。迁移时仅从经核对的旧浏览器配置保留原允许域名及现有浏览器令牌；若旧站需要跨源地址或不能保持同一访问边界，先停止切换，不放宽入口权限。
@@ -106,7 +106,9 @@ dc config -q &&
    # 环境文件路径按实际的 PMO_BACKEND_ENV 替换。
    dc config -q &&
      dc pull &&
-     bash deploy/validate_env.sh /etc/pmo-compose/backend.env DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN &&
+     bash deploy/validate_env.sh /etc/pmo-compose/backend.env \
+       DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_FRONTEND_ORIGIN \
+       RINTO_S3_ENDPOINT RINTO_S3_REGION RINTO_S3_BUCKET RINTO_S3_ACCESS_KEY_ID RINTO_S3_SECRET_ACCESS_KEY &&
      dc run --rm --no-deps -T api sh -s < deploy/compose/prepare-db.sh
    ```
 
