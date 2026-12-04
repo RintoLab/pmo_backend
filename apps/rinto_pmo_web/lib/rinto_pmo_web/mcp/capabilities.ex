@@ -1,14 +1,27 @@
 defmodule RintoPMOWeb.MCP.Capabilities do
-  @moduledoc "Canonical grant keys and the web management view of the combined MCP registration."
+  @moduledoc "MCP publication, canonical grant checks and the web management catalog."
 
   alias FastestMCP.Components.{Prompt, Resource, ResourceTemplate, Tool}
-  alias RintoPMOWeb.MCP.{HabitPrompts, ReviewTools, Servers}
+  alias RintoPMOWeb.MCP.{ReviewTools, Servers}
 
-  @doc "Filters business components by grant; preserves authenticated, text-only RINTO-91 guidance."
-  def filter(%Prompt{name: name} = prompt, %{context: %{auth: %{credential_id: _}}}, _aliases) do
-    if HabitPrompts.guidance?(name), do: prompt
+  @doc "Keeps only explicitly published identities in the server's runtime registry."
+  @spec publish(FastestMCP.Server.t(), [String.t()]) :: FastestMCP.Server.t()
+  def publish(server, identities) do
+    published = MapSet.new(identities)
+
+    # A provider can resolve components outside the static registry; it must not
+    # bypass explicit publication. The combined server uses direct registrations.
+    Enum.reduce([:tools, :resources, :resource_templates, :prompts], %{server | providers: []}, fn
+      family, acc ->
+        Map.update!(
+          acc,
+          family,
+          &Enum.filter(&1, fn component -> key(component, %{}) in published end)
+        )
+    end)
   end
 
+  @doc "Filters already-published business components by the current credential grant."
   def filter(component, %{context: context}, aliases) do
     with key when is_binary(key) <- key(component, aliases),
          true <- key in context.capabilities do
@@ -24,6 +37,7 @@ defmodule RintoPMOWeb.MCP.Capabilities do
     with {:ok, done} <- next.(operation) do
       empty =
         for {kind, []} <- [
+              {"tools", server.tools},
               {"resources", server.resources ++ server.resource_templates},
               {"prompts", server.prompts}
             ],
@@ -38,12 +52,15 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   @doc "Returns grantable capabilities from the same registration used by the combined server."
   def catalog(server \\ Servers.All.server([])) do
     aliases = ReviewTools.aliases()
+    tools = Enum.filter(server.tools, &visible?/1)
+    names = MapSet.new(tools, & &1.name)
+    published_aliases = Map.filter(aliases, fn {name, _canonical} -> name in names end)
 
     %{
       tools:
-        server.tools
+        tools
         |> Enum.reject(&Map.has_key?(aliases, &1.name))
-        |> entries(aliases),
+        |> entries(published_aliases),
       resources: entries(server.resources, %{}),
       resource_templates: entries(server.resource_templates, %{})
     }
@@ -65,7 +82,7 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
   defp entries(components, aliases) do
     components
-    |> Enum.filter(&(&1.enabled and :model in &1.visibility))
+    |> Enum.filter(&visible?/1)
     |> Enum.map(fn component ->
       %{
         key: key(component, aliases),
@@ -79,7 +96,10 @@ defmodule RintoPMOWeb.MCP.Capabilities do
     |> Enum.sort_by(& &1.key)
   end
 
+  defp visible?(component), do: component.enabled and :model in component.visibility
+
   defp key(%Tool{name: name}, aliases), do: "tool:" <> Map.get(aliases, name, name)
+  defp key(%Prompt{name: name}, _aliases), do: "prompt:" <> name
   defp key(%Resource{uri: uri}, _aliases), do: "resource:" <> uri
 
   defp key(%ResourceTemplate{uri_template: template}, _aliases),

@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     Reviews
   }
 
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
 

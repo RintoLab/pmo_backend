@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock, Projects, ProjectsMock}
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
 

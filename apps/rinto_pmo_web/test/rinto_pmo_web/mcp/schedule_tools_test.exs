@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.MCP.ScheduleToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.Calendar
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
 

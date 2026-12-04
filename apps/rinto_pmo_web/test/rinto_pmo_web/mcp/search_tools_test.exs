@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.MCP.SearchToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.SearchMock
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
 

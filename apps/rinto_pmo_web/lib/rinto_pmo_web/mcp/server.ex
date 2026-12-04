@@ -1,21 +1,10 @@
 defmodule RintoPMOWeb.MCP.Server do
   @moduledoc """
-  Builds the combined MCP server.
+  Builds the combined MCP server and retains the internal business definitions.
 
-  Tools for agents, including directly editable cross-session review notes.
-  They call the contexts the REST controllers call and render with the same
-  JSON views, so an answer here is the answer `/api/v1` would give.
-
-  The server at `/mcp` registers every tool and guide. Credential grants
-  determine which tools a caller can discover and call.
-
-  The `guide` tool serves the workflow guides: the server instructions list them, and a client reads one
-  when it needs it. Nothing has to be installed on the client, and a guide can
-  never describe a tool its server does not have -- both ship in one release.
-
-  Handlers are remote calls, so a code reload reaches them. Changing which
-  tools exist, or their schemas, still needs a restart: the definition runs
-  once, when the server process starts.
+  The `/mcp` registry contains only explicitly published components. The
+  existing per-request credential check still applies to those components.
+  Changes to publication or definitions require a restart.
   """
 
   alias RintoPMOWeb.MCP.ActorTools
@@ -36,16 +25,23 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.TaskTools
   alias RintoPMOWeb.MCP.WorksetTools
 
-  @doc "Builds the combined registry for `RintoPMOWeb.MCP.Servers.All`."
+  # Exact protocol identities (not canonical token grant aliases). New definitions
+  # stay private until an approved release explicitly adds their identities here.
+  @published []
+
+  @doc "Builds the public registry for the combined MCP endpoint."
   @spec build(module(), keyword()) :: FastestMCP.Server.t()
-  def build(module, opts) do
+  def build(module, opts), do: module |> definition(opts) |> Capabilities.publish(@published)
+
+  @doc false
+  @spec definition(module(), keyword()) :: FastestMCP.Server.t()
+  def definition(module, opts) do
     aliases = ReviewTools.aliases()
 
     opts
     |> Keyword.put_new(:metadata, %{
-      title: "Rinto (all toolsets)",
-      version: Application.spec(:rinto_pmo_web, :vsn) |> to_string(),
-      instructions: Guides.instructions()
+      title: "Rinto PMO",
+      version: Application.spec(:rinto_pmo_web, :vsn) |> to_string()
     })
     # A crash's message can carry a query or a path; the model gets a generic
     # one. Refusals from the domain are results, not crashes, and keep their

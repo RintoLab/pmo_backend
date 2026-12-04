@@ -4,8 +4,8 @@ defmodule RintoPMOWeb.MCP.ActorToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.ActorsMock
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCP.Reply
-  alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.V1.ActorJSON
 
   describe "actor_list" do

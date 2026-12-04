@@ -48,6 +48,43 @@ defmodule RintoPMOWeb.MCP.CredentialResourcesTest do
     assert_hidden(@exact, old)
   end
 
+  test "publication denies registered resource and template reads even with stored grants",
+       %{current_actor: human} do
+    agent = insert(:multica_agent)
+    keys = ["resource:" <> @exact, "resource_template:" <> @template, "prompt:fixture_prompt"]
+    {:ok, _, token} = MCPCredentials.issue(human, agent.id, keys)
+    start_supervised!({ResourceFixtureServer, published: []})
+
+    assert %{tools: [], resources: [], resource_templates: []} =
+             Capabilities.catalog(ResourceFixtureServer.server(published: []))
+
+    assert {:ok, []} = FastestMCP.list_tools(ResourceFixtureServer, auth(token))
+    assert {:ok, []} = FastestMCP.list_resources(ResourceFixtureServer, auth(token))
+    assert {:ok, []} = FastestMCP.list_resource_templates(ResourceFixtureServer, auth(token))
+    assert {:ok, []} = FastestMCP.list_prompts(ResourceFixtureServer, auth(token))
+    assert_hidden(@exact, token)
+    assert_hidden(@resolved, token)
+
+    assert {:error, %FastestMCP.Error{code: :not_found}} =
+             FastestMCP.render_prompt(ResourceFixtureServer, "fixture_prompt", %{}, auth(token))
+  end
+
+  test "selective publication still requires the token grant", %{current_actor: human} do
+    agent = insert(:multica_agent)
+    key = "resource_template:" <> @template
+    {:ok, _, allowed} = MCPCredentials.issue(human, agent.id, [key])
+    {:ok, _, ungranted} = MCPCredentials.issue(human, agent.id, ["resource:" <> @exact])
+    start_supervised!({ResourceFixtureServer, published: [key]})
+
+    assert {:ok, [%{uri_template: @template}]} =
+             FastestMCP.list_resource_templates(ResourceFixtureServer, auth(allowed))
+
+    assert {:ok, _} = FastestMCP.read_resource(ResourceFixtureServer, @resolved, auth(allowed))
+    assert {:ok, []} = FastestMCP.list_resource_templates(ResourceFixtureServer, auth(ungranted))
+    assert_hidden(@resolved, ungranted)
+    assert_hidden(@exact, ungranted)
+  end
+
   defp assert_hidden(uri, token) do
     assert {:error, %FastestMCP.Error{code: code}} =
              FastestMCP.read_resource(ResourceFixtureServer, uri, auth(token))

@@ -6,7 +6,7 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
   alias RintoPMO.DocumentsMock
   alias RintoPMO.ProjectsMock
   alias RintoPMO.TasksMock
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
 

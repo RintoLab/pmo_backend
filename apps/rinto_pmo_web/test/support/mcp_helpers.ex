@@ -8,7 +8,7 @@ defmodule RintoPMOWeb.MCPHelpers do
 
   alias FastestMCP.Tools.Result
   alias RintoPMO.MCPCredentials
-  alias RintoPMOWeb.MCP.Capabilities
+  alias RintoPMOWeb.MCP.{Capabilities, FixtureServer}
 
   defmacro __using__(options) do
     quote do
@@ -16,7 +16,7 @@ defmodule RintoPMOWeb.MCPHelpers do
 
       setup %{conn: conn, current_actor: human} do
         agent = insert(:multica_agent)
-        keys = Enum.map(Capabilities.catalog().tools, & &1.key)
+        keys = RintoPMOWeb.MCPHelpers.fixture_keys()
         {:ok, _credential, token} = MCPCredentials.issue(human, agent.id, keys)
         Process.put({RintoPMOWeb.MCPHelpers, :token}, token)
 
@@ -26,6 +26,12 @@ defmodule RintoPMOWeb.MCPHelpers do
          human_actor: human}
       end
     end
+  end
+
+  def fixture_keys do
+    server = FixtureServer.server([])
+    tool_keys = Enum.map(Capabilities.catalog(server).tools, & &1.key)
+    tool_keys ++ Enum.map(server.prompts, &("prompt:" <> &1.name))
   end
 
   def mcp_authenticate(conn) do

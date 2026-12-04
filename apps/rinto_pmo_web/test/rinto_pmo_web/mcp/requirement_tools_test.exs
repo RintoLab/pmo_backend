@@ -8,7 +8,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   alias RintoPMO.Projects
   alias RintoPMO.ProjectsMock
   alias RintoPMO.Requirements
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
 

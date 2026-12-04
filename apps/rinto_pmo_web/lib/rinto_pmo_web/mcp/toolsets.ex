@@ -2,8 +2,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @moduledoc """
   Tool classification and registry for the combined MCP server at `/mcp`.
 
-  The combined server registers the union of all toolsets. These categories
-  organize the tools; only credential grants determine access.
+  The combined server definition includes the union of all toolsets. These
+  categories organize the implementation, not public exposure or token grants.
 
   Each tool's definition lives beside its implementation. This table keeps
   tool membership and the guide text in sync. Tests check that every defined

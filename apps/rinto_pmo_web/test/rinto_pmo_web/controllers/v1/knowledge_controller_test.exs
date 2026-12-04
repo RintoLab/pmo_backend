@@ -8,7 +8,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   alias RintoPMO.Knowledge.{FactIndex, FactRevision}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   test "MCP registration is idempotent and Web projects the independent archive and confirmation axes",
        %{current_actor: agent} do

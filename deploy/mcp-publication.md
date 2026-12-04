@@ -1,0 +1,119 @@
+# RINTO-132 · PMO MCP 暂停发布与恢复手册
+
+## 当前行为
+
+`/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。默认没有公开业务组件；现代客户端发现不到工具、资源、模板、Prompt，旧客户端不会协商这些能力。知道旧名称或 URI（包括缓存的工具定义）也不能执行。业务 agent 需暂停依赖 PMO MCP 的步骤，不应把空目录当作 token 失效或自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
+
+凭据管理保留查看、撤销和空授权签发；签发目录没有可选业务能力，也拒绝旧 key 作为新签发输入。既有凭据及存储授权原样保留，显示历史范围不代表它当前可用。停止发布不改变凭据归属、状态、actor 校验或共享已有的业务权限规则。
+
+## 逐 scope 恢复（本单不执行）
+
+1. 在对应工单核对业务语义、既有作用域与风险；选定允许公开的**确切协议身份**，才在 `server.ex` 的 `@published` 加入 `tool:<name>`、`resource:<uri>` 或 `resource_template:<uri_template>`。放回规范工具不自动放回别名；如批准别名，与其规范工具一并发布，仍使用同一原授权 key。发布目录来自筛选后的注册表，不是一份独立的签发清单。
+2. 放回不是授权。RPC 只向发布且被当前 token 原有 grant 授权的组件分发。已撤销、不可用的 actor 或原未授予该 action 的 token 不会获权；已空授权签发的 token 不会自动升权。两个历史 guidance Prompt 也不再有“只要认证即可取”的旁路；若恢复，需先批准 `prompt:<name>` 的授权和签发契约（本单不增加 Prompt 签发入口）。恢复 `guide` 或提示内容前，先核查它是否引用仍隐藏的行为；不要直接把旧指南摘要放回握手。
+3. 在隔离环境对同一 scope 分别测已授权、未授权和已撤销的凭据，包括直接旧名调用、URI 读取和业务不变量；重新启动服务后用新会话重新发现，通过审批再上线。
+
+如某一 scope 的恢复需要回退，撤回对应发布条目并重新启动所有实例，客户端重新连线；不修改授权记录，不下迁移。若要回退整次暂停并恢复本次以前的对外可见性，需 Kenton 明确批准（包括旧 guidance Prompt 行为），再回退本变更并重新启动所有实例；不要回退 RINTO-90 的逐请求认证或撤销记录，也不要在只想保持全隐藏时回退到旧全量注册版本。
+
+## 隐藏前源码索引
+
+附件的静态快照为后端 `origin/main@562bb110a6a5a9751a27aadfbd0fcbe253a6ce4b`。当前实施基线为 `origin/main@fa65a1a542c5e2eafc7c4e7377afe088719b456f`：RINTO-129（PR #45）增加 `bind_requirement_issue`，同样不发布；RINTO-130（PR #46）更新正文引用处理，不改变注册。本索引以当前基线为准，可据该提交还原签名、说明、处理逻辑与测试，不代表线上探测结果。
+
+历史组合入口 `/mcp`。下列文件均相对 `apps/rinto_pmo_web/lib/rinto_pmo_web/mcp/`。以 `server.ex` 的注册链和 `toolsets.ex` 名称并集取证：104 个工具名（含 12 个 review 兼容名），另有 2 个 Prompt；注册链未发现协议 Resource / Resource Template。指南是工具，不是第三个 Prompt。权限过滤与签发目录在 `capabilities.ex`；历史上认证后的 guidance Prompt 有独立路径（本次暂停不保留该旁路）。集成测试在 `apps/rinto_pmo_web/test/rinto_pmo_web/mcp/`。这里的 scope 是逐组审议的工作单元，不改变 token 的既有 action key。
+
+### 指南 · guide
+
+实现：`guides.ex`。
+
+`guide`
+
+### 执行者 · actor
+
+实现：`actor_tools.ex`。
+
+`actor_list`
+
+### 附件 · attachment
+
+实现：`attachment_tools.ex`。
+
+`attachment_download_url`、`attachment_upload`
+
+### 项目 · project
+
+实现：`project_tools.ex`。
+
+`project_list`、`project_show`
+
+### 需求 · requirement
+
+实现：`requirement_tools.ex`。RINTO-129 新增需求与 Multica issue 绑定。
+
+`bind_requirement_issue`、`requirement_create`、`requirement_list`、`requirement_show`、`requirement_update`
+
+### 草稿本 · workset
+
+实现：`workset_tools.ex`、`review_tools.ex`。旧别名和正式工具分别决定，不能随正式名自动放开。
+
+`review_archive`、`review_create`、`review_document_create`、`review_document_list`、`review_document_revision`、`review_document_revisions`、`review_document_show`、`review_document_update`、`review_list`、`review_restore`、`review_show`、`review_update`、`workset_archive`、`workset_create`、`workset_document_create`、`workset_document_list`、`workset_document_revision`、`workset_document_revisions`、`workset_document_show`、`workset_document_update`、`workset_list`、`workset_restore`、`workset_show`、`workset_update`
+
+### 任务 · task
+
+实现：`task_tools.ex`。
+
+`task_assign`、`task_cancel`、`task_claim`、`task_complete`、`task_create`、`task_delete`、`task_list`、`task_release`、`task_reopen`、`task_show`、`task_start`、`task_stats`、`task_sync`、`task_update`
+
+### 正式文档 · document
+
+实现：`document_tools.ex`。包含正文、提案及批注。
+
+`doc_annotate`、`doc_annotation`、`doc_annotation_reply`、`doc_annotations`、`doc_backlinks`、`doc_classify`、`doc_contentions`、`doc_create`、`doc_list`、`doc_proposal`、`doc_proposals`、`doc_propose`、`doc_show`
+
+### 资源引用 · reference
+
+实现：`reference_tools.ex`。检查跨类型读取与目标资源未放回时的边界。
+
+`reference_read`、`reference_resolve`
+
+### 语义搜索 · search
+
+实现：`search_tools.ex`。明确目标类型及结果可见性。
+
+`search`
+
+### 计划分析 · schedule
+
+实现：`schedule_tools.ex`。
+
+`calibration`、`history`、`schedule`
+
+### 后台作业 · job
+
+实现：`job_tools.ex`。
+
+`job_show`
+
+### 标签目录 · label
+
+实现：`knowledge_tools.ex`。资源到标签的绑定归相应资源工单。
+
+`label_cleanup`、`label_create`、`label_list`
+
+### 习惯 · habit
+
+实现：`knowledge_tools.ex`、`habit_prompts.ex`。包括 Prompt `review_habit_candidates`。
+
+`habit_archive`、`habit_confirm`、`habit_label_bind`、`habit_label_list`、`habit_label_unbind`、`habit_list`、`habit_register`、`habit_search`、`habit_show`、`habit_skill_read`、`habit_update`
+
+### 技能 · skill
+
+实现：`knowledge_tools.ex`、`habit_prompts.ex`。包括 Prompt `prepare_skill`。
+
+`skill_confirm`、`skill_label_bind`、`skill_label_list`、`skill_label_unbind`、`skill_list`、`skill_review_source`、`skill_show`、`skill_submit`、`skill_update`
+
+### 事实 · fact
+
+实现：`knowledge_tools.ex`。
+
+`fact_archive`、`fact_confirm`、`fact_label_bind`、`fact_label_list`、`fact_label_unbind`、`fact_list`、`fact_propose_correction`、`fact_register`、`fact_retry_embedding`、`fact_search`、`fact_show`、`fact_skill_read`
+
+后续每次放回须在子单记录旧名/实现 → 保留、修订或继续隐藏 → 新契约、测试、放行决定和交付版本。索引记录“已实现”，不等于“已开放”。
