@@ -338,26 +338,10 @@ defmodule RintoPMOWeb.Router do
   # Outside the `:api` pipeline on purpose: `:accepts ["json"]` would refuse the
   # event streams an MCP client may open, and `ActorToken` halts with its own
   # 401, hiding the `WWW-Authenticate` challenge MCP clients look for. The
-  # servers use the fresh request grant projected by CredentialIngress.
-  #
-  # One address per toolset, and the combined one under its own name rather
-  # than at bare `/mcp`: `forward` matches by prefix, so a bare mount would
-  # depend on declaration order to avoid swallowing the others.
-  scope "/mcp" do
-    forward "/architect", RintoPMOWeb.MCP.Servers.Architect,
-      auth_assigns: [:mcp_authorization],
-      allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
-
-    forward "/pm", RintoPMOWeb.MCP.Servers.ProductManager,
-      auth_assigns: [:mcp_authorization],
-      allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
-
-    forward "/dev", RintoPMOWeb.MCP.Servers.Developer,
-      auth_assigns: [:mcp_authorization],
-      allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
-
-    forward "/all", RintoPMOWeb.MCP.Servers.All,
-      auth_assigns: [:mcp_authorization],
-      allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
-  end
+  # server uses the fresh request grant projected by CredentialIngress. Match
+  # the path exactly rather than forwarding the retired toolset subpaths.
+  match :*, "/mcp", RintoPMOWeb.MCP.Servers.All,
+    path: "/mcp",
+    auth_assigns: [:mcp_authorization],
+    allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
 end

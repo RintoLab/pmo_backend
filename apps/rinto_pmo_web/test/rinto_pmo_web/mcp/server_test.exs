@@ -125,92 +125,71 @@ defmodule RintoPMOWeb.MCP.ServerTest do
     end
   end
 
-  # Through the router and the endpoint, as a client reaches it: the host
-  # check, the challenge on a missing token, and each address's own list.
+  # Through the router and the endpoint, as a client reaches it.
   describe "over HTTP" do
-    for toolset <- Toolsets.toolsets() do
-      test "#{toolset} serves its own tools and guides at its own address", %{conn: conn} do
-        toolset = unquote(toolset)
+    test "serves the combined registry and all guides at /mcp", %{conn: conn} do
+      conn = mcp_request(conn, "/mcp", "tools/list")
+      assert %{"result" => %{"tools" => tools}} = json_response(conn, 200)
+      assert Enum.sort(Enum.map(tools, & &1["name"])) == Toolsets.names(:all)
 
-        conn = mcp_request(conn, Toolsets.path(toolset), "tools/list")
-        assert %{"result" => %{"tools" => tools}} = json_response(conn, 200)
+      conn = build_conn() |> mcp_authenticate() |> mcp_request("/mcp", "server/discover")
+      assert %{"result" => %{"instructions" => instructions}} = json_response(conn, 200)
 
-        assert Enum.sort(Enum.map(tools, & &1["name"])) == Toolsets.names(toolset)
-
-        conn =
-          mcp_request(
-            build_conn() |> mcp_authenticate(),
-            Toolsets.path(toolset),
-            "server/discover"
-          )
-
-        assert %{"result" => result} = json_response(conn, 200)
-        instructions = result["instructions"]
-
-        for name <- Guides.names(toolset) do
-          assert instructions =~ "- #{name}: "
-        end
-
-        for name <- Guides.all_names() -- Guides.names(toolset) do
-          refute instructions =~ "- #{name}: "
-        end
+      for name <- Guides.all_names() do
+        assert instructions =~ "- #{name}: "
       end
     end
 
-    for toolset <- Toolsets.toolsets() do
-      test "#{toolset} advertises and serves both habit prompts and the lifecycle guide", %{
-        conn: conn
-      } do
-        path = Toolsets.path(unquote(toolset))
+    test "advertises and serves both habit prompts and the lifecycle guide", %{conn: conn} do
+      path = "/mcp"
 
-        assert %{"result" => %{"capabilities" => %{"prompts" => %{}}}} =
-                 conn |> mcp_request(path, "server/discover") |> json_response(200)
+      assert %{"result" => %{"capabilities" => %{"prompts" => %{}}}} =
+               conn |> mcp_request(path, "server/discover") |> json_response(200)
 
-        assert %{"result" => %{"prompts" => prompts}} =
-                 conn |> mcp_request(path, "prompts/list") |> json_response(200)
+      assert %{"result" => %{"prompts" => prompts}} =
+               conn |> mcp_request(path, "prompts/list") |> json_response(200)
 
-        habit_id = UUIDv7.generate()
+      habit_id = UUIDv7.generate()
 
-        for {name, arg, value, instruction} <- [
-              {"review_habit_candidates", "source", "RINTO-91 comment", "registered_via.source"},
-              {"prepare_skill", "habit_ids", habit_id, "未覆盖"}
-            ] do
-          assert %{"arguments" => [%{"name" => ^arg, "required" => true}]} =
-                   Enum.find(prompts, &(&1["name"] == name))
+      for {name, arg, value, instruction} <- [
+            {"review_habit_candidates", "source", "RINTO-91 comment", "registered_via.source"},
+            {"prepare_skill", "habit_ids", habit_id, "未覆盖"}
+          ] do
+        assert %{"arguments" => [%{"name" => ^arg, "required" => true}]} =
+                 Enum.find(prompts, &(&1["name"] == name))
 
-          assert %{"result" => %{"messages" => [message]}} =
-                   conn
-                   |> mcp_request(path, "prompts/get", %{
-                     "name" => name,
-                     "arguments" => %{arg => value}
-                   })
-                   |> json_response(200)
+        assert %{"result" => %{"messages" => [message]}} =
+                 conn
+                 |> mcp_request(path, "prompts/get", %{
+                   "name" => name,
+                   "arguments" => %{arg => value}
+                 })
+                 |> json_response(200)
 
-          assert %{"role" => "user", "content" => %{"type" => "text", "text" => text}} = message
-          assert text =~ value
-          assert text =~ instruction
-          assert text =~ "不确认"
-        end
-
-        assert {:ok, guide} =
-                 call(Toolsets.server(unquote(toolset)), "guide", %{"name" => "habit-lifecycle"})
-
-        assert guide =~ "review_habit_candidates"
-        assert guide =~ "prepare_skill"
-        assert guide =~ "`habit_skill_read`"
-        assert guide =~ "`skill_submit`"
-        assert guide =~ "`fact_skill_read`"
-        assert guide =~ "`habit_archive`"
-
-        server = Toolsets.server(unquote(toolset))
-        assert {:ok, []} = call(server, "habit_list", %{})
-        assert {:ok, []} = call(server, "skill_list", %{})
-        assert {:ok, []} = call(server, "label_list", %{})
+        assert %{"role" => "user", "content" => %{"type" => "text", "text" => text}} = message
+        assert text =~ value
+        assert text =~ instruction
+        assert text =~ "不确认"
       end
+
+      assert {:ok, guide} =
+               call(Toolsets.server(:all), "guide", %{"name" => "habit-lifecycle"})
+
+      assert guide =~ "review_habit_candidates"
+      assert guide =~ "prepare_skill"
+      assert guide =~ "`habit_skill_read`"
+      assert guide =~ "`skill_submit`"
+      assert guide =~ "`fact_skill_read`"
+      assert guide =~ "`habit_archive`"
+
+      server = Toolsets.server(:all)
+      assert {:ok, []} = call(server, "habit_list", %{})
+      assert {:ok, []} = call(server, "skill_list", %{})
+      assert {:ok, []} = call(server, "label_list", %{})
     end
 
     test "habit prompt retrieval requires authentication and validates arguments", %{conn: conn} do
-      path = "/mcp/all"
+      path = "/mcp"
 
       params = %{
         "name" => "review_habit_candidates",
@@ -241,7 +220,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         |> put_req_header("accept", "application/json, text/event-stream")
         |> put_req_header("content-type", "application/json")
         |> post(
-          "/mcp/all",
+          "/mcp",
           JSON.encode!(%{
             "jsonrpc" => "2.0",
             "id" => 1,
@@ -255,7 +234,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
     end
 
     test "answers a missing token with the challenge MCP clients look for" do
-      conn = mcp_request(build_conn(), "/mcp/all", "tools/list")
+      conn = mcp_request(build_conn(), "/mcp", "tools/list")
 
       assert conn.status == 401
       assert [_challenge] = get_resp_header(conn, "www-authenticate")
@@ -267,7 +246,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       conn =
         conn
         |> put_req_header("x-rinto-conversation-id", conversation_id)
-        |> mcp_request("/mcp/all", "tools/call", %{
+        |> mcp_request("/mcp", "tools/call", %{
           "name" => "doc_propose",
           "arguments" => %{
             "document_id" => UUIDv7.generate(),

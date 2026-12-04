@@ -4,8 +4,7 @@ defmodule RintoPMOWeb.MCP.ToolsetServer do
 
   `use RintoPMOWeb.MCP.ToolsetServer, toolset: :dev` produces a
   `FastestMCP.ServerModule` whose definition comes from
-  `RintoPMOWeb.MCP.Server.build/3`. The module name is the server's name, and
-  the router forwards an address to it.
+  `RintoPMOWeb.MCP.Server.build/3`. The module name is the server's name.
   """
 
   defmacro __using__(opts) do

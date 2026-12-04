@@ -84,8 +84,7 @@ REST workset discovery also accepts `status=open|completed`; omitting it lists b
 statuses. The `archived` filter independently selects unarchived or archived
 worksets.
 
-All existing MCP toolsets (`/mcp/architect`, `/mcp/pm`, `/mcp/dev`, `/mcp/all`)
-offer `workset_list`, `workset_show`, `workset_create`, `workset_update`,
+The combined MCP endpoint (`/mcp`) offers `workset_list`, `workset_show`, `workset_create`, `workset_update`,
 `workset_archive`, `workset_restore`, `workset_document_list`,
 `workset_document_show`, `workset_document_create`, `workset_document_update`,
 `workset_document_revisions`, and `workset_document_revision`. They require a

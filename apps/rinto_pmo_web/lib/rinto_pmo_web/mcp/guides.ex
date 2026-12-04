@@ -222,8 +222,8 @@ defmodule RintoPMOWeb.MCP.Guides do
     """
     Toolset scope: #{Enum.map_join(tools, ", ", &"`#{&1}`")} mentioned in this guide \
     are unavailable in the #{Toolsets.label(toolset)} toolset. Do not call them on \
-    this endpoint; use `/mcp/all` or a toolset that offers them. This notice does \
-    not grant permission or bypass human review.
+    this toolset; use `/mcp` with the required credential grants. This notice \
+    does not grant permission or bypass human review.
 
     ---
 

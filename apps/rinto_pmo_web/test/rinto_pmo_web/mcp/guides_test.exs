@@ -153,7 +153,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
       refute Toolsets.known?("unknown_tool")
     end
 
-    test "focused responses name exactly the referenced tools unavailable on that endpoint" do
+    test "focused responses name exactly the referenced tools unavailable in that toolset" do
       for toolset <- Toolsets.toolsets(), name <- Guides.names(toolset) do
         body = Guides.guide(%{"name" => name}, %{}, :all)
         response = Guides.guide(%{"name" => name}, %{}, toolset)
@@ -172,9 +172,9 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
             [notice, ^body] = String.split(response, "\n---\n\n", parts: 2)
             assert notice =~ "Toolset scope:"
             assert notice =~ "unavailable in the #{Toolsets.label(toolset)} toolset"
-            assert notice =~ "Do not call them on this endpoint"
-            assert notice =~ "`/mcp/all`"
-            assert inline_code(notice) -- ["/mcp/all"] == tools
+            assert notice =~ "Do not call them on this toolset"
+            assert notice =~ "`/mcp`"
+            assert inline_code(notice) -- ["/mcp"] == tools
         end
       end
     end

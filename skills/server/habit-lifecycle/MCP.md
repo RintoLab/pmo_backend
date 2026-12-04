@@ -16,8 +16,7 @@
 
 ## 按需读取模板或指南
 
-协调/需求用 `/mcp/pm`，设计/研究用 `/mcp/architect`，开发/测试/审阅用 `/mcp/dev`；
-`/mcp/all` 也按凭据 grant 裁剪。调用 `initialize` 与 `tools/list` 核对实际能力。
+连接 `/mcp`，可用工具按凭据 grant 裁剪。调用 `initialize` 与 `tools/list` 核对实际能力。
 支持 prompt 时用 `prompts/list` 找模板，例如
 `prompts/get {name:"review_habit_candidates",arguments:{source:"<复盘引用>"}}` 或
 `prepare_skill` 加 `{habit_ids:"<UUID1>,<UUID2>"}`。

@@ -6,11 +6,9 @@ defmodule RintoPMOWeb.MCP.Server do
   They call the contexts the REST controllers call and render with the same
   JSON views, so an answer here is the answer `/api/v1` would give.
 
-  There is one server per toolset -- architect, product manager, developer --
-  and one combined server. They differ only in which tools and guides they
-  register (`RintoPMOWeb.MCP.Toolsets`); everything else, including the
-  authenticator, is this module. Each address is a separate MCP server to a
-  client: its own handshake, its own tool list, its own instructions.
+  The combined server is the only HTTP entry point, at `/mcp`. The toolset
+  definitions select which tools and guides a server registers
+  (`RintoPMOWeb.MCP.Toolsets`); the authenticator is shared.
 
   The `guide` tool serves the workflow guides: the server instructions list them, and a client reads one
   when it needs it. Nothing has to be installed on the client, and a guide can
