@@ -1,7 +1,19 @@
 defmodule RintoPMOWeb.V1.ReferenceController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.References.Web
   alias RintoPMO.Utils
+
+  @doc "Returns the exact same-origin page path to an authenticated frontend."
+  def target(%{query_string: "", path_params: %{"type" => type, "id" => id}} = conn, _params) do
+    case Web.location(type, id) do
+      {:ok, path} -> json(conn, %{target_path: path})
+      {:error, :not_convertible} -> {:error, :not_found}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def target(_conn, _params), do: {:error, :not_found}
 
   @doc """
   Resolves a batch of `rinto://` URIs into enough of their targets to render.

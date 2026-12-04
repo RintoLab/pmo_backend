@@ -109,7 +109,8 @@ defmodule RintoPMO.References.Resolver do
       {:error, :too_many_references, %{max: max_references(), given: length(uris)}}
     else
       parsed = Enum.map(uris, &{&1, References.parse(&1)})
-      {:ok, Enum.map(parsed, &render(&1, targets(parsed)))}
+      targets = targets(parsed)
+      {:ok, Enum.map(parsed, &render(&1, targets))}
     end
   end
 
@@ -245,7 +246,7 @@ defmodule RintoPMO.References.Resolver do
 
   # Loading
 
-  defp load("workset", ids) do
+  defp load("draft_book", ids) do
     Review
     |> where([workset], workset.id in ^ids)
     |> select([workset], map(workset, [:id, :title, :description, :status, :archived_at]))
@@ -363,18 +364,15 @@ defmodule RintoPMO.References.Resolver do
 
   defp load("requirement", ids) do
     Requirement
-    |> join(:inner, [requirement], project in Project, on: project.id == requirement.project_id)
     |> where([requirement], requirement.id in ^ids)
-    |> select([requirement, project], {requirement, project})
     |> Repo.all()
-    |> Map.new(fn {requirement, project} ->
+    |> Map.new(fn requirement ->
       {requirement.id,
        projection(%{
          title: requirement.title,
-         subtitle: project.name,
+         subtitle: to_string(requirement.status),
          excerpt: excerpt(requirement.description),
-         project_slug: project.slug,
-         archived: not is_nil(requirement.archived_at) or project.status == :archived
+         archived: not is_nil(requirement.archived_at)
        })}
     end)
   end

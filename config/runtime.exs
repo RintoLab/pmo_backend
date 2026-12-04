@@ -11,6 +11,21 @@ config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
 if config_env() != :test do
+  case System.get_env("RINTO_FRONTEND_ORIGIN") do
+    value when value in [nil, ""] ->
+      if config_env() == :prod,
+        do: raise("RINTO_FRONTEND_ORIGIN is required for stable PMO links")
+
+    value ->
+      case RintoPMO.References.Web.parse_origin(value) do
+        {:ok, origin} ->
+          config :rinto_pmo, :reference_origin, origin
+
+        {:error, _} ->
+          raise "RINTO_FRONTEND_ORIGIN must be an absolute HTTPS origin without a path"
+      end
+  end
+
   case System.get_env("RINTO_PROTOTYPE_PREVIEW_ORIGIN") do
     origin when origin in [nil, ""] ->
       :ok

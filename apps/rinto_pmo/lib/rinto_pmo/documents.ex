@@ -34,7 +34,7 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.EventBus
   alias RintoPMO.Links
   alias RintoPMO.PublishWebhooks
-  alias RintoPMO.References.Guard
+  alias RintoPMO.References.{Guard, Web}
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Utils
 
@@ -108,6 +108,8 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def create_document(attrs) do
+    attrs = normalize_link_attr(attrs, :markdown)
+
     with :ok <- Guard.check(attr(attrs, :markdown, nil)) do
       Repo.transact(&create_document_record(&1, attrs))
     end
@@ -153,7 +155,10 @@ defmodule RintoPMO.Documents do
   nobody wanted end up in the history.
   """
   @impl true
-  def preview_blocks(markdown) when is_binary(markdown), do: Markdown.split(markdown)
+  def preview_blocks(markdown) when is_binary(markdown) do
+    markdown = Web.normalize(markdown)
+    with :ok <- Guard.check(markdown), do: Markdown.split(markdown)
+  end
 
   @doc """
   Moves a document to another project.
@@ -329,11 +334,22 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def create_revision(%Document{} = document, attrs) do
+    attrs = update_attr(attrs, :block_ops, &normalize_op_contents/1)
+
     with :ok <- Guard.check_all(block_op_contents(attrs)) do
       insert_new_revision(document, attrs)
     end
     |> unwrap_error()
   end
+
+  defp normalize_op_contents(ops) when is_list(ops) do
+    Enum.map(ops, fn
+      op when is_map(op) -> normalize_link_attr(op, :content)
+      other -> other
+    end)
+  end
+
+  defp normalize_op_contents(other), do: other
 
   # Every body a revision carries, checked before any of it is written: a
   # caller told about the first bad address would fix it and be refused again
@@ -441,6 +457,8 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def propose_block(%Document{} = document, attrs) do
+    attrs = normalize_link_attr(attrs, :content)
+
     with :ok <- Guard.check(attr(attrs, :content, nil)) do
       propose(document, attrs, &block_intent/3)
     end
@@ -481,6 +499,8 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def propose_document(%Document{} = document, attrs) do
+    attrs = normalize_link_attr(attrs, :content)
+
     with :ok <- Guard.check(attr(attrs, :content, nil)) do
       propose(document, attrs, &document_intent/3)
     end
@@ -1181,6 +1201,18 @@ defmodule RintoPMO.Documents do
       Map.has_key?(attrs, key) -> Map.get(attrs, key)
       Map.has_key?(attrs, Atom.to_string(key)) -> Map.get(attrs, Atom.to_string(key))
       true -> default
+    end
+  end
+
+  defp normalize_link_attr(attrs, key), do: update_attr(attrs, key, &Web.normalize/1)
+
+  defp update_attr(attrs, key, update) do
+    string_key = Atom.to_string(key)
+
+    cond do
+      Map.has_key?(attrs, key) -> Map.update!(attrs, key, update)
+      Map.has_key?(attrs, string_key) -> Map.update!(attrs, string_key, update)
+      true -> attrs
     end
   end
 

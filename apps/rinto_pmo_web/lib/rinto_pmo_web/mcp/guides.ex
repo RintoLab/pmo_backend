@@ -135,7 +135,7 @@ defmodule RintoPMOWeb.MCP.Guides do
     a person opens the current document in PMO and clicks a design when the isolated \
     preview site is configured.
 
-    Cite a draft book with `[title](rinto://workset/<id>)`, using the id returned by \
+    Cite a draft book with `[title](rinto://draft_book/<id>)`, using the id returned by \
     its tools. This reference opens the book, not a specific design. For a browser \
     handoff, use the PMO frontend address with `/worksets/<id>/documents/<document_id>` \
     and tell the reader which design to click. Links do not grant access or \

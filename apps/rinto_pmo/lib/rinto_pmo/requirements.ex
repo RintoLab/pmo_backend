@@ -52,6 +52,16 @@ defmodule RintoPMO.Requirements do
     |> Workload.load()
   end
 
+  @doc "Reads the ID-only detail without looking up a project."
+  @spec get_requirement_detail!(UUIDv7.t()) :: Requirement.t()
+  def get_requirement_detail!(id) do
+    Requirement
+    |> with_child_counts()
+    |> with_stages()
+    |> Repo.get!(id)
+    |> Workload.load()
+  end
+
   @doc "Returns the issue references directly registered against the given requirement."
   @spec list_multica_issues(Requirement.t()) :: [MulticaIssue.t()]
   def list_multica_issues(%Requirement{id: id}) do
