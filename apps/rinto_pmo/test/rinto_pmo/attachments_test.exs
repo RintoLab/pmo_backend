@@ -1,12 +1,38 @@
 defmodule RintoPMO.AttachmentsTest do
   use RintoPMO.DataCase, async: true
 
+  import ExUnit.CaptureLog
+
   alias RintoPMO.Attachments
   alias RintoPMO.Attachments.Storage
   alias RintoPMO.ImageFixtures
 
   setup do
-    {:ok, actor: insert(:actor)}
+    objects = start_supervised!({Agent, fn -> %{} end})
+
+    Req.Test.stub(Storage, fn conn ->
+      assert ["test-bucket", "attachments", id] = conn.path_info
+      assert Map.has_key?(URI.decode_query(conn.query_string), "X-Amz-Signature")
+
+      case conn.method do
+        "PUT" ->
+          {:ok, bytes, conn} = Plug.Conn.read_body(conn)
+          Agent.update(objects, &Map.put(&1, id, bytes))
+          Plug.Conn.send_resp(conn, 200, "")
+
+        "GET" ->
+          case Agent.get(objects, &Map.fetch(&1, id)) do
+            {:ok, bytes} -> Plug.Conn.send_resp(conn, 200, bytes)
+            :error -> Plug.Conn.send_resp(conn, 404, "")
+          end
+
+        "DELETE" ->
+          Agent.update(objects, &Map.delete(&1, id))
+          Plug.Conn.send_resp(conn, 204, "")
+      end
+    end)
+
+    {:ok, actor: insert(:actor), objects: objects}
   end
 
   describe "create_attachment/1" do
@@ -27,12 +53,22 @@ defmodule RintoPMO.AttachmentsTest do
       assert attachment.filename == "screenshot.png"
     end
 
-    test "ignores a lying filename extension", %{actor: actor} do
+    test "sets and signs the MIME header identified from bytes, not the filename", %{actor: actor} do
+      bytes = ImageFixtures.jpeg(10, 10)
+
+      Req.Test.expect(Storage, fn conn ->
+        assert conn.method == "PUT"
+        assert Plug.Conn.get_req_header(conn, "content-type") == ["image/jpeg"]
+        assert URI.decode_query(conn.query_string)["X-Amz-SignedHeaders"] == "content-type;host"
+        assert {:ok, ^bytes, conn} = Plug.Conn.read_body(conn)
+        Plug.Conn.send_resp(conn, 200, "")
+      end)
+
       assert {:ok, attachment} =
                Attachments.create_attachment(%{
                  "actor_id" => actor.id,
                  "filename" => "definitely.png",
-                 "content" => ImageFixtures.jpeg(10, 10)
+                 "content" => bytes
                })
 
       assert attachment.mime_type == "image/jpeg"
@@ -44,7 +80,7 @@ defmodule RintoPMO.AttachmentsTest do
       assert {:ok, attachment} =
                Attachments.create_attachment(%{"actor_id" => actor.id, "content" => bytes})
 
-      assert File.read!(Storage.path(attachment.id)) == bytes
+      assert {:ok, ^bytes} = Attachments.read_attachment(attachment)
     end
 
     test "accepts a file on disk, which is what an upload gives us", %{actor: actor} do
@@ -89,16 +125,14 @@ defmodule RintoPMO.AttachmentsTest do
       assert details["width"] == too_wide
     end
 
-    test "leaves no bytes behind when the row is rejected" do
-      # Dimensions no other test uses, so these bytes are unique in a storage
-      # root that async tests share.
+    test "leaves no bytes behind when the row is rejected", %{objects: objects} do
       bytes = ImageFixtures.png(1234, 567)
 
       assert {:error, changeset} =
                Attachments.create_attachment(%{"actor_id" => nil, "content" => bytes})
 
       assert %{actor_id: ["can't be blank"]} = errors_on(changeset)
-      refute stored?(bytes)
+      assert Agent.get(objects, &map_size/1) == 0
     end
 
     test "reports a missing source rather than storing an empty file", %{actor: actor} do
@@ -108,22 +142,95 @@ defmodule RintoPMO.AttachmentsTest do
   end
 
   describe "delete_attachment/1" do
+    test "keeps the row for retry on bucket, permission, service, and ambiguous 404 failures", %{
+      actor: actor
+    } do
+      {:ok, attachment} =
+        Attachments.create_attachment(%{actor_id: actor.id, content: ImageFixtures.png()})
+
+      for {status, body} <- [
+            {404, "<Error><Code>NoSuchBucket</Code><Message>body-marker</Message></Error>"},
+            {404, "<html>body-marker <Error><Code>NoSuchKey</Code></Error></html>"},
+            {404,
+             "<Error><Code>NoSuchKey</Code><Code>NoSuchBucket</Code><Message>body-marker</Message></Error>"},
+            {403, "<Error><Code>AccessDenied</Code><Message>body-marker</Message></Error>"},
+            {503, "body-marker"}
+          ] do
+        Req.Test.expect(Storage, fn conn ->
+          assert conn.method == "DELETE"
+          Plug.Conn.send_resp(conn, status, body)
+        end)
+
+        log =
+          capture_log(fn ->
+            assert {:error, :attachment_undeletable, %{"reason" => "storage_failed"}} =
+                     Attachments.delete_attachment(attachment)
+          end)
+
+        assert log =~ "operation=delete http_status=#{status}"
+        refute log =~ "body-marker"
+        refute log =~ "X-Amz-"
+        refute log =~ "test-key"
+        refute log =~ "test-secret"
+        assert Attachments.get_attachment!(attachment.id).id == attachment.id
+      end
+
+      assert {:ok, _} = Attachments.delete_attachment(attachment)
+      assert_raise Ecto.NoResultsError, fn -> Attachments.get_attachment!(attachment.id) end
+    end
+
+    test "keeps the row on a transport timeout without retrying or logging request data", %{
+      actor: actor
+    } do
+      {:ok, attachment} =
+        Attachments.create_attachment(%{actor_id: actor.id, content: ImageFixtures.png()})
+
+      Req.Test.expect(Storage, fn conn ->
+        assert conn.method == "DELETE"
+        Req.Test.transport_error(conn, :timeout)
+      end)
+
+      log =
+        capture_log(fn ->
+          assert {:error, :attachment_undeletable, %{"reason" => "storage_unavailable"}} =
+                   Attachments.delete_attachment(attachment)
+        end)
+
+      assert log =~ "operation=delete reason=timeout"
+      refute log =~ "X-Amz-"
+      assert Attachments.get_attachment!(attachment.id).id == attachment.id
+    end
+
+    test "commits deletion when S3 explicitly confirms that the key is already missing", %{
+      actor: actor,
+      objects: objects
+    } do
+      {:ok, attachment} =
+        Attachments.create_attachment(%{actor_id: actor.id, content: ImageFixtures.png()})
+
+      Agent.update(objects, &Map.delete(&1, attachment.id))
+
+      Req.Test.expect(Storage, fn conn ->
+        assert conn.method == "DELETE"
+
+        Plug.Conn.send_resp(conn, 404, """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>
+        """)
+      end)
+
+      assert {:ok, _} = Attachments.delete_attachment(attachment)
+      assert_raise Ecto.NoResultsError, fn -> Attachments.get_attachment!(attachment.id) end
+    end
+
     test "removes the row and the bytes", %{actor: actor} do
       {:ok, attachment} =
         Attachments.create_attachment(%{"actor_id" => actor.id, "content" => ImageFixtures.png()})
 
       assert {:ok, _deleted} = Attachments.delete_attachment(attachment)
-      refute File.exists?(Storage.path(attachment.id))
+      assert {:error, :enoent} = Storage.read(attachment.id)
 
       assert_raise Ecto.NoResultsError, fn -> Attachments.get_attachment!(attachment.id) end
     end
-  end
-
-  defp stored?(bytes) do
-    Storage.root()
-    |> Path.join("**/*")
-    |> Path.wildcard()
-    |> Enum.filter(&File.regular?/1)
-    |> Enum.any?(&(File.read!(&1) == bytes))
   end
 end

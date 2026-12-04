@@ -1,6 +1,6 @@
 defmodule RintoPMO.Attachments.Attachment do
   @moduledoc """
-  Metadata for one uploaded image. The bytes live on disk under
+  Metadata for one uploaded image. The bytes live in S3 via
   `RintoPMO.Attachments.Storage`; this row is the handle.
 
   Every field except `filename` is derived from the bytes rather than from the

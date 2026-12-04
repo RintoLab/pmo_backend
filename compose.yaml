@@ -8,13 +8,7 @@ services:
         format: raw
     environment:
       PORT: "4000"
-      RINTO_STORAGE_ROOT: /var/lib/pmo/attachments
       RELEASE_DISTRIBUTION: none
-    volumes:
-      - type: bind
-        source: ${PMO_ATTACHMENTS:?set the existing attachments directory}
-        target: /var/lib/pmo/attachments
-        bind: {create_host_path: false}
     ports:
       - "127.0.0.1:${PMO_API_PORT-4000}:4000"
     restart: unless-stopped

@@ -41,6 +41,7 @@ defmodule RintoPMOWeb.Plugs.CredentialIngress do
 
     conn
     |> delete_req_header("authorization")
+    |> put_resp_header("cache-control", "no-store")
     |> assign(:mcp_authorization, authorization)
   end
 

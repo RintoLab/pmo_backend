@@ -38,7 +38,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {404, "The proposal does not belong to this document.", %{proposal_ids: ["proposal-1"]}},
     image_too_large:
       {413, "The image exceeds the size accepted for inline use.",
-       %{byte_size: 9_000_000, limit: 4_500_000}},
+       %{byte_size: 20_000_001, limit: 20_000_000}},
     unsupported_image:
       {415, "The file is not an image format that can be sent to a model.",
        %{supported: ["image/png", "image/jpeg"]}},
@@ -182,6 +182,9 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     not_a_preset:
       {422, "This prompt shortcut was not shipped with the system, so it has no default.", %{}},
     attachment_unwritable: {500, "The attachment could not be stored.", %{reason: "enospc"}},
+    attachment_undeletable:
+      {503, "The attachment could not be deleted from storage. Retry when storage is available.",
+       %{reason: "storage_unavailable"}},
     attachment_unreadable:
       {500, "The attachment bytes are missing or unreadable.", %{reason: "enoent"}}
   }
