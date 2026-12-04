@@ -97,7 +97,15 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
   defp resource(%{type: "requirement", id: id}, _target, _ctx) do
     requirement = Requirements.get_requirement_detail!(id)
     documents = Utils.module(:documents).list_documents(%{requirement_id: id})
-    {:ok, RequirementJSON.show(%{requirement: requirement, documents: documents}).data}
+
+    %{data: detail} =
+      RequirementJSON.show(%{
+        requirement: requirement,
+        documents: documents,
+        multica_issues: Requirements.list_multica_issues(requirement)
+      })
+
+    {:ok, detail}
   end
 
   defp resource(%{type: "draft_book", id: id}, _target, ctx) do

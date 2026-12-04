@@ -2,7 +2,17 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
   alias FastestMCP.Tools.Result
-  alias RintoPMO.{Annotations, Documents, Links, MCPCredentials, References, Reviews}
+
+  alias RintoPMO.{
+    Annotations,
+    Documents,
+    Links,
+    MCPCredentials,
+    References,
+    Requirements,
+    Reviews
+  }
+
   alias RintoPMOWeb.MCP.Servers.All
 
   @origin "https://pmo.example.test:8443"
@@ -82,6 +92,20 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       assert {:ok, ref} = References.parse(uri)
       assert length(Links.backlinks(ref)) == 3
     end
+  end
+
+  test "reading a requirement reference includes its Multica bindings without loading project data",
+       %{requirement: requirement, server: server} do
+    issue_id = Ecto.UUID.generate()
+
+    assert {:ok, _} =
+             Requirements.bind_requirement_issue(requirement.id, issue_id, "test-workspace")
+
+    result = call!(server, "reference_read", "rinto://requirement/#{requirement.id}")
+    data = result.structured_content["resource"]
+
+    assert data["multica_issues"] == [%{"issue_id" => issue_id, "url" => nil}]
+    refute Map.has_key?(data, "project")
   end
 
   for form <- [:stable, :current_page] do

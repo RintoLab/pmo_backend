@@ -6,9 +6,13 @@ defmodule RintoPMO.Requirements do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Projects.Project
+  alias RintoPMO.Requirements.MulticaIssue
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Requirements.Workload
   alias RintoPMO.Tasks.Task
+
+  # Match Multica's workspace slug syntax; only one literal URL path segment.
+  @workspace_slug_pattern ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
 
   @spec list_requirements(
           Project.t() | :all,
@@ -58,6 +62,37 @@ defmodule RintoPMO.Requirements do
     |> Workload.load()
   end
 
+  @doc "Returns the issue references directly registered against the given requirement."
+  @spec list_multica_issues(Requirement.t()) :: [MulticaIssue.t()]
+  def list_multica_issues(%Requirement{id: id}) do
+    Repo.all(
+      from issue in MulticaIssue,
+        where: issue.requirement_id == ^id,
+        order_by: issue.issue_id
+    )
+  end
+
+  @doc """
+  Registers a Multica issue reference locally, without contacting Multica.
+
+  The first registration of the pair records the workspace. A retry does not
+  replace that workspace or add another binding.
+  """
+  @spec bind_requirement_issue(term(), term(), term()) ::
+          {:ok, %{requirement_id: Ecto.UUID.t(), issue_id: Ecto.UUID.t()}}
+          | {:error, :not_found}
+          | {:error, :bad_request | :validation_error, map()}
+  def bind_requirement_issue(requirement_id, issue_id, workspace_slug) do
+    with {:ok, requirement_id} <- cast_binding_id(requirement_id, :requirement_id),
+         {:ok, issue_id} <- cast_binding_id(issue_id, :issue_id),
+         :ok <- validate_workspace_slug(workspace_slug) do
+      transact_issue_binding(
+        %{requirement_id: requirement_id, issue_id: issue_id},
+        workspace_slug
+      )
+    end
+  end
+
   @spec create_requirement(Project.t(), map()) ::
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
   def create_requirement(%Project{} = project, attrs) do
@@ -101,6 +136,63 @@ defmodule RintoPMO.Requirements do
       |> validate_archivable(current)
       |> Repo.update()
     end)
+  end
+
+  defp transact_issue_binding(binding, workspace_slug) do
+    case Repo.transact(fn -> persist_issue_binding(binding, workspace_slug) end) do
+      {:error, {:archived, field}} -> {:error, :validation_error, %{field => ["is archived"]}}
+      result -> result
+    end
+  end
+
+  defp persist_issue_binding(%{requirement_id: requirement_id} = binding, workspace_slug) do
+    # Hold both lifecycle states stable until commit, without serializing
+    # registrants. The composite primary key arbitrates concurrent retries.
+    query =
+      from requirement in Requirement,
+        join: project in assoc(requirement, :project),
+        where: requirement.id == ^requirement_id,
+        lock: "FOR SHARE",
+        select: {requirement.archived_at, project.status}
+
+    case Repo.one(query) do
+      nil ->
+        {:error, :not_found}
+
+      {nil, :active} ->
+        Repo.insert_all(MulticaIssue, [Map.put(binding, :workspace_slug, workspace_slug)],
+          conflict_target: [:requirement_id, :issue_id],
+          on_conflict: :nothing
+        )
+
+        {:ok, binding}
+
+      {archived_at, _project_status} ->
+        field = if archived_at, do: :requirement_id, else: :project_id
+        retry_archived_binding(binding, field)
+    end
+  end
+
+  defp retry_archived_binding(binding, field) do
+    if Repo.exists?(where(MulticaIssue, ^Map.to_list(binding))),
+      do: {:ok, binding},
+      else: {:error, {:archived, field}}
+  end
+
+  defp cast_binding_id(value, field) do
+    # Ecto also accepts raw 16-byte values; this contract takes textual UUIDs.
+    with true <- is_binary(value) and byte_size(value) == 36,
+         {:ok, uuid} <- Ecto.UUID.cast(value) do
+      {:ok, uuid}
+    else
+      _ -> {:error, :bad_request, %{field => ["is invalid"]}}
+    end
+  end
+
+  defp validate_workspace_slug(slug) do
+    if is_binary(slug) and Regex.match?(@workspace_slug_pattern, slug),
+      do: :ok,
+      else: {:error, :bad_request, %{workspace_slug: ["is invalid"]}}
   end
 
   defp sort_requirements(query, :created),

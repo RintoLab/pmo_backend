@@ -7510,6 +7510,23 @@ components:
             share the same kind.
           items:
             $ref: "#/components/schemas/DocumentSummary"
+        multica_issues:
+          type: array
+          readOnly: true
+          description: Directly registered Multica issue references in UUID order. Present in every detail/create/update response; omitted from lists.
+          items:
+            type: object
+            required: [issue_id, url]
+            properties:
+              issue_id:
+                type: string
+                format: uuid
+              url:
+                type: string
+                format: uri
+                nullable: true
+                description: Multica issue permalink, or null when a web link is unavailable.
+            additionalProperties: false
         parent_id:
           type: string
           format: uuid
@@ -7561,7 +7578,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Requirement"
         - type: object
-          required: [project, documents]
+          required: [project, documents, multica_issues]
     RequirementScopedCreateInput:
       type: object
       required: [title]

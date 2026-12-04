@@ -1,10 +1,13 @@
 defmodule RintoPMOWeb.MCP.RequirementToolsTest do
-  use RintoPMOWeb.MCPHelpers, async: true
+  use RintoPMOWeb.MCPHelpers, async: false
 
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.DocumentsMock
+  alias RintoPMO.MCPCredentials
+  alias RintoPMO.Projects
   alias RintoPMO.ProjectsMock
+  alias RintoPMO.Requirements
   alias RintoPMOWeb.MCP.Servers.All
 
   @server All
@@ -62,7 +65,167 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert shown["title"] == "Export"
       assert shown["project"]["slug"] == requirement.project.slug
       assert shown["documents"] == []
+      assert shown["multica_issues"] == []
       assert shown["child_count"] == 0
+    end
+  end
+
+  describe "bind_requirement_issue" do
+    test "reads the same multi-workspace links across details and uses the current web origin" do
+      previous = Application.fetch_env(:rinto_pmo_web, :multica_web_origin)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, origin} -> Application.put_env(:rinto_pmo_web, :multica_web_origin, origin)
+          :error -> Application.delete_env(:rinto_pmo_web, :multica_web_origin)
+        end
+      end)
+
+      a = insert(:requirement)
+      child = insert(:requirement, project: a.project, parent_id: a.id)
+      b = insert(:requirement)
+      x = Ecto.UUID.generate()
+      y = Ecto.UUID.generate()
+
+      for {requirement, issue_id, slug} <- [
+            {a, x, "first-workspace"},
+            {a, x, "first-workspace"},
+            {a, x, "do-not-overwrite"},
+            {a, y, "second-workspace"},
+            {b, x, "first-workspace"}
+          ] do
+        args = bind_args(String.upcase(requirement.id), String.upcase(issue_id), slug)
+
+        assert call(@server, "bind_requirement_issue", args) ==
+                 {:ok, %{requirement_id: requirement.id, issue_id: issue_id}}
+      end
+
+      for origin <- [nil, "https://multica-old.test", "https://multica-new.test"] do
+        Application.put_env(:rinto_pmo_web, :multica_web_origin, origin)
+        first = issue_ref(origin, "first-workspace", x)
+        second = issue_ref(origin, "second-workspace", y)
+
+        assert_details(a, Enum.sort_by([first, second], & &1["issue_id"]))
+        assert_details(child, [])
+        assert_details(b, [first])
+      end
+
+      assert %{"data" => rows} =
+               build_conn()
+               |> authenticate()
+               |> get(~p"/api/v1/requirements")
+               |> json_response(200)
+
+      assert Enum.any?(rows, &(&1["id"] == a.id))
+      refute Enum.any?(rows, &Map.has_key?(&1, "multica_issues"))
+    end
+
+    test "rejects missing params, invalid IDs or slugs, and absent requirements without writing" do
+      requirement = insert(:requirement)
+      args = bind_args(requirement.id, Ecto.UUID.generate())
+
+      for field <- Map.keys(args) do
+        assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+                 call(@server, "bind_requirement_issue", Map.delete(args, field))
+      end
+
+      for field <- ["requirement_id", "issue_id"] do
+        assert refusal!(call(@server, "bind_requirement_issue", %{args | field => "RINTO-129"})) =~
+                 "400 (bad_request): The request is invalid.\n  #{field}: is invalid"
+      end
+
+      for invalid <- ["", "https://example.test", "example.test", "a/b", "..", "a%2Fb", "a\n"] do
+        assert refusal!(
+                 call(@server, "bind_requirement_issue", %{args | "workspace_slug" => invalid})
+               ) =~ "400 (bad_request): The request is invalid.\n  workspace_slug: is invalid"
+      end
+
+      assert refusal!(
+               call(@server, "bind_requirement_issue", %{
+                 args
+                 | "requirement_id" => UUIDv7.generate()
+               })
+             ) =~ "404 (not_found)"
+
+      assert Requirements.list_multica_issues(requirement) == []
+    end
+
+    test "a credential without the new capability cannot register a binding", ctx do
+      requirement = insert(:requirement)
+      issue_id = Ecto.UUID.generate()
+
+      assert {:ok, _, token} =
+               MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [
+                 "tool:requirement_show"
+               ])
+
+      assert {:error, %FastestMCP.Error{code: :filtered}} =
+               call(
+                 @server,
+                 "bind_requirement_issue",
+                 bind_args(requirement.id, issue_id),
+                 %{"authorization" => "Bearer #{token}"}
+               )
+
+      assert Requirements.list_multica_issues(requirement) == []
+    end
+
+    test "rejects new bindings after requirement or project archive but permits retries" do
+      for archive <- [:requirement, :project] do
+        requirement = insert(:requirement)
+        issue_id = Ecto.UUID.generate()
+        args = bind_args(requirement.id, issue_id)
+        assert {:ok, binding} = call(@server, "bind_requirement_issue", args)
+
+        case archive do
+          :requirement -> assert {:ok, _} = Requirements.archive_requirement(requirement)
+          :project -> assert {:ok, _} = Projects.archive_project(requirement.project)
+        end
+
+        assert {:ok, ^binding} =
+                 call(@server, "bind_requirement_issue", %{args | "workspace_slug" => "not-a-key"})
+
+        assert [%{issue_id: ^issue_id, workspace_slug: "test-workspace"}] =
+                 Requirements.list_multica_issues(requirement)
+
+        assert refusal!(
+                 call(@server, "bind_requirement_issue", %{
+                   args
+                   | "issue_id" => Ecto.UUID.generate()
+                 })
+               ) =~ "422 (validation_error)"
+
+        expect(DocumentsMock, :list_documents, fn _ -> [] end)
+
+        assert {:ok, %{"multica_issues" => [%{"issue_id" => ^issue_id, "url" => nil}]}} =
+                 call(@server, "requirement_show", %{"id" => requirement.id})
+      end
+    end
+  end
+
+  defp bind_args(requirement_id, issue_id, slug \\ "test-workspace") do
+    %{"requirement_id" => requirement_id, "issue_id" => issue_id, "workspace_slug" => slug}
+  end
+
+  defp issue_ref(origin, slug, id) do
+    %{"issue_id" => id, "url" => if(origin, do: "#{origin}/#{slug}/issues/#{id}")}
+  end
+
+  defp assert_details(requirement, expected) do
+    expect(DocumentsMock, :list_documents, fn args ->
+      assert args == %{requirement_id: requirement.id}
+      []
+    end)
+
+    assert {:ok, %{"multica_issues" => ^expected}} =
+             call(@server, "requirement_show", %{"id" => requirement.id})
+
+    for path <- [
+          ~p"/api/v1/requirements/#{requirement.id}",
+          ~p"/api/v1/projects/#{requirement.project.slug}/requirements/#{requirement.id}"
+        ] do
+      assert %{"data" => %{"multica_issues" => ^expected}} =
+               build_conn() |> authenticate() |> get(path) |> json_response(200)
     end
   end
 

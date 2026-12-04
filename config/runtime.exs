@@ -69,6 +69,32 @@ if config_env() != :test do
       end
   end
 
+  # Browser-facing origin for issue links, independent of the Multica chat API.
+  case "RINTO_MULTICA_WEB_ORIGIN" |> System.get_env("") |> String.trim() do
+    "" ->
+      :ok
+
+    value ->
+      case URI.new(value) do
+        {:ok,
+         %URI{
+           scheme: scheme,
+           host: host,
+           port: port,
+           path: path,
+           query: nil,
+           fragment: nil,
+           userinfo: nil
+         } = uri}
+        when scheme in ["http", "https"] and is_binary(host) and host != "" and
+               port in 1..65535 and path in [nil, "", "/"] ->
+          config :rinto_pmo_web, :multica_web_origin, URI.to_string(%{uri | path: nil})
+
+        _ ->
+          raise "RINTO_MULTICA_WEB_ORIGIN must be an absolute HTTP(S) origin, without a path or credentials"
+      end
+  end
+
   # Admin-supplied, source-specific browse origins; never take one from the event.
   case Jason.decode(System.get_env("RINTO_GITEA_BROWSER_BASES", "{}")) do
     {:ok, bases} when is_map(bases) ->
