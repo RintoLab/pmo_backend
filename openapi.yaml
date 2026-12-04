@@ -908,6 +908,145 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/worksets/{id}/prototypes":
+    parameters:
+      - $ref: "#/components/parameters/WorksetPrototypeWorksetId"
+    get:
+      tags: ["Worksets"]
+      operationId: listWorksetPrototypes
+      summary: List saved prototypes without file content or grants
+      responses:
+        "200":
+          description: Prototype summaries, including drafts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/WorksetPrototype" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: ["Worksets"]
+      operationId: createWorksetPrototype
+      summary: Save a prototype with its first batch of files
+      description: When the declared HTML entry is absent, the prototype stays a draft until an append supplies it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WorksetPrototypeBundle"
+                - type: object
+                  required: [title, entry_path]
+                  properties:
+                    title: { type: string, minLength: 1, maxLength: 255 }
+                    entry_path: { type: string, example: site/index.html, description: Relative .html or .htm path }
+      responses:
+        "201": { $ref: "#/components/responses/WorksetPrototypeSaved" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "review_archived or prototype_path_conflict; nothing was written"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "413":
+          description: "prototype_too_large; file, prototype or workset limit exceeded"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "415":
+          description: "unsupported_prototype_media_type; only JSON bundles are accepted"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "422":
+          description: "invalid_prototype_bundle or validation_error"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  "/worksets/{id}/prototypes/{prototype_id}/files":
+    parameters:
+      - $ref: "#/components/parameters/WorksetPrototypeWorksetId"
+      - $ref: "#/components/parameters/WorksetPrototypeId"
+    post:
+      tags: ["Worksets"]
+      operationId: appendWorksetPrototypeFiles
+      summary: Atomically append files to an existing prototype
+      description: Existing files cannot be overwritten. A path cannot name both a file and a directory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorksetPrototypeBundle" }
+      responses:
+        "200": { $ref: "#/components/responses/WorksetPrototypeSaved" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "review_archived or prototype_path_conflict; nothing was written"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "413":
+          description: "prototype_too_large; file, prototype or workset limit exceeded"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "415":
+          description: "unsupported_prototype_media_type; only JSON bundles are accepted"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "422":
+          description: "invalid_prototype_bundle or validation_error"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+  "/worksets/{id}/prototypes/{prototype_id}/preview":
+    parameters:
+      - $ref: "#/components/parameters/WorksetPrototypeWorksetId"
+      - $ref: "#/components/parameters/WorksetPrototypeId"
+    post:
+      tags: ["Worksets"]
+      operationId: grantWorksetPrototypePreview
+      summary: Issue an expiring preview URL scoped to one prototype
+      description: Put the returned URL in a sandboxed iframe; never send the actor bearer token or cookies to the preview origin.
+      responses:
+        "200":
+          description: A transferable short-lived capability, not a PMO credential
+          headers:
+            Cache-Control:
+              schema: { type: string, example: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [url, expires_in]
+                    properties:
+                      url: { type: string, format: uri }
+                      expires_in: { type: integer, example: 900, description: Seconds from issuance }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "prototype_not_ready; the HTML entry has not been uploaded"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
+        "503":
+          description: "prototype_preview_unavailable; no isolated origin is available"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIError" }
   "/worksets/{id}/documents":
     parameters:
       -
@@ -5340,6 +5479,16 @@ components:
           schema:
             $ref: "#/components/schemas/AnnotationReplyUpdateInput"
   parameters:
+    WorksetPrototypeWorksetId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    WorksetPrototypeId:
+      name: prototype_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     PublishWebhookResourceId:
       name: id
       in: path
@@ -5538,6 +5687,15 @@ components:
         type: string
         format: uuid
   responses:
+    WorksetPrototypeSaved:
+      description: Saved prototype summary
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: { $ref: "#/components/schemas/WorksetPrototype" }
     McpTokenUnavailable:
       description: MCP credential management is temporarily unavailable
       content:
@@ -5694,6 +5852,40 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
   schemas:
+    WorksetPrototype:
+      type: object
+      required: [id, workset_id, title, entry_path, ready, file_count, byte_size, inserted_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workset_id: { type: string, format: uuid }
+        title: { type: string }
+        entry_path: { type: string }
+        ready: { type: boolean }
+        file_count: { type: integer, minimum: 1, maximum: 200 }
+        byte_size: { type: integer, minimum: 0, maximum: 5242880 }
+        inserted_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WorksetPrototypeBundle:
+      type: object
+      description: JSON manifest for a single HTML file or a static directory. A workset stores up to 100 prototypes, each with up to 200 files and 5 MiB decoded total across all submissions.
+      required: [files]
+      properties:
+        files:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [path, content_base64]
+            properties:
+              path:
+                type: string
+                example: css/site.css
+                description: Relative UTF-8 path of up to 512 bytes; no empty, dot or dot-dot segments, percent, colon, backslash, query or fragment delimiters, or ASCII control characters.
+              content_base64:
+                type: string
+                format: byte
+                description: Standard base64 of original file bytes (up to 2 MiB decoded).
     McpTokenActor:
       type: object
       required: [id, name]

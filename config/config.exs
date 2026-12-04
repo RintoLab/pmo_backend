@@ -269,7 +269,8 @@ config :phoenix, :filter_parameters, [
   "destination_url",
   "device_code",
   "verification_url",
-  "app_secret"
+  "app_secret",
+  "content_base64"
 ]
 
 # of this file so it overrides the configuration defined above.

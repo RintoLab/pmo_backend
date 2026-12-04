@@ -5,6 +5,8 @@ defmodule RintoPMOWeb.Application do
 
   use Application
 
+  alias RintoPMOWeb.PrototypePreview.Listener
+
   @impl true
   def start(_type, _args) do
     children = [
@@ -18,7 +20,7 @@ defmodule RintoPMOWeb.Application do
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: RintoPMOWeb.Supervisor]
-    Supervisor.start_link(children, opts)
+    Supervisor.start_link(children ++ Listener.children(), opts)
   end
 
   # Tell Phoenix to update the endpoint configuration

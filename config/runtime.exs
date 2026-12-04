@@ -11,6 +11,31 @@ config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
 if config_env() != :test do
+  case System.get_env("RINTO_PROTOTYPE_PREVIEW_ORIGIN") do
+    origin when origin in [nil, ""] ->
+      :ok
+
+    origin ->
+      dev_instance = if config_env() == :dev, do: System.get_env("RINTO_PROTOTYPE_DEV_INSTANCE")
+
+      config :rinto_pmo_web, RintoPMOWeb.PrototypePreview.Settings,
+        origin: origin,
+        frame_origin: System.get_env("RINTO_PROTOTYPE_FRAME_ORIGIN"),
+        api_host: System.get_env("PHX_HOST", "localhost"),
+        port: String.to_integer(System.get_env("RINTO_PROTOTYPE_PREVIEW_PORT", "4101")),
+        dev_instance: dev_instance
+
+      if dev_instance do
+        # In the opt-in Compose overlay, keep the regular Endpoint (including
+        # Tidewave) off preview-ingress; only the static listener uses it.
+        {:ok, pairing_ip} = :inet.getaddr(String.to_charlist("api-#{dev_instance}"), :inet)
+
+        config :rinto_pmo_web, RintoPMOWeb.Endpoint,
+          http: [ip: pairing_ip],
+          secret_key_base: Base.encode64(:crypto.strong_rand_bytes(48))
+      end
+  end
+
   # Sender-facing HTTP(S) origin, independent of the management request host.
   case System.get_env("RINTO_INBOUND_WEBHOOK_ORIGIN") do
     value when value in [nil, ""] ->
