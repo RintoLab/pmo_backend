@@ -142,6 +142,43 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 401} = call(base, download, "attachment_download_url", %{uri: uri})
   end
 
+  test "MCP responses are not published as endpoint telemetry; other API responses are", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+    {_id, token} = issue(base, agent, ["tool:attachment_download_url"])
+    attachment = insert(:attachment)
+    uri = "rinto://attachment/#{attachment.id}"
+    listener = self()
+
+    # The endpoint skips Plug.Telemetry for /mcp so a signed URL in a response
+    # body never reaches event metadata. Listen for what does get published.
+    :telemetry.attach(
+      "credential-http-endpoint-telemetry",
+      [:phoenix, :endpoint, :stop],
+      fn _event, _measurements, metadata, _config ->
+        send(listener, {:endpoint_stop, metadata.conn.request_path})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("credential-http-endpoint-telemetry") end)
+
+    expect(RintoPMO.AttachmentsMock, :get_attachment!, &RintoPMO.Attachments.get_attachment!/1)
+    expect(RintoPMO.AttachmentsMock, :download_url, &RintoPMO.Attachments.download_url/1)
+
+    assert %{status: 200} = mcp(base, token, "tools/list")
+    assert %{status: 200} = call(base, token, "attachment_download_url", %{uri: uri})
+
+    # Telemetry fires before the adapter sends the response, so the silence
+    # is already complete once the client has the answer.
+    refute_received {:endpoint_stop, _path}
+
+    # Control: the same listener does see a request that goes through the plug.
+    assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
+    assert_received {:endpoint_stop, "/api/v1/actors/me"}
+  end
+
   test "MCP-saved Sketchbook designs reach the web reader and the previous draft remains readable",
        %{
          base: base,
