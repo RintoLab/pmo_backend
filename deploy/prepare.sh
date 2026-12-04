@@ -56,7 +56,8 @@ test -s env || { echo "the environment file is empty; refusing" >&2; exit 1; }
 # every other line is an exact KEY=value assignment.
 say "checking the environment"
 bash "${staging}/validate_env.sh" env \
-  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_STORAGE_ROOT RINTO_FRONTEND_ORIGIN
+  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_FRONTEND_ORIGIN \
+  RINTO_S3_ENDPOINT RINTO_S3_REGION RINTO_S3_BUCKET RINTO_S3_ACCESS_KEY_ID RINTO_S3_SECRET_ACCESS_KEY
 
 # Group-readable by `deploy`, which needs these to run the migration. That gives
 # away nothing: the service runs as `deploy`, so the same values are in its own

@@ -191,6 +191,8 @@ defmodule RintoPMOWeb.ErrorJSON do
       {503, "The server was started without RINTO_AI_TOKEN, so it cannot search."},
     ai_unavailable: {503, "The inference service could not complete the search."},
     attachment_unwritable: {500, "The attachment could not be stored."},
+    attachment_undeletable:
+      {503, "The attachment could not be deleted from storage. Retry when storage is available."},
     attachment_unreadable: {500, "The attachment bytes are missing or unreadable."}
   }
 

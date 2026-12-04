@@ -19,6 +19,7 @@ defmodule RintoPMOWeb.MCP.Server do
   """
 
   alias RintoPMOWeb.MCP.ActorTools
+  alias RintoPMOWeb.MCP.AttachmentTools
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
@@ -57,6 +58,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> Guides.register()
     |> HabitPrompts.register()
     |> ActorTools.register()
+    |> AttachmentTools.register()
     |> ProjectTools.register()
     |> RequirementTools.register()
     |> WorksetTools.register()

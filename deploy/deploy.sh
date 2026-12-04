@@ -41,7 +41,8 @@ test -r "${staging}/validate_env.sh" || {
   exit 1
 }
 bash "${staging}/validate_env.sh" "${env_file}" \
-  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_STORAGE_ROOT RINTO_FRONTEND_ORIGIN
+  DATABASE_URL SECRET_KEY_BASE RINTO_TOKEN RINTO_FRONTEND_ORIGIN \
+  RINTO_S3_ENDPOINT RINTO_S3_REGION RINTO_S3_BUCKET RINTO_S3_ACCESS_KEY_ID RINTO_S3_SECRET_ACCESS_KEY
 
 # Export exactly the grammar accepted by validate_env.sh. Quoting the whole
 # assignment preserves spaces and additional equals signs in values.

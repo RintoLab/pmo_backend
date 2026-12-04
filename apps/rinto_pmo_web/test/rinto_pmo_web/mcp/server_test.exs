@@ -31,8 +31,12 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(names) == 101
-      assert "reference_read" in names and "reference_resolve" in names
+      assert length(names) == 103
+
+      for tool <- ~w(attachment_upload attachment_download_url reference_read reference_resolve) do
+        assert tool in names
+      end
+
       refute "requirement_estimate" in names
       refute "requirement_prioritize" in names
       refute "topic_create" in names
@@ -92,7 +96,18 @@ defmodule RintoPMOWeb.MCP.ServerTest do
   # Through the router and the endpoint, as a client reaches it.
   describe "over HTTP" do
     test "serves the combined registry and all guides at /mcp", %{conn: conn} do
-      assert Enum.sort(list_tool_names(conn, %{})) == Toolsets.names(:all)
+      first = conn |> mcp_request("/mcp", "tools/list") |> json_response(200)
+      assert %{"result" => %{"tools" => tools, "nextCursor" => cursor}} = first
+
+      second =
+        build_conn()
+        |> mcp_authenticate()
+        |> mcp_request("/mcp", "tools/list", %{"cursor" => cursor})
+        |> json_response(200)
+
+      assert %{"result" => %{"tools" => remaining} = page} = second
+      refute Map.has_key?(page, "nextCursor")
+      assert Enum.sort(Enum.map(tools ++ remaining, & &1["name"])) == Toolsets.names(:all)
 
       conn = build_conn() |> mcp_authenticate() |> mcp_request("/mcp", "server/discover")
       assert %{"result" => %{"instructions" => instructions}} = json_response(conn, 200)
@@ -224,20 +239,6 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                json_response(conn, 200)
 
       assert text =~ "nothing to propose"
-    end
-  end
-
-  defp list_tool_names(conn, params) do
-    conn = mcp_request(conn, "/mcp", "tools/list", params)
-    assert %{"result" => %{"tools" => tools} = page} = json_response(conn, 200)
-    names = Enum.map(tools, & &1["name"])
-
-    case page do
-      %{"nextCursor" => cursor} ->
-        names ++ list_tool_names(mcp_authenticate(build_conn()), %{"cursor" => cursor})
-
-      _ ->
-        names
     end
   end
 
