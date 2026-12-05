@@ -1,158 +1,183 @@
 defmodule RintoPMO.Attachments.S3IntegrationTest do
   use RintoPMO.DataCase, async: false
 
-  alias ExOss.Storage.S3Signer
-  alias RintoPMO.Attachments
-  alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
+  alias ExOss.{Client, UploadCredential}
+  alias ExOss.Storage, as: OSS
+  alias RintoPMO.{Attachments, ImageFixtures}
+  alias RintoPMO.Attachments.{Attachment, CleanupWorker, Key, Storage, Upload}
   alias RintoPMO.Documents
 
-  @endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
-  @pdf "%PDF-1.7 non-image file"
-
-  if is_nil(@endpoint) do
-    @moduletag skip: "requires an explicitly configured disposable S3 server"
+  unless System.get_env("ATTACHMENT_TEST_S3_ENDPOINT") do
+    @moduletag skip: "requires an explicitly configured private bucket on a disposable S3 service"
   end
 
   setup do
-    bucket = "rinto-test-#{System.unique_integer([:positive])}-#{System.os_time(:second)}"
+    endpoint = System.fetch_env!("ATTACHMENT_TEST_S3_ENDPOINT")
 
-    creds = %{
+    storage = [
+      endpoint: endpoint,
+      download_endpoint: System.get_env("ATTACHMENT_TEST_S3_DOWNLOAD_ENDPOINT", endpoint),
+      bucket: System.fetch_env!("ATTACHMENT_TEST_S3_BUCKET"),
       access_key_id: System.fetch_env!("ATTACHMENT_TEST_S3_ACCESS_KEY"),
       secret_access_key: System.fetch_env!("ATTACHMENT_TEST_S3_SECRET_KEY"),
       region: System.get_env("ATTACHMENT_TEST_S3_REGION", "us-east-1")
-    }
+    ]
 
-    original_storage = Application.fetch_env!(:rinto_pmo, Storage)
-    original_attachments = Application.fetch_env!(:rinto_pmo, Attachments)
-
-    storage =
-      Keyword.merge(Map.to_list(creds),
-        endpoint: @endpoint,
-        download_endpoint: @endpoint,
-        bucket: bucket
-      )
-
+    original = Application.fetch_env!(:rinto_pmo, Storage)
+    req_opts = Application.fetch_env!(:ex_aws, :req_opts)
     Application.put_env(:rinto_pmo, Storage, storage)
-
-    Application.put_env(
-      :rinto_pmo,
-      Attachments,
-      Keyword.put(original_attachments, :upload_expires_in, 4)
-    )
-
-    assert bucket_request(:put, bucket, creds).status in 200..299
+    Application.delete_env(:ex_aws, :req_opts)
 
     on_exit(fn ->
-      Application.put_env(:rinto_pmo, Storage, original_storage)
-      Application.put_env(:rinto_pmo, Attachments, original_attachments)
-      assert bucket_request(:delete, bucket, creds).status in 200..299
+      Application.put_env(:rinto_pmo, Storage, original)
+      Application.put_env(:ex_aws, :req_opts, req_opts)
     end)
 
-    %{actor: insert(:actor), project: insert(:project), storage: storage}
+    %{actor: insert(:actor), storage: storage}
   end
 
-  test "S3 enforces POST policy and expiry independently of binding, and final GET is immutable",
+  test "legacy image URI and bound file read privately; expired objects are deleted idempotently",
        ctx do
-    assert {:ok, upload} =
-             Attachments.prepare_upload(%{
-               actor_id: ctx.actor.id,
-               content_type: "application/pdf",
-               filename: "file.pdf"
-             })
+    bytes = ImageFixtures.png()
+    assert {:ok, image} = Attachments.create_attachment(%{actor_id: ctx.actor.id, content: bytes})
+    on_exit(fn -> assert :ok = Storage.delete(image.id) end)
+    assert {:ok, ^bytes} = Attachments.read_attachment(image)
+    assert {:ok, url, 300} = Attachments.download_url("rinto://attachment/#{image.id}")
+    assert {:ok, %{status: 200, body: ^bytes}} = Req.get(url, retry: false)
+    assert {:ok, %{status: unauthorized}} = Req.get(strip_query(url), retry: false)
+    assert unauthorized in [401, 403]
+    assert {:ok, %{status: refused}} = Req.put(url, body: "not a write grant", retry: false)
+    assert refused in [401, 403]
 
-    clean_objects_on_exit(ctx.storage, upload.res_key)
+    file =
+      insert(:attachment,
+        actor: ctx.actor,
+        extension: "pdf",
+        mime_type: "application/pdf",
+        width: nil,
+        height: nil,
+        checksum: nil
+      )
 
-    assert Repo.get!(Upload, Key.id(upload.res_key)).content_type == "application/pdf"
-    refute Repo.get(Attachment, Key.id(upload.res_key))
-    assert {:error, :not_found} = Attachments.download_url(upload.uri)
+    key = Key.from_record(file)
+    assert :ok = Storage.write(key, "%PDF example", "application/octet-stream")
+    on_exit(fn -> assert :ok = Storage.delete(key) end)
+    assert {:error, :not_found} = Attachments.download_url("rinto://attachment/#{file.id}")
+    assert {:ok, file_url, 300} = Attachments.download_url("rinto://attachment/#{key}")
 
-    final_key = "attachments/#{upload.res_key}"
+    assert {:ok, %{status: 200, body: "%PDF example"} = downloaded} =
+             Req.get(file_url, retry: false)
 
-    assert post(upload, @pdf, %{"key" => final_key}).status in 400..499
-    assert post(upload, @pdf, %{"Content-Type" => "text/plain"}).status in 400..499
-    assert post(upload, :binary.copy("x", Attachments.max_bytes() + 1)).status in 400..499
-    assert {:error, :enoent} = Storage.head_upload(upload.res_key)
+    assert Req.Response.get_header(downloaded, "content-type") == ["application/octet-stream"]
+    assert Req.Response.get_header(downloaded, "content-disposition") == ["attachment"]
+    assert Req.Response.get_header(downloaded, "cache-control") == ["private, no-store"]
 
-    assert post(upload, @pdf).status in 200..299
-    await_expiry(upload.upload_expires_at)
-    assert post(upload, "expired replay").status in 400..499
-    assert DateTime.before?(DateTime.utc_now(), upload.bind_expires_at)
+    upload = pending(ctx.actor, DateTime.add(DateTime.utc_now(), -1))
+    pending_key = Key.from_record(upload)
 
-    assert {:ok, _document} =
-             Documents.create_document(%{
-               actor_id: ctx.actor.id,
-               project_id: ctx.project.id,
-               title: "S3 direct upload",
-               markdown: "[PDF](#{upload.uri})"
-             })
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(pending_key)
+      assert :ok = Storage.delete(pending_key)
+    end)
 
-    assert %Attachment{byte_size: size, width: nil} =
-             Repo.get!(Attachment, Key.id(upload.res_key))
-
-    assert size == byte_size(@pdf)
-    assert {:ok, url, 300} = Attachments.download_url(upload.uri)
-    assert %Req.Response{status: 200, body: @pdf} = Req.get!(url, retry: false)
-    assert Req.put!(url, body: "not a PUT grant", retry: false).status in 400..499
-    assert %Req.Response{status: 200, body: @pdf} = Req.get!(url, retry: false)
+    # Seed both legacy locations via public operations; this is not a PMO
+    # grant or a binding. A failed old save may have created the private copy.
+    staged = "attachment-uploads/#{pending_key}"
+    assert {:ok, ^staged} = seed(ctx, staged, "pending")
+    assert :ok = Storage.write(pending_key, "rollback copy", "application/octet-stream")
+    assert :ok = CleanupWorker.perform(%Oban.Job{})
+    assert :ok = CleanupWorker.perform(%Oban.Job{})
+    refute Repo.get(Upload, upload.id)
+    assert {:error, :enoent} = Storage.read(pending_key)
+    assert {:ok, %{status: 404}} = Req.get(object_url(ctx, staged), retry: false)
+    assert {:ok, ^bytes} = Attachments.read_attachment(image)
+    assert Repo.get(Attachment, file.id)
   end
 
-  test "reusing a still-valid POST cannot overwrite bound bytes or a private promotion", ctx do
-    assert {:ok, upload} =
+  test "the SDK's PUT is not a bounded POST; PMO issues nothing and keeps old applications",
+       ctx do
+    assert {:error, {:unsupported_capability, :size_limited_post}} =
              Attachments.prepare_upload(%{
                actor_id: ctx.actor.id,
                content_type: "application/pdf"
              })
 
-    clean_objects_on_exit(ctx.storage, upload.res_key)
+    assert Repo.aggregate(Upload, :count) == 0
 
-    assert post(upload, @pdf).status in 200..299
+    upload = pending(ctx.actor, DateTime.add(DateTime.utc_now(), 600))
+    key = Key.from_record(upload)
+    staged = "attachment-uploads/#{key}"
+    uri = "rinto://attachment/#{key}"
 
-    assert {:ok, _document} =
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    # Deliberately do not expose this SDK credential through PMO. RustFS
+    # enforces the signed key, but accepts a file beyond the PMO limit.
+    {client, bucket} = client(ctx)
+
+    assert %UploadCredential{uptoken: nil, headers: headers, presigned_url: url} =
+             OSS.upload_credential(client, bucket, staged, 60, content_type: "application/pdf")
+
+    wrong_key = String.replace(url, "/attachment-uploads/", "/attachments/", global: false)
+    assert wrong_key != url
+
+    assert {:ok, %{status: refused}} =
+             Req.put(wrong_key, headers: headers, body: "wrong", retry: false)
+
+    assert refused in [401, 403]
+
+    refute Map.has_key?(headers, "content-length")
+    oversized = Attachments.max_bytes() + 1
+
+    assert {:ok, %{status: status}} =
+             Req.put(url, headers: headers, body: :binary.copy("x", oversized), retry: false)
+
+    assert status in 200..299
+    assert {:ok, %{file_size: ^oversized}} = OSS.metadata(client, bucket, staged)
+
+    project = insert(:project)
+
+    assert {:error, :unresolvable_references,
+            %{uris: [^uri], reason: {:unsupported_capability, :conditional_promotion}}} =
              Documents.create_document(%{
                actor_id: ctx.actor.id,
-               project_id: ctx.project.id,
-               title: "S3 replay",
-               markdown: "![PDF](#{upload.uri})"
+               project_id: project.id,
+               title: "Old pending upload",
+               markdown: "[file](#{uri})"
              })
 
-    assert post(upload, "replayed bytes").status in 200..299
-    assert {:ok, %{etag: replay_etag}} = Storage.head_upload(upload.res_key)
-    assert :precondition_failed = Storage.promote(upload.res_key, replay_etag)
-    assert {:ok, url, 300} = Attachments.download_url(upload.uri)
-    assert %Req.Response{status: 200, body: @pdf} = Req.get!(url, retry: false)
+    assert Repo.get(Upload, upload.id)
+    refute Repo.get(Attachment, upload.id)
+    assert {:error, :not_found} = Attachments.download_url(uri)
   end
 
-  defp clean_objects_on_exit(storage, id) do
-    on_exit(fn ->
-      original = Application.fetch_env!(:rinto_pmo, Storage)
-      Application.put_env(:rinto_pmo, Storage, storage)
-
-      try do
-        assert :ok = Storage.delete_upload(id)
-        assert :ok = Storage.delete(id)
-      after
-        Application.put_env(:rinto_pmo, Storage, original)
-      end
-    end)
+  defp pending(actor, expires_at) do
+    Repo.insert!(%Upload{
+      id: UUIDv7.generate(),
+      actor_id: actor.id,
+      content_type: "application/pdf",
+      extension: "pdf",
+      bind_expires_at: expires_at
+    })
   end
 
-  defp bucket_request(method, bucket, creds) do
-    {:ok, url} = S3Signer.presign(method, @endpoint, "/#{bucket}", creds, 60, %{})
-    Req.request!(method: method, url: url, retry: false)
+  defp seed(ctx, key, bytes) do
+    {client, bucket} = client(ctx)
+    OSS.run(client, %ExOss.StorageTask{source: {:content, bytes}, target: {:cloud, bucket, key}})
   end
 
-  defp post(upload, bytes, overrides \\ %{}) do
-    fields = Map.merge(upload.upload.fields, overrides)
-
-    Req.post!(upload.upload.url,
-      form_multipart: Map.to_list(fields) ++ [{"file", {bytes, filename: "file.pdf"}}],
-      retry: false
-    )
+  defp object_url(ctx, key) do
+    {client, bucket} = client(ctx)
+    OSS.authorize_download_url(client, bucket, key, 60, [])
   end
 
-  defp await_expiry(expires_at) do
-    until_expired = max(0, DateTime.diff(expires_at, DateTime.utc_now(), :millisecond))
-    Process.send_after(self(), :upload_expired, until_expired + 1_000)
-    assert_receive :upload_expired, until_expired + 2_000
+  defp client(ctx) do
+    options = Keyword.take(ctx.storage, [:endpoint, :access_key_id, :secret_access_key, :region])
+    {Client.new(options ++ [provider: :custom, bucket_addressing: :path]), ctx.storage[:bucket]}
   end
+
+  defp strip_query(url), do: url |> URI.parse() |> Map.put(:query, nil) |> URI.to_string()
 end

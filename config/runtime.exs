@@ -279,8 +279,7 @@ if config_env() != :test do
              host
            ) or
              match?({:ok, _}, :inet.parse_ipv6_address(String.to_charlist(host))) do
-      # Build a canonical authority without an explicit default port and join
-      # the bucket onto the optional prefix with exactly one slash.
+      # Preserve the configured prefix; leave bucket addressing to ExOss.
       %{uri | path: String.trim_trailing(uri.path || "", "/")}
     else
       _ -> raise "#{name} must be an absolute HTTP(S) URL without credentials, query, or fragment"
@@ -301,7 +300,49 @@ if config_env() != :test do
     raise "Production S3 download URLs require HTTPS via #{download_name} or its #{endpoint_name} fallback"
   end
 
+  enum = fn name, choices, default ->
+    case env.(name) do
+      "" -> default
+      value -> Map.get(choices, value) || raise "unknown value for #{name}"
+    end
+  end
+
+  provider =
+    enum.(
+      "RINTO_S3_PROVIDER",
+      %{"custom" => :custom, "aws" => :aws, "qiniu" => :qiniu, "aliyun" => :aliyun},
+      :custom
+    )
+
+  addressing =
+    enum.(
+      "RINTO_S3_BUCKET_ADDRESSING",
+      %{"path" => :path, "virtual" => :virtual},
+      if(provider == :aliyun, do: :virtual, else: :path)
+    )
+
+  endpoint_mode =
+    enum.("RINTO_S3_ENDPOINT_MODE", %{"service" => :service, "bucket" => :bucket}, :service)
+
+  case {provider, addressing, endpoint_mode} do
+    {:aliyun, :virtual, _} ->
+      unless Enum.all?([endpoint, download_endpoint], &(&1.path in [nil, ""])),
+        do: raise("Native OSS requires origin-only endpoints without a path prefix")
+
+    {other, :path, :service} when other != :aliyun ->
+      :ok
+
+    {other, :virtual, :bucket} when other != :aliyun ->
+      :ok
+
+    _ ->
+      raise "Incompatible RINTO_S3_PROVIDER, RINTO_S3_BUCKET_ADDRESSING or RINTO_S3_ENDPOINT_MODE"
+  end
+
   config :rinto_pmo, RintoPMO.Attachments.Storage,
+    provider: provider,
+    bucket_addressing: addressing,
+    endpoint_mode: endpoint_mode,
     endpoint: URI.to_string(endpoint),
     download_endpoint: URI.to_string(download_endpoint),
     bucket: required.("RINTO_S3_BUCKET"),

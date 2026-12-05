@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
-  alias RintoPMO.Knowledge.{FactIndex, FactRevision}
+  alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -83,6 +83,57 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              confirm_fact(fact, revision, nil)
 
     assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
+  end
+
+  test "live revision approval and new decisions do not depend on publishing MCP", %{
+    current_actor: agent
+  } do
+    audit = %{actor_id: agent.id, channel: "mcp"}
+
+    assert {:ok, %{"fact_id" => id, "pending_revision_id" => rev}} =
+             Facts.register(%{subject: "Topic", statement: "A", request_id: "v2-http"}, audit)
+
+    approval = "/api/v1/facts/#{id}/revisions/#{rev}/approval"
+    reject = "/api/v1/facts/#{id}/reject"
+    explore = "/api/v1/facts/#{id}/explorations"
+    request = %{revision_id: rev, request_id: "http-research", question: "What supports this?"}
+
+    assert %{"error" => "unauthorized"} = get(build_conn(), approval) |> json_response(401)
+
+    assert %{"error" => "unauthorized"} =
+             post(build_conn(), reject, request) |> json_response(401)
+
+    assert %{"error" => "unauthorized"} =
+             post(build_conn(), explore, request) |> json_response(401)
+
+    view = get(shared(), approval)
+    assert get_resp_header(view, "cache-control") == ["no-store"]
+
+    assert %{"classification" => "current_pending", "reviewable" => true} =
+             json_response(view, 200)
+
+    assert %{
+             "exploration_request_id" => req,
+             "revision_id" => ^rev,
+             "pending_revision_id" => ^rev
+           } =
+             post(shared(), explore, request) |> json_response(200)
+
+    assert %{"exploration_request_id" => ^req} =
+             post(shared(), explore, request) |> json_response(200)
+
+    assert %{"status" => "rejected"} =
+             post(shared(), reject, %{revision_id: rev}) |> json_response(200)
+
+    assert %{"classification" => "rejected", "reviewable" => false} =
+             get(shared(), approval) |> json_response(200)
+
+    assert %{"error" => "fact_revision_conflict", "details" => %{"pending_revision_id" => nil}} =
+             post(shared(), fact_confirmation(id), %{
+               revision_id: rev,
+               expected_current_revision_id: nil
+             })
+             |> json_response(409)
   end
 
   test "the cutover removes generic REST and former project-scoped fact routes" do
@@ -303,26 +354,30 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     c = correction(id, a, "C")
 
     assert %{"pending" => pending} = fact(id)
-    assert Enum.sort(Enum.map(pending, & &1["id"])) == Enum.sort([b, c])
+    assert [%{"id" => ^c}] = pending
 
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
     assert [%{"revision_id" => ^a, "statement" => "A"}] = search("who")
-    assert %{"current_revision_id" => ^b, "confirmed_at" => at} = confirm_fact(id, b, a)
-    assert %{"confirmed_at" => ^at} = confirm_fact(id, b, a)
 
-    assert %{"error" => "fact_revision_conflict", "details" => %{"current_revision_id" => ^b}} =
+    assert %{
+             "error" => "fact_revision_conflict",
+             "details" => %{"current_revision_id" => ^a, "pending_revision_id" => ^c}
+           } =
              post(shared(), fact_confirmation(id), %{
-               revision_id: c,
+               revision_id: b,
                expected_current_revision_id: a
              })
              |> json_response(409)
 
+    assert %{"current_revision_id" => ^c, "confirmed_at" => at} = confirm_fact(id, c, a)
+    assert %{"confirmed_at" => ^at} = confirm_fact(id, c, a)
+
     assert %{
              "pending" => [],
              "current" => %{
-               "id" => ^b,
-               "statement" => "B",
-               "evidence" => "Proof for B",
+               "id" => ^c,
+               "statement" => "C",
+               "evidence" => "Proof for C",
                "index" => %{"state" => "pending"}
              },
              "history" => history
@@ -333,7 +388,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              &match?(%{"id" => ^a, "evidence" => "Initial evidence", "state" => "historical"}, &1)
            )
 
-    assert Enum.any?(history, &match?(%{"id" => ^c, "state" => "stale"}, &1))
+    assert Enum.any?(history, &match?(%{"id" => ^b, "state" => "stale"}, &1))
 
     put_config(
       :rinto_pmo,
@@ -345,13 +400,13 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     seed_vector(a, vector(2))
     assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
 
-    expect(AIMock, :embed_documents, fn ["Merge approver\n\nrelease 0.8.5\n\nB"] ->
+    expect(AIMock, :embed_documents, fn ["Merge approver\n\nrelease 0.8.5\n\nC"] ->
       {:ok, [vector(1)]}
     end)
 
     assert :done = FactIndex.fill()
-    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nB"])
-    assert [%{"revision_id" => ^b}] = search("who")
+    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nC"])
+    assert [%{"revision_id" => ^c}] = search("who")
   end
 
   test "fact batch archive is atomic, records the actor once and keeps revisions", %{

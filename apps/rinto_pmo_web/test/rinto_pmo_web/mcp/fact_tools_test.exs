@@ -1,0 +1,413 @@
+defmodule RintoPMOWeb.MCP.FactToolsTest do
+  use RintoPMOWeb.ConnCase, async: true
+
+  import Ecto.Query
+
+  alias RintoPMO.{AIMock, MCPCredentials, Repo}
+  alias RintoPMO.EventBus.Receipt
+  alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Labels}
+
+  @version "2026-07-28"
+  @read ~w(fact-list fact-show fact-list_candidates)
+  @write ~w(fact-register fact-propose_correction fact-confirm fact-reject fact-bind_label fact-unbind_label)
+
+  setup %{current_actor: human} do
+    agent = insert(:multica_agent)
+    {:ok, owner: human, agent: agent, token: issue(human, agent, @read ++ @write)}
+  end
+
+  test "formal and candidate reads are distinct; confirm and reject grants are independent", %{
+    token: token,
+    owner: owner,
+    agent: agent
+  } do
+    confirmer = issue(owner, agent, ["fact-confirm"])
+    rejecter = issue(owner, owner, ["fact-reject"])
+    assert tools(confirmer) == ["fact-confirm"]
+    assert tools(rejecter) == ["fact-reject"]
+    assert tools(token) == Enum.sort(@read ++ @write)
+
+    {id, r1} = register(token, %{evidence: "First evidence"})
+    confirmed = review(id, r1, nil)
+    rejected = target(id, r1)
+    assert_hidden(confirmer, "fact-reject", rejected)
+    assert_hidden(rejecter, "fact-confirm", confirmed)
+    assert value(token, "fact-list") == []
+    assert refusal(token, "fact-show", %{id: id}) =~ "404 (not_found)"
+    assert refusal(token, "fact-show", %{id: UUIDv7.generate()}) =~ "404 (not_found)"
+
+    assert [
+             %{
+               "fact_id" => ^id,
+               "revision_id" => ^r1,
+               "evidence" => "First evidence",
+               "proposed_by" => proposer,
+               "reviewable" => true
+             }
+           ] = value(token, "fact-list_candidates")
+
+    assert proposer == agent.id
+
+    assert %{"status" => "confirmed", "current_revision_id" => ^r1, "reviewed_by" => reviewer} =
+             value(confirmer, "fact-confirm", confirmed)
+
+    assert reviewer == agent.id
+    assert %{"status" => "already_confirmed"} = value(confirmer, "fact-confirm", confirmed)
+    assert [^r1] = changes(id, "confirmed")
+    assert refusal(rejecter, "fact-reject", rejected) =~ "409 (fact_revision_conflict)"
+
+    essential = value(token, "fact-show", %{id: id})
+
+    assert essential == %{
+             "fact_id" => id,
+             "revision_id" => r1,
+             "subject" => "Subject",
+             "applies_to" => "Condition",
+             "statement" => "Original"
+           }
+
+    assert [^essential] = value(token, "fact-list")
+    full = value(token, "fact-show", %{id: id, view: "full"})
+    assert Map.take(full, Map.keys(essential)) == essential
+    assert full["evidence"] == "First evidence"
+    assert full["reviewed_by"] == agent.id
+    assert [^full] = value(token, "fact-list", %{view: "full"})
+
+    r2 = propose(token, id, r1, "evidence-only", %{evidence: "Additional evidence"})
+
+    assert [
+             %{
+               "revision_id" => ^r2,
+               "statement" => "Original",
+               "evidence" => "Additional evidence"
+             }
+           ] =
+             value(token, "fact-list_candidates")
+
+    assert ^full = value(token, "fact-show", %{id: id, view: "full"})
+
+    reject = value(rejecter, "fact-reject", target(id, r2))
+    assert %{"status" => "rejected", "current_revision_id" => ^r1} = reject
+    assert reject["reviewed_by"] == owner.id
+    assert ^reject = value(rejecter, "fact-reject", target(id, r2))
+    assert [^r2] = changes(id, "rejected")
+    assert [] = value(token, "fact-list_candidates")
+
+    assert [%{"revision_id" => ^r2, "status" => "rejected"}] =
+             value(token, "fact-list_candidates", %{status: "rejected"})
+
+    assert [%{"revision_id" => ^r1}] = value(token, "fact-list")
+  end
+
+  test "N1 keeps explicit null distinct from omission and requires a fresh complete snapshot", %{
+    token: token
+  } do
+    {id, r1} = register(token, %{evidence: "Do not inherit"})
+
+    payload =
+      correction(id, nil, "pre-rejection", %{subject: "New subject", statement: "New statement"})
+
+    conflict = refusal(token, "fact-propose_correction", payload)
+    assert conflict =~ "409 (fact_revision_conflict)"
+    assert conflict =~ "current_revision_id: null"
+    assert conflict =~ "pending_revision_id: #{r1}"
+
+    assert %{"revision_id" => ^r1} = value(token, "fact-reject", target(id, r1))
+    assert_invalid(token, "fact-propose_correction", Map.delete(payload, :base_revision_id))
+
+    assert_invalid(
+      token,
+      "fact-propose_correction",
+      correction(id, nil, "incomplete", %{evidence: "Only evidence"})
+    )
+
+    assert_invalid(token, "fact-propose_correction", %{payload | subject: "  "})
+
+    payload = %{payload | request_id: "resubmit"}
+    assert %{"revision_id" => r2} = result = value(token, "fact-propose_correction", payload)
+    assert ^result = value(token, "fact-propose_correction", payload)
+
+    assert refusal(token, "fact-propose_correction", %{payload | subject: "Changed"}) =~
+             "409 (request_id_conflict)"
+
+    assert Repo.aggregate(Fact, :count) == 1
+
+    assert [
+             %{
+               "revision_id" => ^r2,
+               "base_revision_id" => nil,
+               "evidence" => nil,
+               "applies_to" => nil,
+               "current_revision_id" => nil
+             }
+           ] = value(token, "fact-list_candidates")
+
+    assert [%{"revision_id" => ^r1}] = value(token, "fact-list_candidates", %{status: "rejected"})
+    assert [^r2] = changes(id, "corrected")
+
+    r3 = propose(token, id, nil, "replace", %{subject: "Another", statement: "New statement"})
+    assert [%{"revision_id" => ^r3}] = value(token, "fact-list_candidates")
+    assert %{"current_revision_id" => ^r3} = value(token, "fact-confirm", review(id, r3, nil))
+
+    assert refusal(token, "fact-propose_correction", %{payload | request_id: "after-confirm"}) =~
+             "current_revision_id: #{r3}"
+
+    assert %{"status" => "unchanged", "revision_id" => ^r3} =
+             value(
+               token,
+               "fact-propose_correction",
+               correction(id, r3, "no-op", %{statement: "New statement"})
+             )
+
+    r4 = propose(token, id, r3, "correction", %{evidence: "New evidence"})
+    assert Enum.sort(changes(id, "corrected")) == Enum.sort([r2, r3, r4])
+  end
+
+  test "superseded decisions conflict, replays don't revive candidates, and history is confirmed only",
+       %{
+         token: token,
+         owner: owner
+       } do
+    other = issue(owner, insert(:multica_agent), ["fact-propose_correction"])
+    {id, a} = register(token, %{evidence: "Evidence"})
+    first = review(id, a, nil)
+    assert %{"current_revision_id" => ^a} = value(token, "fact-confirm", first)
+    b = propose(token, id, a, "b", %{statement: "B"})
+    pending = propose(other, id, a, "a-prime", %{statement: "A′", evidence: nil})
+
+    for {tool, args} <- [{"fact-confirm", review(id, b, a)}, {"fact-reject", target(id, b)}] do
+      conflict = refusal(token, tool, args)
+      assert conflict =~ "409 (fact_revision_conflict)"
+      assert conflict =~ "classification: superseded"
+      assert conflict =~ "current_revision_id: #{a}"
+      assert conflict =~ "pending_revision_id: #{pending}"
+    end
+
+    assert [] = changes(id, "rejected")
+    assert ^b = propose(token, id, a, "b", %{statement: "B"})
+    assert [%{"revision_id" => ^pending}] = value(token, "fact-list_candidates")
+    assert %{"status" => "rejected"} = value(token, "fact-reject", target(id, pending))
+    assert [] = value(token, "fact-list_candidates")
+
+    assert [%{"revision_id" => ^pending}] =
+             value(token, "fact-list_candidates", %{status: "rejected"})
+
+    c = propose(other, id, a, "c", %{statement: "C", evidence: nil, applies_to: nil})
+    assert %{"current_revision_id" => ^c} = value(token, "fact-confirm", review(id, c, a))
+
+    assert %{"current_revision_id" => ^c, "status" => "already_confirmed"} =
+             value(token, "fact-confirm", first)
+
+    assert refusal(token, "fact-confirm", review(id, b, a)) =~ "current_revision_id: #{c}"
+
+    assert %{
+             "revision_id" => ^c,
+             "evidence" => nil,
+             "applies_to" => nil,
+             "revisions" => [%{"revision_id" => ^a, "evidence" => "Evidence"}]
+           } =
+             value(token, "fact-show", %{id: id, include_revisions: true, view: "full"})
+
+    assert %{"revisions" => [historical]} =
+             value(token, "fact-show", %{id: id, include_revisions: true})
+
+    refute Map.has_key?(historical, "evidence")
+    assert_invalid(token, "fact-list", %{include_revisions: true})
+    assert_invalid(token, "fact-list_candidates", %{view: "full"})
+    assert_invalid(token, "fact-list_candidates", %{status: "confirmed"})
+    assert_invalid(token, "fact-show", %{id: id, view: "management"})
+  end
+
+  test "labels only bind existing items; label filtering precedes semantic retrieval", %{
+    token: token
+  } do
+    {:ok, one} = Labels.create("scope", "one")
+    {:ok, two} = Labels.create("scope", "two")
+    {a, ar} = register(token, %{statement: "Both"})
+    {b, br} = register(token, %{statement: "One", request_id: "second"})
+    {_pending, _pr} = register(token, %{statement: "Unconfirmed", request_id: "third"})
+
+    assert %{"current_revision_id" => ^ar} = value(token, "fact-confirm", review(a, ar, nil))
+    assert %{"current_revision_id" => ^br} = value(token, "fact-confirm", review(b, br, nil))
+
+    for {id, label_id} <- [{a, one.id}, {a, one.id}, {a, two.id}, {b, one.id}] do
+      assert %{"id" => ^label_id} = value(token, "fact-bind_label", %{id: id, label_id: label_id})
+    end
+
+    assert [^ar, ^ar] = changes(a, "label_bound")
+
+    assert refusal(token, "fact-bind_label", %{id: a, label_id: UUIDv7.generate()}) =~
+             "404 (not_found)"
+
+    assert_invalid(token, "fact-bind_label", %{
+      id: a,
+      label_id: one.id,
+      name: "No implicit create"
+    })
+
+    assert length(Labels.list()) == 2
+
+    ids = %{label_ids: [one.id, two.id, one.id]}
+    assert [%{"fact_id" => ^a}] = value(token, "fact-list", ids)
+
+    assert Enum.sort(
+             Enum.map(
+               value(token, "fact-list", Map.put(ids, :label_match, "any")),
+               & &1["fact_id"]
+             )
+           ) == Enum.sort([a, b])
+
+    assert_invalid(token, "fact-list", %{label_ids: []})
+    assert refusal(token, "fact-list", %{label_match: "any"}) =~ "validation_error"
+    assert refusal(token, "fact-list", Map.put(ids, :q, "semantic")) =~ "fact_index_updating"
+
+    vector = [1.0 | List.duplicate(0.0, 1_023)]
+
+    from(r in FactRevision, where: r.id == ^ar)
+    |> Repo.update_all(set: [embedding: Pgvector.new(vector)])
+
+    expect(AIMock, :embed_query, fn "semantic" -> {:ok, vector} end)
+
+    expect(AIMock, :rerank, fn "semantic", ["Subject\n\nCondition\n\nBoth"] ->
+      {:ok, [%{index: 0, score: 0.9}]}
+    end)
+
+    assert [row] = value(token, "fact-list", Map.merge(ids, %{q: "semantic", limit: 1}))
+    assert row["revision_id"] == ar
+    refute Map.has_key?(row, "evidence")
+
+    assert refusal(token, "fact-list", Map.merge(ids, %{q: "semantic", label_match: "any"})) =~
+             "fact_index_updating"
+
+    binding = %{id: a, label_id: two.id}
+    assert %{"unbound" => true} = value(token, "fact-unbind_label", binding)
+    assert %{"unbound" => false} = value(token, "fact-unbind_label", binding)
+    assert [^ar] = changes(a, "label_unbound")
+    assert [] = value(token, "fact-list", ids)
+  end
+
+  test "rejects an over-budget encoded result rather than truncating it", %{token: token} do
+    {id, rev} = register(token, %{evidence: String.duplicate("\"", 22_000)})
+    assert %{"current_revision_id" => ^rev} = value(token, "fact-confirm", review(id, rev, nil))
+    assert {:ok, _} = Facts.list(%{view: "full"})
+    assert refusal(token, "fact-list", %{view: "full"}) =~ "knowledge_result_too_large"
+    assert [%{"revision_id" => ^rev}] = value(token, "fact-list")
+  end
+
+  defp issue(owner, recipient, names) do
+    assert {:ok, _, token} =
+             MCPCredentials.issue(owner, recipient.id, Enum.map(names, &"tool:#{&1}"))
+
+    token
+  end
+
+  defp register(token, overrides) do
+    args =
+      Map.merge(
+        %{
+          subject: "Subject",
+          statement: "Original",
+          applies_to: "Condition",
+          request_id: "register"
+        },
+        overrides
+      )
+
+    assert %{"fact_id" => id, "pending_revision_id" => rev} = value(token, "fact-register", args)
+
+    assert %{"fact_id" => ^id, "pending_revision_id" => ^rev} =
+             value(token, "fact-register", args)
+
+    assert [^rev] = changes(id, "created")
+    {id, rev}
+  end
+
+  defp propose(token, id, base, key, fields) do
+    assert %{"revision_id" => rev} =
+             value(token, "fact-propose_correction", correction(id, base, key, fields))
+
+    rev
+  end
+
+  defp correction(id, base, key, fields),
+    do: Map.merge(fields, %{id: id, base_revision_id: base, request_id: key})
+
+  defp target(id, rev), do: %{id: id, revision_id: rev}
+  defp review(id, rev, base), do: Map.put(target(id, rev), :expected_current_revision_id, base)
+
+  defp changes(id, change) do
+    Repo.all(
+      from(r in Receipt,
+        where:
+          fragment("?->>'fact_id' = ? AND ?->>'change' = ?", r.payload, ^id, r.payload, ^change),
+        select: fragment("?->>'revision_id'", r.payload)
+      )
+    )
+  end
+
+  defp tools(token) do
+    assert %{"result" => %{"tools" => tools}} = rpc(token, "tools/list", %{})
+    Enum.sort(Enum.map(tools, & &1["name"]))
+  end
+
+  defp value(token, name, arguments \\ %{}) do
+    assert %{"result" => %{"structuredContent" => value, "content" => [%{"text" => text}]}} =
+             call(token, name, arguments)
+
+    assert JSON.decode!(text) == value
+    value
+  end
+
+  defp refusal(token, name, arguments) do
+    assert %{"result" => %{"isError" => true, "content" => [%{"text" => message}]}} =
+             call(token, name, arguments)
+
+    message
+  end
+
+  defp assert_hidden(token, name, args) do
+    assert %{
+             "error" => %{
+               "code" => -32_602,
+               "data" => %{"fastestmcp" => %{"code" => "not_found"}}
+             }
+           } =
+             call(token, name, args)
+  end
+
+  defp assert_invalid(token, name, args) do
+    case call(token, name, args) do
+      %{"error" => %{"code" => -32_602}} ->
+        :ok
+
+      %{"result" => %{"isError" => true, "content" => [%{"text" => message}]}} ->
+        assert message =~ "validation_error"
+    end
+  end
+
+  defp call(token, name, arguments),
+    do: rpc(token, "tools/call", %{name: name, arguments: arguments})
+
+  defp rpc(token, method, params) do
+    meta = %{
+      "io.modelcontextprotocol/protocolVersion" => @version,
+      "io.modelcontextprotocol/clientCapabilities" => %{}
+    }
+
+    body = %{jsonrpc: "2.0", id: 1, method: method, params: Map.put(params, "_meta", meta)}
+
+    conn =
+      if name = params[:name],
+        do: put_req_header(build_conn(), "mcp-name", name),
+        else: build_conn()
+
+    conn
+    |> put_req_header("authorization", "Bearer " <> token)
+    |> put_req_header("accept", "application/json, text/event-stream")
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("mcp-protocol-version", @version)
+    |> put_req_header("mcp-method", method)
+    |> post("/mcp", JSON.encode!(body))
+    |> json_response(200)
+  end
+end

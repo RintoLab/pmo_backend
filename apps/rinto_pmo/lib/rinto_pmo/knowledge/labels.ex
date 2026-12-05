@@ -167,8 +167,16 @@ defmodule RintoPMO.Knowledge.Labels do
   defp record(1, target, row, action, label_id, audit) do
     version =
       case row do
-        %Fact{} -> %{"current_revision_id" => row.current_revision_id}
-        _ -> %{"content_seq" => row.content_seq}
+        %Fact{} ->
+          %{
+            "fact_id" => row.id,
+            "current_revision_id" => row.current_revision_id,
+            "pending_revision_id" => row.pending_revision_id,
+            "revision_id" => row.current_revision_id
+          }
+
+        _ ->
+          %{"content_seq" => row.content_seq}
       end
 
     Change.record(target, row.id, action, Map.put(version, "label_id", label_id), audit)

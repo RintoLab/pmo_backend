@@ -79,15 +79,23 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
         filename: args["filename"]
       }
 
-      with {:ok, prepared} <- Attachments.prepare_upload(attrs) do
-        {:ok,
-         %{
-           res_key: prepared.res_key,
-           uri: prepared.uri,
-           upload: prepared.upload,
-           upload_expires_at: DateTime.to_iso8601(prepared.upload_expires_at),
-           bind_expires_at: DateTime.to_iso8601(prepared.bind_expires_at)
-         }}
+      case Attachments.prepare_upload(attrs) do
+        {:ok, prepared} ->
+          {:ok,
+           %{
+             res_key: prepared.res_key,
+             uri: prepared.uri,
+             upload: prepared.upload,
+             upload_expires_at: DateTime.to_iso8601(prepared.upload_expires_at),
+             bind_expires_at: DateTime.to_iso8601(prepared.bind_expires_at)
+           }}
+
+        {:error, {:unsupported_capability, capability}} ->
+          {:error, :storage_unavailable,
+           %{reason: "unsupported_capability", capability: capability}}
+
+        error ->
+          error
       end
     end)
   end

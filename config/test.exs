@@ -46,6 +46,10 @@ config :rinto_pmo, RintoPMO.Attachments.Storage,
   secret_access_key: "test-secret",
   req_options: [plug: {Req.Test, RintoPMO.Attachments.Storage}]
 
+# ExOss 1.2.0 sends S3 StorageTask requests through its ExAws transport.
+config :ex_aws, :req_opts, plug: {Req.Test, RintoPMO.Attachments.Storage}
+config :ex_oss, :req_opts, plug: {Req.Test, RintoPMO.Attachments.Storage}
+
 # Shorter SIGTERM grace so kill/stop tests finish quickly.
 config :rinto_pmo, RintoPMO.OSProcess, kill_timeout: 1, drain_timeout: 25
 

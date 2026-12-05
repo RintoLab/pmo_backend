@@ -6,11 +6,10 @@ defmodule RintoPMO.Knowledge.Fact do
 
   schema "facts" do
     field :actor_id, UUIDv7
-    field :subject, :string
-    field :applies_to, :string
     field :registered_at, :utc_datetime_usec
     field :registered_via, :map
     field :current_revision_id, UUIDv7
+    field :pending_revision_id, UUIDv7
     field :archived_at, :utc_datetime_usec
     field :archived_by, UUIDv7
     field :archived_via, :map

@@ -111,7 +111,7 @@ defmodule RintoPMO.Knowledge.SemanticRead do
   defp recall(snapshot, {:limit, _limit}),
     do: Enum.sort_by(snapshot, &{&1.distance, &1.id}) |> Enum.take(@batch_size)
 
-  defp rerank(query, rows) do
+  def rerank(query, rows) do
     rows
     |> Enum.chunk_every(@batch_size)
     |> Enum.reduce_while({:ok, []}, fn batch, {:ok, acc} ->
