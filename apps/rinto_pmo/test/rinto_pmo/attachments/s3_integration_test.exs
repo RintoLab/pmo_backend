@@ -155,8 +155,11 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
   end
 
   test "the chat grant accepts an image over the old limit only at its staging key", ctx do
-    assert {:ok, grant} = Attachments.prepare_chat_image_upload(ctx.actor.id, "paste.png")
+    assert {:ok, grant} =
+             Attachments.prepare_chat_image_upload(ctx.actor.id, "paste.png", "image/png")
+
     %{res_key: key, uri: uri, upload: %{url: url, headers: headers}} = grant
+    assert headers == %{"content-type" => "image/png"}
     staged = "attachment-uploads/#{key}"
 
     on_exit(fn ->
@@ -173,6 +176,13 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
 
     assert refused in [401, 403]
     assert {:error, :enoent} = Storage.read(key)
+
+    wrong_type = Map.put(headers, "content-type", "image/jpeg")
+
+    assert {:ok, %{status: refused}} =
+             Req.put(url, headers: wrong_type, body: "wrong", retry: false)
+
+    assert refused in [401, 403]
 
     size = Attachments.max_bytes() + 1
     bytes = ImageFixtures.png_of_size(size)

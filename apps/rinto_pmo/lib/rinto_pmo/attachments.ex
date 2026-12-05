@@ -162,14 +162,13 @@ defmodule RintoPMO.Attachments do
         }
 
   @doc "Registers a chat image for the authenticated actor and signs one staging PUT."
-  @spec prepare_chat_image_upload(String.t(), String.t() | nil) ::
+  @spec prepare_chat_image_upload(String.t(), String.t() | nil, String.t() | nil) ::
           {:ok, chat_image_upload_application()}
           | {:error, Ecto.Changeset.t() | :storage_unavailable}
           | {:error, :bad_request, map()}
-  def prepare_chat_image_upload(actor_id, filename) do
+  def prepare_chat_image_upload(actor_id, filename, content_type \\ nil) do
     Lifecycle.prepare_chat_image_upload(
-      actor_id,
-      filename,
+      %{actor_id: actor_id, filename: filename, content_type: content_type},
       setting(:upload_expires_in),
       setting(:bind_expires_in)
     )
@@ -234,7 +233,7 @@ defmodule RintoPMO.Attachments do
         {:ok, info}
 
       {:error, :unsupported_image} ->
-        {:error, :unsupported_image, %{"supported" => supported_mime_types()}}
+        {:error, :unsupported_image, %{"supported" => ImageInfo.supported_mime_types()}}
 
       {:error, :corrupt_image} ->
         {:error, :corrupt_image, %{}}
@@ -288,8 +287,6 @@ defmodule RintoPMO.Attachments do
         {:error, :attachment_unwritable, %{"reason" => to_string(reason)}}
     end
   end
-
-  defp supported_mime_types, do: ~w(image/png image/jpeg image/gif image/webp)
 
   defp attr(attrs, key) do
     Map.get(attrs, key) || Map.get(attrs, Atom.to_string(key))

@@ -4338,6 +4338,9 @@ paths:
         and the returned headers to the URL exactly as signed, with no PMO authorization
         header. A successful PUT does not bind the resource or make it readable.
         The application neither accepts image bytes nor imposes a file byte limit.
+        The declared content type is only a staging hint: PMO signs the recognized
+        image media type or uses application/octet-stream if absent or unsupported.
+        It does not establish actual format or suitability for preview.
       requestBody:
         content:
           application/json:
@@ -4345,6 +4348,7 @@ paths:
               type: object
               properties:
                 filename: {type: string, maxLength: 255}
+                content_type: {type: string, maxLength: 255, example: image/png}
       responses:
         "201":
           description: The upload application and private staging credential

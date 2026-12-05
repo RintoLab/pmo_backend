@@ -4,18 +4,22 @@ defmodule RintoPMO.Attachments.Lifecycle do
   use RintoPMO, :context
 
   alias RintoPMO.Attachments
-  alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
+  alias RintoPMO.Attachments.{Attachment, ImageInfo, Key, Storage, Upload}
   alias RintoPMO.References
   alias RintoPMO.References.Reference
 
   @cleanup_page_size 100
+  @opaque_content_type "application/octet-stream"
 
   def prepare_upload(attrs, upload_ttl, bind_ttl) do
     prepare(attrs, :general, upload_ttl, bind_ttl)
   end
 
-  def prepare_chat_image_upload(actor_id, filename, upload_ttl, bind_ttl) do
-    attrs = %{actor_id: actor_id, filename: filename, content_type: "application/octet-stream"}
+  def prepare_chat_image_upload(%{content_type: nil} = attrs, upload_ttl, bind_ttl) do
+    prepare_chat_image_upload(%{attrs | content_type: @opaque_content_type}, upload_ttl, bind_ttl)
+  end
+
+  def prepare_chat_image_upload(attrs, upload_ttl, bind_ttl) do
     prepare(attrs, :chat_image, upload_ttl, bind_ttl)
   end
 
@@ -77,7 +81,17 @@ defmodule RintoPMO.Attachments.Lifecycle do
 
   defp upload_grant(%Upload{purpose: :chat_image, content_type: type}, key, now, deadline) do
     ttl = DateTime.diff(deadline, DateTime.truncate(now, :second), :second)
-    Storage.chat_image_upload_grant(key, type, ttl)
+    Storage.chat_image_upload_grant(key, staging_image_content_type(type), ttl)
+  end
+
+  # The validated declaration is only a staging hint. Do not give unverified
+  # active content such as SVG a browser-renderable type, or use this value as
+  # evidence about the bytes when the message is eventually sent.
+  defp staging_image_content_type(declared_type) do
+    type =
+      declared_type |> String.split(";", parts: 2) |> hd() |> String.trim() |> String.downcase()
+
+    if type in ImageInfo.supported_mime_types(), do: type, else: @opaque_content_type
   end
 
   def download_url(uri) when is_binary(uri) do

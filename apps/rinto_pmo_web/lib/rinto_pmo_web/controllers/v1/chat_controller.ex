@@ -10,7 +10,11 @@ defmodule RintoPMOWeb.V1.ChatController do
   def prepare_image_upload(conn, params) do
     actor = ActorToken.current_actor!(conn)
 
-    case Attachments.prepare_chat_image_upload(actor.id, params["filename"]) do
+    case Attachments.prepare_chat_image_upload(
+           actor.id,
+           params["filename"],
+           params["content_type"]
+         ) do
       {:ok, grant} ->
         conn
         |> put_resp_header("cache-control", "no-store")

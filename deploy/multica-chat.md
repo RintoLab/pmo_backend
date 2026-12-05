@@ -25,15 +25,19 @@ HTTP errors use `{error,message,details}`. Only `404 chat_session_not_found` mea
 ## Chat image upload application (RINTO-151)
 
 `POST /api/v1/chat/attachments/uploads` uses normal PMO actor authentication.
-Send `{ "filename": "example.png" }` (filename optional, no file or byte count).
+Send `{ "filename": "example.png", "content_type": "image/png" }`; both fields are
+optional. Omit the declaration if the browser has no MIME type. Do not send a file
+or byte count to PMO.
 The `201` response has `Cache-Control: no-store` and the following `data` fields:
 
 - `res_key`, `uri`: an opaque stable resource key and `rinto://attachment/<res_key>`.
   There is no suffix inferred from the filename. Do not reconstruct the reference
   from the storage URL.
 - `upload`: `{method: "PUT", url, headers}`. PUT the raw `File` to this exact
-  URL with the returned headers (`content-type: application/octet-stream`),
-  with no PMO auth header or credentials and no multipart wrapper.
+  URL with the returned headers, with no PMO auth header or credentials and no
+  multipart wrapper. PMO signs a recognized declared image type (PNG, JPEG, GIF,
+  WebP) or uses `application/octet-stream` when no recognized type is declared.
+  The declaration does not replace inspecting the actual format and dimensions.
 - `upload_expires_at`: credential expiry; an unsuccessful PUT may be retried at
   the same key while it is valid. `bind_expires_at`: deadline for an unused
   application, separate from credential expiry. On an expired application start

@@ -12,6 +12,10 @@ defmodule RintoPMO.Attachments.ImageInfo do
 
   @png_signature <<0x89, "PNG\r\n", 0x1A, "\n">>
 
+  @doc "MIME types recognized for inline image previews."
+  @spec supported_mime_types() :: [String.t()]
+  def supported_mime_types, do: ~w(image/png image/jpeg image/gif image/webp)
+
   @doc """
   Reads format and dimensions out of `bytes`.
 
