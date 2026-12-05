@@ -8,19 +8,19 @@ Use an MCP credential with the specific tool grants on `/mcp`. Discover the avai
 
 | Tool | Example arguments |
 | --- | --- |
-| `label_list` | `{}`, `{"k":"topic"}`, or `{"k":"topic","v":"release"}` (exact, case-sensitive filters; includes unbound labels, ordered by name and value) |
-| `label_create` | `{"name":"topic","value":"release"}` (explicit governance; returns the existing entry if the pair already exists) |
+| `label-list` | `{}`, `{"k":"topic"}`, or `{"k":"topic","v":"release"}` (exact, case-sensitive filters; includes unbound labels, ordered by name and value) |
+| `label-create` | `{"name":"topic","value":"release"}` (explicit governance; returns the existing entry if the pair already exists) |
 | `habit_label_list` / `fact_label_list` / `skill_label_list` | `{"id":"<record_id>"}` |
 | `habit_label_bind` / `fact_label_bind` / `skill_label_bind` | `{"id":"<record_id>","label_id":"<label_id>","request_id":"<stable_binding_request_id>"}` |
 | `habit_label_unbind` / `fact_label_unbind` / `skill_label_unbind` | `{"id":"<record_id>","label_id":"<label_id>"}` |
 | `habit_list` / `fact_list` | `{"label_id":"<label_id>","archived":false}` (management list, regardless of confirmation) |
 | `habit_list` / `fact_list` | `{"label_id":"<label_id>","view":"effective"}` (confirmed, unarchived content only) |
 | `skill_list` | `{"label_id":"<label_id>"}` (approved by default; use `include_pending:true` to include candidates) |
-| `label_cleanup` | `{}` to preview, or `{"execute":true}` to delete currently unused labels; add `id` to scope either operation to one UUID |
+| `label-cleanup` | `{}` to preview, or `{"execute":true}` to delete currently unused labels; add `id` to scope either operation to one UUID |
 
 The bearer-authenticated REST equivalents are `GET /api/v1/labels` (same `k`/`v` query filters), `POST /api/v1/labels` (`name`/`value` JSON), and `POST /api/v1/labels/cleanup` (same `id`/`execute` JSON). A used or missing ID matches nothing during cleanup; an invalid ID is rejected, never treated as a bulk request.
 
-Bind by existing label UUID only. If classification finds an unambiguous existing pair, look it up with `label_list` first. Creating an entry for an unknown label requires an explicitly authorized governance action; binding never creates one. Both the legacy REST write routes and the MCP bind-by-pair arguments have been removed.
+Bind by existing label UUID only. If classification finds an unambiguous existing pair, look it up with `label-list` first. Creating an entry for an unknown label requires an explicitly authorized governance action; binding never creates one. Both the legacy REST write routes and the MCP bind-by-pair arguments have been removed.
 
 Binding is additive and does not duplicate an existing relation. For a retried bind, reuse the optional `request_id`; replay does not restore a relation subsequently unbound. An unknown record or label at bind time returns `not_found`. An unknown but valid label UUID in a filtered list matches nothing, whereas omitting the label or setting it to `null` leaves the list unfiltered by label. Unbinding returns `{"unbound":true}` only when it removes a relation; the label remains in the catalogue.
 

@@ -60,16 +60,24 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
 
   def register(server) do
     tools =
-      Enum.map(@tools, fn {name, {description, read_only}} ->
-        Tool.new(Atom.to_string(name), fn args, ctx -> call(name, args, ctx) end,
+      for {operation, {description, read_only}} <- @tools, name <- protocol_names(operation) do
+        Tool.new(name, fn args, ctx -> call(operation, args, ctx) end,
           description: description,
-          input_schema: KnowledgeAPI.schema(name),
+          input_schema: KnowledgeAPI.schema(operation),
           annotations: if(read_only, do: Tool.read_only(), else: %{readOnlyHint: false})
         )
-      end)
+      end
 
     Tool.register(server, tools)
   end
+
+  # Historical definitions remain private; only the hyphenated identities are published.
+  defp protocol_names(operation) when operation in [:label_list, :label_create, :label_cleanup] do
+    name = Atom.to_string(operation)
+    [name, String.replace(name, "_", "-")]
+  end
+
+  defp protocol_names(operation), do: [Atom.to_string(operation)]
 
   defp call(operation, args, ctx) do
     audit = %{
