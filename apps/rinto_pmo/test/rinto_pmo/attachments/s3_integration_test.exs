@@ -6,6 +6,8 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
   alias RintoPMO.{Attachments, ImageFixtures}
   alias RintoPMO.Attachments.{Attachment, CleanupWorker, Key, Storage, Upload}
   alias RintoPMO.Documents
+  alias RintoPMO.MulticaChat.Client, as: ChatClient
+  alias RintoPMO.MulticaChat.ImageSend
 
   unless System.get_env("ATTACHMENT_TEST_S3_ENDPOINT") do
     @moduletag skip: "requires an explicitly configured private bucket on a disposable S3 service"
@@ -199,6 +201,77 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert :ok = Attachments.cleanup_expired(grant.bind_expires_at)
     refute Repo.get(Upload, key)
     assert {:ok, %{status: 404}} = Req.get(object_url(ctx, staged), retry: false)
+  end
+
+  test "the sent image is the checked private copy, not the staging key the browser can rewrite",
+       ctx do
+    old_client = Application.get_env(:rinto_pmo, ChatClient)
+    session = Ecto.UUID.generate()
+    submission = Ecto.UUID.generate()
+    message = Ecto.UUID.generate()
+    task = Ecto.UUID.generate()
+
+    Application.put_env(:rinto_pmo, ChatClient,
+      origin: "https://multica.example.test",
+      token: "mul_s3_test",
+      workspace_id: session,
+      req_options: [plug: {Req.Test, __MODULE__}]
+    )
+
+    on_exit(fn ->
+      if old_client,
+        do: Application.put_env(:rinto_pmo, ChatClient, old_client),
+        else: Application.delete_env(:rinto_pmo, ChatClient)
+    end)
+
+    Req.Test.verify_on_exit!()
+    size = Attachments.max_bytes() + 1
+    bytes = ImageFixtures.png_of_size(size)
+
+    # The declared JPEG is only a staging header. The saved copy has the
+    # actual PNG type and dimensions, and the old byte cap must not apply.
+    assert {:ok, grant} =
+             Attachments.prepare_chat_image_upload(ctx.actor.id, "paste.jpg", "image/jpeg")
+
+    %{res_key: key, uri: uri, upload: %{url: url, headers: headers}} = grant
+    body = "![paste](#{uri})"
+
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    assert {:ok, %{status: 200}} = Req.put(url, headers: headers, body: bytes, retry: false)
+
+    Req.Test.expect(__MODULE__, fn upstream ->
+      assert upstream.method == "POST"
+      assert upstream.request_path == "/api/chat/sessions/#{session}/messages"
+      assert {:ok, body_json, _} = Plug.Conn.read_body(upstream)
+      assert JSON.decode!(body_json) == %{"content" => body, "submission_id" => submission}
+      refute Repo.get(Attachment, key)
+      assert {:error, :not_found} = Attachments.download_url(uri)
+
+      assert {:ok, %{status: 200}} =
+               Req.put(url, headers: headers, body: ImageFixtures.png(2, 2), retry: false)
+
+      upstream
+      |> Plug.Conn.put_status(201)
+      |> Req.Test.json(%{"message_id" => message, "task_id" => task})
+    end)
+
+    assert {:ok, %{"message_id" => ^message, "attachment_status" => "ready"}} =
+             ImageSend.send(ctx.actor.id, session, submission, body)
+
+    assert %Attachment{mime_type: "image/png", byte_size: ^size, width: 1, height: 1} =
+             attachment = Repo.get!(Attachment, key)
+
+    assert {:ok, ^bytes} = Attachments.read_attachment(attachment)
+    assert :ok = Attachments.cleanup_expired(grant.bind_expires_at)
+    refute Repo.get(Upload, key)
+    assert {:ok, ^bytes} = Attachments.read_attachment(attachment)
+
+    assert {:ok, %{status: 404}} =
+             Req.get(object_url(ctx, "attachment-uploads/#{key}"), retry: false)
   end
 
   defp pending(actor, expires_at) do

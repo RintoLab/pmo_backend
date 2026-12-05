@@ -251,26 +251,12 @@ defmodule RintoPMO.Attachments.Lifecycle do
   defp cleanup_page(now, after_key, errors) do
     query =
       from u in Upload,
-        where: u.bind_expires_at <= ^now,
+        where: u.bind_expires_at <= ^now and (is_nil(u.chat_submission_id) or u.chat_bound),
         order_by: [u.bind_expires_at, u.id],
         limit: @cleanup_page_size,
         select: {u.bind_expires_at, u.id}
 
-    query =
-      case after_key do
-        nil ->
-          query
-
-        {deadline, id} ->
-          where(
-            query,
-            [u],
-            u.bind_expires_at > ^deadline or
-              (u.bind_expires_at == ^deadline and u.id > ^id)
-          )
-      end
-
-    page = Repo.all(query)
+    page = query |> after_cleanup_cursor(after_key) |> Repo.all()
 
     errors =
       Enum.reduce(page, errors, fn {_deadline, id}, count ->
@@ -287,18 +273,42 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end
   end
 
+  defp after_cleanup_cursor(query, nil), do: query
+
+  defp after_cleanup_cursor(query, {deadline, id}) do
+    where(
+      query,
+      [u],
+      u.bind_expires_at > ^deadline or (u.bind_expires_at == ^deadline and u.id > ^id)
+    )
+  end
+
   defp reclaim(id, now) do
     Repo.transact(fn repo ->
       upload = repo.one(from u in Upload, where: u.id == ^id, lock: "FOR UPDATE")
 
       with %Upload{} <- upload,
            true <- expired?(upload, now) do
-        delete_unbound(repo, upload)
+        reclaim_upload(repo, upload)
       else
         _skip -> {:ok, :reclaimed_or_skipped}
       end
     end)
   end
+
+  # The browser credential can still rewrite staging until it expires, so
+  # keep a bound upload record through the normal cleanup window.
+  defp reclaim_upload(repo, %Upload{chat_bound: true} = upload) do
+    with :ok <- Storage.delete_upload(Key.from_record(upload)),
+         {:ok, _deleted} <- repo.delete(upload) do
+      {:ok, :reclaimed_or_skipped}
+    end
+  end
+
+  defp reclaim_upload(_repo, %Upload{chat_submission_id: id}) when not is_nil(id),
+    do: {:ok, :reclaimed_or_skipped}
+
+  defp reclaim_upload(repo, upload), do: delete_unbound(repo, upload)
 
   # The private final key may exist after a failed/rolled-back save. It is not
   # readable via PMO until a permanent row exists. Both deletes must succeed

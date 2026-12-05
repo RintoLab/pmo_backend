@@ -137,7 +137,8 @@ if config_env() != :test do
   config :rinto_pmo, RintoPMO.MulticaChat.Client,
     origin: System.get_env("RINTO_MULTICA_CHAT_ORIGIN"),
     workspace_id: System.get_env("RINTO_MULTICA_CHAT_WORKSPACE_ID"),
-    token: System.get_env("RINTO_MULTICA_CHAT_TOKEN")
+    token: System.get_env("RINTO_MULTICA_CHAT_TOKEN"),
+    submission_receipts: System.get_env("RINTO_MULTICA_CHAT_SUBMISSION_RECEIPTS") == "true"
 end
 
 # erlexec's exec-port refuses to start without SHELL, which releases running

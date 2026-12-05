@@ -6,7 +6,7 @@ See `openapi.yaml` for `/api/v1/chat/...`. All REST responses wrap the result in
 
 1. Fetch `GET /chat/agents` and `GET /chat/sessions`. Display agent `name` and `description`; use `archived_at` to exclude archived agents from drafts while retaining their labels in established sessions. An archived session is read-only. There is no PMO action to archive, delete or change its agent.
 2. Opening a draft or selecting an agent is local only. On first send, `POST /chat/sessions` with `{agent_id}`. Retain the returned `id` before issuing `POST /chat/sessions/{id}/messages` with `{content, refs?, submission_id}`. `refs` accepts the existing composer objects (`type` + `id`, or `type: "project"` + `slug`). PMO replaces `reference#N` mentions with canonical `rinto://` links and includes any unmentioned page reference in that same message. These links are stored in Multica and can be parsed by existing PMO MCP tools.
-3. Generate a UUID `submission_id` once per logical message. A failed send after create does not invalidate the session id. On an ambiguous result (e.g. timeout), read the list if create was ambiguous, or the history if send was ambiguous. Only if sending the same message again, use the original session ID, submission ID and unchanged body/refs. Do not create a replacement, auto-retry a write, or assume a 201 means an assistant reply has finished.
+3. Generate a UUID `submission_id` once per logical message. A failed send after create does not invalidate the session id. On an ambiguous result (e.g. timeout), read the list if create was ambiguous, or the history for a plain send. For a new chat-image submission use the read-only status below instead; do not send it again to recover attachments. Do not create a replacement, auto-retry a write, or assume a 201 means an assistant reply has finished.
 4. `GET /chat/sessions/{id}/messages` returns the latest chronological page plus `has_more` and `next_cursor`. For an older page, send both `before_created_at` and `before_id` from that cursor verbatim (timestamps can carry nanoseconds). Use message `id` to merge pages and realtime updates, and `task_id` to associate provisional transcript with the final reply.
 
 The Phoenix socket remains at `/socket` (WebSocket transport), using the **PMO** actor token as `params: {token}`. Join `chat:${id}`; the join reply is `{realtime: "ready" | "disconnected"}`. Subscribe before joining, process events on the channel only, and leave the channel on navigation. No Multica PAT or upstream URL goes to the browser.
@@ -50,10 +50,43 @@ bind the resource or grant downloads. The browser can use a local `File` URL for
 its draft preview. Do not log the signed URL, include it in message text, or use a
 PMO-authenticated fetch wrapper for the PUT.
 
-**Cutover gate:** the application contract is available for isolated integration;
-continue using the old chat flow until send-time validation and authoritative
-submission reconciliation are implemented and verified. Do not send a staging
-reference through the existing send endpoint as though it were bound.
+### Sending and previewing a chat image
+
+1. Keep the generated `submission_id` and reference the draft attachment in the
+   existing message composer (`refs[].type = "attachment"`, `refs[].id = res_key`,
+   or a Markdown link/image whose destination is the returned stable URI). Only
+   the canonical `rinto://attachment/…` destination is sent to Multica.
+2. For a message that uses newly uploaded images, `POST /api/v1/chat/sessions/:id/messages`
+   returns `201` with the upstream acceptance fields, `data.status = "saved"`
+   and `data.attachment_status = "ready" | "processing"`. If the upstream write
+   is ambiguous, PMO returns `202` with `data.{submission_id,status:"pending_confirmation",attachment_status:"processing"}`.
+   A lost PMO response can be reconciled with
+   `GET /api/v1/chat/sessions/:id/submissions/:submission_id` using the same actor
+   credentials. It only reads durable PMO state; it returns `pending_confirmation`,
+   `saved` (original message/task IDs), or `rejected` (with the original error code).
+   A local `404 chat_submission_not_found` is not authority to send a new message.
+3. `GET /api/v1/attachments/:res_key/content` is unchanged after binding, including
+   old bare UUIDs. It returns a JSON `409 attachment_processing` to the uploader
+   while a protected image is pending. Display “附件处理中” and retry the GET, not the
+   message POST. An Agent still cannot download an unbound object.
+
+PMO commits the protected image IDs and private checked object metadata before
+sending. A restarted worker can bind from a saved acceptance without any remote
+request. A pending intent can only use a read-only upstream receipt, never history
+content matching or another POST. A miss cannot release an upload; a crash between
+the durable reservation and the outbound request can also leave an ambiguous intent
+that needs authoritative reconciliation. Cleanup skips these reservations; after a
+successful bind it reclaims only staging and keeps the final object.
+
+**Cutover gate:** Multica v0.13.0 does not provide a verified read-only receipt.
+The isolated adapter's **provisional** upstream protocol is
+`GET /api/chat/sessions/:id/submissions/:submission_id`: authenticated in the same
+workspace/actor scope, `200` with the original `submission_id`, `message_id`,
+`task_id` and lowercase hex `content_sha256` from the *accepted* UTF-8 message;
+`404` means no positive receipt yet. The digest cross-checks the exact payload
+under that ID; it is not a guess from history. Do not enable
+`RINTO_MULTICA_CHAT_SUBMISSION_RECEIPTS=true` until the actual Multica interface
+matches and is verified. Keep the old multipart flow until joint acceptance.
 
 ## Actor directory cutover (RINTO-85)
 

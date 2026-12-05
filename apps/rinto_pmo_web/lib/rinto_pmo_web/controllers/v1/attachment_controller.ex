@@ -17,6 +17,7 @@ defmodule RintoPMOWeb.V1.AttachmentController do
 
   alias Plug.Upload
   alias RintoPMO.Attachments
+  alias RintoPMO.Attachments.ChatImages
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
 
@@ -46,15 +47,26 @@ defmodule RintoPMOWeb.V1.AttachmentController do
   end
 
   def content(conn, %{"id" => id}) do
-    attachment = attachments().get_attachment!(id)
-
-    with {:ok, bytes} <- attachments().read_attachment(attachment) do
+    with {:ok, attachment} <- preview_attachment(conn, id),
+         {:ok, bytes} <- attachments().read_attachment(attachment) do
       conn
       |> put_resp_content_type(Attachments.served_content_type(attachment))
       |> put_resp_header("x-content-type-options", "nosniff")
       |> put_resp_header("content-disposition", disposition(attachment))
       |> send_resp(:ok, bytes)
     end
+  end
+
+  defp preview_attachment(conn, id) do
+    {:ok, attachments().get_attachment!(id)}
+  rescue
+    Ecto.NoResultsError ->
+      if ChatImages.processing?(id, ActorToken.current_actor!(conn).id) do
+        {:error, :attachment_processing}
+      else
+        # A bind may have committed since the first read.
+        {:ok, attachments().get_attachment!(id)}
+      end
   end
 
   def delete(conn, %{"id" => id}) do
@@ -71,7 +83,7 @@ defmodule RintoPMOWeb.V1.AttachmentController do
     if Attachments.validated_image?(attachment) do
       case attachment.filename do
         nil -> "inline"
-        filename -> ~s(inline; filename="#{String.replace(filename, "\"", "")}")
+        filename -> ~s(inline; filename="#{String.replace(filename, ["\"", "\r", "\n"], "")}")
       end
     else
       "attachment"

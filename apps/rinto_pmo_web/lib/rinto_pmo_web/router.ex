@@ -292,6 +292,7 @@ defmodule RintoPMOWeb.Router do
     get "/chat/sessions/:id", ChatController, :show
     get "/chat/sessions/:id/messages", ChatController, :messages
     post "/chat/sessions/:id/messages", ChatController, :send_message
+    get "/chat/sessions/:id/submissions/:submission_id", ChatController, :submission
 
     # What a write has to look like: the shapes `create`, `update` and `split`
     # read. It belongs to no project and no task, and it sits ahead of
