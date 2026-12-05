@@ -1,0 +1,38 @@
+[
+  {
+    "event": "fact",
+    "actions": [
+      "created"
+    ],
+    "conditions": [
+      {
+        "path": "source",
+        "op": "equals",
+        "value": "pmo"
+      },
+      {
+        "path": "payload.change",
+        "op": "equals",
+        "value": "created"
+      }
+    ]
+  },
+  {
+    "event": "fact",
+    "actions": [
+      "updated"
+    ],
+    "conditions": [
+      {
+        "path": "source",
+        "op": "equals",
+        "value": "pmo"
+      },
+      {
+        "path": "payload.change",
+        "op": "equals",
+        "value": "corrected"
+      }
+    ]
+  }
+]

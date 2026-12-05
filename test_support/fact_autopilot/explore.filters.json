@@ -1,0 +1,20 @@
+[
+  {
+    "event": "fact",
+    "actions": [
+      "exploration_requested"
+    ],
+    "conditions": [
+      {
+        "path": "source",
+        "op": "equals",
+        "value": "pmo"
+      },
+      {
+        "path": "payload.change",
+        "op": "equals",
+        "value": "exploration_requested"
+      }
+    ]
+  }
+]
