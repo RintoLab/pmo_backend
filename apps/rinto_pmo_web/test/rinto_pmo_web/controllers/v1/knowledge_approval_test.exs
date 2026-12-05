@@ -3,8 +3,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.{EventBus, Notify, Repo}
-  alias RintoPMO.EventBus.{Delivery, Receipt, Routing, Targets}
-  alias RintoPMO.Knowledge.Habits
+  alias RintoPMO.EventBus.{Delivery, KnowledgeCard, Receipt, Routing, Targets}
+  alias RintoPMO.Knowledge.{Facts, Habits}
   alias RintoPMO.Notify.Bot
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -54,7 +54,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
   for type <- [:habit, :fact, :skill] do
     @type_under_test type
-    test "#{type}: real bus delivery supplies the exact approval action and a receipt-backed callback",
+    test "#{type}: real bus delivery and exact, receipt-backed confirmation",
          %{bot: bot} do
       kind = @type_under_test
       id = register(kind)
@@ -64,7 +64,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       assert %{success: 2} = drain()
       assert_receive {:card, delivery, candidate}
 
-      button = action(candidate)
+      button = confirmation_button(kind, candidate, receipt, delivery)
       assert button["kind"] == "knowledge_confirm"
       assert button["operation"] == "#{kind}_confirm"
       assert button["delivery_id"] == delivery
@@ -127,17 +127,72 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              end)
     end
 
-    test "#{type}: Node click adapter submits the delivered version to Phoenix" do
+    test "#{type}: Node click adapter confirms only the recorded version (legacy callback for Fact)" do
       port = start_loopback_endpoint()
-      register(@type_under_test)
+      kind = @type_under_test
+      register(kind)
       drain()
       assert_receive {:card, delivery, card}
-      button = action(card)
+      button = confirmation_button(kind, card, get_created(kind), delivery)
       assert %{"type" => "error"} = click(port, "other-message", button)
       assert %{"type" => "success"} = click(port, message(delivery), button)
       assert %{"type" => "info"} = click(port, message(delivery), button)
       assert Repo.aggregate(Receipt, :count) == 2
     end
+  end
+
+  test "a delayed Fact card points to the old target and the protected read reports the live pointers",
+       %{current_actor: actor} do
+    id = register(:fact)
+    audit = %{actor_id: actor.id, channel: "http"}
+    a = get_created(:fact).payload["revision_id"]
+
+    assert {:ok, _} =
+             Facts.confirm(%{id: id, revision_id: a, expected_current_revision_id: nil}, audit)
+
+    proposal = %{id: id, base_revision_id: a, statement: "First correction", request_id: "b"}
+    assert {:ok, %{"revision_id" => b}} = Facts.propose(proposal, audit)
+
+    assert {:ok, %{"revision_id" => latest}} =
+             Facts.propose(
+               %{proposal | statement: "Newer correction", request_id: "latest"},
+               audit
+             )
+
+    drain()
+    assert_receive {:card, _, _initial}
+    assert_receive {:card, _, _confirmed}
+    assert_receive {:card, old_delivery, old}
+    assert_receive {:card, _, newest}
+
+    assert notice_targets(newest) == %{"fact" => id, "review" => latest}
+    assert notice_targets(old) == %{"fact" => id, "review" => b}
+    wire = Jason.encode!(old)
+    assert wire =~ "事件所指修订：#{b}"
+    assert wire =~ "当时正式版：#{a}"
+    assert wire =~ "当时应审版：#{b}"
+    assert wire =~ "当时基准修订：#{a}"
+    refute wire =~ latest
+    refute wire =~ "First correction"
+    refute action(old)
+
+    %{"fact" => fact, "review" => target} = notice_targets(old)
+    approval = "/api/v1/facts/#{fact}/revisions/#{target}/approval"
+    assert %{"error" => "unauthorized"} = get(build_conn(), approval) |> json_response(401)
+
+    assert %{
+             "classification" => "superseded",
+             "current_revision_id" => ^a,
+             "pending_revision_id" => ^latest,
+             "reviewable" => false
+           } = get(authenticate(build_conn()), approval) |> json_response(200)
+
+    assert %{"error" => "fact_revision_conflict"} =
+             post(valid_proof(old_delivery), "/api/v1/facts/#{id}/confirm", %{
+               revision_id: b,
+               expected_current_revision_id: a
+             })
+             |> json_response(409)
   end
 
   test "clicking a delivered skill card after an edit does not approve its replacement" do
@@ -291,6 +346,40 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       get_in(element, ["actions", Access.at(0), "value"])
     end)
   end
+
+  defp notice_targets(card) do
+    url =
+      Enum.find_value(card["elements"], fn element ->
+        get_in(element, ["actions", Access.at(0), "url"])
+      end)
+
+    assert %URI{
+             scheme: "https",
+             host: "pmo.example.test",
+             port: 8443,
+             path: "/facts",
+             query: query
+           } =
+             URI.parse(url)
+
+    URI.decode_query(query)
+  end
+
+  # Simulate the exact payload of a Fact button delivered before RINTO-154.
+  defp confirmation_button(:fact, card, receipt, delivery) do
+    refute action(card)
+    assert {:ok, :fact_confirm, params} = KnowledgeCard.action(receipt)
+    assert notice_targets(card) == %{"fact" => params["id"], "review" => params["revision_id"]}
+
+    %{
+      "kind" => "knowledge_confirm",
+      "operation" => "fact_confirm",
+      "delivery_id" => delivery,
+      "params" => params
+    }
+  end
+
+  defp confirmation_button(_kind, card, _receipt, _delivery), do: action(card)
 
   defp message(delivery), do: "msg-" <> delivery
   defp timestamp, do: System.system_time(:second) |> Integer.to_string()
