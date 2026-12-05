@@ -31,7 +31,7 @@ PMO uses the public interfaces of ExOss 1.2.0. It does not sign requests, constr
 | Delete / expired cleanup | Use `ExOss.Storage.run/2` with an immediate delete task. The four-second per-call deadline includes SDK retries. A confirmed deletion or an explicit S3 missing-key error envelope can converge. Ambiguous 404s (including native OSS 404s whose envelope the SDK does not expose), missing bucket, denied requests and transport failures retain the row for retry. PMO never uses `metadata/3` to decide this. |
 | S3 task routing | ExOss 1.2.0 can drop an internal path prefix, force a bucket path on virtual addressing or replace an explicit endpoint. PMO refuses DELETE in those cases rather than sending it to the wrong URL. A prefixed endpoint still supports signed image reads/writes and downloads at the configured paths. Do not switch a deployment that requires an operation this configuration cannot perform. |
 
-## Direct uploads: verified S3 configuration only
+## Direct uploads: required storage capabilities
 
 Kenton's updated RINTO-135 decision removes the PMO per-file maximum for new
 MCP direct uploads at both PUT and binding. Provider limits still apply; in
@@ -39,12 +39,13 @@ particular PUT and single-operation COPY support and size limits may differ
 by provider. Storage and transfer costs can grow. The existing REST image
 upload limits and validation are unchanged. ExOss remains at 1.2.0.
 
-`RINTO_S3_DIRECT_UPLOAD_VERIFIED` defaults to `false`. Leave it off until the
-target configuration passes verification below. While off, issuance and
-unbound promotion fail closed with `direct_upload_unverified`; existing bound
-downloads and legacy REST image uploads still work. Native OSS and S3 routes
-where ExOss cannot safely address COPY/DELETE are not enabled by this flag.
-The internal and caller-facing endpoints must address the same private bucket.
+Direct upload has no feature switch. The internal and caller-facing endpoints
+must address the same private bucket. Native OSS conditional COPY and S3
+routes that ExOss cannot safely address (such as a prefixed internal endpoint)
+return a specific unsupported capability rather than issuing an unusable
+grant. A bucket that ignores the signed one-byte range cannot bind a pending
+application. Existing bound downloads and legacy REST image operations retain
+their original routing and errors.
 The temporary grant lives for at most the upload window (default 600 s);
 the separate bind window defaults to 86,400 s.
 
@@ -74,8 +75,8 @@ This removes staging objects for successful binds and catches writes that
 finish after the database cleanup. No expiration rule may cover
 `attachments/`. A provider-side COPY that finishes after both a timed-out
 save and its later cleanup can leave an inaccessible permanent orphan; do
-not use a permanent-prefix TTL to sweep it. Do not turn on verification for
-an untested bucket or move in-flight grants to a different storage configuration.
+not use a permanent-prefix TTL to sweep it. Verify the deployment bucket before
+cutover, and do not move in-flight grants to a different storage configuration.
 
 ## Verification
 
@@ -91,9 +92,10 @@ Isolated RustFS 1.0.7 covers the S3-compatible path layout. The MCP socket test
 uploads 20,000,001 bytes, saves a document with the attachment URI through REST,
 downloads the full file and verifies unchanged bytes after replay, including
 after recreating staging. It also checks unbound cleanup. The real storage
-tests cover legacy reads, copy conflict/rollback/retry, and disabled issuance.
-HTTP-boundary tests for native OSS still cover legacy reads/deletes only;
-they don't certify native OSS or a real prefixed gateway for direct uploads.
+tests cover legacy reads, default issuance, and copy conflict/rollback/retry.
+HTTP-boundary tests cover concrete rejections for unsupported S3 routing,
+native OSS conditional COPY and an ignored range; they do not certify a real
+native OSS bucket or prefixed gateway for direct uploads.
 
 Run the real-service tests with a disposable, pre-created private bucket and an isolated test database:
 
@@ -110,5 +112,5 @@ mix test apps/rinto_pmo/test/rinto_pmo/attachments/s3_integration_test.exs
 
 With the same bucket settings, run the real MCP socket test via
 `mix test apps/rinto_pmo_web/test/rinto_pmo_web/mcp/credential_http_test.exs`.
-The test explicitly enables the verified storage path; it makes no production
-configuration changes.
+The test exercises the configured bucket without any feature toggle and makes
+no production configuration changes.

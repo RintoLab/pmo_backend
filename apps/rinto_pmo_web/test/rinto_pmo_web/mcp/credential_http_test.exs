@@ -363,7 +363,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     response = call(base, prepare, @prepare, prepare_args)
     assert %{headers: %{"cache-control" => ["no-store"]}} = response
-    assert_upload_unsupported(response)
+
+    assert %{"res_key" => upload_key, "upload" => %{"method" => "PUT", "headers" => headers}} =
+             value(response)
+
+    assert headers["if-none-match"] == "*"
+    assert Repo.get!(Upload, Key.id(upload_key)).actor_id == agent.id
 
     response = call(base, download, @download, download_args)
     assert %{headers: %{"cache-control" => ["no-store"]}} = response
@@ -379,6 +384,27 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       assert %{status: 401} = call(base, token, name, args)
     end
 
+    assert Repo.aggregate(Upload, :count) == 1
+  end
+
+  test "upload reports a concrete unsupported COPY route without leaving an application",
+       %{base: base} do
+    storage = Application.fetch_env!(:rinto_pmo, Storage)
+
+    Application.put_env(
+      :rinto_pmo,
+      Storage,
+      Keyword.put(storage, :endpoint, "https://s3.example.test/proxy")
+    )
+
+    on_exit(fn -> Application.put_env(:rinto_pmo, Storage, storage) end)
+
+    {_, token} = seed_grant(insert(:multica_agent), [@prepare_grant])
+    error = tool_error(call(base, token, @prepare, %{content_type: "application/pdf"}))
+
+    assert error =~ "503 (storage_unavailable)"
+    assert error =~ "reason: unsupported_capability"
+    assert error =~ "capability: copy_with_endpoint_prefix"
     assert Repo.aggregate(Upload, :count) == 0
   end
 
@@ -1002,7 +1028,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   defp configure_disposable_bucket do
     storage = [
-      direct_upload_verified: true,
       endpoint: @s3_endpoint,
       download_endpoint: System.get_env("ATTACHMENT_TEST_S3_DOWNLOAD_ENDPOINT", @s3_endpoint),
       bucket: System.fetch_env!("ATTACHMENT_TEST_S3_BUCKET"),
@@ -1160,13 +1185,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              response
 
     text
-  end
-
-  defp assert_upload_unsupported(response) do
-    error = tool_error(response)
-    assert error =~ "503 (storage_unavailable)"
-    assert error =~ "reason: unsupported_capability"
-    assert error =~ "capability: direct_upload_unverified"
   end
 
   defp assert_no_business_capabilities(handshake) do

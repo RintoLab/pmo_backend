@@ -52,8 +52,11 @@ defmodule RintoPMO.Attachments.Storage do
 
   @impl true
   def prepare_upload(id, type, deadline) do
-    with :ok <- direct_upload_available(),
-         {client, bucket} = client(:download_endpoint),
+    {backend, bucket} = client(:endpoint)
+
+    # Don't issue a grant that cannot be bound on this SDK route.
+    with :ok <- copy_route(backend, bucket),
+         {client, ^bucket} = client(:download_endpoint),
          ttl when ttl > 0 <-
            DateTime.diff(deadline, DateTime.truncate(DateTime.utc_now(), :second)),
          {:ok, %UploadCredential{presigned_url: url, headers: headers}} <-
@@ -71,14 +74,13 @@ defmodule RintoPMO.Attachments.Storage do
   end
 
   @impl true
-  def inspect_upload(id) do
-    with :ok <- direct_upload_available(), do: inspect_object(staging_key(id))
-  end
+  def inspect_upload(id), do: inspect_object(staging_key(id))
 
   @impl true
   def promote(id, %{size: size, identity: identity}) do
-    with :ok <- direct_upload_available() do
-      {client, bucket} = client(:endpoint)
+    {client, bucket} = client(:endpoint)
+
+    with :ok <- copy_route(client, bucket) do
       destination = object_key(id)
       marker = Base.encode16(:crypto.hash(:sha256, identity), case: :lower)
 
@@ -105,6 +107,9 @@ defmodule RintoPMO.Attachments.Storage do
         {:error, {:http_error, status, _}} when status in [409, 412] ->
           verify_copy(destination, size, marker)
 
+        {:error, {:http_error, status, _}} when status in [405, 501] ->
+          failure(:copy, status, {:unsupported_capability, :conditional_copy})
+
         {:error, :timeout} ->
           failure(:copy, :timeout, :storage_unavailable)
 
@@ -114,21 +119,18 @@ defmodule RintoPMO.Attachments.Storage do
     end
   end
 
-  defp direct_upload_available do
-    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+  # The current conditional COPY sends S3 headers, not native OSS headers.
+  defp copy_route(%{provider: :aliyun}, _bucket),
+    do: {:error, {:unsupported_capability, :s3_conditional_copy}}
 
-    if config[:direct_upload_verified] == true do
-      {client, bucket} = client(:endpoint)
-
-      with %{provider: provider} when provider != :aliyun <- client,
-           :ok <- delete_route(client, bucket) do
-        :ok
-      else
-        {:error, capability} -> {:error, {:unsupported_capability, capability}}
-        _native_oss -> {:error, {:unsupported_capability, :conditional_promotion}}
-      end
-    else
-      {:error, {:unsupported_capability, :direct_upload_unverified}}
+  defp copy_route(client, bucket) do
+    case s3_task_route(client, bucket,
+           prefix: :copy_with_endpoint_prefix,
+           virtual: :copy_with_virtual_addressing,
+           endpoint: :copy_with_explicit_endpoint
+         ) do
+      :ok -> :ok
+      {:error, capability} -> {:error, {:unsupported_capability, capability}}
     end
   end
 
@@ -162,11 +164,23 @@ defmodule RintoPMO.Attachments.Storage do
       options = [headers: range, into: fn {:data, _chunk}, acc -> {:halt, acc} end]
 
       case request(:get, url, options) do
-        {:ok, %{status: 206} = response} -> range_metadata(response)
-        {:ok, %{status: 404}} -> {:error, :enoent}
-        {:ok, %{status: status}} when status in [200, 416] -> {:error, :invalid_object_metadata}
-        {:ok, %{status: status}} -> failure(:inspect, status, :storage_failed)
-        {:error, reason} -> transport_failure(:inspect, reason)
+        {:ok, %{status: 206} = response} ->
+          range_metadata(response)
+
+        {:ok, %{status: 404}} ->
+          {:error, :enoent}
+
+        {:ok, %{status: status}} when status in [200, 501] ->
+          {:error, {:unsupported_capability, :ranged_object_inspection}}
+
+        {:ok, %{status: 416}} ->
+          {:error, :invalid_object_metadata}
+
+        {:ok, %{status: status}} ->
+          failure(:inspect, status, :storage_failed)
+
+        {:error, reason} ->
+          transport_failure(:inspect, reason)
       end
     end
   end
@@ -282,15 +296,23 @@ defmodule RintoPMO.Attachments.Storage do
   defp delete_route(%{provider: :aliyun}, _bucket), do: :ok
 
   defp delete_route(client, bucket) do
+    s3_task_route(client, bucket,
+      prefix: :delete_with_endpoint_prefix,
+      virtual: :delete_with_virtual_addressing,
+      endpoint: :delete_with_explicit_endpoint
+    )
+  end
+
+  defp s3_task_route(client, bucket, errors) do
     cond do
       URI.parse(client.endpoint).path not in [nil, "", "/"] ->
-        {:error, :delete_with_endpoint_prefix}
+        {:error, errors[:prefix]}
 
       client.bucket_addressing != :path ->
-        {:error, :delete_with_virtual_addressing}
+        {:error, errors[:virtual]}
 
       OSS.attach_endpoint(client, bucket).endpoint != client.endpoint ->
-        {:error, :delete_with_explicit_endpoint}
+        {:error, errors[:endpoint]}
 
       true ->
         :ok

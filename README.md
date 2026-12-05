@@ -108,7 +108,7 @@ The attachment group defines only two tools. Use separate grants on a
 
 - `attachment-prepare_upload(content_type, filename?)` uses
   `tool:attachment-prepare_upload`. It accepts no file bytes and returns a
-  short-lived, create-only PUT for one private staging key on a verified bucket.
+  short-lived, create-only PUT for one private staging key.
   Send the file directly to storage. A PMO content save binds a private copy;
   new direct uploads do not use the REST image size limit.
 - `attachment-get_download_url(uri)` uses the existing
@@ -125,7 +125,7 @@ if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP
 in production. The effective download endpoint must use HTTPS in production
 and address the same bucket. Clients must use the signed URL without rewriting it.
 
-For ExOss configuration and the verified-bucket requirement for direct uploads, see [Private attachment storage](deploy/direct-attachments.md).
+For ExOss configuration and required bucket capabilities, see [Private attachment storage](deploy/direct-attachments.md).
 
 ### Workset static prototypes
 

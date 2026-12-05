@@ -94,69 +94,42 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert Repo.get(Attachment, file.id)
   end
 
-  test "a PUT without a signed length accepts oversize bytes; PMO issues no grant and cannot bind",
-       ctx do
-    assert {:error, {:unsupported_capability, :direct_upload_unverified}} =
+  test "default storage signs one staging key and cannot bind before the client writes", ctx do
+    assert {:ok, upload} =
              Attachments.prepare_upload(%{
                actor_id: ctx.actor.id,
                content_type: "application/pdf"
              })
 
-    assert Repo.aggregate(Upload, :count) == 0
-
-    upload = pending(ctx.actor, DateTime.add(DateTime.utc_now(), 600))
-    key = Key.from_record(upload)
-    staged = "attachment-uploads/#{key}"
-    uri = "rinto://attachment/#{key}"
+    key = upload.res_key
+    uri = upload.uri
+    grant = upload.upload
+    assert grant.method == "PUT"
+    assert grant.headers["if-none-match"] == "*"
 
     on_exit(fn ->
       assert :ok = Storage.delete_upload(key)
       assert :ok = Storage.delete(key)
     end)
 
-    # Deliberately do not expose this SDK credential through PMO. RustFS
-    # enforces the signed key, but accepts a file beyond the PMO limit.
-    {client, bucket} = client(ctx)
-
-    assert %UploadCredential{uptoken: nil, headers: headers, presigned_url: url} =
-             OSS.upload_credential(client, bucket, staged, 60, content_type: "application/pdf")
-
-    wrong_key = String.replace(url, "/attachment-uploads/", "/attachments/", global: false)
-    assert wrong_key != url
+    wrong_key = String.replace(grant.url, "/attachment-uploads/", "/attachments/", global: false)
+    assert wrong_key != grant.url
 
     assert {:ok, %{status: refused}} =
-             Req.put(wrong_key, headers: headers, body: "wrong", retry: false)
+             Req.put(wrong_key, headers: grant.headers, body: "wrong", retry: false)
 
     assert refused in [401, 403]
 
-    refute Map.has_key?(headers, "content-length")
-
-    pdf = "%PDF-1.7 normal direct PUT"
-    assert {:ok, %{status: status}} = Req.put(url, headers: headers, body: pdf, retry: false)
-    assert status in 200..299
-    assert {:ok, %{status: 200, body: ^pdf}} = Req.get(object_url(ctx, staged), retry: false)
-
-    oversized = Attachments.max_bytes() + 1
-
-    assert {:ok, %{status: status}} =
-             Req.put(url, headers: headers, body: :binary.copy("x", oversized), retry: false)
-
-    assert status in 200..299
-    assert {:ok, %{file_size: ^oversized}} = OSS.metadata(client, bucket, staged)
-
-    project = insert(:project)
-
-    assert {:error, :unresolvable_references,
-            %{uris: [^uri], reason: {:unsupported_capability, :direct_upload_unverified}}} =
+    assert {:error, :unresolvable_references, %{reason: :object_missing}} =
              Documents.create_document(%{
                actor_id: ctx.actor.id,
-               project_id: project.id,
-               title: "Old pending upload",
+               project_id: insert(:project).id,
+               title: "Pending upload has no bytes yet",
                markdown: "[file](#{uri})"
              })
 
-    assert Repo.get(Upload, upload.id)
-    refute Repo.get(Attachment, upload.id)
+    assert Repo.get(Upload, Key.id(key))
+    refute Repo.get(Attachment, Key.id(key))
     assert {:error, :not_found} = Attachments.download_url(uri)
   end
 
@@ -218,12 +191,6 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
   end
 
   test "a real copy survives save rollback and only matching provenance can bind on retry", ctx do
-    Application.put_env(
-      :rinto_pmo,
-      Storage,
-      Keyword.put(ctx.storage, :direct_upload_verified, true)
-    )
-
     assert {:ok, upload} =
              Attachments.prepare_upload(%{actor_id: ctx.actor.id, content_type: "text/plain"})
 
