@@ -117,11 +117,40 @@ defmodule RintoPMO.MCPCredentials do
     )
   end
 
+  @doc "Replaces the already validated grant set without changing the credential's identity."
+  @spec replace_capabilities(Actor.t(), term(), [String.t()]) ::
+          {:ok, Credential.t()} | {:error, :not_found}
+  def replace_capabilities(%Actor{source: :human}, id, capability_keys) do
+    Repo.transact(fn ->
+      with {:ok, id} <- parse_id(id),
+           actor_id when not is_nil(actor_id) <-
+             id |> unrevoked_credential() |> select([c], c.actor_id) |> Repo.one(@private_query),
+           %Actor{} = actor <- lock_eligible_actor(actor_id) do
+        update_capabilities(id, actor, Enum.sort(capability_keys))
+      else
+        _inactive -> {:error, :not_found}
+      end
+    end)
+  end
+
+  defp update_capabilities(id, actor, keys) do
+    # Check revoked_at in the write too: a concurrent revocation must not be overwritten.
+    id
+    |> unrevoked_credential()
+    |> select([c], struct(c, [:id, :actor_id, :capability_keys, :inserted_at, :revoked_at]))
+    |> Repo.update_all([set: [capability_keys: keys]], @private_query)
+    |> case do
+      {1, [credential]} -> {:ok, %{credential | actor: actor}}
+      {0, []} -> {:error, :not_found}
+    end
+  end
+
   @spec revoke(Actor.t(), term()) :: :ok | {:error, :not_found}
   def revoke(%Actor{source: :human, id: revoker}, id) do
     with {:ok, id} <- parse_id(id),
          {1, _} <-
-           from(c in Credential, where: c.id == ^id and is_nil(c.revoked_at))
+           id
+           |> unrevoked_credential()
            |> Repo.update_all(
              [set: [digest: nil, revoked_at: DateTime.utc_now(), revoked_by_id: revoker]],
              @private_query
@@ -131,6 +160,9 @@ defmodule RintoPMO.MCPCredentials do
       _missing -> {:error, :not_found}
     end
   end
+
+  defp unrevoked_credential(id),
+    do: from(c in Credential, where: c.id == ^id and is_nil(c.revoked_at))
 
   defp parse_id(id) when is_binary(id) and byte_size(id) == 36, do: UUIDv7.cast(id)
   defp parse_id(_id), do: :error

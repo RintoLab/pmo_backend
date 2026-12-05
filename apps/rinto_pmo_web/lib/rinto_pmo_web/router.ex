@@ -41,6 +41,7 @@ defmodule RintoPMOWeb.Router do
     get "/catalog", MCPTokenController, :catalog
     get "/", MCPTokenController, :index
     post "/", MCPTokenController, :create
+    patch "/:id", MCPTokenController, :update
     delete "/:id", MCPTokenController, :delete
   end
 

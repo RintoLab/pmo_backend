@@ -2089,7 +2089,7 @@ paths:
     post:
       tags: [MCP Tokens]
       operationId: issueMcpToken
-      summary: Issue a credential with an explicit, immutable grant set
+      summary: Issue a credential with an explicit grant set
       description: Do not auto-retry. If the response is lost, locate and revoke the public ID before reissuing.
       requestBody:
         required: true
@@ -2135,6 +2135,55 @@ paths:
         in: path
         required: true
         schema: {type: string, format: uuid}
+    patch:
+      tags: [MCP Tokens]
+      operationId: updateMcpTokenCapabilities
+      summary: Replace the capability set of one active credential by public ID
+      description: >
+        Requires the existing human REST Bearer token. Replaces the entire set, including with
+        an empty array, without rotating the secret, changing the actor, or changing other
+        credentials. The next MCP request with the same bearer uses the new set.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [capability_keys]
+              properties:
+                capability_keys:
+                  type: array
+                  uniqueItems: true
+                  items: {type: string}
+                  description: Canonical keys from the current catalog, never an alias or wildcard. An empty array removes all business grants.
+      responses:
+        "200":
+          description: Updated public metadata only; no secret is returned
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credential]
+                properties:
+                  credential: {$ref: "#/components/schemas/McpTokenCredential"}
+        "400":
+          description: Malformed JSON
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404":
+          description: Invalid or unknown ID, revoked credential, or unavailable actor (not_found)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "422":
+          description: Invalid JSON body shape or media type (invalid_mcp_token_update_request), or invalid capability keys (invalid_capability_keys)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "503": {$ref: "#/components/responses/McpTokenUnavailable"}
     delete:
       tags: [MCP Tokens]
       operationId: revokeMcpToken

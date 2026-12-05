@@ -1034,6 +1034,124 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 204} = web(base, :delete, revoke_path)
   end
 
+  test "replaces one active credential's permissions for its next MCP request", %{base: base} do
+    agent = insert(:multica_agent)
+    initial_keys = ["tool:label-list"]
+
+    assert %{status: 201, body: %{"credential" => issued, "token" => token}} =
+             web(base, :post, @management, %{actor_id: agent.id, capability_keys: initial_keys})
+
+    id = issued["id"]
+    path = @management <> "/" <> id
+    original = Repo.get!(Credential, id)
+    {other_id, other_token} = seed_grant(agent, initial_keys)
+    sibling = Repo.get!(Credential, other_id)
+
+    create_args = %{name: "topic", value: "scope update"}
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+    assert [] = value(call(base, token, "label-list"))
+    assert rejection(call(base, token, "label-create", create_args)) == unavailable
+
+    keys = ["tool:label-cleanup", "tool:label-create"]
+    expected = %{issued | "capability_keys" => keys}
+
+    assert %{
+             status: 200,
+             headers: %{"cache-control" => ["no-store"]},
+             body: body
+           } = web(base, :patch, path, %{capability_keys: Enum.reverse(keys)})
+
+    assert body == %{"credential" => expected}
+    assert Repo.get!(Credential, id) == %{original | capability_keys: keys}
+    assert Repo.get!(Credential, other_id) == sibling
+
+    assert %{"id" => label_id} = value(call(base, token, "label-create", create_args))
+    assert rejection(call(base, token, "label-list")) == unavailable
+
+    assert [%{"id" => ^label_id}] =
+             value(call(base, other_token, "label-list", %{k: "topic", v: "scope update"}))
+
+    assert rejection(call(base, other_token, "label-create", create_args)) == unavailable
+
+    assert %{status: 200, body: cleared} = web(base, :patch, path, %{capability_keys: []})
+    assert cleared == %{"credential" => %{issued | "capability_keys" => []}}
+    assert names(mcp(base, token, "tools/list")) == []
+    assert rejection(call(base, token, "label-create", create_args)) == unavailable
+    assert names(mcp(base, other_token, "tools/list")) == ["label-list"]
+
+    assert %{status: 200, body: %{"tokens" => tokens}} = web(base, :get, @management)
+    assert Enum.find(tokens, &(&1["id"] == id)) == cleared["credential"]
+  end
+
+  test "permission edits refuse non-managers, invalid input and inactive credentials", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+    {id, token} = seed_grant(agent, ["tool:label-list"])
+    path = @management <> "/" <> id
+    original = Repo.get!(Credential, id)
+    payload = %{capability_keys: []}
+
+    for bearer <- [nil, "invalid-web-bearer", token] do
+      assert %{status: 401, headers: %{"www-authenticate" => ["Bearer"]}} =
+               web(base, :patch, path, payload, bearer)
+    end
+
+    for invalid <- [
+          %{},
+          %{actor_id: agent.id, capability_keys: []},
+          Map.put(payload, :token, "no")
+        ] do
+      assert %{status: 422, body: %{"error" => "invalid_mcp_token_update_request"}} =
+               web(base, :patch, path, invalid)
+    end
+
+    assert %{status: 422, body: %{"error" => "invalid_mcp_token_update_request"}} =
+             web(base, :patch, path <> "?capability_keys[]=tool:label-create", %{})
+
+    assert %{status: 422, body: %{"error" => "invalid_mcp_token_update_request"}} =
+             Req.patch!(base <> path,
+               headers: bearer(Actors.configured_token()),
+               form: [{"capability_keys[]", "tool:label-create"}],
+               retry: false
+             )
+
+    for bad_keys <- [
+          nil,
+          "tool:label-list",
+          [1],
+          ["tool:unknown"],
+          ["tool:*"],
+          ["tool:label-list", "tool:label-list"],
+          ["tool:label-list", "tool:fact_list"]
+        ] do
+      assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+               web(base, :patch, path, %{capability_keys: bad_keys})
+    end
+
+    assert Repo.get!(Credential, id) == original
+
+    for missing <- ["invalid-id", UUIDv7.generate()] do
+      assert %{status: 404, body: %{"error" => "not_found"}} =
+               web(base, :patch, @management <> "/" <> missing, payload)
+    end
+
+    archived =
+      agent
+      |> Ecto.Changeset.change(enabled: false, archived_at: DateTime.utc_now())
+      |> Repo.update!()
+
+    assert %{status: 404, body: %{"error" => "not_found"}} = web(base, :patch, path, payload)
+    assert Repo.get!(Credential, id) == original
+
+    archived |> Ecto.Changeset.change(enabled: true, archived_at: nil) |> Repo.update!()
+    assert %{status: 204} = web(base, :delete, path)
+    revoked = Repo.get!(Credential, id)
+    assert %{status: 404, body: %{"error" => "not_found"}} = web(base, :patch, path, payload)
+    assert Repo.get!(Credential, id) == revoked
+    assert %{status: 401} = mcp(base, token, "tools/list")
+  end
+
   @tag :fixture
   test "a tool grant does not bypass task ownership or allow proposal impersonation or publication",
        %{base: base} do
