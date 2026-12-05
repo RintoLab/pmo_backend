@@ -41,7 +41,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def fields(:habit_update),
     do: fields(:habit_confirm) ++ [body: {:nonblank, config(:habit_body_bytes)}]
 
-  def fields(:label_list), do: []
+  def fields(:label_list), do: [k: optional(@label_name), v: optional(@label_value)]
   def fields(:label_create), do: [name: @label_name, value: @label_value]
   def fields(operation) when operation in @label_ops, do: [id: :id]
 
@@ -50,7 +50,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   def fields(operation) when operation in @label_unbinds, do: [id: :id, label_id: :id]
 
-  def fields(:label_cleanup), do: [execute: {:default, :boolean, false}]
+  def fields(:label_cleanup), do: [execute: {:default, :boolean, false}, id: {:default, :id, nil}]
 
   def fields(:skill_submit) do
     [
@@ -213,8 +213,14 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:habit_update, attrs, audit, :mcp), do: Habits.update(attrs, audit)
   defp execute(:habit_archive, attrs, audit, _transport), do: Habits.archive(attrs, audit)
   defp execute(:habit_confirm, attrs, audit, _transport), do: Habits.confirm(attrs, audit)
-  defp execute(:label_list, _attrs, _audit, _transport), do: {:ok, Labels.list()}
-  defp execute(:label_create, attrs, _audit, :mcp), do: Labels.create(attrs.name, attrs.value)
+
+  defp execute(:label_list, %{k: nil, v: v}, _audit, _transport) when not is_nil(v),
+    do: Input.invalid(:k, "is required with v")
+
+  defp execute(:label_list, attrs, _audit, _transport), do: {:ok, Labels.list(attrs.k, attrs.v)}
+
+  defp execute(:label_create, attrs, _audit, _transport),
+    do: Labels.create(attrs.name, attrs.value)
 
   defp execute(operation, attrs, _audit, _transport) when operation in @label_ops,
     do: Labels.list_for(label_target(operation), attrs.id)
@@ -231,7 +237,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(operation, attrs, audit, _transport) when operation in @label_unbinds,
     do: Labels.unbind(label_target(operation), attrs.id, attrs.label_id, audit)
 
-  defp execute(:label_cleanup, attrs, _audit, :mcp), do: Labels.cleanup(attrs.execute)
+  defp execute(:label_cleanup, attrs, _audit, _transport),
+    do: Labels.cleanup(attrs.execute, attrs.id)
 
   defp execute(:skill_submit, attrs, audit, :mcp), do: Skills.submit(attrs, audit)
   defp execute(:skill_update, attrs, audit, :mcp), do: Skills.update(attrs, audit)

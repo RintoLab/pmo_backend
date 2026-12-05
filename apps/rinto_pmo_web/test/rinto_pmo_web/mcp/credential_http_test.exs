@@ -31,9 +31,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @modern "2026-07-28"
   @legacy "2025-11-25"
   @image_limit 20_000_000
-  @fact_names Enum.sort(~w(fact-list fact-show fact-list_candidates fact-register
+  @published_names Enum.sort(~w(fact-list fact-show fact-list_candidates fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
-                           fact-unbind_label))
+                           fact-unbind_label label-list label-create label-cleanup))
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
                         fact_retry_embedding fact_search fact_show fact_skill_read)
@@ -59,17 +59,34 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  test "only Fact v2 is published; historical grants confer no access", %{base: base} do
+  test "label catalogue tools are discoverable and callable with explicit grants", %{base: base} do
+    labels = ~w(label-cleanup label-create label-list)
+    {_, token} = seed_grant(insert(:multica_agent), Enum.map(labels, &"tool:#{&1}"))
+    assert names(mcp(base, token, "tools/list")) == labels
+
+    assert %{"id" => id} =
+             value(call(base, token, "label-create", %{name: "topic", value: "release"}))
+
+    assert [%{"id" => ^id}] = value(call(base, token, "label-list", %{k: "topic", v: "release"}))
+
+    assert %{"labels" => [%{"id" => ^id}]} =
+             value(call(base, token, "label-cleanup", %{id: id, execute: true}))
+
+    assert [] = value(call(base, token, "label-list"))
+  end
+
+  test "only Fact v2 and label catalogue tools are published; historical grants confer no access",
+       %{base: base} do
     assert %{tools: tools, prompts: [], resources: [], resource_templates: [], providers: []} =
              All.server([])
 
-    assert Enum.sort(Enum.map(tools, & &1.name)) == @fact_names
+    assert Enum.sort(Enum.map(tools, & &1.name)) == @published_names
 
     agent = insert(:multica_agent)
 
     grants =
-      ~w(tool:guide tool:workset_create tool:project_list tool:reference_read
-         tool:bind_requirement_issue tool:requirement_set_estimate) ++
+      ~w(tool:label_list tool:label_create tool:label_cleanup tool:guide tool:workset_create
+         tool:project_list tool:reference_read tool:bind_requirement_issue tool:requirement_set_estimate) ++
         Enum.map(@legacy_fact_names, &"tool:#{&1}")
 
     {id, token} = seed_grant(agent, grants)
@@ -104,7 +121,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     before_writes = Repo.aggregate(Review, :count)
     unavailable = rejection(call(base, token, "unregistered_tool"))
 
-    for name <- @legacy_fact_names ++ @fact_names do
+    for name <- @legacy_fact_names ++ @published_names do
       assert rejection(call(base, token, name)) == unavailable
     end
 
@@ -384,7 +401,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, token, "tools/list", %{}, opts)) == ["fact-list"]
 
     for hidden <-
-          (@fact_names -- ["fact-list"]) ++
+          (@published_names -- ["fact-list"]) ++
             @legacy_fact_names ++
             ~w(project_list fact-request_exploration fact_request_exploration) do
       assert rejection(call(base, token, hidden)) == unavailable
@@ -697,8 +714,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     refute Map.has_key?(catalog, "agents")
     assert %{"tools" => tools, "resources" => [], "resource_templates" => []} = catalog
-    assert Enum.map(tools, & &1["name"]) == @fact_names
-    assert Enum.map(tools, & &1["key"]) == Enum.map(@fact_names, &"tool:#{&1}")
+    assert Enum.map(tools, & &1["name"]) == @published_names
+    assert Enum.map(tools, & &1["key"]) == Enum.map(@published_names, &"tool:#{&1}")
     assert Enum.all?(tools, &(&1["aliases"] == []))
 
     for bad_keys <- [

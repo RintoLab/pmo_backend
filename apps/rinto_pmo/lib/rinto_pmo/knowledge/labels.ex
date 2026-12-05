@@ -19,10 +19,17 @@ defmodule RintoPMO.Knowledge.Labels do
   @type label :: %{id: String.t(), name: String.t(), value: String.t()}
   @type selector :: {:id, String.t()} | {:pair, String.t(), String.t()}
 
-  @spec list() :: [label()]
-  def list do
-    Label |> by_name_value() |> Repo.all() |> Enum.map(&Label.view/1)
+  def list(k \\ nil, v \\ nil) do
+    Label
+    |> match_field(:name, k)
+    |> match_field(:value, v)
+    |> by_name_value()
+    |> Repo.all()
+    |> Enum.map(&Label.view/1)
   end
+
+  defp match_field(query, _key, nil), do: query
+  defp match_field(query, key, value), do: where(query, [l], field(l, ^key) == ^value)
 
   @spec list_for(target(), String.t()) :: {:ok, [label()]} | {:error, :not_found}
   def list_for(target, id) do
@@ -101,16 +108,18 @@ defmodule RintoPMO.Knowledge.Labels do
     Repo.delete_all(from b in binding, where: field(b, ^key) == ^id and b.label_id == ^label_id)
   end
 
-  @spec cleanup(boolean()) :: {:ok, %{execute: boolean(), labels: [label()]}}
-  def cleanup(false) do
-    labels = Label |> unbound() |> by_name_value() |> Repo.all()
+  def cleanup(execute, id \\ nil)
+
+  def cleanup(false, id) do
+    labels = Label |> match_field(:id, id) |> unbound() |> by_name_value() |> Repo.all()
     {:ok, cleanup_result(false, labels)}
   end
 
-  def cleanup(true) do
+  def cleanup(true, id) do
     Repo.transact(fn ->
       ids =
         Label
+        |> match_field(:id, id)
         |> unbound()
         |> order_by([l], l.id)
         |> select([l], l.id)

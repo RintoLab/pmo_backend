@@ -148,7 +148,6 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       {:get, "/api/v1/habits/#{id}/labels"},
       {:post, "/api/v1/habits/#{id}/labels"},
       {:delete, "/api/v1/habits/#{id}/labels/#{id}"},
-      {:get, "/api/v1/labels"},
       {:get, "/api/v1/skills"},
       {:post, "/api/v1/skills"},
       {:get, "/api/v1/skills/#{id}"},

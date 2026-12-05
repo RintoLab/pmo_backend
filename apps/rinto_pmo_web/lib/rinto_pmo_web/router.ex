@@ -97,6 +97,9 @@ defmodule RintoPMOWeb.Router do
     post "/notifications/rules/:id/deliveries/:delivery_id/retry", NotificationController, :retry
     get "/notifications/receipts/:id", NotificationController, :receipt
 
+    get "/labels", LabelController, :label_list
+    post "/labels", LabelController, :label_create
+    post "/labels/cleanup", LabelController, :label_cleanup
     get "/knowledge-library", KnowledgeLibraryController, :show
 
     resources "/worksets", WorksetController, only: [:index, :show, :create, :update, :delete]

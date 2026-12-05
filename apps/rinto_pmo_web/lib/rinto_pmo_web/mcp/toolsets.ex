@@ -30,6 +30,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     search schedule
     habit_register habit_list habit_show habit_skill_read habit_archive habit_update habit_confirm habit_search
     label_list label_create label_cleanup
+    label-list label-create label-cleanup
     habit_label_list habit_label_bind habit_label_unbind
     skill_label_list skill_label_bind skill_label_unbind
     fact_label_list fact_label_bind fact_label_unbind
