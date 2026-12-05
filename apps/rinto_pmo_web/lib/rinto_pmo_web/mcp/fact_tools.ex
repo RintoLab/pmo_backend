@@ -8,8 +8,8 @@ defmodule RintoPMOWeb.MCP.FactTools do
   @tools [
     {"fact-list", :list,
      "List current confirmed facts; optional direct labels and semantic search.", true},
-    {"fact-show", :show, "Read a current confirmed fact; optionally include confirmed history.",
-     true},
+    {"fact-show", :show,
+     "Read the current effective revision, or explicitly request every revision.", true},
     {"fact-list_candidates", :list_candidates,
      "List reviewable candidates or explicitly rejected revisions.", true},
     {"fact-register", :register,
@@ -74,7 +74,9 @@ defmodule RintoPMOWeb.MCP.FactTools do
         "id" => Schema.uuid("Fact UUID."),
         "view" => view(),
         "include_revisions" =>
-          Schema.boolean("Include only earlier confirmed revisions, excluding the current one.")
+          Schema.boolean(
+            "True returns all revisions with their states, even if none is effective. Omitted or false returns only the current effective revision, or not_found."
+          )
       },
       ["id"]
     )

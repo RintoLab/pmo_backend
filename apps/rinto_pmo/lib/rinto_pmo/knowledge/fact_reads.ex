@@ -17,6 +17,7 @@ defmodule RintoPMO.Knowledge.FactReads do
     :reviewed_by,
     :snapshot_backfilled
   ]
+  @history_fields [:id, :status, :habit_content_seq] ++ @fields ++ @review
   @budget 65_536
 
   def list(type, attrs) do
@@ -38,36 +39,67 @@ defmodule RintoPMO.Knowledge.FactReads do
   def show(type, attrs) do
     with {:ok, input} <-
            Input.parse(attrs, id: :id, view: @view, include_revisions: @include_history) do
-      type |> show_rows(input) |> show_view(type, input)
+      show_record(type, input)
     end
   end
 
-  defp show_rows(type, %{id: id, include_revisions: false}) do
-    Repo.all(where(current(type, nil), [_r, f], f.id == ^id))
+  defp show_record(type, %{id: id, include_revisions: false, view: view}) do
+    case Repo.all(where(current(type, nil), [_r, f], f.id == ^id)) do
+      [] ->
+        {:error, :not_found}
+
+      [row] ->
+        [result] = project(type, [row], view)
+        budget(result)
+    end
   end
 
-  defp show_rows(type, %{id: id, include_revisions: true}) do
-    from([current, f] in exclude(current(type, nil), :select),
-      where: f.id == ^id,
-      left_join: h in FactRevision,
-      on: h.fact_id == f.id and h.id != current.id and h.status == :confirmed,
-      select: {f, current, h},
-      order_by: [desc: h.reviewed_at, desc: h.id]
-    )
+  defp show_record(type, %{id: id, include_revisions: true, view: view}) do
+    revisions(type)
+    |> where([f], f.id == ^id)
+    |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
+    |> exclude(:select)
+    |> select([f, r], {f, struct(r, ^@history_fields)})
     |> Repo.all()
+    |> history_view(view)
   end
 
-  defp show_view([], _type, _input), do: {:error, :not_found}
+  defp history_view([], _view), do: {:error, :not_found}
 
-  defp show_view(rows, type, %{include_revisions: false, view: view}) do
-    [result] = project(type, rows, view)
-    budget(result)
+  defp history_view([{fact, _} | _] = rows, view) do
+    history =
+      Enum.map(rows, fn {_, revision} ->
+        Map.merge(revision_view(fact, revision, view), revision_state(fact, revision))
+      end)
+
+    fact
+    |> history_header(rows, view)
+    |> Map.merge(revision_pointers(fact))
+    |> Map.put(:revisions, history)
+    |> budget()
   end
 
-  defp show_view([{fact, revision, _} | _] = rows, type, %{view: view}) do
-    [current] = project(type, [{fact, revision}], view)
-    history = for {_, _, %FactRevision{} = past} <- rows, do: revision_view(fact, past, view)
-    budget(Map.put(current, :revisions, history))
+  defp history_header(fact, rows, view) do
+    current =
+      Enum.find(rows, fn {_, revision} ->
+        is_nil(fact.archived_at) and revision.id == fact.current_revision_id
+      end)
+
+    case current do
+      nil ->
+        record_view(fact, view)
+
+      row ->
+        [result] = project(fact.type, [row], view)
+        result
+    end
+  end
+
+  defp record_view(fact, "essential"), do: record_id(fact)
+
+  defp record_view(fact, "full") do
+    labels = labels_for(fact.type, [fact.id])
+    full_record(record_id(fact), fact, labels)
   end
 
   def list_candidates(type, attrs) do
@@ -117,18 +149,21 @@ defmodule RintoPMO.Knowledge.FactReads do
     from f in Fact.of_type(type), join: r in FactRevision, on: r.fact_id == f.id, select: {f, r}
   end
 
+  @doc false
+  def revision_state(fact, revision) do
+    %{status: Atom.to_string(revision.status), classification: classify(fact, revision)}
+  end
+
+  defp revision_pointers(fact),
+    do: Map.take(fact, [:archived_at, :current_revision_id, :pending_revision_id])
+
   defp candidate(fact, revision) do
-    classification = classify(fact, revision)
+    state = revision_state(fact, revision)
 
     revision_view(fact, revision, "full")
-    |> Map.merge(%{
-      status: Atom.to_string(revision.status),
-      classification: classification,
-      reviewable: classification == "current_pending",
-      archived_at: fact.archived_at,
-      current_revision_id: fact.current_revision_id,
-      pending_revision_id: fact.pending_revision_id
-    })
+    |> Map.merge(state)
+    |> Map.merge(revision_pointers(fact))
+    |> Map.put(:reviewable, state.classification == "current_pending")
   end
 
   defp label_filter(%{label_ids: nil, label_match: nil}), do: {:ok, nil}
@@ -184,10 +219,14 @@ defmodule RintoPMO.Knowledge.FactReads do
     labels = labels_for(type, ids)
 
     Enum.map(rows, fn {fact, revision} ->
-      revision_view(fact, revision, "full")
-      |> Map.merge(Map.take(fact, @registration))
-      |> Map.put(:labels, Map.get(labels, fact.id, []))
+      full_record(revision_view(fact, revision, "full"), fact, labels)
     end)
+  end
+
+  defp full_record(view, fact, labels) do
+    view
+    |> Map.merge(Map.take(fact, @registration))
+    |> Map.put(:labels, Map.get(labels, fact.id, []))
   end
 
   defp labels_for(_type, []), do: %{}
@@ -212,19 +251,20 @@ defmodule RintoPMO.Knowledge.FactReads do
     |> Map.put(:proposed_by, revision.proposed_via["actor_id"])
   end
 
-  defp revision_view(%{type: :fact} = fact, revision, "essential") do
-    revision |> Map.take(@fields) |> Map.merge(%{fact_id: fact.id, revision_id: revision.id})
+  defp revision_view(fact, revision, "essential") do
+    view =
+      revision
+      |> Map.take(@fields)
+      |> Map.merge(record_id(fact))
+      |> Map.put(:revision_id, revision.id)
+
+    if fact.type == :habit,
+      do: Map.put(view, :content_seq, revision.habit_content_seq),
+      else: view
   end
 
-  defp revision_view(%{type: :habit} = habit, revision, "essential") do
-    revision
-    |> Map.take(@fields)
-    |> Map.merge(%{
-      habit_id: habit.id,
-      revision_id: revision.id,
-      content_seq: revision.habit_content_seq
-    })
-  end
+  defp record_id(%{type: :fact, id: id}), do: %{fact_id: id}
+  defp record_id(%{type: :habit, id: id}), do: %{habit_id: id}
 
   defp budget(result) do
     size = result |> JSON.encode_to_iodata!() |> IO.iodata_length()

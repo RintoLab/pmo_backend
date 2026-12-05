@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Fact, Skill}
+  alias RintoPMO.Knowledge.{Fact, Habits, Skill}
   alias RintoPMO.{MCPCredentials, Repo}
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -58,6 +58,105 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
     assert ["confirmed", "created", "edited"] ==
              Enum.sort(Enum.map(receipts(id), & &1.payload["change"]))
+  end
+
+  test "hidden habit_update keeps the latest-sequence check but inherits from the confirmed revision",
+       %{current_actor: actor} do
+    audit = %{actor_id: actor.id, channel: "mcp"}
+
+    assert {:ok, %{"habit_id" => id, "pending_revision_id" => a}} =
+             Habits.register(
+               %{
+                 subject: "A title",
+                 statement: "A",
+                 applies_to: "A scope",
+                 evidence: "A basis",
+                 request_id: "initial"
+               },
+               audit
+             )
+
+    assert {:ok, _} =
+             Habits.confirm(%{id: id, revision_id: a, expected_current_revision_id: nil}, audit)
+
+    assert {:ok, %{"revision_id" => b}} =
+             Habits.propose(
+               %{
+                 id: id,
+                 base_revision_id: a,
+                 subject: "B title",
+                 statement: "B",
+                 applies_to: "B scope",
+                 evidence: "B basis",
+                 request_id: "replacement"
+               },
+               audit
+             )
+
+    assert {:ok, _} = Habits.reject(%{id: id, revision_id: b}, audit)
+
+    assert refusal!(call(All, "habit_update", Map.put(seq(id, 1), "body", "B"))) =~
+             "knowledge_content_conflict"
+
+    assert {:ok, []} = Habits.list_candidates()
+
+    assert {:ok, %{id: ^id, body: "B", content_seq: 3, confirmed: false}} =
+             call(All, "habit_update", Map.put(seq(id, 2), "body", "B"))
+
+    assert {:ok,
+            [
+              %{
+                habit_id: ^id,
+                base_revision_id: ^a,
+                subject: "A title",
+                statement: "B",
+                applies_to: "A scope",
+                evidence: "A basis"
+              }
+            ]} =
+             Habits.list_candidates()
+
+    assert {:ok, %{revision_id: ^a, statement: "A"}} = Habits.show(%{id: id})
+  end
+
+  test "hidden habit_update resubmits a rejected first revision without inheriting its fields",
+       %{current_actor: actor} do
+    audit = %{actor_id: actor.id, channel: "mcp"}
+
+    assert {:ok, %{"habit_id" => id, "pending_revision_id" => rejected}} =
+             Habits.register(
+               %{
+                 subject: "Old title",
+                 statement: "Same body",
+                 applies_to: "Old scope",
+                 evidence: "Old basis",
+                 request_id: "initial"
+               },
+               audit
+             )
+
+    assert {:ok, _} = Habits.reject(%{id: id, revision_id: rejected}, audit)
+
+    assert {:ok, %{id: ^id, body: "Same body", content_seq: 2, confirmed: false}} =
+             call(All, "habit_update", Map.put(seq(id, 1), "body", "Same body"))
+
+    assert {:ok,
+            [
+              %{
+                habit_id: ^id,
+                base_revision_id: nil,
+                statement: "Same body",
+                subject: "",
+                applies_to: nil,
+                evidence: nil
+              }
+            ]} =
+             Habits.list_candidates()
+
+    assert refusal!(call(All, "habit_update", Map.put(seq(id, 1), "body", "Stale"))) =~
+             "knowledge_content_conflict"
+
+    assert {:error, :not_found} = Habits.show(%{id: id})
   end
 
   test "source revision confirmation prompts only one review: it does not invalidate the approved skill" do

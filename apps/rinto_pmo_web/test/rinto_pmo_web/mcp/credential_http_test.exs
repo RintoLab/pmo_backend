@@ -49,6 +49,27 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {:ok, base: "http://localhost:#{port}"}
   end
 
+  test "stored Habit grants do not expose hidden tools on the public endpoint", %{base: base} do
+    tools = ~w(habit_archive habit_confirm habit_label_bind habit_label_list habit_label_unbind
+               habit_list habit_register habit_search habit_show habit_skill_read habit_update)
+    {_id, token} = seed_grant(insert(:multica_agent), Enum.map(tools, &"tool:#{&1}"))
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    assert names(mcp(base, token, "tools/list")) == []
+
+    for name <- tools do
+      assert rejection(call(base, token, name)) == unavailable
+    end
+
+    assert rejection(
+             call(base, token, "habit_update", %{
+               "id" => UUIDv7.generate(),
+               "expected_content_seq" => 1,
+               "body" => "Should not reach the edit adapter"
+             })
+           ) == unavailable
+  end
+
   test "retired and unknown MCP subpaths return 404 even with a valid token", %{base: base} do
     agent = insert(:multica_agent)
     {_id, token} = seed_grant(agent, ["tool:project_list"])

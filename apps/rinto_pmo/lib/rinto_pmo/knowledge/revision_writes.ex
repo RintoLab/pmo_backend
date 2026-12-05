@@ -105,8 +105,8 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     end
   end
 
-  # Without a confirmed snapshot to inherit, resubmission requires subject
-  # and statement; the rejected revision is not a source of content.
+  # Without a confirmed snapshot, resubmission requires the type's mandatory
+  # content; the rejected revision is not a source of content.
   defp correction_fields(type, %{base_revision_id: nil} = attrs) do
     {required, optional} = content_fields(type)
     required ++ present(attrs, optional, optional)
@@ -167,20 +167,26 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   end
 
   defp propose_snapshot(fact, base, content, audit, event_extra \\ %{}) do
+    case stage_snapshot(fact, base, content, "corrected", audit, event_extra) do
+      {:ok, revision, :unchanged} -> unchanged(revision)
+      {:ok, revision, :submitted} -> {:ok, %{"revision_id" => revision.id}}
+      error -> error
+    end
+  end
+
+  defp stage_snapshot(fact, base, content, action, audit, event_extra \\ %{}) do
     pending = fact.pending_revision_id && Repo.get!(FactRevision, fact.pending_revision_id)
 
     cond do
       not is_nil(base) and content == snapshot(base) ->
-        unchanged(base)
+        {:ok, base, :unchanged}
 
       pending && content == snapshot(pending) ->
-        unchanged(pending)
+        {:ok, pending, :unchanged}
 
       true ->
-        with {:ok, revision} <-
-               submit(fact, base || %{}, content, "corrected", audit, event_extra) do
-          {:ok, %{"revision_id" => revision.id}}
-        end
+        with {:ok, revision} <- submit(fact, base || %{}, content, action, audit, event_extra),
+             do: {:ok, revision, :submitted}
     end
   end
 
@@ -273,17 +279,29 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   def edit_habit_body(%{id: id, expected_content_seq: seq, body: body}, audit) do
     Repo.transact(fn ->
       with {:ok, fact, latest} <- lock_habit_sequence(id, seq),
-           :ok <- active(fact) do
-        edit_body(fact, latest, Web.normalize(body), audit)
+           :ok <- active(fact),
+           {:ok, base, content} <- body_edit_snapshot(fact, latest, body),
+           {:ok, revision, _outcome} <- stage_snapshot(fact, base, content, "edited", audit) do
+        {:ok, {fact, revision}}
       end
     end)
     |> unwrap_write_error()
   end
 
-  defp edit_body(_fact, %{statement: body} = latest, body, _audit), do: {:ok, latest}
+  # The sequence checks the latest submission; it does not select the base.
+  # The existing hidden tool can still edit a live first draft in place as a
+  # new candidate. A rejected first draft is never a source of inherited fields.
+  defp body_edit_snapshot(
+         %{current_revision_id: nil, pending_revision_id: id},
+         %{id: id, status: :pending} = draft,
+         body
+       ) do
+    {:ok, draft, snapshot(%{draft | statement: Web.normalize(body)})}
+  end
 
-  defp edit_body(fact, latest, body, audit),
-    do: submit(fact, latest, snapshot(%{latest | statement: body}), "edited", audit)
+  defp body_edit_snapshot(fact, _latest, body) do
+    correction_snapshot(fact, %{base_revision_id: fact.current_revision_id, statement: body})
+  end
 
   def confirm_habit_sequence(%{id: id, expected_content_seq: seq}, audit) do
     Repo.transact(fn ->

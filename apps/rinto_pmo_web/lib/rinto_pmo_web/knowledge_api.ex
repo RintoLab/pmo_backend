@@ -202,7 +202,9 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp execute(:habit_register, attrs, audit, :mcp), do: HabitManagement.register(attrs, audit)
   defp execute(:habit_list, attrs, _audit, :mcp), do: list_knowledge(:habit, attrs)
-  defp execute(:habit_show, attrs, _audit, _transport), do: HabitManagement.show(attrs.id)
+
+  defp execute(:habit_show, attrs, _audit, _transport),
+    do: HabitManagement.show(attrs.id, :latest)
 
   defp execute(:habit_skill_read, attrs, _audit, :mcp),
     do: within_budget(HabitManagement.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
@@ -299,7 +301,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp list_management(:habit, attrs), do: {:ok, HabitManagement.list(attrs)}
+  defp list_management(:habit, attrs), do: {:ok, HabitManagement.list(attrs, :latest)}
   defp list_management(:fact, attrs), do: Facts.management_list(attrs)
 
   defp list_effective(:habit, %{label_id: label_id, q: q}),

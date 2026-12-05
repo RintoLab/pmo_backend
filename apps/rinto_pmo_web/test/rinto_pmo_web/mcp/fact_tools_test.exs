@@ -200,18 +200,42 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert refusal(token, "fact-confirm", review(id, b, a)) =~ "current_revision_id: #{c}"
 
+    d = propose(token, id, c, "d", %{statement: "D pending"})
+
     assert %{
              "revision_id" => ^c,
              "evidence" => nil,
              "applies_to" => nil,
-             "revisions" => [%{"revision_id" => ^a, "evidence" => "Evidence"}]
+             "revisions" => [
+               %{
+                 "revision_id" => ^d,
+                 "status" => "pending",
+                 "classification" => "current_pending"
+               },
+               %{
+                 "revision_id" => ^c,
+                 "status" => "confirmed",
+                 "classification" => "current_confirmed"
+               },
+               %{
+                 "revision_id" => ^pending,
+                 "status" => "rejected",
+                 "classification" => "rejected"
+               },
+               %{"revision_id" => ^b, "classification" => "superseded"},
+               %{
+                 "revision_id" => ^a,
+                 "evidence" => "Evidence",
+                 "classification" => "historical_confirmed"
+               }
+             ]
            } =
              value(token, "fact-show", %{id: id, include_revisions: true, view: "full"})
 
-    assert %{"revisions" => [historical]} =
+    assert %{"revisions" => history} =
              value(token, "fact-show", %{id: id, include_revisions: true})
 
-    refute Map.has_key?(historical, "evidence")
+    for revision <- history, do: refute(Map.has_key?(revision, "evidence"))
     assert_invalid(token, "fact-list", %{include_revisions: true})
     assert_invalid(token, "fact-list_candidates", %{view: "full"})
     assert_invalid(token, "fact-list_candidates", %{status: "confirmed"})
@@ -302,6 +326,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert {:ok, _} = Habits.confirm(review(habit, first, nil), audit)
     assert [%{"fact_id" => ^fact}] = value(token, "fact-list")
     assert refusal(token, "fact-show", %{id: habit}) =~ "404 (not_found)"
+    assert refusal(token, "fact-show", %{id: habit, include_revisions: true}) =~ "404 (not_found)"
 
     assert {:ok, label} = Labels.create("topic", "mixed")
     args = %{id: habit, label_id: label.id}
@@ -313,6 +338,38 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert_hidden(token, "habit_show", %{id: habit})
     assert_hidden(token, "habit_search", %{q: "preference"})
+    assert_hidden(token, "habit_update", %{id: habit, expected_content_seq: 1, body: "new"})
+  end
+
+  test "show-only grants can explicitly see a rejected fact without exposing it through effective reads",
+       %{token: token, owner: owner, agent: agent} do
+    {id, revision} = register(token, %{statement: "Only rejected"})
+    assert %{"status" => "rejected"} = value(token, "fact-reject", target(id, revision))
+
+    reader = issue(owner, agent, ["fact-show"])
+    assert tools(reader) == ["fact-show"]
+    assert value(token, "fact-list") == []
+    assert refusal(reader, "fact-show", %{id: id}) =~ "404 (not_found)"
+    assert refusal(reader, "fact-show", %{id: id, include_revisions: false}) =~ "404 (not_found)"
+
+    assert %{
+             "fact_id" => ^id,
+             "current_revision_id" => nil,
+             "revisions" => [
+               %{
+                 "revision_id" => ^revision,
+                 "status" => "rejected",
+                 "statement" => "Only rejected"
+               }
+             ]
+           } = result = value(reader, "fact-show", %{id: id, include_revisions: true})
+
+    refute Map.has_key?(result, "statement")
+
+    assert_hidden(issue(owner, agent, ["fact-list"]), "fact-show", %{
+      id: id,
+      include_revisions: true
+    })
   end
 
   test "rejects an over-budget encoded result rather than truncating it", %{token: token} do

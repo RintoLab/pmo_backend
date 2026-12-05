@@ -5,6 +5,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   alias RintoPMO.Knowledge.{
     Fact,
     FactIndex,
+    FactReads,
     FactRevision,
     HabitLabel,
     RevisionWrites,
@@ -17,13 +18,8 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   # use body + content_seq. They still address the same typed revision records.
   defdelegate register(attrs, audit), to: RevisionWrites, as: :register_habit_body
 
-  def update(%{id: id} = attrs, audit) do
-    Repo.transact(fn ->
-      with {:ok, _revision} <- RevisionWrites.edit_habit_body(attrs, audit),
-           {:ok, row} <- record(id) do
-        {:ok, view(row)}
-      end
-    end)
+  def update(attrs, audit) do
+    with {:ok, row} <- RevisionWrites.edit_habit_body(attrs, audit), do: {:ok, view(row)}
   end
 
   def confirm(%{id: id} = attrs, audit) do
@@ -38,35 +34,74 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   def archive(%{ids: ids} = attrs, audit) do
     Repo.transact(fn ->
       with {:ok, _rows} <- RevisionWrites.archive(:habit, attrs, audit) do
-        {:ok, Repo.all(where(management(), [h], h.id in ^ids)) |> Enum.map(&view/1)}
+        {:ok, Repo.all(where(management(:latest), [h], h.id in ^ids)) |> Enum.map(&view/1)}
       end
     end)
   end
 
-  def list(filters) do
-    management()
+  def list(filters, selection \\ :preferred) do
+    management(selection)
     |> by_state(:confirmed_at, Map.get(filters, :confirmed))
     |> by_state(:archived_at, Map.get(filters, :archived))
     |> by_label(Map.get(filters, :label_id))
     |> Repo.all()
-    |> Enum.map(&view/1)
+    |> Enum.map(&list_view(&1, selection))
   end
 
   def show(id) do
-    with {:ok, row} <- record(id), do: {:ok, Map.put(view(row), :skills, skills(id))}
+    # Read the displayed revision and history in the same database snapshot.
+    query = exclude(management(:preferred), :select)
+
+    from([h, selected] in query,
+      where: h.id == ^id,
+      join: r in FactRevision,
+      on: r.fact_id == h.id,
+      select: {h, selected, r},
+      order_by: [desc: r.habit_content_seq]
+    )
+    |> Repo.all()
+    |> detail()
   end
 
-  defp record(id) do
-    case Repo.one(where(management(), [h], h.id == ^id)) do
+  def show(id, :latest) do
+    case Repo.one(where(management(:latest), [h], h.id == ^id)) do
       nil -> {:error, :not_found}
-      row -> {:ok, row}
+      row -> {:ok, Map.put(view(row), :skills, skills(id))}
     end
   end
 
-  defp management do
+  defp detail([]), do: {:error, :not_found}
+
+  defp detail([{habit, selected, _} | _] = rows) do
+    history = for {_, _, r} <- rows, do: history_revision(habit, r)
+
+    {:ok,
+     list_view({habit, selected}, :preferred)
+     |> Map.put(:revisions, history)
+     |> Map.put(:skills, skills(habit.id))}
+  end
+
+  defp list_view({habit, revision} = row, :preferred),
+    do: Map.merge(view(row), FactReads.revision_state(habit, revision))
+
+  defp list_view(row, :latest), do: view(row)
+
+  defp management(:latest) do
     from h in Fact.of_type(:habit),
       join: r in FactRevision,
       on: r.fact_id == h.id and r.habit_content_seq == h.habit_content_seq,
+      order_by: h.id,
+      select: {h, r}
+  end
+
+  defp management(:preferred) do
+    from h in Fact.of_type(:habit),
+      join: r in FactRevision,
+      on:
+        r.fact_id == h.id and
+          (r.id == coalesce(h.current_revision_id, h.pending_revision_id) or
+             (is_nil(h.current_revision_id) and is_nil(h.pending_revision_id) and
+                r.habit_content_seq == h.habit_content_seq)),
       order_by: h.id,
       select: {h, r}
   end
@@ -99,6 +134,24 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     ])
     |> Map.merge(%{reference: habit.habit_reference, archived: not is_nil(habit.archived_at)})
     |> Map.merge(revision_fields(revision))
+  end
+
+  defp history_revision(habit, revision) do
+    revision_fields(revision)
+    |> Map.put(:revision_id, revision.id)
+    |> Map.merge(
+      Map.take(revision, [
+        :subject,
+        :applies_to,
+        :evidence,
+        :base_revision_id,
+        :proposed_at,
+        :proposed_via,
+        :reviewed_at,
+        :reviewed_by
+      ])
+    )
+    |> Map.merge(FactReads.revision_state(habit, revision))
   end
 
   defp revision_fields(revision) do

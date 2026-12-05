@@ -27,7 +27,14 @@ defmodule RintoPMO.Knowledge.FactV2Test do
   } do
     {id, r1} = register(audit, %{evidence: "Basis", applies_to: "v1"})
     assert {:ok, []} = Facts.list()
-    assert {:error, :not_found} = Facts.show(%{id: id, include_revisions: true})
+    assert {:error, :not_found} = Facts.show(%{id: id})
+
+    assert {:ok,
+            %{
+              current_revision_id: nil,
+              revisions: [%{revision_id: ^r1, classification: "current_pending"}]
+            }} =
+             Facts.show(%{id: id, include_revisions: true})
 
     assert {:ok, [%{revision_id: ^r1, classification: "current_pending"}]} =
              Facts.list_candidates()
@@ -74,8 +81,11 @@ defmodule RintoPMO.Knowledge.FactV2Test do
               applies_to: nil,
               evidence: nil,
               revisions: [
+                %{revision_id: ^r3, classification: "current_confirmed"},
+                %{revision_id: ^r2, classification: "rejected", status: "rejected"},
                 %{
                   revision_id: ^r1,
+                  classification: "historical_confirmed",
                   subject: "Subject",
                   statement: "A",
                   applies_to: "v1",

@@ -175,7 +175,11 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
               content_seq: 3,
               statement: "Confirmed replacement",
               applies_to: nil,
-              revisions: [%{revision_id: ^r1, content_seq: 1}]
+              revisions: [
+                %{revision_id: ^r3, content_seq: 3, classification: "current_confirmed"},
+                %{revision_id: ^r2, content_seq: 2, classification: "rejected"},
+                %{revision_id: ^r1, content_seq: 1, classification: "historical_confirmed"}
+              ]
             }} =
              Habits.show(%{id: id, include_revisions: true})
 
@@ -196,6 +200,48 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
              from(r in Receipt, where: r.type == "skill.source_review_needed"),
              :count
            ) == 1
+  end
+
+  test "a Habit that was never approved is absent from effective reads but has a rejected revision",
+       %{audit: audit} do
+    {id, revision} = register(Habits, audit)
+    assert {:ok, _} = Habits.reject(%{id: id, revision_id: revision}, audit)
+    assert {:ok, []} = Habits.list()
+    assert {:error, :not_found} = Habits.show(%{id: id})
+    assert {:error, :not_found} = Habits.show(%{id: id, include_revisions: false})
+
+    assert {:ok,
+            %{
+              habit_id: ^id,
+              current_revision_id: nil,
+              revisions: [
+                %{revision_id: ^revision, status: "rejected", statement: "A personal preference"}
+              ]
+            } = result} = Habits.show(%{id: id, include_revisions: true})
+
+    refute Map.has_key?(result, :statement)
+  end
+
+  test "explicit history does not present an archived approved revision as effective", %{
+    audit: audit
+  } do
+    {id, revision} = register(Facts, audit)
+    assert {:ok, _} = confirm(Facts, id, revision, nil, audit)
+    assert {:ok, _} = Facts.archive(%{ids: [id]}, audit)
+    assert {:ok, []} = Facts.list()
+    assert {:error, :not_found} = Facts.show(%{id: id})
+
+    assert {:ok,
+            %{
+              archived_at: %DateTime{},
+              current_revision_id: ^revision,
+              revisions: [
+                %{revision_id: ^revision, status: "confirmed"}
+              ]
+            } = result} = Facts.show(%{id: id, include_revisions: true})
+
+    refute Map.has_key?(result, :revision_id)
+    refute Map.has_key?(result, :statement)
   end
 
   defp register(Facts, audit) do
