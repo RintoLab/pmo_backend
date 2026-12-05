@@ -1,0 +1,10 @@
+[
+  {
+    "subject": "Fixture service",
+    "applies_to": "sample build 7",
+    "statement": "The service listens on port 8400.",
+    "question": "Which port did the sample observe?",
+    "source": "controlled observation #7",
+    "observation": "Startup transcript: listening on 127.0.0.1:8400."
+  }
+]
