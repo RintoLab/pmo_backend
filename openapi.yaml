@@ -820,6 +820,69 @@ paths:
           description: "Revision no longer reviewable, fact archived, or request_id reused with different parameters."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /labels:
+    get:
+      operationId: listLabels
+      summary: List the shared catalogue in name/value order (exact, case-sensitive filters)
+      parameters:
+        - {in: query, name: k, schema: {type: string}, description: Label name}
+        - {in: query, name: v, schema: {type: string}, description: Label value (requires k)}
+      responses:
+        '200':
+          description: Matching labels (including unbound entries)
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+    post:
+      operationId: createLabel
+      summary: Create a shared label or return the existing pair
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, value]
+              properties:
+                name: {type: string, description: Nonblank key (at most 128 UTF-8 bytes)}
+                value: {type: string, description: Nonblank value (at most 256 UTF-8 bytes)}
+      responses:
+        '200':
+          description: Created or existing label
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeLabel'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+  /labels/cleanup:
+    post:
+      operationId: cleanupLabels
+      summary: Preview or delete unused catalogue labels
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                id: {type: string, format: uuid, description: Restrict cleanup to one label}
+                execute: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Labels eligible for cleanup (preview) or actually deleted (execute)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [execute, labels]
+                properties:
+                  execute: {type: boolean}
+                  labels: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
   /knowledge-library:
     get:
       tags: ["Knowledge Library"]

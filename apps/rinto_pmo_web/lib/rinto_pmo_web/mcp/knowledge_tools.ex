@@ -11,13 +11,14 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
        true},
     habit_show: {"Read a habit, its reference and the skills that cite it", true},
     label_list:
-      {"List all labels, including labels not currently bound to any habit or skill", true},
+      {"List the shared catalogue; optionally filter by exact key (k) or key/value (k and v)",
+       true},
     habit_label_list: {"List labels bound directly to a habit (id)", true},
     habit_label_bind: {"Bind a catalogue label by ID without creating new labels", false},
     habit_label_unbind: {"Remove only the specified binding, not the label", false},
     label_create: {"Governance: explicitly register a shared name/value pair", false},
     label_cleanup:
-      {"Preview unused labels; execute=true rechecks references, including archived resources",
+      {"Preview unused labels (optionally one id); execute=true deletes only still-unused labels",
        false},
     habit_skill_read:
       {"Deprecated: use habit_list with view=effective. Assemble confirmed, unarchived habit bodies",
