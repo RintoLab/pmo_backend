@@ -3,8 +3,8 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
 
   alias ExOss.Client
   alias ExOss.Storage, as: OSS
-  alias RintoPMO.{Attachments, ImageFixtures}
-  alias RintoPMO.Attachments.{CleanupWorker, Storage, Upload}
+  alias RintoPMO.{Attachments, Documents, ImageFixtures}
+  alias RintoPMO.Attachments.{Attachment, CleanupWorker, Storage, Upload}
 
   setup do
     original = Application.fetch_env!(:rinto_pmo, Storage)
@@ -66,6 +66,42 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
              Attachments.prepare_upload(%{actor_id: actor.id, content_type: "application/pdf"})
 
     assert Repo.aggregate(Upload, :count) == 0
+  end
+
+  # The locked SDK cannot promote a staged object. A live pending application
+  # must be refused before any storage request and leave no bound content.
+  test "binding a live pending application is refused without a request or a committed copy" do
+    actor = insert(:actor)
+    project = insert(:project)
+
+    upload =
+      Repo.insert!(%Upload{
+        id: UUIDv7.generate(),
+        actor_id: actor.id,
+        content_type: "application/pdf",
+        extension: "pdf",
+        bind_expires_at: DateTime.add(DateTime.utc_now(), 600)
+      })
+
+    key = upload.id <> ".pdf"
+    uri = "rinto://attachment/#{key}"
+
+    Req.Test.stub(Storage, fn conn ->
+      flunk("unsupported promotion must not reach storage: #{conn.method}")
+    end)
+
+    assert {:error, :unresolvable_references,
+            %{uris: [^uri], reason: {:unsupported_capability, :conditional_promotion}}} =
+             Documents.create_document(%{
+               actor_id: actor.id,
+               project_id: project.id,
+               title: "Pending upload on the locked SDK",
+               markdown: "[file](#{uri})"
+             })
+
+    assert Repo.get(Upload, upload.id)
+    refute Repo.get(Attachment, upload.id)
+    assert {:error, :not_found} = Attachments.download_url(uri)
   end
 
   test "virtual native bucket endpoints do not duplicate the bucket or treat HEAD as deletion",
