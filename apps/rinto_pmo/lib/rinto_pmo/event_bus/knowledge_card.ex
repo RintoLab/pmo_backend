@@ -2,9 +2,12 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
   @moduledoc false
 
   alias RintoPMO.EventBus.FactCardAction
-  alias RintoPMO.Knowledge.FactReads
+  alias RintoPMO.Knowledge.Facts
   alias RintoPMO.Notify.Bot
 
+  # Cap each excerpt so all three still fit alongside the card's controls,
+  # even when JSON must escape characters in the original text.
+  @preview_bytes 1_200
   @types RintoPMO.EventBus.knowledge_types()
   @candidate_events %{
     {"habit.created", "created"} => :habit_confirm,
@@ -33,16 +36,16 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     if is_binary(revision) do
       elements = summary ++ [fact_snapshot(payload, revision)]
 
-      case fact_actions(event, delivery, bot) do
+      case fact_review_elements(event, delivery, bot) do
         [] ->
           {:ok, %{header: header, elements: elements ++ fact_link(id, revision, :legacy)}}
 
-        actions ->
+        review ->
           {:ok,
            %{
              schema: "2.0",
              header: header,
-             body: %{elements: elements ++ actions ++ fact_link(id, revision, :v2)}
+             body: %{elements: elements ++ review ++ fact_link(id, revision, :v2)}
            }}
       end
     else
@@ -80,49 +83,80 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
 
   def render(_event, _delivery, _bot), do: {:error, :unknown_type}
 
-  defp fact_actions(event, delivery, bot) do
+  defp fact_review_elements(event, delivery, bot) do
     with {:ok, target} <- FactCardAction.candidate(event),
-         {:ok, %{reviewable: true}} <-
-           FactReads.approval(%{id: target["id"], revision_id: target["revision_id"]}),
+         {:ok, %{reviewable: true} = revision} <-
+           Facts.approval(%{id: target["id"], revision_id: target["revision_id"]}),
          {:ok, secret} <- Bot.credential(bot) do
-      now = System.system_time(:second)
-
-      button = fn action, label, style ->
-        value = %{
-          kind: "fact_card_action",
-          action: action,
-          delivery_id: delivery,
-          fact_id: target["id"],
-          revision_id: target["revision_id"],
-          base_revision_id: target["expected_current_revision_id"],
-          token: FactCardAction.issue(secret, delivery, action, target, now)
-        }
-
-        %{
-          tag: "button",
-          type: style,
-          text: text(label),
-          behaviors: [%{type: "callback", value: value}]
-        }
-      end
-
-      explore = button.("explorations", "探索", "default")
-
-      [
-        button.("confirm", "审批通过", "primary"),
-        button.("reject", "审批拒绝", "danger"),
-        %{
-          tag: "form",
-          name: "fact_exploration",
-          elements: [
-            %{tag: "input", name: "question", required: true, placeholder: text("填写调查问题")},
-            Map.merge(explore, %{name: "explore", form_action_type: "submit"})
-          ]
-        }
-      ]
+      fact_preview(revision) ++ fact_actions(delivery, target, secret)
     else
       _unavailable -> []
     end
+  end
+
+  defp fact_preview(revision) do
+    [
+      preview("待审正文", revision.statement),
+      preview("待审依据", revision.evidence || "未提供")
+    ] ++ base_preview(revision.fact_id, revision.base_revision_id)
+  end
+
+  defp base_preview(_id, nil), do: []
+
+  defp base_preview(id, base) do
+    case Facts.approval(%{id: id, revision_id: base}) do
+      {:ok, %{statement: statement}} -> [preview("基准版正文", statement)]
+      {:error, :not_found} -> [preview("基准版正文", "无法读取，请查看修订状态。")]
+    end
+  end
+
+  defp preview(label, content) do
+    excerpt =
+      if byte_size(content) <= @preview_bytes do
+        content
+      else
+        String.byte_slice(content, 0, @preview_bytes) <> "\n（已截断）"
+      end
+
+    %{tag: "div", text: text(label <> "\n" <> excerpt)}
+  end
+
+  defp fact_actions(delivery, target, secret) do
+    now = System.system_time(:second)
+
+    button = fn action, label, style ->
+      value = %{
+        kind: "fact_card_action",
+        action: action,
+        delivery_id: delivery,
+        fact_id: target["id"],
+        revision_id: target["revision_id"],
+        base_revision_id: target["expected_current_revision_id"],
+        token: FactCardAction.issue(secret, delivery, action, target, now)
+      }
+
+      %{
+        tag: "button",
+        type: style,
+        text: text(label),
+        behaviors: [%{type: "callback", value: value}]
+      }
+    end
+
+    explore = button.("explorations", "探索", "default")
+
+    [
+      button.("confirm", "审批通过", "primary"),
+      button.("reject", "审批拒绝", "danger"),
+      %{
+        tag: "form",
+        name: "fact_exploration",
+        elements: [
+          %{tag: "input", name: "question", required: true, placeholder: text("填写调查问题")},
+          Map.merge(explore, %{name: "explore", form_action_type: "submit"})
+        ]
+      }
+    ]
   end
 
   # Retain receipt validation for callbacks from Fact cards already delivered.

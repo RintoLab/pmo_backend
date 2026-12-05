@@ -113,18 +113,21 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
       assert %{success: 2} = drain()
       assert_receive {:card, _confirmation_delivery, result}
+      assert is_list(result["elements"])
       refute action(result)
+      refute Jason.encode!(result) =~ "sensitive body"
+      refute Jason.encode!(result) =~ "sensitive evidence"
 
-      assert Enum.all?([candidate, result], fn payload ->
-               wire = Jason.encode!(payload)
+      for card <- [candidate, result] do
+        refute String.contains?(Jason.encode!(card), [@secret, "tenant-token"])
+      end
 
-               not String.contains?(wire, [
-                 @secret,
-                 "sensitive body",
-                 "sensitive evidence",
-                 "tenant-token"
-               ])
-             end)
+      assert_candidate_preview(kind, candidate)
+
+      refute String.contains?(Jason.encode!(receipt.payload), [
+               "sensitive body",
+               "sensitive evidence"
+             ])
     end
 
     test "#{type}: Node click adapter confirms only the recorded version (legacy callback for Fact)" do
@@ -174,6 +177,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert wire =~ "当时基准修订：#{a}"
     refute wire =~ latest
     refute wire =~ "First correction"
+    assert is_list(old["elements"])
     refute action(old)
 
     %{"fact" => fact, "review" => target} = notice_targets(old)
@@ -246,6 +250,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert_receive {:card, delivery, card}
     assert notice_targets(card) == %{"fact" => id, "review" => revision}
     assert card["schema"] == "2.0"
+    assert preview_before_buttons(card) == ["待审正文\nsensitive body", "待审依据\nsensitive evidence"]
     [confirm, reject, explore] = fact_buttons(card)
     assert Enum.map([confirm, reject, explore], & &1["token"]) |> Enum.uniq() |> length() == 3
 
@@ -265,7 +270,10 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   test "a delivered correction card is stale once replaced; rejecting the replacement keeps the official version",
        %{human_actor: actor} do
     port = start_loopback_endpoint()
-    id = register(:fact)
+    base_statement = "退款审核通过后，款项将在 7 个工作日内原路退回。"
+    statement = "退款审核通过后，款项将在 3–5 个工作日内原路退回。"
+    evidence = "《退款处理说明》第 4 条，12 月修订。"
+    id = register_fact(base_statement, "旧版依据，不应显示在纠错卡上。")
     base = get_created(:fact).payload["revision_id"]
     audit = %{actor_id: actor.id, channel: "http_api"}
 
@@ -275,13 +283,32 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     drain()
     assert_receive {:card, _, initial}
     assert_receive {:card, _, confirmed}
-    refute action(initial)
-    refute action(confirmed)
 
-    proposal = %{id: id, base_revision_id: base, statement: "Correction A", request_id: "a"}
+    for notice <- [initial, confirmed] do
+      assert is_list(notice["elements"])
+      refute action(notice)
+      refute Jason.encode!(notice) =~ base_statement
+    end
+
+    proposal = %{
+      id: id,
+      base_revision_id: base,
+      statement: statement,
+      evidence: evidence,
+      request_id: "a"
+    }
+
     assert {:ok, %{"revision_id" => a}} = Facts.propose(proposal, audit)
     drain()
     assert_receive {:card, old_delivery, old}
+    assert notice_targets(old) == %{"fact" => id, "review" => a}
+
+    assert preview_before_buttons(old) == [
+             "待审正文\n" <> statement,
+             "待审依据\n" <> evidence,
+             "基准版正文\n" <> base_statement
+           ]
+
     [confirm_a, reject_a, explore_a] = fact_buttons(old)
 
     assert {:ok, %{"revision_id" => b}} =
@@ -289,6 +316,13 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     drain()
     assert_receive {:card, delivery, newest}
+
+    assert preview_before_buttons(newest) == [
+             "待审正文\nCorrection B",
+             "待审依据\n" <> evidence,
+             "基准版正文\n" <> base_statement
+           ]
+
     [_, reject_b, _] = fact_buttons(newest)
 
     for button <- [confirm_a, reject_a, explore_a] do
@@ -307,6 +341,46 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert %{current_revision_id: ^base, pending_revision_id: nil} = Repo.get!(Fact, id)
     assert [%{action: "rejected", version: %{"revision_id" => ^b}} | _] = Change.list(:fact, id)
     assert Repo.aggregate(Receipt, :count) == 5
+  end
+
+  test "long Fact text is a UTF-8 prefix marked as truncated, with a full revision link", %{
+    human_actor: actor
+  } do
+    base_statement = "A" <> String.duplicate("甲", 500)
+    statement = "B" <> String.duplicate("乙", 500)
+    evidence = "E" <> String.duplicate("证", 2_000)
+    id = register_fact(base_statement, nil)
+    base = get_created(:fact).payload["revision_id"]
+    audit = %{actor_id: actor.id, channel: "http_api"}
+
+    assert {:ok, _} =
+             Facts.confirm(%{id: id, revision_id: base, expected_current_revision_id: nil}, audit)
+
+    assert {:ok, %{"revision_id" => revision}} =
+             Facts.propose(
+               %{
+                 id: id,
+                 base_revision_id: base,
+                 statement: statement,
+                 evidence: evidence,
+                 request_id: "long-correction"
+               },
+               audit
+             )
+
+    drain()
+    assert_receive {:card, _, _initial}
+    assert_receive {:card, _, _confirmed}
+    assert_receive {:card, _, card}
+
+    assert preview_before_buttons(card) == [
+             "待审正文\nB" <> String.duplicate("乙", 399) <> "\n（已截断）",
+             "待审依据\nE" <> String.duplicate("证", 399) <> "\n（已截断）",
+             "基准版正文\nA" <> String.duplicate("甲", 399) <> "\n（已截断）"
+           ]
+
+    assert [_, _, _] = fact_buttons(card)
+    assert notice_targets(card) == %{"fact" => id, "review" => revision}
   end
 
   test "exploration submits the isolated form once and does not gate approval" do
@@ -506,12 +580,14 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     id
   end
 
-  defp register(:fact) do
+  defp register(:fact), do: register_fact("sensitive body", "sensitive evidence")
+
+  defp register_fact(statement, evidence) do
     assert {:ok, %{"fact_id" => id}} =
              call(All, "fact_register", %{
                "subject" => "Annotation",
-               "statement" => "sensitive body",
-               "evidence" => "sensitive evidence",
+               "statement" => statement,
+               "evidence" => evidence,
                "request_id" => "fact"
              })
 
@@ -540,6 +616,20 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     Enum.find_value(card["elements"], fn element ->
       get_in(element, ["actions", Access.at(0), "value"])
     end)
+  end
+
+  defp assert_candidate_preview(:fact, card) do
+    assert preview_before_buttons(card) == ["待审正文\nsensitive body", "待审依据\nsensitive evidence"]
+  end
+
+  defp assert_candidate_preview(_kind, card) do
+    refute String.contains?(Jason.encode!(card), ["sensitive body", "sensitive evidence"])
+  end
+
+  defp preview_before_buttons(%{"body" => %{"elements" => [_, _ | elements]}}) do
+    elements
+    |> Enum.take_while(&(&1["tag"] == "div"))
+    |> Enum.map(fn %{"text" => %{"tag" => "plain_text", "content" => content}} -> content end)
   end
 
   defp fact_buttons(%{"body" => %{"elements" => elements}}) do
