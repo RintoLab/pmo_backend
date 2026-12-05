@@ -301,9 +301,10 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp list_effective(:fact, %{label_id: label_id, q: q}),
     do: FactIndex.list_effective(label_id, q)
 
-  defp within_budget(answer, error) do
+  @doc false
+  def within_budget(answer, error, serializer_opts \\ []) do
     with {:ok, result} <- answer do
-      required = result |> encoded_result() |> IO.iodata_length()
+      required = result |> encoded_result(serializer_opts) |> IO.iodata_length()
       available = min(config(:skill_server_bytes), config(:skill_client_bytes))
 
       if required <= available do
@@ -314,9 +315,9 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp encoded_result(result) do
+  defp encoded_result(result, serializer_opts) do
     # The MCP library includes a JSON text fallback in addition to structuredContent.
-    result |> Serializer.tool_result() |> JSON.encode_to_iodata!()
+    result |> Serializer.tool_result(nil, serializer_opts) |> JSON.encode_to_iodata!()
   end
 
   defp config(key),
