@@ -52,23 +52,22 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     end
   end
 
-  # Retain the legacy request namespace, fingerprint and stored response.
-  def register_legacy_habit(%{request_id: request_id} = attrs, audit) do
+  def register_habit_body(%{request_id: request_id} = attrs, audit) do
     input = Map.delete(attrs, :request_id)
 
-    Repo.transact(fn -> legacy_registration_request(request_id, input, audit) end)
+    Repo.transact(fn -> body_registration_request(request_id, input, audit) end)
     |> unwrap_write_error()
   end
 
-  defp legacy_registration_request(request_id, input, audit) do
+  defp body_registration_request(request_id, input, audit) do
     with {:ok, actor_id} <- Change.creator(audit) do
-      Request.run("habit_register", "", request_id, input, fn ->
-        create_legacy_registration(actor_id, input, audit)
+      Request.run("habit_register", "management", request_id, input, fn ->
+        create_body_registration(actor_id, input, audit)
       end)
     end
   end
 
-  defp create_legacy_registration(actor_id, input, audit) do
+  defp create_body_registration(actor_id, input, audit) do
     snapshot = registration_snapshot(:habit, %{statement: input.body})
     registration = Map.put(audit, :source, input.source)
 
@@ -271,24 +270,24 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     end
   end
 
-  def update_legacy_habit(%{id: id, expected_content_seq: seq, body: body}, audit) do
+  def edit_habit_body(%{id: id, expected_content_seq: seq, body: body}, audit) do
     Repo.transact(fn ->
-      with {:ok, fact, latest} <- lock_legacy_revision(id, seq),
+      with {:ok, fact, latest} <- lock_habit_sequence(id, seq),
            :ok <- active(fact) do
-        legacy_edit(fact, latest, Web.normalize(body), audit)
+        edit_body(fact, latest, Web.normalize(body), audit)
       end
     end)
     |> unwrap_write_error()
   end
 
-  defp legacy_edit(_fact, %{statement: body} = latest, body, _audit), do: {:ok, latest}
+  defp edit_body(_fact, %{statement: body} = latest, body, _audit), do: {:ok, latest}
 
-  defp legacy_edit(fact, latest, body, audit),
+  defp edit_body(fact, latest, body, audit),
     do: submit(fact, latest, snapshot(%{latest | statement: body}), "edited", audit)
 
-  def confirm_legacy_habit(%{id: id, expected_content_seq: seq}, audit) do
+  def confirm_habit_sequence(%{id: id, expected_content_seq: seq}, audit) do
     Repo.transact(fn ->
-      with {:ok, fact, latest} <- lock_legacy_revision(id, seq),
+      with {:ok, fact, latest} <- lock_habit_sequence(id, seq),
            {:ok, result} <-
              review_decision(fact, latest, latest.base_revision_id, :confirmed, audit) do
         {:ok, Map.put(result, :archived, not is_nil(fact.archived_at))}
@@ -296,19 +295,17 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     end)
   end
 
-  defp lock_legacy_revision(id, seq) do
-    with {:ok, fact} <- lock_record(:habit, id) do
-      latest =
-        Repo.one!(
-          from r in FactRevision,
-            where: r.fact_id == ^id,
-            order_by: [desc: r.habit_content_seq],
-            limit: 1
-        )
+  defp lock_habit_sequence(id, seq) do
+    case lock_record(:habit, id) do
+      {:ok, %{habit_content_seq: ^seq} = habit} ->
+        revision = Repo.get_by!(FactRevision, fact_id: id, habit_content_seq: seq)
+        {:ok, habit, revision}
 
-      if latest.habit_content_seq == seq,
-        do: {:ok, fact, latest},
-        else: {:error, {:knowledge_content_conflict, latest.habit_content_seq}}
+      {:ok, %{habit_content_seq: latest}} ->
+        {:error, {:knowledge_content_conflict, latest}}
+
+      error ->
+        error
     end
   end
 

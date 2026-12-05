@@ -236,20 +236,10 @@ defmodule RintoPMO.Knowledge.Skills do
   end
 
   defp source_views(skill) do
-    latest =
-      from r in FactRevision,
-        where: r.fact_id == parent_as(:habit).id,
-        order_by: [desc: r.habit_content_seq],
-        limit: 1,
-        select: %{seq: r.habit_content_seq}
-
     Repo.all(
       from s in SkillSource,
         join: h in Fact,
-        as: :habit,
         on: h.id == s.habit_id and h.type == :habit,
-        inner_lateral_join: l in subquery(latest),
-        on: true,
         left_join: current in FactRevision,
         on: current.id == h.current_revision_id,
         where: s.skill_id == ^skill.id,
@@ -258,14 +248,10 @@ defmodule RintoPMO.Knowledge.Skills do
           habit_id: s.habit_id,
           content_seq: s.covered_content_seq,
           fully_covered: s.fully_covered,
-          latest_content_seq: l.seq,
+          latest_content_seq: h.habit_content_seq,
           review_needed:
-            fragment(
-              "? IS NOT NULL AND ? IS DISTINCT FROM ?",
-              coalesce(current.habit_content_seq, h.habit_last_legacy_confirmed_seq),
-              s.covered_content_seq,
-              coalesce(current.habit_content_seq, h.habit_last_legacy_confirmed_seq)
-            )
+            not is_nil(current.habit_content_seq) and
+              current.habit_content_seq != s.covered_content_seq
         }
     )
   end

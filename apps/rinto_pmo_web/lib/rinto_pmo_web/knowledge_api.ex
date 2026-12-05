@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
   alias FastestMCP.Transport.Serializer
-  alias RintoPMO.Knowledge.{FactIndex, Facts, HabitCompatibility, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{FactIndex, Facts, HabitManagement, Input, Labels, Skills}
   alias RintoPMOWeb.MCP.Schema
 
   @fact_text {:nonblank, 8_192}
@@ -200,25 +200,24 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp description(:applies_to), do: "Applicable version or condition."
   defp description(key), do: key |> to_string() |> String.replace("_", " ") |> String.capitalize()
 
-  defp execute(:habit_register, attrs, audit, :mcp), do: HabitCompatibility.register(attrs, audit)
+  defp execute(:habit_register, attrs, audit, :mcp), do: HabitManagement.register(attrs, audit)
   defp execute(:habit_list, attrs, _audit, :mcp), do: list_knowledge(:habit, attrs)
-  defp execute(:habit_show, attrs, _audit, _transport), do: HabitCompatibility.show(attrs.id)
+  defp execute(:habit_show, attrs, _audit, _transport), do: HabitManagement.show(attrs.id)
 
   defp execute(:habit_skill_read, attrs, _audit, :mcp),
-    do:
-      within_budget(HabitCompatibility.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
+    do: within_budget(HabitManagement.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
 
   defp execute(:fact_skill_read, attrs, _audit, :mcp),
     do: within_budget(FactIndex.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
 
-  defp execute(:habit_search, attrs, _audit, :mcp), do: HabitCompatibility.search(attrs)
-  defp execute(:habit_update, attrs, audit, :mcp), do: HabitCompatibility.update(attrs, audit)
+  defp execute(:habit_search, attrs, _audit, :mcp), do: HabitManagement.search(attrs)
+  defp execute(:habit_update, attrs, audit, :mcp), do: HabitManagement.update(attrs, audit)
 
   defp execute(:habit_archive, attrs, audit, _transport),
-    do: HabitCompatibility.archive(attrs, audit)
+    do: HabitManagement.archive(attrs, audit)
 
   defp execute(:habit_confirm, attrs, audit, _transport),
-    do: HabitCompatibility.confirm(attrs, audit)
+    do: HabitManagement.confirm(attrs, audit)
 
   defp execute(:label_list, _attrs, _audit, _transport), do: {:ok, Labels.list()}
   defp execute(:label_create, attrs, _audit, :mcp), do: Labels.create(attrs.name, attrs.value)
@@ -300,11 +299,11 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp list_management(:habit, attrs), do: {:ok, HabitCompatibility.list(attrs)}
+  defp list_management(:habit, attrs), do: {:ok, HabitManagement.list(attrs)}
   defp list_management(:fact, attrs), do: Facts.management_list(attrs)
 
   defp list_effective(:habit, %{label_id: label_id, q: q}),
-    do: HabitCompatibility.list_effective(label_id, q)
+    do: HabitManagement.list_effective(label_id, q)
 
   defp list_effective(:fact, %{label_id: label_id, q: q}),
     do: FactIndex.list_effective(label_id, q)

@@ -10,7 +10,6 @@ defmodule RintoPMO.Knowledge.Fact do
     field :type, Ecto.Enum, values: [:fact, :habit], default: :fact
     field :habit_reference, :string
     field :habit_content_seq, :integer
-    field :habit_last_legacy_confirmed_seq, :integer
     field :actor_id, UUIDv7
     field :registered_at, :utc_datetime_usec
     field :registered_via, :map

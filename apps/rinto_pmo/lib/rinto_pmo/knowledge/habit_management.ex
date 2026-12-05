@@ -1,4 +1,4 @@
-defmodule RintoPMO.Knowledge.HabitCompatibility do
+defmodule RintoPMO.Knowledge.HabitManagement do
   @moduledoc false
   use RintoPMO, :context
 
@@ -15,19 +15,19 @@ defmodule RintoPMO.Knowledge.HabitCompatibility do
 
   # The existing REST management/confirmation contract and hidden tool fixture
   # use body + content_seq. They still address the same typed revision records.
-  defdelegate register(attrs, audit), to: RevisionWrites, as: :register_legacy_habit
+  defdelegate register(attrs, audit), to: RevisionWrites, as: :register_habit_body
 
   def update(%{id: id} = attrs, audit) do
     Repo.transact(fn ->
-      with {:ok, revision} <- RevisionWrites.update_legacy_habit(attrs, audit),
+      with {:ok, _revision} <- RevisionWrites.edit_habit_body(attrs, audit),
            {:ok, row} <- record(id) do
-        {:ok, Map.merge(view(row), revision_fields(revision))}
+        {:ok, view(row)}
       end
     end)
   end
 
   def confirm(%{id: id} = attrs, audit) do
-    with {:ok, result} <- RevisionWrites.confirm_legacy_habit(attrs, audit) do
+    with {:ok, result} <- RevisionWrites.confirm_habit_sequence(attrs, audit) do
       {:ok,
        result
        |> Map.take([:content_seq, :confirmed_at, :confirmed_by, :status, :archived])
@@ -64,16 +64,9 @@ defmodule RintoPMO.Knowledge.HabitCompatibility do
   end
 
   defp management do
-    latest =
-      from r in FactRevision,
-        where: r.fact_id == parent_as(:habit).id,
-        order_by: [desc: r.habit_content_seq],
-        limit: 1
-
     from h in Fact.of_type(:habit),
-      as: :habit,
-      inner_lateral_join: r in subquery(latest),
-      on: true,
+      join: r in FactRevision,
+      on: r.fact_id == h.id and r.habit_content_seq == h.habit_content_seq,
       order_by: h.id,
       select: {h, r}
   end
