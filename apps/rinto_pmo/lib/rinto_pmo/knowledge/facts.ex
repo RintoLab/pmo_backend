@@ -14,7 +14,7 @@ defmodule RintoPMO.Knowledge.Facts do
     Request
   }
 
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
 
   @library_scope "library"
   @snapshot [:subject, :applies_to, :statement, :evidence]
@@ -39,6 +39,7 @@ defmodule RintoPMO.Knowledge.Facts do
       input = snapshot(attrs)
 
       Repo.transact(fn -> register_request(request_id, input, audit) end)
+      |> unwrap_write_error()
     end
   end
 
@@ -58,7 +59,7 @@ defmodule RintoPMO.Knowledge.Facts do
         registered_via: audit
       })
 
-    with {:ok, revision} <- submit(fact, input, "created", audit) do
+    with {:ok, revision} <- submit(fact, %{}, input, "created", audit) do
       {:ok, %{"fact_id" => fact.id, "pending_revision_id" => revision.id}}
     end
   end
@@ -71,6 +72,7 @@ defmodule RintoPMO.Knowledge.Facts do
       input = Map.drop(attrs, [:id, :request_id])
 
       Repo.transact(fn -> propose_request(id, request_id, input, audit) end)
+      |> unwrap_write_error()
     end
   end
 
@@ -130,7 +132,8 @@ defmodule RintoPMO.Knowledge.Facts do
         unchanged(pending)
 
       true ->
-        with {:ok, revision} <- submit(fact, content, "corrected", audit, event_extra) do
+        with {:ok, revision} <-
+               submit(fact, base || %{}, content, "corrected", audit, event_extra) do
           {:ok, %{"revision_id" => revision.id}}
         end
     end
@@ -149,7 +152,15 @@ defmodule RintoPMO.Knowledge.Facts do
         Keyword.has_key?(optional, key) and not Map.has_key?(attrs, key)
       end)
 
-  defp submit(fact, input, action, audit, event_extra \\ %{}) do
+  defp submit(fact, previous, input, action, audit, event_extra \\ %{}) do
+    # Keep the upstream Fact rule: only new attachment references are bound and
+    # checked, not other resource types in the additional prose fields.
+    with :ok <- Guard.bind_and_check(Repo, [], Guard.prose(input, @snapshot, previous)) do
+      persist_revision(fact, input, action, audit, event_extra)
+    end
+  end
+
+  defp persist_revision(fact, input, action, audit, event_extra) do
     revision =
       Repo.insert!(
         struct!(
@@ -292,6 +303,7 @@ defmodule RintoPMO.Knowledge.Facts do
           complete_exploration(fact, revision, attrs, audit)
         end
       )
+      |> unwrap_write_error()
     else
       nil -> {:error, :not_found}
       error -> error
@@ -407,6 +419,9 @@ defmodule RintoPMO.Knowledge.Facts do
       end
     end
   end
+
+  defp unwrap_write_error({:error, {:fact_revision_conflict, _details}} = conflict), do: conflict
+  defp unwrap_write_error(result), do: Guard.unwrap_error(result)
 
   defp conflict(fact, revision) do
     details = %{

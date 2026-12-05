@@ -3,10 +3,23 @@ defmodule RintoPMO.Knowledge.FactV2Test do
 
   alias RintoPMO.AIMock
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{FactEmbedding, FactRevision, Facts, Labels}
+  alias RintoPMO.Knowledge.{Fact, FactEmbedding, FactRevision, Facts, Labels}
 
   setup do
     %{a: audit(), b: audit()}
+  end
+
+  test "registration refuses new missing attachments in all four snapshot fields", %{a: a} do
+    uri = "rinto://attachment/#{UUIDv7.generate()}"
+    input = %{subject: "Subject", statement: "A", request_id: "guarded-register"}
+
+    for field <- [:subject, :applies_to, :statement, :evidence] do
+      assert {:error, :unresolvable_references, %{reason: :attachment_not_found, uris: [^uri]}} =
+               Facts.register(Map.put(input, field, "[missing evidence](#{uri})"), a)
+    end
+
+    assert Repo.aggregate(Fact, :count) == 0
+    assert {:ok, _} = Facts.register(input, a)
   end
 
   test "ordinary views contain only confirmed snapshots; evidence and labels are full-only", %{
@@ -150,6 +163,13 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:error, {:fact_revision_conflict, %{current_revision_id: nil}}} =
              Facts.propose(%{input | base_revision_id: first}, a)
 
+    missing = "rinto://attachment/#{UUIDv7.generate()}"
+
+    assert {:error, :unresolvable_references, %{uris: [^missing]}} =
+             Facts.propose(Map.put(input, :evidence, "[missing](#{missing})"), a)
+
+    assert {:ok, []} = Facts.list_candidates()
+    assert [] = change_payloads(id, "corrected")
     assert {:ok, %{"revision_id" => second}} = Facts.propose(input, a)
     assert second != first
 
@@ -287,6 +307,13 @@ defmodule RintoPMO.Knowledge.FactV2Test do
              Facts.request_exploration(exploration, a)
 
     attrs = %{exploration_request_id: request, evidence: "Research evidence"}
+    missing = "rinto://attachment/#{UUIDv7.generate()}"
+
+    assert {:error, :unresolvable_references, %{uris: [^missing]}} =
+             Facts.complete_exploration(%{attrs | evidence: "[missing](#{missing})"}, b)
+
+    assert {:ok, [%{revision_id: ^target}]} = Facts.list_candidates()
+    assert [%{"revision_id" => ^target}] = change_payloads(id, "corrected")
     assert {:ok, %{"revision_id" => revised}} = Facts.complete_exploration(attrs, b)
     assert {:ok, %{"revision_id" => ^revised}} = Facts.complete_exploration(attrs, b)
 

@@ -8,6 +8,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   alias RintoPMO.Attachments.{Attachment, CleanupWorker, Key, Storage, Upload}
   alias RintoPMO.Documents
   alias RintoPMO.Documents.Document
+  alias RintoPMO.Knowledge.Facts
   alias RintoPMO.Links
   alias RintoPMO.References
   alias RintoPMO.References.Resolver
@@ -257,6 +258,79 @@ defmodule RintoPMO.Attachments.LifecycleTest do
 
     stage(objects, upload)
     assert {:ok, _doc} = create_document(actor, project, markdown)
+  end
+
+  test "Fact saves bind new uploads while leaving existing snapshot references alone", %{
+    objects: objects
+  } do
+    actor = insert(:multica_agent)
+    audit = %{actor_id: actor.id, channel: "mcp"}
+    [registration, correction, research] = for _ <- 1..3, do: application(actor)
+    for upload <- [registration, correction, research], do: stage(objects, upload)
+
+    statement = "Read [the original](#{registration.uri})."
+
+    assert {:ok, %{"fact_id" => fact, "pending_revision_id" => base}} =
+             Facts.register(
+               %{subject: "Topic", statement: statement, request_id: "register"},
+               audit
+             )
+
+    assert {:ok, _, 300} = Attachments.download_url(registration.uri)
+
+    assert {:ok, _} =
+             Facts.confirm(
+               %{id: fact, revision_id: base, expected_current_revision_id: nil},
+               audit
+             )
+
+    # Simulate a preexisting dangling reference in the approved snapshot. It is
+    # inherited unchanged, not introduced by the correction or the research.
+    Repo.delete!(Attachments.get_attachment!(registration.res_key))
+
+    assert {:ok, %{"revision_id" => candidate}} =
+             Facts.propose(
+               %{
+                 id: fact,
+                 base_revision_id: base,
+                 applies_to: "[Scope](#{correction.uri})",
+                 request_id: "correction"
+               },
+               audit
+             )
+
+    assert {:ok, _, 300} = Attachments.download_url(correction.uri)
+
+    assert {:ok, %{"exploration_request_id" => request}} =
+             Facts.request_exploration(
+               %{
+                 id: fact,
+                 revision_id: candidate,
+                 request_id: "investigate",
+                 question: "What supports this?"
+               },
+               audit
+             )
+
+    evidence = "[New evidence](#{research.uri})"
+
+    assert {:ok, %{"revision_id" => followup}} =
+             Facts.complete_exploration(
+               %{exploration_request_id: request, evidence: evidence},
+               audit
+             )
+
+    assert {:ok, _, 300} = Attachments.download_url(research.uri)
+
+    assert {:ok,
+            [
+              %{
+                revision_id: ^followup,
+                current_revision_id: ^base,
+                statement: ^statement,
+                evidence: ^evidence
+              }
+            ]} = Facts.list_candidates()
   end
 
   test "a document edit may keep or remove a dangling legacy attachment, but cannot reintroduce it" do
