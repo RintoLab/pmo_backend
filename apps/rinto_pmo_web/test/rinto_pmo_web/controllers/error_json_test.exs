@@ -186,6 +186,8 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     ai_unavailable: {503, "The inference service could not complete the search.", %{status: 502}},
     not_a_preset:
       {422, "This prompt shortcut was not shipped with the system, so it has no default.", %{}},
+    storage_unavailable:
+      {503, "Attachment storage is unavailable. Retry when storage is available.", %{}},
     attachment_unwritable: {500, "The attachment could not be stored.", %{reason: "enospc"}},
     attachment_undeletable:
       {503, "The attachment could not be deleted from storage. Retry when storage is available.",

@@ -1,5 +1,5 @@
 defmodule RintoPMOWeb.MCP.AttachmentTools do
-  @moduledoc "Upload images and exchange durable attachment references for temporary downloads."
+  @moduledoc "Prepare direct uploads and exchange durable attachment references for temporary downloads."
 
   alias RintoPMO.{Attachments, References, Utils}
   alias RintoPMO.References.Reference
@@ -12,6 +12,35 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
   @doc false
   def tools do
     [
+      Tool.new("attachment-prepare_upload", &__MODULE__.prepare_upload/2,
+        title: "Prepare a direct attachment upload",
+        description:
+          "Returns a durable attachment URI, a single-object POST form and two deadlines. " <>
+            "Send every returned field unchanged in a multipart POST, then the binary file part last. " <>
+            "Uploading alone does not bind the attachment; save the returned URI in supported PMO content. " <>
+            "Keep the POST credentials private.",
+        input_schema:
+          Schema.object(
+            %{
+              "content_type" =>
+                Schema.string("Declared MIME type; use application/octet-stream if unknown."),
+              "filename" => Schema.string("Optional original filename (metadata only).")
+            },
+            ["content_type"]
+          )
+      ),
+      Tool.new("attachment-get_download_url", &__MODULE__.get_download_url/2,
+        title: "Get a temporary attachment download URL",
+        description:
+          "Exchanges a bound rinto://attachment/ URI for a read-only GET URL and its lifetime " <>
+            "in seconds. Anyone holding the resulting URL can use it until expiry; keep it private.",
+        input_schema:
+          Schema.object(
+            %{"uri" => Schema.string("The durable rinto://attachment/<res_key> URI.")},
+            ["uri"]
+          ),
+        annotations: Tool.read_only()
+      ),
       Tool.new("attachment_upload", &__MODULE__.upload/2,
         title: "Upload an image attachment",
         description:
@@ -39,6 +68,37 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
         annotations: Tool.read_only()
       )
     ]
+  end
+
+  @doc false
+  def prepare_upload(%{"content_type" => content_type} = args, ctx) do
+    Reply.run(fn ->
+      attrs = %{
+        actor_id: Caller.actor(ctx).id,
+        content_type: content_type,
+        filename: args["filename"]
+      }
+
+      with {:ok, prepared} <- Attachments.prepare_upload(attrs) do
+        {:ok,
+         %{
+           res_key: prepared.res_key,
+           uri: prepared.uri,
+           upload: prepared.upload,
+           upload_expires_at: DateTime.to_iso8601(prepared.upload_expires_at),
+           bind_expires_at: DateTime.to_iso8601(prepared.bind_expires_at)
+         }}
+      end
+    end)
+  end
+
+  @doc false
+  def get_download_url(%{"uri" => uri}, _ctx) do
+    Reply.run(fn ->
+      with {:ok, url, expires_in} <- Attachments.download_url(uri) do
+        {:ok, %{url: url, expires_in: expires_in}}
+      end
+    end)
   end
 
   @doc false

@@ -1,10 +1,17 @@
 # Direct attachment uploads — RINTO-150
 
 Implements the RINTO-135 v2 attachment contract with Kenton's daily-cleanup
-decision (`01a24239-f0f6-7f10-a7de-e10211fbe800`). It does not register tools,
-change grants, or change the `/mcp` publish set.
+decision (`01a24239-f0f6-7f10-a7de-e10211fbe800`). RINTO-150 implemented the
+domain methods; RINTO-135 connects only the two approved MCP entry points.
 
-## Domain interface for the next entry point
+## MCP entry points and domain interface
+
+- `attachment-prepare_upload(content_type, filename?)` uses the independent
+  `tool:attachment-prepare_upload` grant. It does not accept file bytes or an
+  actor ID.
+- `attachment-get_download_url(uri)` uses the existing
+  `tool:attachment_download_url` grant. Neither historical protocol name
+  (`attachment_upload`, `attachment_download_url`) is available.
 
 - `RintoPMO.Attachments.prepare_upload(%{actor_id: id, content_type: type, filename: name})`:
   the entry point supplies the authenticated actor, not an actor selected by
@@ -110,4 +117,7 @@ with `ATTACHMENT_TEST_S3_ENDPOINT`, `ATTACHMENT_TEST_S3_ACCESS_KEY`,
 Use a disposable S3-compatible service with permission to create/delete test
 buckets and an isolated test database. The tests create and remove their own
 buckets and objects. Without that endpoint the external tests are skipped;
-the database/HTTP-boundary lifecycle tests still run.
+the database/HTTP-boundary lifecycle tests still run. With the same disposable
+S3 configuration, the public MCP socket test in
+`apps/rinto_pmo_web/test/rinto_pmo_web/mcp/credential_http_test.exs` also submits
+the returned POST form and downloads the bound bytes via the returned GET URL.

@@ -27,7 +27,7 @@ defmodule RintoPMOWeb.MCP.Server do
 
   # Exact protocol identities (not canonical token grant aliases). New definitions
   # stay private until an approved release explicitly adds their identities here.
-  @published []
+  @published ~w(tool:attachment-prepare_upload tool:attachment-get_download_url)
 
   @doc "Builds the public registry for the combined MCP endpoint."
   @spec build(module(), keyword()) :: FastestMCP.Server.t()
