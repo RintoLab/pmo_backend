@@ -1,7 +1,7 @@
 defmodule RintoPMO.Attachments.S3IntegrationTest do
   use RintoPMO.DataCase, async: false
 
-  alias ExOss.{Client, UploadCredential}
+  alias ExOss.{Client, StorageTask, UploadCredential}
   alias ExOss.Storage, as: OSS
   alias RintoPMO.{Attachments, ImageFixtures}
   alias RintoPMO.Attachments.{Attachment, CleanupWorker, Key, Storage, Upload}
@@ -94,7 +94,7 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert Repo.get(Attachment, file.id)
   end
 
-  test "the SDK's PUT is not a bounded POST; PMO issues nothing and keeps old applications",
+  test "a PUT without a signed length accepts oversize bytes; PMO issues no grant and cannot bind",
        ctx do
     assert {:error, {:unsupported_capability, :size_limited_post}} =
              Attachments.prepare_upload(%{
@@ -130,6 +130,12 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert refused in [401, 403]
 
     refute Map.has_key?(headers, "content-length")
+
+    pdf = "%PDF-1.7 normal direct PUT"
+    assert {:ok, %{status: status}} = Req.put(url, headers: headers, body: pdf, retry: false)
+    assert status in 200..299
+    assert {:ok, %{status: 200, body: ^pdf}} = Req.get(object_url(ctx, staged), retry: false)
+
     oversized = Attachments.max_bytes() + 1
 
     assert {:ok, %{status: status}} =
@@ -154,6 +160,71 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert {:error, :not_found} = Attachments.download_url(uri)
   end
 
+  test "the SDK refuses length signing but RustFS enforces conditional PUT and COPY",
+       ctx do
+    key = UUIDv7.generate() <> ".pdf"
+    staged = "attachment-uploads/#{key}"
+    final = "attachments/#{key}"
+    original = "%PDF-1.7 issued payload"
+    replay = "%PDF-1.7 replay payload"
+    length_header = Integer.to_string(byte_size(original))
+    {client, bucket} = client(ctx)
+
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    assert_raise ArgumentError, "content-length is managed by ExOss", fn ->
+      OSS.upload_credential(client, bucket, staged, 60,
+        headers: %{"content-length" => length_header}
+      )
+    end
+
+    assert %UploadCredential{headers: headers, presigned_url: url} =
+             OSS.upload_credential(client, bucket, staged, 60,
+               content_type: "application/pdf",
+               headers: %{"if-none-match" => "*"}
+             )
+
+    assert headers["if-none-match"] == "*"
+
+    assert {:ok, %{status: status} = saved} =
+             Req.put(url, headers: headers, body: original, retry: false)
+
+    assert status in 200..299
+    assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, staged), retry: false)
+    assert [etag] = Req.Response.get_header(saved, "etag")
+
+    assert {:ok, meta} = OSS.metadata(client, bucket, staged)
+    assert meta == %{file_size: byte_size(original), mime_type: "application/pdf"}
+
+    # Probe raw COPY support, not the PMO save path: the ETag here came from
+    # the PUT response, not a trusted server-side inspection of a pending key.
+    wrong_etag = ~s("00000000000000000000000000000000")
+    assert wrong_etag != etag
+
+    assert {:error, {:http_error, 412, _}} =
+             conditional_copy(client, bucket, staged, final, wrong_etag)
+
+    assert {:ok, %{status: 404}} = Req.get(object_url(ctx, final), retry: false)
+    assert {:ok, ^final} = conditional_copy(client, bucket, staged, final, etag)
+    assert {:error, {:http_error, 412, _}} = conditional_copy(client, bucket, staged, final, etag)
+
+    assert byte_size(replay) == byte_size(original)
+    assert {:ok, %{status: 412}} = Req.put(url, headers: headers, body: replay, retry: false)
+    assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, staged), retry: false)
+    assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, final), retry: false)
+  end
+
+  defp conditional_copy(client, bucket, source, target, etag) do
+    OSS.run(client, %StorageTask{
+      source: {:cloud, bucket, source},
+      target: {:cloud, bucket, target},
+      opts: [headers: %{"x-amz-copy-source-if-match" => etag, "if-none-match" => "*"}]
+    })
+  end
+
   defp pending(actor, expires_at) do
     Repo.insert!(%Upload{
       id: UUIDv7.generate(),
@@ -166,7 +237,7 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
 
   defp seed(ctx, key, bytes) do
     {client, bucket} = client(ctx)
-    OSS.run(client, %ExOss.StorageTask{source: {:content, bytes}, target: {:cloud, bucket, key}})
+    OSS.run(client, %StorageTask{source: {:content, bytes}, target: {:cloud, bucket, key}})
   end
 
   defp object_url(ctx, key) do

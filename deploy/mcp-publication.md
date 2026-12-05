@@ -12,7 +12,7 @@ PR #51 保留 Fact v2 九项及原授权，候选增量仅为以下两项；其�
 
 | 工具协议名 | 签发与校验使用的 grant | 当前行为 |
 |---|---|---|
-| `attachment-prepare_upload` | `tool:attachment-prepare_upload` | 旧 Base64 grant 不获权；ExOss 1.2.0 缺少限大小 POST，已授权请求仍拒绝且不会签发凭证 |
+| `attachment-prepare_upload` | `tool:attachment-prepare_upload` | 旧 Base64 grant 不获权；ExOss 1.2.0 无法签发由桶强制限大小的上传凭证，已授权请求仍拒绝且不会签发凭证 |
 | `attachment-get_download_url` | `tool:attachment_download_url` | 仅签发已绑定附件的临时下载 URL；旧协议名不作为别名发布 |
 
 附件组只定义表中的两项。旧名 `attachment_upload`、`attachment_download_url` 已从工具注册和清单移除，不留隐藏注册或别名；`tool:attachment_download_url` 仅作为授权键保留。撤销 token 拒绝后续 MCP 请求，不会撤销已签发的下载 URL。直传限制见 [Private attachment storage](direct-attachments.md)；是否补齐后一起开放或先开放下载，需另行决定。

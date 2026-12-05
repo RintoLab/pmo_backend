@@ -108,7 +108,7 @@ The attachment group defines only two tools. Use separate grants on a
 
 - `attachment-prepare_upload(content_type, filename?)` uses
   `tool:attachment-prepare_upload`. It accepts no file bytes. ExOss 1.2.0
-  lacks a size-limited POST grant, so valid requests are currently refused
+  cannot issue a storage-enforced bounded upload grant, so valid requests are refused
   without issuing credentials or saving an application.
 - `attachment-get_download_url(uri)` uses the existing
   `tool:attachment_download_url` grant. For an already-bound attachment, it

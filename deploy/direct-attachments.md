@@ -31,17 +31,58 @@ PMO uses the public interfaces of ExOss 1.2.0. It does not sign requests, constr
 
 ## Direct uploads: deliberately unavailable with the locked version
 
-`RintoPMO.Attachments.prepare_upload/1` retains the RINTO-150 bounded multipart POST contract. ExOss 1.2.0 exposes a presigned PUT, not the existing bundle of exact key, type, actual byte interval and expiration. PMO returns `{:error, {:unsupported_capability, :size_limited_post}}` and rolls back registration; it does not expose the SDK PUT as a substitute. A declaration or post-upload size check is not a server-enforced upload limit. `RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS` (default 600) and `RINTO_ATTACHMENT_BIND_TTL_SECONDS` (default 86,400) are unchanged, including the ordering check.
+RINTO-135 does not require POST. The bucket must enforce the same single-key, declared MIME type, expiry and actual byte limits when it accepts a write. The installed ExOss 1.2.0 public API signs PUT, but has no bounded-size option and rejects `Content-Length` in its raw header options. PMO still returns `{:error, {:unsupported_capability, :size_limited_post}}` (the existing capability label) and rolls back registration; it does not issue an unrestricted PUT. A declaration or inspection after writing is not a server-enforced upload limit. `RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS` (default 600) and `RINTO_ATTACHMENT_BIND_TTL_SECONDS` (default 86,400) are unchanged, including the ordering check.
 
-Old pending submissions cannot be safely promoted on this version: `metadata/3` does not expose a stable source identity or final provenance, and normal cloud-to-cloud copy does not prove both source-version and target-create-only conditions. An attempt to bind a still-live pending application reports `{:unsupported_capability, :conditional_promotion}` as its reference error reason; no content is committed, the pending row remains, and the object is not exposed for download. Already bound references still work. **Drain in-flight submissions before switching an environment that issued grants.** Do not delete their rows to force the switch.
+Old pending submissions cannot be safely promoted on this version: `metadata/3` does not expose a trusted source identity, and cloud-to-cloud `run/2` returns the destination key rather than verified provenance for retries. Raw conditional COPY headers work on the isolated RustFS configuration below, but are not proof of a safe binding path across providers. An attempt to bind a still-live pending application reports `{:unsupported_capability, :conditional_promotion}` as its reference error reason; no content is committed, the pending row remains, and the object is not exposed for download. Already bound references still work. **Drain in-flight submissions before switching an environment that issued grants.** Do not delete their rows to force the switch.
 
 The daily Oban worker at 03:38 UTC still locks expired pending rows and retries unresolved staging/final deletions. Only those two keys are in scope: it does not scan the bound table or historical images. For deployments with old uploads, keep any bucket-side expiry restricted to `attachment-uploads/`, longer than the binding window (including noncurrent staged versions if applicable).
 
-To enable direct uploads, the minimum missing public operations are: a bounded single-key grant in the existing contract, inspection with opaque source identity, and atomic conditional promotion with proof of matching destination on retry. A prefix-preserving/bounded delete with an unambiguous missing-key result is also needed for affected routes. Verify these capabilities on the configured service, including empty/oversize rejection, wrong key, old-credential replay, copy conflicts and full upload → bind → private download → expiry cleanup. No provider configuration is certified for direct upload by this change.
+### Proposed minimal ExOss contract (not implemented)
+
+1. **Bounded issuance.** Extend `upload_credential/5` with a typed size
+   constraint rather than allowing callers to inject raw transport headers.
+   With the current MCP inputs, require a provider-enforced interval
+   `1..max_bytes` (bounded PUT if supported, a POST policy otherwise).
+   Where the provider enforces exact signed PUT length but no range, a PUT
+   option can sign a known length within this interval. That route requires
+   separate approval to supply a byte count at MCP issuance; the signed length
+   must match the actual request, not merely a declaration used after upload.
+   The SDK returns the HTTP method and required headers or form fields.
+   An unsupported constraint returns a typed refusal, never a weaker grant.
+2. **Trusted binding.** Extend metadata inspection to return actual size, type
+   and an opaque source identity from the store (e.g. a version ID or a
+   provider validator). Extend the existing copy operation with a typed
+   source-identity condition, destination-create-only semantics and a verifiable
+   result. The destination must be outside the upload grant. A retry may reuse
+   an existing copy only when the store can prove it came from the same
+   inspected source; otherwise report a distinct conflict. Preserve provider
+   routing and path prefixes where supported. If any required precondition or
+   proof is unavailable, refuse binding. Keep existing bounded-delete and
+   explicit-missing-key requirements on the configured routes.
+
+**Acceptance gate:** Against a disposable bucket for each enabled configuration,
+prove a valid write succeeds, zero bytes and `max_bytes + 1` are refused by the
+bucket without a stored object, and wrong key/type or expired credentials are
+refused. For exact-length PUT also test a changed length and missing signed
+length. Verify source replacement and unrelated destination conflict fail,
+a matching retry is safe, and a still-live upload credential cannot alter the
+download after binding. Only then run real MCP request → upload → content
+binding → private download and compare original bytes before/after replay.
+No provider configuration is certified for direct upload by this change.
 
 ## Verification
 
 - Real RustFS 1.0.7, private S3-compatible `custom` / `path` bucket, `us-east-1`, distinct loopback internal and caller-facing hosts. Verified backend image PUT/GET, anonymous and PUT rejection on the download URL, suffixed file response overrides, and repeated worker cleanup of both staged and rollback objects. The raw SDK PUT rejected a changed key but accepted an object one byte beyond PMO's configured maximum; PMO refuses issuance and refuses binding of an old staged application. This is **not** a direct-upload acceptance pass.
+- RINTO-135 PUT probe on a disposable RustFS bucket using only public ExOss calls:
+  normal PUT and read-back succeeded; without a signed length, a PUT of
+  20,000,001 bytes succeeded and metadata confirmed the size. The SDK refused
+  the raw `content-length` option before any request. Separately, create-only PUT
+  and COPY with both source-ETag and destination-create-only headers worked:
+  wrong source and existing destination returned 412, and an equal-length
+  replay using the original PUT credential returned 412 after COPY. Staged
+  and copied bytes stayed unchanged. This was a **storage-only** probe using
+  the ETag returned by the successful PUT; no PMO binding was committed and
+  it does not satisfy direct-upload acceptance.
 - HTTP boundary tests with native OSS `virtual` / `bucket` addressing in `cn-hangzhou`: exercise signed requests without duplicating the bucket, signed response overrides, HEAD 403/404 collapsing to `:no_metadata`, and actual DELETE responses driving retention and cleanup. A separate `custom` boundary test observes both configured prefixes and verifies unsupported deletion sends no request. These tests do **not** authenticate against native OSS or a real prefixed gateway.
 
 Run the real-service tests with a disposable, pre-created private bucket and an isolated test database:
@@ -55,11 +96,11 @@ ATTACHMENT_TEST_S3_SECRET_KEY=… \
 mix test apps/rinto_pmo/test/rinto_pmo/attachments/s3_integration_test.exs
 ```
 
-`ATTACHMENT_TEST_S3_REGION` defaults to `us-east-1`; the download endpoint defaults to the internal endpoint. Both integration tests are skipped unless a test endpoint is supplied. The storage compatibility and database lifecycle tests run without any external object service.
+`ATTACHMENT_TEST_S3_REGION` defaults to `us-east-1`; the download endpoint defaults to the internal endpoint. The real-service tests are skipped unless a test endpoint is supplied. The storage compatibility and database lifecycle tests run without any external object service.
 
 With the same bucket settings, the public MCP socket test in
 `apps/rinto_pmo_web/test/rinto_pmo_web/mcp/credential_http_test.exs` verifies
 that the default adapter refuses issuance without leaving an application,
 while an already-bound object can be downloaded through MCP. A separate test
 uses a test-only adapter to check success serialization and actor attribution;
-it does not verify a working provider POST grant or a direct upload.
+it does not verify a bounded provider grant or a direct upload.

@@ -13,10 +13,10 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
       Tool.new("attachment-prepare_upload", &__MODULE__.prepare_upload/2,
         title: "Prepare a direct attachment upload",
         description:
-          "Returns a durable attachment URI, a single-object POST form and two deadlines. " <>
-            "Send every returned field unchanged in a multipart POST, then the binary file part last. " <>
+          "Returns a durable attachment URI, instructions for uploading one object and two deadlines. " <>
+            "Use the returned upload method and send any required fields or headers unchanged. " <>
             "Uploading alone does not bind the attachment; save the returned URI in supported PMO content. " <>
-            "Keep the POST credentials private.",
+            "Keep the upload credentials private.",
         input_schema:
           Schema.object(
             %{
