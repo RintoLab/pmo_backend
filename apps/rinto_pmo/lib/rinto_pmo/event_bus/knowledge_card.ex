@@ -1,6 +1,10 @@
 defmodule RintoPMO.EventBus.KnowledgeCard do
   @moduledoc false
 
+  alias RintoPMO.EventBus.FactCardAction
+  alias RintoPMO.Knowledge.FactReads
+  alias RintoPMO.Notify.Bot
+
   @types RintoPMO.EventBus.knowledge_types()
   @candidate_events %{
     {"habit.created", "created"} => :habit_confirm,
@@ -15,24 +19,41 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
         %{
           type: "fact." <> _ = type,
           payload: %{"resource_id" => id, "change" => change} = payload
-        },
-        _delivery
+        } =
+          event,
+        delivery,
+        bot
       )
       when type in @types do
-    elements = [%{tag: "div", text: text("事实 #{id} · #{change}")}]
+    header = %{title: text(type), template: "blue"}
     revision = payload["revision_id"] || get_in(payload, ["confirmation", "revision_id"])
+    summary = [%{tag: "div", text: text("事实 #{id} · #{change}")}]
 
-    elements =
-      if is_binary(revision) do
-        elements ++ [fact_snapshot(payload, revision)] ++ fact_link(id, revision)
-      else
-        elements
+    if is_binary(revision) do
+      elements = summary ++ [fact_snapshot(payload, revision)]
+
+      case fact_actions(event, delivery, bot) do
+        [] ->
+          {:ok, %{header: header, elements: elements ++ fact_link(id, revision, :legacy)}}
+
+        actions ->
+          {:ok,
+           %{
+             schema: "2.0",
+             header: header,
+             body: %{elements: elements ++ actions ++ fact_link(id, revision, :v2)}
+           }}
       end
-
-    {:ok, %{header: %{title: text(type), template: "blue"}, elements: elements}}
+    else
+      {:ok, %{header: header, elements: summary}}
+    end
   end
 
-  def render(%{type: type, payload: %{"resource_id" => id, "change" => change}} = event, delivery)
+  def render(
+        %{type: type, payload: %{"resource_id" => id, "change" => change}} = event,
+        delivery,
+        _bot
+      )
       when type in @types do
     card = %{
       header: %{title: text(type), template: "blue"},
@@ -56,7 +77,52 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     end
   end
 
-  def render(_event, _delivery), do: {:error, :unknown_type}
+  def render(_event, _delivery, _bot), do: {:error, :unknown_type}
+
+  defp fact_actions(event, delivery, bot) do
+    with {:ok, target} <- FactCardAction.candidate(event),
+         {:ok, %{reviewable: true}} <-
+           FactReads.approval(%{id: target["id"], revision_id: target["revision_id"]}),
+         {:ok, secret} <- Bot.credential(bot) do
+      now = System.system_time(:second)
+
+      button = fn action, label, style ->
+        value = %{
+          kind: "fact_card_action",
+          action: action,
+          delivery_id: delivery,
+          fact_id: target["id"],
+          revision_id: target["revision_id"],
+          base_revision_id: target["expected_current_revision_id"],
+          token: FactCardAction.issue(secret, delivery, action, target, now)
+        }
+
+        %{
+          tag: "button",
+          type: style,
+          text: text(label),
+          behaviors: [%{type: "callback", value: value}]
+        }
+      end
+
+      explore = button.("explorations", "探索", "default")
+
+      [
+        button.("confirm", "审批通过", "primary"),
+        button.("reject", "审批拒绝", "danger"),
+        %{
+          tag: "form",
+          name: "fact_exploration",
+          elements: [
+            %{tag: "input", name: "question", required: true, placeholder: text("填写调查问题")},
+            Map.merge(explore, %{name: "explore", form_action_type: "submit"})
+          ]
+        }
+      ]
+    else
+      _unavailable -> []
+    end
+  end
 
   # Retain receipt validation for callbacks from Fact cards already delivered.
   def action(%{
@@ -91,18 +157,18 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     end
   end
 
-  defp fact_link(id, revision) do
+  defp fact_link(id, revision, schema) do
     case Application.get_env(:rinto_pmo, :reference_origin) do
       %URI{} = origin ->
         query = URI.encode_query([{"fact", id}, {"review", revision}])
         url = URI.to_string(%{origin | path: "/facts", query: query})
 
-        [
-          %{
-            tag: "action",
-            actions: [%{tag: "button", type: "primary", text: text("查看修订状态"), url: url}]
-          }
-        ]
+        button = %{tag: "button", type: "default", text: text("查看修订状态")}
+
+        case schema do
+          :legacy -> [%{tag: "action", actions: [Map.put(button, :url, url)]}]
+          :v2 -> [Map.put(button, :behaviors, [%{type: "open_url", default_url: url}])]
+        end
 
       nil ->
         []

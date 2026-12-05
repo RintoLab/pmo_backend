@@ -723,7 +723,7 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "confirmFact"
       summary: "Confirm the exact fact version displayed"
-      security: [{ActorToken: []}, {KnowledgeBotProof: []}]
+      security: [{ActorToken: []}, {KnowledgeBotProof: []}, {FactCardToken: [], FactCardCallbackProof: []}]
       parameters: [{"$ref": "#/components/parameters/KnowledgeRecordId"}]
       requestBody:
         required: true
@@ -759,7 +759,7 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "rejectFactRevision"
       summary: "Reject the exact currently reviewable revision without moving the confirmed pointer"
-      security: [{ActorToken: []}]
+      security: [{ActorToken: []}, {FactCardToken: [], FactCardCallbackProof: []}]
       parameters: [{$ref: '#/components/parameters/KnowledgeRecordId'}]
       requestBody:
         required: true
@@ -786,7 +786,7 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "requestFactExploration"
       summary: "Queue exploration of a reviewable revision without pausing approval"
-      security: [{ActorToken: []}]
+      security: [{ActorToken: []}, {FactCardToken: [], FactCardCallbackProof: []}]
       parameters: [{$ref: '#/components/parameters/KnowledgeRecordId'}]
       requestBody:
         required: true
@@ -5842,6 +5842,23 @@ components:
         X-Rinto-Approval-Message and X-Rinto-Approval-Timestamp. The proof is
         verified against the persisted delivery and exact version. Never put a
         bearer, bot secret or signature in a card or browser.
+    FactCardToken:
+      type: apiKey
+      in: header
+      name: X-Rinto-Fact-Card-Token
+      description: >
+        24-hour, delivery-, Fact-, revision- and action-scoped credential issued in
+        interactive card callback data, never in a URL. Only usable with the trusted
+        adapter proof on the exact POST path. Expiration returns 401 (fact_card_expired).
+    FactCardCallbackProof:
+      type: apiKey
+      in: header
+      name: X-Rinto-Approval-Signature
+      description: >
+        Trusted Feishu adapter proof for Fact card actions (distinct from the legacy
+        confirmation proof). Also requires X-Rinto-Approval-Delivery,
+        X-Rinto-Approval-Message and X-Rinto-Approval-Timestamp. The proof binds the
+        action token to the delivered message; it is not a verified clicker identity.
   requestBodies:
     ProjectCreate:
       required: true
@@ -6215,6 +6232,8 @@ components:
       description: >
         Three codes, because they are three different people's problems.
         `unauthorized`: the request carried no token, or not the configured one
+
+        `fact_card_expired`: the scoped Fact card action is past its 24-hour deadline
         -- the caller's. `token_not_configured`: the server was started without
         `RINTO_TOKEN`, so it has nothing to check against and answers nothing.
         `human_actor_missing`: the token is right, but nobody has run
@@ -10891,6 +10910,7 @@ components:
       enum:
       - bad_request
       - unauthorized
+      - fact_card_expired
       - token_not_configured
       - not_found
       - image_too_large
