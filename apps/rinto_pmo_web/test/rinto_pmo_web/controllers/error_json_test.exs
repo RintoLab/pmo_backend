@@ -168,6 +168,20 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {409, "The artifact is already registered with different sources.", %{}},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly.", %{}},
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
+    requirement_version_conflict:
+      {409, "Read the current requirement status sequence before retrying.", %{}},
+    requirement_read_only: {409, "Archived requirements and projects are read-only.", %{}},
+    requirement_open_descendants:
+      {409, "Finish or cancel open descendants before completing the parent.", %{}},
+    requirement_actor_forbidden: {403, "This operation requires a different kind of actor.", %{}},
+    requirement_not_leaf: {422, "Only leaves have independent estimates.", %{}},
+    requirement_review_evidence:
+      {422,
+       "Whole-requirement review evidence is required only when submitting a leaf for acceptance."},
+    invalid_requirement_transition: {422, "This requirement transition is not allowed.", %{}},
+    invalid_requirement_estimate:
+      {422,
+       "Send all four fields: ordered non-negative integer minutes and Fibonacci difficulty."},
     fact_revision_conflict:
       {409, "The fact no longer has the expected current revision.",
        %{current_revision_id: "rev-2"}},

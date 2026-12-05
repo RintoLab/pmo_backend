@@ -1,12 +1,12 @@
 # 在 MCP 中完善需求
 
-Requirement 的 description 保存背景、目标和验收描述，不另建同内容 PRD。Project 是业务系统；需求可拆成同项目下的子需求。生成 spec、plan、task 时先读 `guide` 的 rinto-spec-workflow。
+Requirement 的 description 保存背景、目标和验收描述，不另建同内容 PRD。Project 是业务系统；需求可拆成同项目下的子需求。按明确指令编写 spec 或 plan 时先读 `guide` 的 rinto-spec-workflow。
 
 ## 定位与读取
 
 开始完善需求前，按 `guide` 的 habit-lifecycle 筛选适用习惯与正式 skill；复盘时按同一指南处理候选。
 
-用 `project_list` 获取真实项目 slug。`requirement_list` 默认列未归档的根需求；传 `project_slug` 限定项目，`parent_id` 指定直接子需求，`"all"` 查看各层。`requirement_show` 返回描述、层级、文档和工时汇总。
+用 `project_list` 获取真实项目 slug。`requirement_list` 默认列未归档的根需求；传 `project_slug` 限定项目，`parent_id` 指定直接子需求，`"all"` 查看各层。`requirement_show` 返回描述、层级、文档、状态序号和 `tracking`。`workload` 仍是旧 Task 排期口径，不表示需求历时。
 
 修改前读详情，完善子需求时读取父需求及其约束。语义 `search` 暂不支持 requirement 类型，不尝试不存在的搜索参数。需求链接用 `rinto://requirement/{id}`，ID 来自工具返回；引用链接不能代替文档的 `requirement_id` 归属。
 
@@ -14,9 +14,9 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 `requirement_create` 传 `title` 和可选 Markdown `description`，`project_slug` 与 `parent_id` 二选一。子需求继承项目。`requirement_update` 省略的字段保持不变；description 替换完整描述，要保留未要求删除的内容。
 
-标题、描述仅允许编辑未归档项目中的未归档草稿；优先级可在开放状态调整。优先级为 1–5，1 最高，任务实时继承需求优先级；不能给任务单独设优先级。项目与父需求不可通过编辑改写。
+标题、描述和优先级只允许编辑活跃项目中的未归档开放需求。标题或描述变更不改状态，也不清空估值。优先级为 1–5，1 最高，任务实时继承需求优先级；不能给任务单独设优先级。项目与父需求不可通过编辑改写。
 
-只按用户要求拆子需求。已有任务的叶子需求不能再添加子需求，不能绕过限制。分批交付不要求新增子需求或状态；保留剩余范围，不因部分交付标记整个需求完成。创建结果不明确时先查已有记录，避免重复。
+只按用户要求拆子需求。已有旧 Task 不阻止拆出子需求，也不会被搬到新叶子。分批交付不要求新增子需求或状态；保留剩余范围，不因部分交付标记整个需求完成。创建结果不明确时先查已有记录，避免重复。
 
 ## 登记 Multica issue
 
@@ -30,11 +30,22 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 `doc_create` 传 `requirement_id`、`kind`、`title`、`body`；项目由需求推导，不另传项目。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档走 `doc_propose` 和人工审阅；详细规则读 `guide` 的 rinto-document-authoring，不用需求描述编辑绕过审阅。
 
-## 手动规划字段
+## 状态、估值与整项交验
+
+- 使用 `requirement_transition`，传 `id`、UUID `command_id`、`expected_sequence` 和 `to_status`；重试复用同一 ID 和期望序号。冲突先重读 `requirement_status_log`。创建日志始于 `waiting_analysis`；任务、文档、PR 及子需求的进展都不替代显式状态命令。
+- 受授权的交验负责人只在 Multica 主 issue 确认整项 review pass 后，调用叶子 `executing → waiting_acceptance`，同时传 `review_evidence: {issue_id, evidence}`；证据列出验收标准、可验版本和验证结果。单 PR 过审不足以推进。只有人类 owner 可标记 `completed`；父级进度不自动关闭父级。
+- 估时在 Multica 中完成。业务工具经批准发布后，获授 `tool:requirement_set_estimate` 的调用方一次提交叶子 `id` 和 `optimistic / likely / pessimistic / difficulty`。三点是依次不减的非负整数全程有效分钟，包含已经发生及预计发生的分析、执行、验收，不含等待。分析结束后宜做初估，中途补估或重估仍写全程。难度用 Fibonacci 点；不要提交派生的 `expected`。只保留最后成功写入的一组，不设请求、等待、失败、历史或估值版本；单独写估值不更新 `updated_at`。
+- `requirement_tracking` 返回叶子的最后一组全程估时，完成、取消和归档不清零；叶子 `null` 表示未估。父级对开放与已完成的未归档后代叶子各计一次，逐列相加全程估值再算 PERT；完成后仍未估也计入 `missing_estimates`，有缺估时仅为已知小计。取消叶子在父项的口径尚待确认，目前沿用实际计入、预估不计的旧行为。实际用时由状态日志独立计算；可比预算减实际是预算差额，不是剩余工作。估值、读取均不启动规格、排期或实施。
+
+## 旧 Task 排期与同步（仅在明确维护旧流程时使用）
+
+新需求的规格、交付和验收不要求 PMO Task 或 task 文档。工作拆分、执行人员及协作留在 Multica。下面的工具仅用于既有排期与明确授权维护的旧流程。
+
+### 手动规划字段
 
 用 `task_update` 独立更新或清空任务难度和三点工时，再读取任务核对。需求优先级用 `requirement_update` 手动修改，任务继承。不存在自动排队入口。
 
-## 从已采纳 task 文档同步任务
+### 从已采纳 task 文档同步任务
 
 用 `doc_show` 读完整正文及 `base_revision_id`。文档必须已采纳、未归档、kind=task，归属开放叶子需求。草稿先让用户在网页采纳；同步不能替代采纳。
 
@@ -46,8 +57,6 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 同步只更新无冲突的未开始任务的标题和说明；不覆盖估时、负责人、排期、状态、依赖。遗漏不删任务，已删除任务不重建。人工修改、已开始工作或版本冲突会拒绝整个批次；报告具体问题，不用 `task_create` 或 `task_update` 绕过。stale_document 必须重读正文，不能只换 revision ID。
 
-## 人员与进度
+### 既有 Task 分配
 
 用户要求分配任务时，先 `actor_list` 查真实人员记录，再由提供该能力的工具集调用 `task_assign`，不猜 actor_id。单 actor 部署同样使用实际返回值；领取自己要执行的工作使用 `task_claim`，不是分配来冒充身份。
-
-`requirement_update` 的 status 可在 draft、analyzed、active、completed 之间标记或改回。状态不是审批，不检查文档或任务完成度，也不批量改变任务。首个任务开始会将符合条件的 draft/analyzed 需求转 active；所有任务完成不自动完成需求。仅按用户明确要求调整。

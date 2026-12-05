@@ -79,6 +79,15 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
       |> json_response(422)
 
     assert response["details"]["requirement_id"]
+
+    conn
+    |> post(~p"/api/v1/requirements/#{requirement.id}/transitions", %{
+      command_id: Ecto.UUID.generate(),
+      expected_sequence: 1,
+      to_status: "cancelled"
+    })
+    |> json_response(200)
+
     {:ok, _} = Requirements.archive_requirement(requirement)
 
     response =

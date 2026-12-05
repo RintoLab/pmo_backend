@@ -4,6 +4,7 @@
 
 ## What is sent
 
+* `requirement.status_changed` is a PMO-originated webhook-only event in `GET /api/v1/notifications/events`. Real transitions (including rework and reopening) write the log, receipt and routing job in one transaction. Creation, rejected commands, replays and metadata edits do not publish. Hierarchy and state are frozen at commit; external consumers may deduplicate by `(source, event_id)` and use `sequence` to check the per-requirement log for gaps. This is a fact, not a trigger to start spec, estimation or implementation.
 * A successful document creation, including an empty draft, emits exactly one `document.created`, never a publication. Document events and their routing jobs commit in the document transaction (also for atomic multi-document publication). A publication is an **operation**, not a revision: `result` is `published` or `already_applied`. A new operation gets a new event ID, even at the same `revision_id`. The legacy publication webhook keeps its own rules: none are copied or enabled by this change. Configuring both mechanisms explicitly for the same receiver may notify it twice.
 * An external caller reports a completed conversation turn. Omit `summary` or use a string (including `""`). Nonblank source, event ID, context kind (`issue` or `chat`), context ID and agent ID are required. Do not send destination URLs, bot IDs, card bodies, or link fields. Example:
 
@@ -16,6 +17,7 @@ curl -i "$PMO/webhook" -H 'Content-Type: application/json' -d '{"source":"multic
 The selected webhook receives `Content-Type: application/json`, a stable per-target `Idempotency-Key`, and one structured envelope, for example:
 
 ```json
+{"source":"pmo","event_id":"018e3b16-8720-7d51-98a2-f68a04760a9a","type":"requirement.status_changed","payload":{"requirement_id":"018e3b16-8720-7d51-98a2-f68a04760a9b","parent_id":null,"is_leaf":true,"from_status":"analyzing","to_status":"waiting_execution","sequence":3,"occurred_at":"2026-12-04T11:00:00Z"}}
 {"source":"pmo","event_id":"create-op-1","type":"document.created","payload":{"document_id":"doc-1"}}
 {"source":"pmo","event_id":"publish-op-2","type":"document.published","payload":{"document_id":"doc-1","revision_id":"rev-7","result":"already_applied"}}
 {"source":"external/multica","event_id":"turn-42","type":"conversation.stage_completed","payload":{"context":{"type":"issue","id":"issue-9"},"agent_id":"agent-2"}}

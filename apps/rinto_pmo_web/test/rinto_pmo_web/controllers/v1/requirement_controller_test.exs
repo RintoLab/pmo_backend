@@ -45,7 +45,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     child = insert(:requirement, project: project, parent_id: parent_id)
     insert(:document, project: project, requirement: child, kind: :task, status: :applied)
     other_project = insert(:project)
-    other = insert(:requirement, project: other_project, status: :analyzed)
+    other = insert(:requirement, project: other_project, status: :waiting_execution)
     insert(:document, project: other_project, requirement: other, kind: :spec, status: :formal)
     insert(:document, project: project, kind: :task)
 
@@ -87,7 +87,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
       assert json_response(get(conn, path), 200)["data"]["stage"] == "task"
       updated = conn |> patch(path, %{priority: 2}) |> json_response(200)
       assert updated["data"]["stage"] == "task"
-      assert updated["data"]["status"] == "draft"
+      assert updated["data"]["status"] == "waiting_analysis"
     end
 
     {:ok, _} = Documents.archive_document(task)
@@ -157,7 +157,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     conn: conn,
     project: project
   } do
-    requirement = insert(:requirement, project: project, status: :active, priority: 4)
+    requirement = insert(:requirement, project: project, status: :executing, priority: 4)
 
     updated =
       conn
@@ -165,7 +165,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
       |> json_response(200)
 
     assert updated["data"]["priority"] == 1
-    assert updated["data"]["status"] == "active"
+    assert updated["data"]["status"] == "executing"
     shown = conn |> get(~p"/api/v1/requirements/#{requirement.id}") |> json_response(200)
     assert shown["data"]["priority"] == 1
     listed = conn |> get(~p"/api/v1/projects/#{project.slug}/requirements") |> json_response(200)
@@ -267,6 +267,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert json_response(response, 422)["details"]["parent_id"]
 
     {:ok, archived} = Requirements.create_requirement(project, %{title: "Archived"})
+    move(conn, archived.id, 1, "cancelled")
     {:ok, _} = Requirements.archive_requirement(archived)
     response = post(conn, ~p"/api/v1/requirements", %{parent_id: archived.id, title: "No"})
     assert json_response(response, 422)["details"]["parent_id"]
@@ -358,7 +359,9 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
       |> get(~p"/api/v1/projects/#{project.slug}/requirements/#{root.id}")
       |> json_response(200)
 
-    assert scoped["data"] == shown
+    assert update_in(scoped["data"]["tracking"], &Map.delete(&1, "as_of")) ==
+             %{"data" => update_in(shown["tracking"], &Map.delete(&1, "as_of"))}
+
     assert Enum.map(shown["documents"], & &1["id"]) == Enum.reverse(Enum.map(documents, & &1.id))
 
     assert Enum.all?(shown["documents"], fn document ->
@@ -385,7 +388,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert data["title"] == "第三方登录"
     assert data["description"] == ""
     assert Map.fetch!(data, "stage") == nil
-    assert data["status"] == "draft"
+    assert data["status"] == "waiting_analysis"
     assert data["archived_at"] == nil
     refute Map.has_key?(data, "repo_ids")
 
@@ -411,6 +414,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     {:ok, first} = Requirements.create_requirement(project, %{title: "First"})
     {:ok, second} = Requirements.create_requirement(project, %{title: "Second"})
     {:ok, hidden} = Requirements.create_requirement(project, %{title: "Archived"})
+    move(conn, hidden.id, 1, "cancelled")
     {:ok, _archived} = Requirements.archive_requirement(hidden)
     {:ok, _other} = Requirements.create_requirement(other, %{title: "Other project"})
 
@@ -432,8 +436,10 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     {:ok, hidden_child} =
       Requirements.create_requirement(project, %{title: "Archived child", parent_id: first.id})
 
+    move(conn, hidden_child.id, 1, "cancelled")
     {:ok, _} = Requirements.archive_requirement(hidden_child)
     {:ok, hidden} = Requirements.create_requirement(project, %{title: "Archived root"})
+    move(conn, hidden.id, 1, "cancelled")
     {:ok, _} = Requirements.archive_requirement(hidden)
     {:ok, second} = Requirements.create_requirement(other_project, %{title: "Second project"})
     {:ok, _} = Projects.archive_project(other_project)
@@ -470,67 +476,65 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     end
   end
 
-  test "progress markers are reversible without document, task or child gates", %{
+  test "legacy metadata writes cannot bypass the explicit state command", %{
     conn: conn,
     project: project
   } do
-    parent = insert(:requirement, project: project)
-    child = insert(:requirement, project: project, parent: parent)
-    task = insert(:task, project: project, requirement: child)
+    {:ok, child} = Requirements.create_requirement(project, %{title: "No bypass"})
+    path = ~p"/api/v1/requirements/#{child.id}"
 
-    for status <- ["analyzed", "active", "completed", "analyzed", "draft"],
-        requirement <- [parent, child] do
-      result = patch(conn, ~p"/api/v1/requirements/#{requirement.id}", %{status: status})
-      assert json_response(result, 200)["data"]["status"] == status
-      assert Repo.get!(RintoPMO.Tasks.Task, task.id).status == :open
-    end
-
-    for status <- [nil, "paused", "cancelled"] do
-      assert conn
-             |> patch(~p"/api/v1/requirements/#{child.id}", %{status: status})
-             |> json_response(422)
+    for status <- [
+          "analyzing",
+          "executing",
+          "completed",
+          "waiting_analysis",
+          nil,
+          "paused",
+          "cancelled"
+        ] do
+      assert json_response(patch(conn, path, %{status: status}), 422)["details"]["status"]
     end
 
     assert conn
            |> post(~p"/api/v1/projects/#{project.slug}/requirements", %{
              title: "No",
-             status: "active"
+             status: "executing"
            })
            |> json_response(422)
 
-    {:ok, _} = Requirements.archive_requirement(child)
+    assert %{"sequence" => 2, "to_status" => "analyzing"} = move(conn, child.id, 1, "analyzing")
 
-    assert conn
-           |> patch(~p"/api/v1/requirements/#{child.id}", %{status: "active"})
-           |> json_response(422)
+    assert %{"sequence" => 3, "to_status" => "waiting_analysis"} =
+             move(conn, child.id, 2, "waiting_analysis")
+
+    assert Repo.get!(Requirement, child.id).status == :waiting_analysis
   end
 
-  test "analyzed is persisted through scoped updates and remains open for children", %{
+  test "waiting_execution is visible through existing reads and still open for children", %{
     conn: conn,
     project: project
   } do
-    parent = insert(:requirement, project: project)
+    {:ok, parent} = Requirements.create_requirement(project, %{title: "Parent"})
     path = ~p"/api/v1/projects/#{project.slug}/requirements/#{parent.id}"
 
-    assert json_response(put(conn, path, %{status: "analyzed"}), 200)["data"]["status"] ==
-             "analyzed"
-
-    assert json_response(get(conn, path), 200)["data"]["status"] == "analyzed"
+    move(conn, parent.id, 1, "analyzing")
+    move(conn, parent.id, 2, "waiting_execution")
+    assert json_response(get(conn, path), 200)["data"]["status"] == "waiting_execution"
     listed = json_response(get(conn, ~p"/api/v1/requirements"), 200)["data"]
-    assert Enum.find(listed, &(&1["id"] == parent.id))["status"] == "analyzed"
+    assert Enum.find(listed, &(&1["id"] == parent.id))["status"] == "waiting_execution"
 
     child = post(conn, ~p"/api/v1/requirements", %{parent_id: parent.id, title: "Child"})
     child_id = json_response(child, 201)["data"]["id"]
     tree = Tree.load([project.id])
     assert Tree.open?(Requirements.get_requirement!(parent.id))
+    assert Tree.descendants(tree, [parent.id], true) == Enum.sort([parent.id, child_id])
 
-    assert Tree.descendants(tree, [parent.id], true) ==
-             Enum.sort([parent.id, child_id])
-
+    move(conn, child_id, 1, "cancelled")
     {:ok, _} = Requirements.archive_requirement(Requirements.get_requirement!(child_id))
+    move(conn, parent.id, 3, "cancelled")
     {:ok, archived} = Requirements.archive_requirement(Requirements.get_requirement!(parent.id))
     refute Tree.open?(archived)
-    assert json_response(patch(conn, path, %{status: "analyzed"}), 422)
+    assert json_response(patch(conn, path, %{status: "analyzing"}), 422)
   end
 
   test "clients cannot change project or archive timestamps", %{
@@ -558,7 +562,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
       assert json_response(updated, 422)["error"] == "validation_error"
     end
 
-    assert Repo.get!(Requirement, requirement.id).status == :draft
+    assert Repo.get!(Requirement, requirement.id).status == :waiting_analysis
     assert Repo.get!(Requirement, requirement.id).project_id == project.id
   end
 
@@ -583,6 +587,8 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   } do
     {:ok, requirement} = Requirements.create_requirement(project, %{title: "Keep history"})
     path = ~p"/api/v1/projects/#{project.slug}/requirements/#{requirement.id}"
+    assert json_response(delete(conn, path), 422)["details"]["status"]
+    move(conn, requirement.id, 1, "cancelled")
     assert response(delete(conn, path), 204) == ""
     archived_at = Repo.get!(Requirement, requirement.id).archived_at
     assert archived_at
@@ -591,7 +597,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
 
     shown = json_response(get(conn, path), 200)["data"]
     assert shown["title"] == "Keep history"
-    assert shown["status"] == "draft"
+    assert shown["status"] == "cancelled"
     assert shown["archived_at"]
 
     assert {:error, _changeset} =
@@ -614,11 +620,19 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert json_response(created, 422)["details"]["project_id"]
   end
 
-  test "workflow-owned non-draft status prevents metadata editing", %{project: project} do
-    {:ok, requirement} = Requirements.create_requirement(project, %{title: "Draft"})
-    requirement |> Ecto.Changeset.change(status: :active) |> Repo.update!()
-    assert {:error, changeset} = Requirements.update_requirement(requirement, %{title: "Stale"})
-    assert changeset.errors[:status]
+  test "description edits do not record a state transition", %{
+    conn: conn,
+    project: project
+  } do
+    {:ok, requirement} = Requirements.create_requirement(project, %{title: "Original"})
+    move(conn, requirement.id, 1, "analyzing")
+
+    assert {:ok, changed} =
+             Requirements.update_requirement(requirement, %{description: "Clarified"})
+
+    assert changed.status == :analyzing
+    assert changed.status_sequence == 2
+    assert changed.description == "Clarified"
   end
 
   test "unknown project or requirement returns 404", %{conn: conn, project: project} do
@@ -715,12 +729,16 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     base = ~p"/api/v1/projects/#{project.slug}/requirements"
 
     for requirement <- [root, child] do
+      move(conn, requirement.id, 1, "cancelled")
+
       assert json_response(delete(conn, base <> "/" <> requirement.id), 422)["details"][
                "children"
              ]
 
       assert Repo.get!(Requirement, requirement.id).archived_at == nil
     end
+
+    move(conn, grandchild.id, 1, "cancelled")
 
     for requirement <- [grandchild, child, root] do
       assert response(delete(conn, base <> "/" <> requirement.id), 204) == ""
@@ -731,7 +749,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     end
   end
 
-  test "an archived or closed parent cannot receive new children", %{project: project} do
+  test "an archived or closed parent cannot receive new children", %{conn: conn, project: project} do
     for status <- [:completed, :cancelled] do
       {:ok, parent} = Requirements.create_requirement(project, %{title: "Parent"})
       parent |> Ecto.Changeset.change(status: status) |> Repo.update!()
@@ -743,6 +761,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     end
 
     {:ok, parent} = Requirements.create_requirement(project, %{title: "Parent"})
+    move(conn, parent.id, 1, "cancelled")
     {:ok, _archived} = Requirements.archive_requirement(parent)
 
     assert {:error, changeset} =
@@ -755,7 +774,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     project: project
   } do
     {:ok, parent} = Requirements.create_requirement(project, %{title: "Parent"})
-    parent |> Ecto.Changeset.change(status: :active) |> Repo.update!()
+    parent |> Ecto.Changeset.change(status: :executing) |> Repo.update!()
 
     assert {:ok, _child} =
              Requirements.create_requirement(project, %{title: "Child", parent_id: parent.id})
@@ -766,5 +785,16 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
              Requirements.create_requirement(project, %{title: "No", parent_id: parent.id})
 
     assert changeset.errors[:project_id]
+  end
+
+  defp move(conn, id, sequence, status) do
+    conn
+    |> post(~p"/api/v1/requirements/#{id}/transitions", %{
+      command_id: Ecto.UUID.generate(),
+      expected_sequence: sequence,
+      to_status: status
+    })
+    |> json_response(200)
+    |> Map.fetch!("data")
   end
 end

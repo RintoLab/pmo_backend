@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.V1.RequirementController do
   alias RintoPMO.Documents
   alias RintoPMO.Projects
   alias RintoPMO.Requirements
+  alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.RequirementFilter
 
   def schedule(conn, %{"id" => id}) do
@@ -44,7 +45,12 @@ defmodule RintoPMOWeb.V1.RequirementController do
 
     with {:ok, project} <- creation_project(attrs),
          {:ok, requirement} <-
-           Requirements.create_requirement(project, Map.delete(attrs, "project_slug")) do
+           Requirements.create_requirement(
+             project,
+             Map.delete(attrs, "project_slug"),
+             ActorToken.current_actor!(conn).id,
+             :rest
+           ) do
       conn |> put_status(:created) |> render_requirement(requirement)
     end
   end
@@ -52,7 +58,13 @@ defmodule RintoPMOWeb.V1.RequirementController do
   def create(conn, %{"project_slug" => slug}) do
     project = Projects.get_project_by_slug!(slug)
 
-    with {:ok, requirement} <- Requirements.create_requirement(project, conn.body_params) do
+    with {:ok, requirement} <-
+           Requirements.create_requirement(
+             project,
+             conn.body_params,
+             ActorToken.current_actor!(conn).id,
+             :rest
+           ) do
       conn |> put_status(:created) |> render_requirement(requirement)
     end
   end
