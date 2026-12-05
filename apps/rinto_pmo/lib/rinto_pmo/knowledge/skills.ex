@@ -3,7 +3,7 @@ defmodule RintoPMO.Knowledge.Skills do
   use RintoPMO, :context
 
   alias RintoPMO.EventBus
-  alias RintoPMO.Knowledge.{Change, Habit, Request, Skill, SkillLabel, SkillSource}
+  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Request, Skill, SkillLabel, SkillSource}
 
   alias RintoPMO.References.{Guard, Web}
 
@@ -205,18 +205,15 @@ defmodule RintoPMO.Knowledge.Skills do
   defp verify_coverage(habits, id) do
     sources = Map.new(declarations(id), &{&1.habit_id, &1})
 
-    if Enum.all?(habits, &covered?(sources[&1.id], &1)),
+    confirmed = confirmed_sequences(habits)
+
+    if Enum.all?(habits, &covered?(sources[&1.id], confirmed[&1.id])),
       do: :ok,
       else: {:error, :skill_source_conflict}
   end
 
-  defp covered?(%{fully_covered: true, content_seq: seq}, %{
-         content_seq: seq,
-         confirmed_at: %DateTime{}
-       }),
-       do: true
-
-  defp covered?(_source, _habit), do: false
+  defp covered?(%{fully_covered: true, content_seq: seq}, seq) when is_integer(seq), do: true
+  defp covered?(_source, _seq), do: false
 
   def list(label_id, include_pending) do
     Skill
@@ -239,24 +236,36 @@ defmodule RintoPMO.Knowledge.Skills do
   end
 
   defp source_views(skill) do
+    latest =
+      from r in FactRevision,
+        where: r.fact_id == parent_as(:habit).id,
+        order_by: [desc: r.habit_content_seq],
+        limit: 1,
+        select: %{seq: r.habit_content_seq}
+
     Repo.all(
       from s in SkillSource,
-        join: h in Habit,
-        on: h.id == s.habit_id,
+        join: h in Fact,
+        as: :habit,
+        on: h.id == s.habit_id and h.type == :habit,
+        inner_lateral_join: l in subquery(latest),
+        on: true,
+        left_join: current in FactRevision,
+        on: current.id == h.current_revision_id,
         where: s.skill_id == ^skill.id,
         order_by: s.habit_id,
         select: %{
           habit_id: s.habit_id,
           content_seq: s.covered_content_seq,
           fully_covered: s.fully_covered,
-          latest_content_seq: h.content_seq,
+          latest_content_seq: l.seq,
           review_needed:
-            not is_nil(h.last_confirmed_content_seq) and
-              fragment(
-                "? IS DISTINCT FROM ?",
-                s.covered_content_seq,
-                h.last_confirmed_content_seq
-              )
+            fragment(
+              "? IS NOT NULL AND ? IS DISTINCT FROM ?",
+              coalesce(current.habit_content_seq, h.habit_last_legacy_confirmed_seq),
+              s.covered_content_seq,
+              coalesce(current.habit_content_seq, h.habit_last_legacy_confirmed_seq)
+            )
         }
     )
   end
@@ -281,20 +290,28 @@ defmodule RintoPMO.Knowledge.Skills do
   defp lock_source_versions(sources) do
     ids = Enum.map(sources, & &1.habit_id)
 
-    habits =
-      from(h in Habit, where: h.id in ^ids, order_by: h.id, lock: "FOR UPDATE")
+    confirmed =
+      from(h in Fact.of_type(:habit), where: h.id in ^ids, order_by: h.id, lock: "FOR UPDATE")
       |> Repo.all()
-      |> Map.new(&{&1.id, &1})
+      |> confirmed_sequences()
 
-    if Enum.all?(sources, &confirmed_source?(&1, habits[&1.habit_id])),
+    if Enum.all?(sources, &confirmed_source?(&1, confirmed)),
       do: :ok,
       else: {:error, :skill_source_conflict}
   end
 
-  defp confirmed_source?(%{content_seq: seq}, %{content_seq: seq, confirmed_at: %DateTime{}}),
-    do: true
+  defp confirmed_source?(%{habit_id: id, content_seq: seq}, confirmed) do
+    Map.fetch(confirmed, id) == {:ok, seq}
+  end
 
-  defp confirmed_source?(_source, _habit), do: false
+  defp confirmed_sequences(habits) do
+    ids = Enum.map(habits, & &1.current_revision_id) |> Enum.reject(&is_nil/1)
+
+    Repo.all(
+      from r in FactRevision, where: r.id in ^ids, select: {r.fact_id, r.habit_content_seq}
+    )
+    |> Map.new()
+  end
 
   defp declarations(id) do
     Repo.all(

@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   alias RintoPMO.{AIMock, MCPCredentials, Repo}
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Labels}
+  alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Labels}
 
   @version "2026-07-28"
   @read ~w(fact-list fact-show fact-list_candidates)
@@ -284,6 +284,35 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert %{"unbound" => false} = value(token, "fact-unbind_label", binding)
     assert [^ar] = changes(a, "label_unbound")
     assert [] = value(token, "fact-list", ids)
+  end
+
+  test "valid Fact grants do not read or mutate a known Habit ID", %{token: token, agent: agent} do
+    audit = %{actor_id: agent.id, channel: "mcp"}
+    {fact, revision} = register(token, %{})
+
+    assert %{"current_revision_id" => ^revision} =
+             value(token, "fact-confirm", review(fact, revision, nil))
+
+    assert {:ok, %{"habit_id" => habit, "pending_revision_id" => first}} =
+             Habits.register(%{statement: "A preference", request_id: "register"}, audit)
+
+    assert value(token, "fact-list_candidates") == []
+    assert refusal(token, "fact-confirm", review(habit, first, nil)) =~ "404 (not_found)"
+    assert refusal(token, "fact-reject", target(habit, first)) =~ "404 (not_found)"
+    assert {:ok, _} = Habits.confirm(review(habit, first, nil), audit)
+    assert [%{"fact_id" => ^fact}] = value(token, "fact-list")
+    assert refusal(token, "fact-show", %{id: habit}) =~ "404 (not_found)"
+
+    assert {:ok, label} = Labels.create("topic", "mixed")
+    args = %{id: habit, label_id: label.id}
+    assert refusal(token, "fact-bind_label", args) =~ "404 (not_found)"
+    assert {:ok, []} = Habits.list_labels(habit)
+    assert {:ok, ^label} = Habits.bind_label(habit, {:id, label.id}, audit)
+    assert refusal(token, "fact-unbind_label", args) =~ "404 (not_found)"
+    assert {:ok, [^label]} = Habits.list_labels(habit)
+
+    assert_hidden(token, "habit_show", %{id: habit})
+    assert_hidden(token, "habit_search", %{q: "preference"})
   end
 
   test "rejects an over-budget encoded result rather than truncating it", %{token: token} do

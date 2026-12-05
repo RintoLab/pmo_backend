@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.FactReads do
   @moduledoc false
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Fact, FactIndex, FactLabel, FactRevision, Input, Label}
+  alias RintoPMO.Knowledge.{Fact, FactIndex, FactLabel, FactRevision, Input, Label, Labels}
 
   @view {:default, {:enum, ~w(essential full)}, "essential"}
   @include_history {:default, :boolean, false}
@@ -19,7 +19,7 @@ defmodule RintoPMO.Knowledge.FactReads do
   ]
   @budget 65_536
 
-  def list(attrs) do
+  def list(type, attrs) do
     specs = [
       view: @view,
       q: {:default, {:nonblank, 4_096}, nil},
@@ -30,24 +30,24 @@ defmodule RintoPMO.Knowledge.FactReads do
 
     with {:ok, input} <- Input.parse(attrs, specs),
          {:ok, labels} <- label_filter(input),
-         {:ok, rows} <- list_rows(input, labels) do
-      budget(project(rows, input.view))
+         {:ok, rows} <- list_rows(type, input, labels) do
+      budget(project(type, rows, input.view))
     end
   end
 
-  def show(attrs) do
+  def show(type, attrs) do
     with {:ok, input} <-
            Input.parse(attrs, id: :id, view: @view, include_revisions: @include_history) do
-      input |> show_rows() |> show_view(input)
+      type |> show_rows(input) |> show_view(type, input)
     end
   end
 
-  defp show_rows(%{id: id, include_revisions: false}) do
-    Repo.all(where(current(nil), [_r, f], f.id == ^id))
+  defp show_rows(type, %{id: id, include_revisions: false}) do
+    Repo.all(where(current(type, nil), [_r, f], f.id == ^id))
   end
 
-  defp show_rows(%{id: id, include_revisions: true}) do
-    from([current, f] in exclude(current(nil), :select),
+  defp show_rows(type, %{id: id, include_revisions: true}) do
+    from([current, f] in exclude(current(type, nil), :select),
       where: f.id == ^id,
       left_join: h in FactRevision,
       on: h.fact_id == f.id and h.id != current.id and h.status == :confirmed,
@@ -57,25 +57,25 @@ defmodule RintoPMO.Knowledge.FactReads do
     |> Repo.all()
   end
 
-  defp show_view([], _input), do: {:error, :not_found}
+  defp show_view([], _type, _input), do: {:error, :not_found}
 
-  defp show_view(rows, %{include_revisions: false, view: view}) do
-    [result] = project(rows, view)
+  defp show_view(rows, type, %{include_revisions: false, view: view}) do
+    [result] = project(type, rows, view)
     budget(result)
   end
 
-  defp show_view([{fact, revision, _} | _] = rows, %{view: view}) do
-    [current] = project([{fact, revision}], view)
+  defp show_view([{fact, revision, _} | _] = rows, type, %{view: view}) do
+    [current] = project(type, [{fact, revision}], view)
     history = for {_, _, %FactRevision{} = past} <- rows, do: revision_view(fact, past, view)
     budget(Map.put(current, :revisions, history))
   end
 
-  def list_candidates(attrs) do
+  def list_candidates(type, attrs) do
     spec = {:default, {:enum, ~w(pending rejected)}, "pending"}
 
     with {:ok, %{status: status}} <- Input.parse(attrs, status: spec) do
       candidates =
-        fact_revisions()
+        revisions(type)
         |> by_candidate(status)
         |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
         |> Repo.all()
@@ -85,9 +85,9 @@ defmodule RintoPMO.Knowledge.FactReads do
     end
   end
 
-  def approval(attrs) do
+  def approval(type, attrs) do
     with {:ok, %{id: id, revision_id: rid}} <- Input.parse(attrs, id: :id, revision_id: :id) do
-      case Repo.one(where(fact_revisions(), [f, r], f.id == ^id and r.id == ^rid)) do
+      case Repo.one(where(revisions(type), [f, r], f.id == ^id and r.id == ^rid)) do
         nil -> {:error, :not_found}
         {fact, revision} -> {:ok, candidate(fact, revision)}
       end
@@ -113,8 +113,8 @@ defmodule RintoPMO.Knowledge.FactReads do
 
   defp by_candidate(query, "rejected"), do: where(query, [_f, r], r.status == :rejected)
 
-  defp fact_revisions do
-    from f in Fact, join: r in FactRevision, on: r.fact_id == f.id, as: :revision, select: {f, r}
+  defp revisions(type) do
+    from f in Fact.of_type(type), join: r in FactRevision, on: r.fact_id == f.id, select: {f, r}
   end
 
   defp candidate(fact, revision) do
@@ -135,28 +135,31 @@ defmodule RintoPMO.Knowledge.FactReads do
   defp label_filter(%{label_ids: nil}), do: Input.invalid(:label_match, "requires label_ids")
   defp label_filter(%{label_ids: ids, label_match: mode}), do: {:ok, {mode || "all", ids}}
 
-  defp list_rows(%{q: nil, limit: cap}, labels) do
-    query = current(labels) |> order_by([_r, f], f.id)
+  defp list_rows(type, %{q: nil, limit: cap}, labels) do
+    query = current(type, labels) |> order_by([_r, f], f.id)
     query = if cap, do: limit(query, ^cap), else: query
     {:ok, Repo.all(query)}
   end
 
-  defp list_rows(%{q: q, limit: cap}, labels) do
-    with {:ok, hits} <-
-           FactIndex.search_visible(
-             FactIndex.filter_labels(FactIndex.current(), labels),
-             q,
-             cap || 10
-           ) do
-      ranked_rows(hits, labels)
+  defp list_rows(type, %{q: q, limit: cap}, labels) do
+    with {:ok, hits} <- FactIndex.search_visible(visible(type, labels), q, cap || 10) do
+      ranked_rows(type, hits, labels)
     end
+    |> index_error(type)
   end
 
-  defp ranked_rows([], _labels), do: {:ok, []}
+  defp index_error({:error, :fact_index_updating}, :habit), do: {:error, :habit_index_updating}
 
-  defp ranked_rows(hits, labels) do
+  defp index_error({:error, :ai_unavailable, %{stage: :fact_embedding}}, :habit),
+    do: {:error, :ai_unavailable, %{stage: :habit_embedding}}
+
+  defp index_error(result, _type), do: result
+
+  defp ranked_rows(_type, [], _labels), do: {:ok, []}
+
+  defp ranked_rows(type, hits, labels) do
     ids = Enum.map(hits, & &1.revision_id)
-    rows = Repo.all(where(current(labels), [r], r.id in ^ids))
+    rows = Repo.all(where(current(type, labels), [r], r.id in ^ids))
     by_revision = Map.new(rows, fn {_, revision} = row -> {revision.id, row} end)
 
     if map_size(by_revision) == length(ids) do
@@ -166,17 +169,19 @@ defmodule RintoPMO.Knowledge.FactReads do
     end
   end
 
-  defp current(labels) do
-    query = FactIndex.current() |> FactIndex.filter_labels(labels)
-    from [r, f] in query, select: {f, r}
+  defp current(type, labels) do
+    from [r, f] in visible(type, labels), select: {f, r}
   end
 
-  defp project(rows, "essential"),
+  defp visible(type, labels),
+    do: type |> FactIndex.current() |> FactIndex.filter_labels(type, labels)
+
+  defp project(_type, rows, "essential"),
     do: Enum.map(rows, fn {f, r} -> revision_view(f, r, "essential") end)
 
-  defp project(rows, "full") do
+  defp project(type, rows, "full") do
     ids = Enum.map(rows, fn {f, _r} -> f.id end)
-    labels = labels_for(ids)
+    labels = labels_for(type, ids)
 
     Enum.map(rows, fn {fact, revision} ->
       revision_view(fact, revision, "full")
@@ -185,15 +190,17 @@ defmodule RintoPMO.Knowledge.FactReads do
     end)
   end
 
-  defp labels_for([]), do: %{}
+  defp labels_for(_type, []), do: %{}
 
-  defp labels_for(ids) do
-    from(b in FactLabel,
+  defp labels_for(type, ids) do
+    {binding, key} = Labels.binding_schema(type)
+
+    from(b in binding,
       join: l in Label,
       on: l.id == b.label_id,
-      where: b.fact_id in ^ids,
+      where: field(b, ^key) in ^ids,
       order_by: [l.name, l.value, l.id],
-      select: {b.fact_id, l}
+      select: {field(b, ^key), l}
     )
     |> Repo.all()
     |> Enum.group_by(&elem(&1, 0), fn {_, label} -> Label.view(label) end)
@@ -205,8 +212,18 @@ defmodule RintoPMO.Knowledge.FactReads do
     |> Map.put(:proposed_by, revision.proposed_via["actor_id"])
   end
 
-  defp revision_view(fact, revision, "essential") do
+  defp revision_view(%{type: :fact} = fact, revision, "essential") do
     revision |> Map.take(@fields) |> Map.merge(%{fact_id: fact.id, revision_id: revision.id})
+  end
+
+  defp revision_view(%{type: :habit} = habit, revision, "essential") do
+    revision
+    |> Map.take(@fields)
+    |> Map.merge(%{
+      habit_id: habit.id,
+      revision_id: revision.id,
+      content_seq: revision.habit_content_seq
+    })
   end
 
   defp budget(result) do
@@ -221,7 +238,7 @@ defmodule RintoPMO.Knowledge.FactReads do
 
   # Existing authenticated management view; deliberately not a consumer read.
   def management_list(filters) do
-    query = from f in Fact, as: :fact, order_by: f.id
+    query = from f in Fact.of_type(:fact), as: :fact, order_by: f.id
 
     facts =
       query
@@ -235,7 +252,7 @@ defmodule RintoPMO.Knowledge.FactReads do
   end
 
   def management_show(%{id: id}) do
-    case Repo.one(with_revisions(from f in Fact, where: f.id == ^id)) do
+    case Repo.one(with_revisions(from f in Fact.of_type(:fact), where: f.id == ^id)) do
       nil -> {:error, :not_found}
       fact -> {:ok, management_view(fact)}
     end

@@ -1,7 +1,7 @@
 defmodule RintoPMOWeb.MCP.FactTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{Facts, Input, Labels}
+  alias RintoPMO.Knowledge.{Facts, Input}
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
@@ -152,8 +152,8 @@ defmodule RintoPMOWeb.MCP.FactTools do
   defp execute(operation, input, audit) when operation in [:bind_label, :unbind_label] do
     with {:ok, %{id: id, label_id: label_id}} <- Input.parse(input, id: :id, label_id: :id) do
       case operation do
-        :bind_label -> Labels.bind(:fact, id, {:id, label_id}, audit)
-        :unbind_label -> Labels.unbind(:fact, id, label_id, audit)
+        :bind_label -> Facts.bind_label(id, {:id, label_id}, audit)
+        :unbind_label -> Facts.unbind_label(id, label_id, audit)
       end
     end
   end

@@ -4,6 +4,7 @@ defmodule RintoPMO.Knowledge.FactRevision do
 
   schema "fact_revisions" do
     field :fact_id, UUIDv7
+    field :habit_content_seq, :integer
     field :base_revision_id, UUIDv7
     field :status, Ecto.Enum, values: [:pending, :confirmed, :rejected], default: :pending
     field :subject, :string

@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.Skill do
   @moduledoc false
   use RintoPMO, :schema
 
-  alias RintoPMO.Knowledge.Habit
+  alias RintoPMO.Knowledge.Fact
 
   schema "skill_records" do
     field :name, :string
@@ -15,6 +15,9 @@ defmodule RintoPMO.Knowledge.Skill do
     field :recorded_at, :utc_datetime_usec
     field :recorded_via, :map
 
-    many_to_many :habits, Habit, join_through: "skill_sources"
+    many_to_many :habits, Fact,
+      join_through: "skill_sources",
+      join_keys: [skill_id: :id, habit_id: :id],
+      where: [type: :habit]
   end
 end

@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Fact, Habit, Skill}
+  alias RintoPMO.Knowledge.{Fact, Skill}
   alias RintoPMO.{MCPCredentials, Repo}
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -31,7 +31,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert refusal!(call(All, "habit_confirm", seq(id, 1), caller)) =~
              "knowledge_content_conflict"
 
-    assert Repo.get!(Habit, id).confirmed_at == nil
+    assert Repo.get!(Fact, id).current_revision_id == nil
 
     {:ok, _, read_token} =
       MCPCredentials.issue(context.human_actor, other.id, ["tool:habit_show"])
@@ -39,7 +39,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:error, %FastestMCP.Error{}} =
              call(All, "habit_confirm", seq(id, 2), %{"authorization" => "Bearer #{read_token}"})
 
-    assert is_nil(Repo.get!(Habit, id).confirmed_at)
+    assert is_nil(Repo.get!(Fact, id).current_revision_id)
 
     assert {:ok, %{status: "confirmed", confirmed_by: confirmer, confirmed_at: at}} =
              call(All, "habit_confirm", seq(id, 2), caller)
@@ -70,14 +70,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, []} = call(All, "skill_list", %{})
     assert {:ok, %{status: "confirmed"}} = call(All, "skill_confirm", seq(s, 1))
 
-    assert {:ok, [%{archived: true}]} =
-             call(All, "habit_archive", %{"ids" => [h], "skill_id" => s})
-
-    assert {:ok, %{content_seq: 2, archived: true}} =
+    assert {:ok, %{content_seq: 2, archived: false}} =
              call(All, "habit_update", Map.put(seq(h, 1), "body", "Check A and B"))
 
     refute Enum.any?(receipts(s), &(&1.type == "skill.source_review_needed"))
-    assert {:ok, %{status: "confirmed", archived: true}} = call(All, "habit_confirm", seq(h, 2))
+    assert {:ok, %{status: "confirmed", archived: false}} = call(All, "habit_confirm", seq(h, 2))
     assert {:ok, %{status: "already_confirmed"}} = call(All, "habit_confirm", seq(h, 2))
 
     assert [%{payload: %{"habit_id" => ^h, "habit_content_seq" => 2}}] =
@@ -95,6 +92,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     review = Map.merge(seq(s, 1), %{"habit_id" => h, "habit_content_seq" => 2})
     assert {:ok, %{approved: true, content_seq: 1}} = call(All, "skill_review_source", review)
     assert {:ok, %{sources: [%{review_needed: false}]}} = call(All, "skill_show", %{"id" => s})
+
+    assert {:ok, [%{archived: true}]} =
+             call(All, "habit_archive", %{"ids" => [h], "skill_id" => s})
+
+    assert refusal!(call(All, "habit_update", Map.put(seq(h, 2), "body", "Cannot edit"))) =~
+             "habit_archived"
 
     updated =
       Map.merge(seq(s, 1), %{attrs | "body" => "Check A, B and C", "sources" => [source(h, 2)]})
@@ -209,7 +212,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
              })
            ) =~ "knowledge_agent_required"
 
-    refute Repo.exists?(Habit)
+    refute Repo.exists?(Fact.of_type(:habit))
   end
 
   defp register_habit(request, body) do
