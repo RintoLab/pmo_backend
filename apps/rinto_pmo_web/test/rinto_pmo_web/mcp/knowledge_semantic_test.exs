@@ -217,7 +217,6 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     fact =
       Repo.insert!(%Fact{
         actor_id: insert(:multica_agent).id,
-        subject: "Example",
         registered_at: now,
         registered_via: %{}
       })
@@ -225,10 +224,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     revision =
       Repo.insert!(%FactRevision{
         fact_id: fact.id,
+        subject: "Example",
         statement: text,
         proposed_at: now,
         proposed_via: %{},
-        confirmed_at: now,
+        status: :confirmed,
+        reviewed_at: now,
         embedding: pgvector(vec)
       })
 
