@@ -9,8 +9,8 @@
 | 隐藏前 grant | 新 grant | 差异 |
 |---|---|---|
 | `tool:fact_list` | `tool:fact-list` | 旧管理过滤和 `management/effective` 改为只读未归档的当前已确认版。`essential` 默认，`full` 加证据、标签与审计。多标签 any/all、可选语义查询与 limit；不支持历史展开。 |
-| `tool:fact_show` | `tool:fact-show` | 旧管理详情含候选及历史；新读只读正式版，无正式版与不存在均为 `not_found`。可选 `include_revisions` 只展开此前已确认版本。 |
-| 无 | `tool:fact-list_candidates` | 单独授权查看候选；默认只列每个 fact 唯一的应审目标，可改查明确拒绝的版本，不分页。正式读 grant 不包含此能力。 |
+| `tool:fact_show` | `tool:fact-show` | 省略 `include_revisions` 或传 `false` 时只读生效版，无生效版返回 `not_found`。按 RINTO-146 描述 v5，传 `true` 按 ID 返回所有修订与状态（含待审、被拒与被取代），不要求已有生效版，不增加授权项。 |
+| 无 | `tool:fact-list_candidates` | 单独授权查看候选；默认只列每个 fact 唯一的应审目标，可改查明确拒绝的版本，不分页。正式读 grant 不包含这个跨条目候选查询；`fact-show` 的全修订读取仅限指定的 Fact ID。 |
 | `tool:fact_register` | `tool:fact-register` | 延续主题、陈述、可选条件/证据和请求键；返回稳定 fact 与应审修订 ID。登记不即生效。 |
 | `tool:fact_propose_correction` | `tool:fact-propose_correction` | 旧必填 `statement/evidence`；v2 可改主题、适用条件及陈述、证据，省略继承、显式 null 清除可选内容。N1 空基准为原 ID 重提，必须重新给主题和陈述。可写范围扩大，不复用旧 grant。 |
 | `tool:fact_confirm` | `tool:fact-confirm` | 同样显式指定事实、目标、预期正式版；v2 还校验目标是唯一应审修订，旧目标冲突，不触发另一种审批。 |

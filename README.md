@@ -108,7 +108,7 @@ Grant `tool:attachment_upload` and/or `tool:attachment_download_url` on a
 and are not added to existing credentials automatically.
 
 - `attachment_upload` takes standard padded `content_base64` and optional
-  `filename`. Like REST, it accepts images up to 20,000,000 bytes with neither
+  `filename`. It accepts images up to 20,000,000 bytes with neither
   edge over 8,000 pixels. It credits the credential's actor and returns
   `{uri, attachment}`. Use the durable `rinto://attachment/<id>` URI in Markdown
   or other records.
@@ -119,16 +119,17 @@ and are not added to existing credentials automatically.
   URL; exchange the durable URI again when needed.
 
 A 20,000,000-byte image encodes to 26,666,668 Base64 characters. The complete
-`POST /mcp` JSON envelope is capped at 30,000,000 bytes. The REST
-`POST /api/v1/attachments` multipart envelope is capped at 22,000,000 bytes.
+`POST /mcp` JSON envelope is capped at 30,000,000 bytes. Chat uses its own
+[authenticated upload grants](deploy/multica-chat.md#chat-image-upload-application-rinto-151)
+and sends image bytes directly to private storage.
 
 Downloads go directly to the private object bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
 if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP
 in production. The effective download endpoint must use HTTPS in production
 and address the same bucket. Clients must use the signed URL without rewriting it.
 
-For ExOss configuration, compatibility limits, and why direct uploads are not
-currently enabled, see [Private attachment storage](deploy/direct-attachments.md).
+For ExOss configuration and the limits of generic direct uploads, see
+[Private attachment storage](deploy/direct-attachments.md).
 
 ### Workset static prototypes
 

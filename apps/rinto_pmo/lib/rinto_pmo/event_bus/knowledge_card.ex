@@ -9,6 +9,7 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
   @candidate_events %{
     {"habit.created", "created"} => :habit_confirm,
     {"habit.updated", "edited"} => :habit_confirm,
+    {"habit.updated", "corrected"} => :habit_confirm,
     {"fact.created", "created"} => :fact_confirm,
     {"fact.updated", "corrected"} => :fact_confirm,
     {"skill.created", "created"} => :skill_confirm,

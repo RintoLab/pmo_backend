@@ -50,6 +50,27 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {:ok, base: "http://localhost:#{port}"}
   end
 
+  test "stored Habit grants do not expose hidden tools on the public endpoint", %{base: base} do
+    tools = ~w(habit_archive habit_confirm habit_label_bind habit_label_list habit_label_unbind
+               habit_list habit_register habit_search habit_show habit_skill_read habit_update)
+    {_id, token} = seed_grant(insert(:multica_agent), Enum.map(tools, &"tool:#{&1}"))
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    assert names(mcp(base, token, "tools/list")) == []
+
+    for name <- tools do
+      assert rejection(call(base, token, name)) == unavailable
+    end
+
+    assert rejection(
+             call(base, token, "habit_update", %{
+               "id" => UUIDv7.generate(),
+               "expected_content_seq" => 1,
+               "body" => "Should not reach the edit adapter"
+             })
+           ) == unavailable
+  end
+
   test "retired and unknown MCP subpaths return 404 even with a valid token", %{base: base} do
     agent = insert(:multica_agent)
     {_id, token} = seed_grant(agent, ["tool:project_list"])
@@ -584,34 +605,26 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert error =~ "limit: 20000000"
   end
 
-  test "REST multipart uploads accept exactly 20 MB and refuse one byte more", %{base: base} do
-    bytes = ImageFixtures.png_of_size(@image_limit)
-    expect_one_image_write(bytes)
-
-    assert %{
-             status: 201,
-             body: %{"data" => %{"byte_size" => @image_limit, "mime_type" => "image/png"}}
-           } =
-             multipart_upload(base <> "/api/v1/attachments", bytes)
-
-    assert %{
-             status: 413,
-             body: %{
-               "error" => "image_too_large",
-               "details" => %{"byte_size" => 20_000_001, "limit" => @image_limit}
-             }
-           } =
-             multipart_upload(
-               base <> "/api/v1/attachments",
-               ImageFixtures.png_of_size(@image_limit + 1)
+  test "the legacy authenticated multipart upload path is no longer routed", %{base: base} do
+    assert %{status: 404} =
+             Req.post!(base <> "/api/v1/attachments",
+               headers: bearer(Actors.configured_token()),
+               form_multipart: [
+                 file: {ImageFixtures.png(), filename: "upload.png", content_type: "image/png"}
+               ],
+               retry: false
              )
   end
 
-  test "larger envelopes are confined to the upload route and parser combinations", %{base: base} do
+  test "the larger MCP envelope limit applies only to MCP JSON", %{base: base} do
     too_big = :binary.copy("x", 8_000_001)
 
     assert %{status: 413} =
-             Req.post!(base <> "/api/v1/attachments", json: %{oversize: too_big}, retry: false)
+             Req.post!(base <> "/api/v1/chat/attachments/uploads",
+               headers: bearer(Actors.configured_token()),
+               json: %{oversize: too_big},
+               retry: false
+             )
 
     # Use the real parser with a raw body but no socket: a server can close a
     # streaming client before that client has sent the final multipart boundary.
@@ -1025,14 +1038,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       assert :crypto.hash(:sha256, uploaded) == digest
       Plug.Conn.send_resp(conn, 200, "")
     end)
-  end
-
-  defp multipart_upload(url, bytes) do
-    Req.post!(url,
-      headers: bearer(Actors.configured_token()),
-      form_multipart: [file: {bytes, filename: "upload.png", content_type: "image/png"}],
-      retry: false
-    )
   end
 
   # Seed historical grant records directly: the real management API no longer

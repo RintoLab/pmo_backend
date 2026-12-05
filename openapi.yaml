@@ -695,7 +695,7 @@ paths:
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Stale version."
+          description: "Stale version, a version no longer awaiting review, or an archived habit."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /skills/{id}/confirm:
@@ -888,7 +888,7 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "readKnowledgeLibraryPage"
       summary: "Read the authenticated knowledge-library page projection"
-      description: "A list returns the label catalogue; a detail returns direct labels, review content and change history. No writes."
+      description: "Lists include unapproved Fact and Habit entries by default. Their summaries prefer the current confirmed revision, then the live pending revision, then the latest revision. Details include all revisions and their states, direct labels, and change history. No writes."
       parameters:
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
@@ -4596,6 +4596,57 @@ paths:
                   data:
                     type: array
                     items: {$ref: "#/components/schemas/ChatAgent"}
+  /chat/attachments/uploads:
+    post:
+      tags: [Multica Chat]
+      operationId: prepareChatImageUpload
+      description: >-
+        Registers an unbound chat-image application for the authenticated actor before
+        issuing a short-lived PUT to one private staging key. Send the raw file bytes
+        and the returned headers to the URL exactly as signed, with no PMO authorization
+        header. A successful PUT does not bind the resource or make it readable.
+        The application neither accepts image bytes nor imposes a file byte limit.
+        The declared content type is only a staging hint: PMO signs the recognized
+        image media type or uses application/octet-stream if absent or unsupported.
+        It does not establish actual format or suitability for preview.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filename: {type: string, maxLength: 255}
+                content_type: {type: string, maxLength: 255, example: image/png}
+      responses:
+        "201":
+          description: The upload application and private staging credential
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [res_key, uri, upload_expires_at, bind_expires_at, upload]
+                    properties:
+                      res_key: {type: string, format: uuid}
+                      uri: {type: string, example: 'rinto://attachment/018cccc4-7abf-7000-8000-000000000031'}
+                      upload_expires_at: {type: string, format: date-time}
+                      bind_expires_at: {type: string, format: date-time}
+                      upload:
+                        type: object
+                        required: [method, url, headers]
+                        properties:
+                          method: {type: string, enum: [PUT]}
+                          url: {type: string, format: uri}
+                          headers:
+                            type: object
+                            additionalProperties: {type: string}
+        default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions:
     get:
       tags: [Multica Chat]
@@ -4668,7 +4719,12 @@ paths:
     post:
       tags: [Multica Chat]
       operationId: sendChatMessage
-      description: Reuse an unchanged submission ID and payload for the same send on the same session after reconciliation. Create a new submission ID for a different message.
+      description: >-
+        Reuse a submission ID only for the same unchanged payload on the same session.
+        PMO validates and binds any active chat-image applications referenced by
+        this message before sending it to Multica. All referenced attachments must
+        be ready or PMO does not send. A Multica rejection or timeout leaves bound
+        images in place and is reported through the normal send error contract.
       requestBody:
         required: true
         content:
@@ -5537,43 +5593,6 @@ paths:
                 $ref: "#/components/schemas/JobResponse"
         "404":
           $ref: "#/components/responses/NotFound"
-  /attachments:
-    post:
-      tags: [Attachments]
-      operationId: createAttachment
-      summary: Upload an image
-      description: >
-        Accepts `multipart/form-data` rather than base64 JSON: base64 is a third
-        larger and would have to be decoded before anything could be validated.
-
-
-        Format and dimensions are read from the bytes themselves, so the
-        uploaded filename and `Content-Type` do not influence the stored
-        `mime_type`. Only the formats a model accepts inline are stored --
-        PNG, JPEG, GIF, WebP.
-
-
-        Each image may be up to 20,000,000 bytes, with neither edge over 8,000
-        pixels. The whole multipart request may be up to 22,000,000 bytes.
-        Nothing is resized; downscale client-side if needed. Large images also
-        cost tokens on every turn they stay in the conversation.
-      requestBody:
-        $ref: "#/components/requestBodies/AttachmentCreate"
-      responses:
-        "201":
-          description: Attachment stored
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AttachmentResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "413":
-          $ref: "#/components/responses/ImageTooLarge"
-        "415":
-          $ref: "#/components/responses/UnsupportedImage"
-        "422":
-          $ref: "#/components/responses/ValidationError"
   /attachments/{id}:
     parameters:
       - $ref: "#/components/parameters/AttachmentId"
@@ -5920,15 +5939,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AnnotationReplyCreateInput"
-    AttachmentCreate:
-      required: true
-      content:
-        multipart/form-data:
-          schema:
-            $ref: "#/components/schemas/AttachmentCreateInput"
-          encoding:
-            file:
-              contentType: image/png, image/jpeg, image/gif, image/webp
     AnnotationReplyUpdate:
       required: true
       content:
@@ -6298,18 +6308,6 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/APIError"
-    ImageTooLarge:
-      description: The image exceeds the byte or pixel limit accepted for inline use
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
-    UnsupportedImage:
-      description: The file is not an image format a model accepts inline
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
   schemas:
     WorksetPrototype:
       type: object
@@ -6863,32 +6861,43 @@ components:
           nullable: true
         confirmed: {"type": "boolean"}
         archived: {"type": "boolean"}
-      required: ["id", "actor_id", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived"]
+        status: {type: string, enum: [confirmed, pending, rejected]}
+        classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+      required: ["id", "actor_id", "content_seq", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived", "status", "classification"]
     KnowledgeHabitDetail:
-      type: "object"
-      properties:
-        id: {"type": "string", "format": "uuid"}
-        actor_id: {"type": "string", "format": "uuid"}
-        content_seq: {"type": "integer", "minimum": 1}
-        body: {"type": "string"}
-        reference: {"type": "string", "nullable": true}
-        registered_at: {"type": "string", "format": "date-time"}
-        registered_via: {"$ref": "#/components/schemas/KnowledgeAudit"}
-        confirmed_at: {"type": "string", "format": "date-time", "nullable": true}
-        confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
-        archived_at: {"type": "string", "format": "date-time", "nullable": true}
-        archived_by: {"type": "string", "format": "uuid", "nullable": true}
-        archived_via:
-          type: "object"
+      allOf:
+        - $ref: "#/components/schemas/KnowledgeHabit"
+        - type: object
           properties:
-            actor_id: {"type": "string", "format": "uuid"}
-            channel: {"type": "string", "enum": ["http_api", "mcp", "pmo_ui"]}
-            topic_id: {"type": "string", "format": "uuid", "nullable": true}
-          nullable: true
-        confirmed: {"type": "boolean"}
-        archived: {"type": "boolean"}
-        skills: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeSkill"}}
-      required: ["id", "actor_id", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived", "skills"]
+            skills: {type: array, items: {$ref: '#/components/schemas/KnowledgeSkill'}}
+            revisions:
+              type: array
+              description: All revisions, newest first, including the displayed revision.
+              items: {$ref: '#/components/schemas/KnowledgeHabitRevision'}
+          required: [skills, revisions]
+    KnowledgeRevisionClassification:
+      type: string
+      enum: [current_confirmed, historical_confirmed, current_pending, superseded, rejected]
+    KnowledgeHabitRevision:
+      type: object
+      properties:
+        revision_id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid, nullable: true}
+        content_seq: {type: integer, minimum: 1}
+        body: {type: string}
+        subject: {type: string}
+        applies_to: {type: string, nullable: true}
+        evidence: {type: string, nullable: true}
+        proposed_at: {type: string, format: date-time}
+        proposed_via: {$ref: '#/components/schemas/KnowledgeAudit'}
+        reviewed_at: {type: string, format: date-time, nullable: true}
+        reviewed_by: {type: string, format: uuid, nullable: true}
+        confirmed: {type: boolean}
+        confirmed_at: {type: string, format: date-time, nullable: true}
+        confirmed_by: {type: string, format: uuid, nullable: true}
+        status: {type: string, enum: [confirmed, pending, rejected]}
+        classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+      required: [revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, proposed_at, proposed_via, reviewed_at, reviewed_by, confirmed, confirmed_at, confirmed_by, status, classification]
     KnowledgeSkill:
       type: "object"
       properties:
@@ -10831,17 +10840,6 @@ components:
         data:
           $ref: "#/components/schemas/AnnotationReply"
       additionalProperties: false
-    AttachmentCreateInput:
-      type: object
-      required: [file]
-      properties:
-        file:
-          type: string
-          format: binary
-          description: >
-            The image itself. Its declared content type is ignored; the format
-            is sniffed from the bytes.
-      additionalProperties: false
     Attachment:
       type: object
       required:
@@ -10951,6 +10949,11 @@ components:
       - chat_timeout
       - chat_unavailable
       - chat_unexpected_response
+      - chat_image_storage_unavailable
+      - chat_image_not_ready
+      - chat_image_invalid
+      - chat_image_snapshot_unavailable
+      - chat_image_binding_unavailable
       - attachment_unwritable
       - attachment_undeletable
       - attachment_unreadable

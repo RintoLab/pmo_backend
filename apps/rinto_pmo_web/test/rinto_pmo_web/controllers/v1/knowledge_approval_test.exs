@@ -465,10 +465,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
                assert {:ok, %{"habit_id" => _}} =
                         Habits.register(
                           %{
-                            body: "uncommitted",
-                            request_id: "habit",
-                            reference: nil,
-                            source: nil
+                            statement: "uncommitted",
+                            request_id: "habit"
                           },
                           %{actor_id: agent.id, channel: "mcp"}
                         )
