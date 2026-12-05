@@ -353,8 +353,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert rejection(call(base, legacy_upload, "attachment_upload", %{content_base64: "eA=="})) ==
              unavailable
 
-    assert %{body: %{"error" => %{"code" => -32_602}}} =
-             call(base, prepare, @prepare, Map.put(prepare_args, :actor_id, human.id))
+    for extra <- [%{actor_id: human.id}, %{content_base64: "eA=="}] do
+      assert %{body: %{"error" => %{"code" => -32_602}}} =
+               call(base, prepare, @prepare, Map.merge(prepare_args, extra))
+    end
 
     assert Repo.aggregate(Upload, :count) == 0
     assert Repo.aggregate(Attachment, :count) == 1
@@ -516,33 +518,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     # Control: the same listener does see a request that goes through the plug.
     assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
     assert_received {:endpoint_stop, "/api/v1/actors/me"}
-  end
-
-  @tag :fixture
-  test "MCP JSON uploads accept exactly 20 MB decoded and refuse one byte more", %{base: base} do
-    agent = insert(:multica_agent)
-    {_id, token} = seed_grant(agent, ["tool:attachment_upload"])
-    bytes = ImageFixtures.png_of_size(@image_limit)
-    expect_one_image_write(bytes)
-
-    exact = Base.encode64(bytes)
-    assert byte_size(exact) == 26_666_668
-
-    assert %{"attachment" => %{"byte_size" => @image_limit, "mime_type" => "image/png"}} =
-             value(call(base, token, "attachment_upload", %{content_base64: exact}))
-
-    oversize = Base.encode64(ImageFixtures.png_of_size(@image_limit + 1))
-    assert byte_size(oversize) == byte_size(exact)
-
-    assert %{
-             status: 200,
-             body: %{"result" => %{"isError" => true, "content" => [%{"text" => error}]}}
-           } =
-             call(base, token, "attachment_upload", %{content_base64: oversize})
-
-    assert error =~ "413 (image_too_large)"
-    assert error =~ "byte_size: 20000001"
-    assert error =~ "limit: 20000000"
   end
 
   test "REST multipart uploads accept exactly 20 MB and refuse one byte more", %{base: base} do

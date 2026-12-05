@@ -11,7 +11,9 @@ PMO uses the public interfaces of ExOss 1.2.0. It does not sign requests, constr
   no upload application or credential is issued.
 - `attachment-get_download_url(uri)` uses the existing
   `tool:attachment_download_url` grant and returns `url` and `expires_in` for
-  an already-bound attachment. Neither historical protocol name is available.
+  an already-bound attachment. These are the only two attachment tool
+  definitions. Both old protocol names were removed, with no aliases; the
+  existing download grant is a key, not an extra tool.
 
 ## Configuration and compatibility
 

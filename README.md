@@ -101,26 +101,23 @@ including their `review_id` field and error codes. New clients use `/api/v1/work
 
 For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
 
-### Image attachments over MCP
+### Attachment MCP tools (RINTO-135 candidate)
 
-Grant `tool:attachment_upload` and/or `tool:attachment_download_url` on a
-[scoped MCP credential](deploy/mcp-credentials.md). The grants are independent
-and are not added to existing credentials automatically.
+The attachment group defines only two tools. Use separate grants on a
+[scoped MCP credential](deploy/mcp-credentials.md):
 
-- `attachment_upload` takes standard padded `content_base64` and optional
-  `filename`. Like REST, it accepts images up to 20,000,000 bytes with neither
-  edge over 8,000 pixels. It credits the credential's actor and returns
-  `{uri, attachment}`. Use the durable `rinto://attachment/<id>` URI in Markdown
-  or other records.
-- `attachment_download_url` takes `uri` and returns `{url, expires_in}` (300
-  seconds). It can resolve shared attachment references, not just one's own
-  uploads. Anyone holding the URL can GET the bytes until it expires, even if
-  the issuing credential is revoked in the meantime. Do not log or persist the
-  URL; exchange the durable URI again when needed.
+- `attachment-prepare_upload(content_type, filename?)` uses
+  `tool:attachment-prepare_upload`. It accepts no file bytes. ExOss 1.2.0
+  lacks a size-limited POST grant, so valid requests are currently refused
+  without issuing credentials or saving an application.
+- `attachment-get_download_url(uri)` uses the existing
+  `tool:attachment_download_url` grant. For an already-bound attachment, it
+  returns `url` and `expires_in` (300 seconds). Anyone holding the URL can
+  use it until expiry, even if the MCP credential is revoked. Store only the
+  durable `rinto://attachment/<res_key>` URI; do not log or persist the URL.
 
-A 20,000,000-byte image encodes to 26,666,668 Base64 characters. The complete
-`POST /mcp` JSON envelope is capped at 30,000,000 bytes. The REST
-`POST /api/v1/attachments` multipart envelope is capped at 22,000,000 bytes.
+The two former protocol names have no registrations or compatibility aliases.
+The existing REST multipart image upload is unchanged.
 
 Downloads go directly to the private object bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
 if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP
