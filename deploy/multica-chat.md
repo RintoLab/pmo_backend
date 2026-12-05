@@ -22,6 +22,35 @@ The Phoenix socket remains at `/socket` (WebSocket transport), using the **PMO**
 
 HTTP errors use `{error,message,details}`. Only `404 chat_session_not_found` means the session is missing. Other codes include `409 chat_archived` (read-only), `409 chat_conflict` (reconcile), `422 chat_invalid_request` / `chat_rejected`, `403 chat_forbidden`, `502 chat_unauthorized` (backend credential refused), `502 chat_unexpected_response`, `503 chat_not_configured` / `chat_unavailable`, and `504 chat_timeout`. A bare PMO `401` is the **PMO** actor authentication error, not a remote deletion.
 
+## Chat image upload application (RINTO-151)
+
+`POST /api/v1/chat/attachments/uploads` uses normal PMO actor authentication.
+Send `{ "filename": "example.png" }` (filename optional, no file or byte count).
+The `201` response has `Cache-Control: no-store` and the following `data` fields:
+
+- `res_key`, `uri`: an opaque stable resource key and `rinto://attachment/<res_key>`.
+  There is no suffix inferred from the filename. Do not reconstruct the reference
+  from the storage URL.
+- `upload`: `{method: "PUT", url, headers}`. PUT the raw `File` to this exact
+  URL with the returned headers (`content-type: application/octet-stream`),
+  with no PMO auth header or credentials and no multipart wrapper.
+- `upload_expires_at`: credential expiry; an unsuccessful PUT may be retried at
+  the same key while it is valid. `bind_expires_at`: deadline for an unused
+  application, separate from credential expiry. On an expired application start
+  a new one and replace the local draft reference.
+
+The private bucket's browser-facing endpoint must allow `PUT` from the PMO frontend
+origin with the returned headers (CORS). The credential can replace the staging
+object until it expires, but cannot access the final key. An upload alone does not
+bind the resource or grant downloads. The browser can use a local `File` URL for
+its draft preview. Do not log the signed URL, include it in message text, or use a
+PMO-authenticated fetch wrapper for the PUT.
+
+**Cutover gate:** the application contract is available for isolated integration;
+continue using the old chat flow until send-time validation and authoritative
+submission reconciliation are implemented and verified. Do not send a staging
+reference through the existing send endpoint as though it were bound.
+
 ## Actor directory cutover (RINTO-85)
 
 - Run migrations before starting the new release. The existing token's human profile keeps its ID. Old actor rows and foreign keys remain untouched for the later document-attribution migration; they are not directory entries or valid new assignees.

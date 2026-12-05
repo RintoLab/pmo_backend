@@ -4328,6 +4328,53 @@ paths:
                   data:
                     type: array
                     items: {$ref: "#/components/schemas/ChatAgent"}
+  /chat/attachments/uploads:
+    post:
+      tags: [Multica Chat]
+      operationId: prepareChatImageUpload
+      description: >-
+        Registers an unbound chat-image application for the authenticated actor before
+        issuing a short-lived PUT to one private staging key. Send the raw file bytes
+        and the returned headers to the URL exactly as signed, with no PMO authorization
+        header. A successful PUT does not bind the resource or make it readable.
+        The application neither accepts image bytes nor imposes a file byte limit.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filename: {type: string, maxLength: 255}
+      responses:
+        "201":
+          description: The upload application and private staging credential
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [res_key, uri, upload_expires_at, bind_expires_at, upload]
+                    properties:
+                      res_key: {type: string, format: uuid}
+                      uri: {type: string, example: 'rinto://attachment/018cccc4-7abf-7000-8000-000000000031'}
+                      upload_expires_at: {type: string, format: date-time}
+                      bind_expires_at: {type: string, format: date-time}
+                      upload:
+                        type: object
+                        required: [method, url, headers]
+                        properties:
+                          method: {type: string, enum: [PUT]}
+                          url: {type: string, format: uri}
+                          headers:
+                            type: object
+                            additionalProperties: {type: string}
+        default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions:
     get:
       tags: [Multica Chat]
@@ -10509,6 +10556,7 @@ components:
       - chat_timeout
       - chat_unavailable
       - chat_unexpected_response
+      - chat_image_storage_unavailable
       - attachment_unwritable
       - attachment_undeletable
       - attachment_unreadable

@@ -15,6 +15,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     chat_not_configured: {503, "The server has no usable Multica chat configuration."},
     chat_timeout: {504, "The Multica chat request timed out."},
     chat_unavailable: {503, "Multica chat is temporarily unavailable."},
+    chat_image_storage_unavailable: {503, "Chat image upload credentials are unavailable."},
     chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
     invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON."},

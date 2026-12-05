@@ -48,7 +48,24 @@ defmodule RintoPMO.Attachments.Storage do
   def delete(id), do: delete_key(object_key(id))
 
   @spec delete_upload(String.t()) :: :ok | {:error, atom() | {:unsupported_capability, atom()}}
-  def delete_upload(id), do: delete_key("attachment-uploads/#{id}")
+  def delete_upload(id), do: delete_key(staging_key(id))
+
+  @doc "Signs a browser PUT to the staging key, without the generic size-limited POST contract."
+  @spec chat_image_upload_grant(String.t(), String.t(), pos_integer()) ::
+          {:ok, %{method: String.t(), url: String.t(), headers: %{String.t() => String.t()}}}
+          | {:error, :storage_unavailable}
+  def chat_image_upload_grant(id, mime_type, expires_in) do
+    {client, bucket} = client(:download_endpoint)
+
+    with {:ok, %UploadCredential{presigned_url: url, headers: headers}} <-
+           sign(:put, fn ->
+             OSS.upload_credential(client, bucket, staging_key(id), expires_in,
+               content_type: mime_type
+             )
+           end) do
+      {:ok, %{method: "PUT", url: url, headers: headers}}
+    end
+  end
 
   # PUT credentials are not the existing bounded POST contract. A normal
   # copy and metadata/3 also cannot prove an immutable, checked promotion.
@@ -238,5 +255,6 @@ defmodule RintoPMO.Attachments.Storage do
     {:error, error}
   end
 
+  defp staging_key(id), do: "attachment-uploads/#{id}"
   defp object_key(id), do: "attachments/#{id}"
 end

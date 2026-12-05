@@ -2,8 +2,27 @@ defmodule RintoPMOWeb.V1.ChatController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Actors
+  alias RintoPMO.Attachments
   alias RintoPMO.MulticaChat.{Client, Message}
   alias RintoPMOWeb.ErrorJSON
+  alias RintoPMOWeb.Plugs.ActorToken
+
+  def prepare_image_upload(conn, params) do
+    actor = ActorToken.current_actor!(conn)
+
+    case Attachments.prepare_chat_image_upload(actor.id, params["filename"]) do
+      {:ok, grant} ->
+        conn
+        |> put_resp_header("cache-control", "no-store")
+        |> respond({:ok, grant}, 201)
+
+      {:error, :storage_unavailable} ->
+        {:error, :chat_image_storage_unavailable}
+
+      error ->
+        error
+    end
+  end
 
   def agents(conn, _params) do
     agents =

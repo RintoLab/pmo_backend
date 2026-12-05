@@ -285,6 +285,7 @@ defmodule RintoPMOWeb.Router do
       delete "/annotations/:id/confirm", AnnotationController, :unconfirm
     end
 
+    post "/chat/attachments/uploads", ChatController, :prepare_image_upload
     get "/chat/agents", ChatController, :agents
     get "/chat/sessions", ChatController, :index
     post "/chat/sessions", ChatController, :create

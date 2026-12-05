@@ -153,6 +153,28 @@ defmodule RintoPMO.Attachments do
     Lifecycle.prepare_upload(attrs, setting(:upload_expires_in), setting(:bind_expires_in))
   end
 
+  @type chat_image_upload_application :: %{
+          res_key: String.t(),
+          uri: String.t(),
+          upload: %{method: String.t(), url: String.t(), headers: %{String.t() => String.t()}},
+          upload_expires_at: DateTime.t(),
+          bind_expires_at: DateTime.t()
+        }
+
+  @doc "Registers a chat image for the authenticated actor and signs one staging PUT."
+  @spec prepare_chat_image_upload(String.t(), String.t() | nil) ::
+          {:ok, chat_image_upload_application()}
+          | {:error, Ecto.Changeset.t() | :storage_unavailable}
+          | {:error, :bad_request, map()}
+  def prepare_chat_image_upload(actor_id, filename) do
+    Lifecycle.prepare_chat_image_upload(
+      actor_id,
+      filename,
+      setting(:upload_expires_in),
+      setting(:bind_expires_in)
+    )
+  end
+
   @doc """
   Binds new attachment URIs in a content transaction. A body can be passed as
   `{previous, current}` to leave attachments already present in it alone.

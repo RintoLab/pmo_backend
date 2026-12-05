@@ -11,18 +11,32 @@ defmodule RintoPMO.Attachments.Lifecycle do
   @cleanup_page_size 100
 
   def prepare_upload(attrs, upload_ttl, bind_ttl) do
+    prepare(attrs, :general, upload_ttl, bind_ttl)
+  end
+
+  def prepare_chat_image_upload(actor_id, filename, upload_ttl, bind_ttl) do
+    attrs = %{actor_id: actor_id, filename: filename, content_type: "application/octet-stream"}
+    prepare(attrs, :chat_image, upload_ttl, bind_ttl)
+  end
+
+  defp prepare(attrs, purpose, upload_ttl, bind_ttl) do
     case Ecto.UUID.cast(attr(attrs, :actor_id)) do
-      {:ok, actor_id} -> prepare(actor_id, attrs, upload_ttl, bind_ttl)
+      {:ok, actor_id} -> issue_application(actor_id, attrs, purpose, upload_ttl, bind_ttl)
       :error -> {:error, :bad_request, %{actor_id: ["must be a valid actor UUID"]}}
     end
   end
 
-  defp prepare(actor_id, attrs, upload_ttl, bind_ttl) do
+  defp issue_application(actor_id, attrs, purpose, upload_ttl, bind_ttl) do
     now = DateTime.utc_now()
     upload_deadline = now |> DateTime.add(upload_ttl, :second) |> DateTime.truncate(:second)
     bind_deadline = DateTime.add(now, bind_ttl, :second)
 
-    %Upload{id: UUIDv7.generate(), actor_id: actor_id, bind_expires_at: bind_deadline}
+    %Upload{
+      id: UUIDv7.generate(),
+      actor_id: actor_id,
+      purpose: purpose,
+      bind_expires_at: bind_deadline
+    }
     |> Upload.changeset(%{
       content_type: attr(attrs, :content_type),
       filename: attr(attrs, :filename)
@@ -32,13 +46,18 @@ defmodule RintoPMO.Attachments.Lifecycle do
 
   defp issue(%Ecto.Changeset{valid?: true} = changeset, now, deadline) do
     type = Ecto.Changeset.get_field(changeset, :content_type)
-    changeset = Ecto.Changeset.put_change(changeset, :extension, Key.extension_for_type(type))
+    # Chat format is unknown until byte inspection. Do not derive the stable
+    # resource key from a filename or a declared MIME type.
+    changeset =
+      case Ecto.Changeset.get_field(changeset, :purpose) do
+        :general -> Ecto.Changeset.put_change(changeset, :extension, Key.extension_for_type(type))
+        :chat_image -> changeset
+      end
 
     Repo.transact(fn repo ->
       with {:ok, upload} <- repo.insert(changeset),
            key = Key.from_record(upload),
-           {:ok, grant} <-
-             direct_upload().prepare_upload(key, type, Attachments.max_bytes(), now, deadline) do
+           {:ok, grant} <- upload_grant(upload, key, now, deadline) do
         {:ok,
          %{
            res_key: key,
@@ -52,6 +71,14 @@ defmodule RintoPMO.Attachments.Lifecycle do
   end
 
   defp issue(changeset, _now, _deadline), do: {:error, changeset}
+
+  defp upload_grant(%Upload{purpose: :general, content_type: type}, key, now, deadline),
+    do: direct_upload().prepare_upload(key, type, Attachments.max_bytes(), now, deadline)
+
+  defp upload_grant(%Upload{purpose: :chat_image, content_type: type}, key, now, deadline) do
+    ttl = DateTime.diff(deadline, DateTime.truncate(now, :second), :second)
+    Storage.chat_image_upload_grant(key, type, ttl)
+  end
 
   def download_url(uri) when is_binary(uri) do
     case References.parse(uri) do
@@ -121,7 +148,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
 
     uploads =
       Upload
-      |> where([upload], upload.id in ^ids)
+      |> where([upload], upload.id in ^ids and upload.purpose == :general)
       |> order_by([upload], asc: upload.id)
       |> lock("FOR UPDATE")
       |> repo.all()

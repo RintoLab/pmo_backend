@@ -154,6 +154,43 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert {:error, :not_found} = Attachments.download_url(uri)
   end
 
+  test "the chat grant accepts an image over the old limit only at its staging key", ctx do
+    assert {:ok, grant} = Attachments.prepare_chat_image_upload(ctx.actor.id, "paste.png")
+    %{res_key: key, uri: uri, upload: %{url: url, headers: headers}} = grant
+    staged = "attachment-uploads/#{key}"
+
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    assert %Upload{purpose: :chat_image} = Repo.get!(Upload, key)
+
+    wrong_key = String.replace(url, "/attachment-uploads/", "/attachments/", global: false)
+
+    assert {:ok, %{status: refused}} =
+             Req.put(wrong_key, headers: headers, body: "wrong", retry: false)
+
+    assert refused in [401, 403]
+    assert {:error, :enoent} = Storage.read(key)
+
+    size = Attachments.max_bytes() + 1
+    bytes = ImageFixtures.png_of_size(size)
+    assert {:ok, %{status: status}} = Req.put(url, headers: headers, body: bytes, retry: false)
+    assert status in 200..299
+
+    {client, bucket} = client(ctx)
+    assert {:ok, %{file_size: ^size}} = OSS.metadata(client, bucket, staged)
+    assert {:error, :not_found} = Attachments.download_url(uri)
+    assert :ok = Attachments.cleanup_expired(DateTime.utc_now())
+    assert Repo.get(Upload, key)
+
+    assert :ok = Attachments.cleanup_expired(grant.bind_expires_at)
+    assert :ok = Attachments.cleanup_expired(grant.bind_expires_at)
+    refute Repo.get(Upload, key)
+    assert {:ok, %{status: 404}} = Req.get(object_url(ctx, staged), retry: false)
+  end
+
   defp pending(actor, expires_at) do
     Repo.insert!(%Upload{
       id: UUIDv7.generate(),
