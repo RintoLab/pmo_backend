@@ -4596,6 +4596,57 @@ paths:
                   data:
                     type: array
                     items: {$ref: "#/components/schemas/ChatAgent"}
+  /chat/attachments/uploads:
+    post:
+      tags: [Multica Chat]
+      operationId: prepareChatImageUpload
+      description: >-
+        Registers an unbound chat-image application for the authenticated actor before
+        issuing a short-lived PUT to one private staging key. Send the raw file bytes
+        and the returned headers to the URL exactly as signed, with no PMO authorization
+        header. A successful PUT does not bind the resource or make it readable.
+        The application neither accepts image bytes nor imposes a file byte limit.
+        The declared content type is only a staging hint: PMO signs the recognized
+        image media type or uses application/octet-stream if absent or unsupported.
+        It does not establish actual format or suitability for preview.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filename: {type: string, maxLength: 255}
+                content_type: {type: string, maxLength: 255, example: image/png}
+      responses:
+        "201":
+          description: The upload application and private staging credential
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [res_key, uri, upload_expires_at, bind_expires_at, upload]
+                    properties:
+                      res_key: {type: string, format: uuid}
+                      uri: {type: string, example: 'rinto://attachment/018cccc4-7abf-7000-8000-000000000031'}
+                      upload_expires_at: {type: string, format: date-time}
+                      bind_expires_at: {type: string, format: date-time}
+                      upload:
+                        type: object
+                        required: [method, url, headers]
+                        properties:
+                          method: {type: string, enum: [PUT]}
+                          url: {type: string, format: uri}
+                          headers:
+                            type: object
+                            additionalProperties: {type: string}
+        default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions:
     get:
       tags: [Multica Chat]
@@ -4668,7 +4719,12 @@ paths:
     post:
       tags: [Multica Chat]
       operationId: sendChatMessage
-      description: Reuse an unchanged submission ID and payload for the same send on the same session after reconciliation. Create a new submission ID for a different message.
+      description: >-
+        Reuse a submission ID only for the same unchanged payload on the same session.
+        PMO validates and binds any active chat-image applications referenced by
+        this message before sending it to Multica. All referenced attachments must
+        be ready or PMO does not send. A Multica rejection or timeout leaves bound
+        images in place and is reported through the normal send error contract.
       requestBody:
         required: true
         content:
@@ -5537,43 +5593,6 @@ paths:
                 $ref: "#/components/schemas/JobResponse"
         "404":
           $ref: "#/components/responses/NotFound"
-  /attachments:
-    post:
-      tags: [Attachments]
-      operationId: createAttachment
-      summary: Upload an image
-      description: >
-        Accepts `multipart/form-data` rather than base64 JSON: base64 is a third
-        larger and would have to be decoded before anything could be validated.
-
-
-        Format and dimensions are read from the bytes themselves, so the
-        uploaded filename and `Content-Type` do not influence the stored
-        `mime_type`. Only the formats a model accepts inline are stored --
-        PNG, JPEG, GIF, WebP.
-
-
-        Each image may be up to 20,000,000 bytes, with neither edge over 8,000
-        pixels. The whole multipart request may be up to 22,000,000 bytes.
-        Nothing is resized; downscale client-side if needed. Large images also
-        cost tokens on every turn they stay in the conversation.
-      requestBody:
-        $ref: "#/components/requestBodies/AttachmentCreate"
-      responses:
-        "201":
-          description: Attachment stored
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AttachmentResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "413":
-          $ref: "#/components/responses/ImageTooLarge"
-        "415":
-          $ref: "#/components/responses/UnsupportedImage"
-        "422":
-          $ref: "#/components/responses/ValidationError"
   /attachments/{id}:
     parameters:
       - $ref: "#/components/parameters/AttachmentId"
@@ -5903,15 +5922,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AnnotationReplyCreateInput"
-    AttachmentCreate:
-      required: true
-      content:
-        multipart/form-data:
-          schema:
-            $ref: "#/components/schemas/AttachmentCreateInput"
-          encoding:
-            file:
-              contentType: image/png, image/jpeg, image/gif, image/webp
     AnnotationReplyUpdate:
       required: true
       content:
@@ -6279,18 +6289,6 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/APIError"
-    ImageTooLarge:
-      description: The image exceeds the byte or pixel limit accepted for inline use
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
-    UnsupportedImage:
-      description: The file is not an image format a model accepts inline
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
   schemas:
     WorksetPrototype:
       type: object
@@ -10812,17 +10810,6 @@ components:
         data:
           $ref: "#/components/schemas/AnnotationReply"
       additionalProperties: false
-    AttachmentCreateInput:
-      type: object
-      required: [file]
-      properties:
-        file:
-          type: string
-          format: binary
-          description: >
-            The image itself. Its declared content type is ignored; the format
-            is sniffed from the bytes.
-      additionalProperties: false
     Attachment:
       type: object
       required:
@@ -10931,6 +10918,11 @@ components:
       - chat_timeout
       - chat_unavailable
       - chat_unexpected_response
+      - chat_image_storage_unavailable
+      - chat_image_not_ready
+      - chat_image_invalid
+      - chat_image_snapshot_unavailable
+      - chat_image_binding_unavailable
       - attachment_unwritable
       - attachment_undeletable
       - attachment_unreadable

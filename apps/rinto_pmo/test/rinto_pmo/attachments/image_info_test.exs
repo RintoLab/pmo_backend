@@ -42,6 +42,20 @@ defmodule RintoPMO.Attachments.ImageInfoTest do
     end
   end
 
+  @tag :tmp_dir
+  test "file inspection reads a JPEG frame past a large metadata segment", %{tmp_dir: dir} do
+    path = Path.join(dir, "image")
+    <<0xFF, 0xD8, rest::binary>> = ImageFixtures.jpeg(1920, 1080)
+    segment = :binary.copy(<<0>>, 60_000)
+    File.write!(path, [<<0xFF, 0xD8, 0xFF, 0xE1, 60_002::16>>, segment, rest])
+
+    assert {:ok, %{mime_type: "image/jpeg", width: 1920, height: 1080}} =
+             ImageInfo.inspect_file(path)
+
+    File.write!(path, <<0xFF, 0xD8, 0xFF, 0xE1, 60_002::16, 0>>)
+    assert {:error, :corrupt_image} = ImageInfo.inspect_file(path)
+  end
+
   describe "inspect_bytes/1 on rejects" do
     test "refuses a format no provider takes inline, even a real image one" do
       bmp = "BM" <> <<70::little-32, 0::little-32, 54::little-32, 40::little-32>>

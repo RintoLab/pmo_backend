@@ -584,34 +584,26 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert error =~ "limit: 20000000"
   end
 
-  test "REST multipart uploads accept exactly 20 MB and refuse one byte more", %{base: base} do
-    bytes = ImageFixtures.png_of_size(@image_limit)
-    expect_one_image_write(bytes)
-
-    assert %{
-             status: 201,
-             body: %{"data" => %{"byte_size" => @image_limit, "mime_type" => "image/png"}}
-           } =
-             multipart_upload(base <> "/api/v1/attachments", bytes)
-
-    assert %{
-             status: 413,
-             body: %{
-               "error" => "image_too_large",
-               "details" => %{"byte_size" => 20_000_001, "limit" => @image_limit}
-             }
-           } =
-             multipart_upload(
-               base <> "/api/v1/attachments",
-               ImageFixtures.png_of_size(@image_limit + 1)
+  test "the legacy authenticated multipart upload path is no longer routed", %{base: base} do
+    assert %{status: 404} =
+             Req.post!(base <> "/api/v1/attachments",
+               headers: bearer(Actors.configured_token()),
+               form_multipart: [
+                 file: {ImageFixtures.png(), filename: "upload.png", content_type: "image/png"}
+               ],
+               retry: false
              )
   end
 
-  test "larger envelopes are confined to the upload route and parser combinations", %{base: base} do
+  test "the larger MCP envelope limit applies only to MCP JSON", %{base: base} do
     too_big = :binary.copy("x", 8_000_001)
 
     assert %{status: 413} =
-             Req.post!(base <> "/api/v1/attachments", json: %{oversize: too_big}, retry: false)
+             Req.post!(base <> "/api/v1/chat/attachments/uploads",
+               headers: bearer(Actors.configured_token()),
+               json: %{oversize: too_big},
+               retry: false
+             )
 
     # Use the real parser with a raw body but no socket: a server can close a
     # streaming client before that client has sent the final multipart boundary.
@@ -1025,14 +1017,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       assert :crypto.hash(:sha256, uploaded) == digest
       Plug.Conn.send_resp(conn, 200, "")
     end)
-  end
-
-  defp multipart_upload(url, bytes) do
-    Req.post!(url,
-      headers: bearer(Actors.configured_token()),
-      form_multipart: [file: {bytes, filename: "upload.png", content_type: "image/png"}],
-      retry: false
-    )
   end
 
   # Seed historical grant records directly: the real management API no longer

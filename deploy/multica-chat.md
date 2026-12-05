@@ -6,7 +6,7 @@ See `openapi.yaml` for `/api/v1/chat/...`. All REST responses wrap the result in
 
 1. Fetch `GET /chat/agents` and `GET /chat/sessions`. Display agent `name` and `description`; use `archived_at` to exclude archived agents from drafts while retaining their labels in established sessions. An archived session is read-only. There is no PMO action to archive, delete or change its agent.
 2. Opening a draft or selecting an agent is local only. On first send, `POST /chat/sessions` with `{agent_id}`. Retain the returned `id` before issuing `POST /chat/sessions/{id}/messages` with `{content, refs?, submission_id}`. `refs` accepts the existing composer objects (`type` + `id`, or `type: "project"` + `slug`). PMO replaces `reference#N` mentions with canonical `rinto://` links and includes any unmentioned page reference in that same message. These links are stored in Multica and can be parsed by existing PMO MCP tools.
-3. Generate a UUID `submission_id` once per logical message. A failed send after create does not invalidate the session id. On an ambiguous result (e.g. timeout), read the list if create was ambiguous, or the history if send was ambiguous. Only if sending the same message again, use the original session ID, submission ID and unchanged body/refs. Do not create a replacement, auto-retry a write, or assume a 201 means an assistant reply has finished.
+3. Generate a UUID `submission_id` once per logical message. A failed send after create does not invalidate the session id. On an ambiguous result (e.g. timeout), read the list if create was ambiguous, or the history if send was ambiguous. When explicitly retrying the same send, keep the original session ID, submission ID and unchanged body/refs. Do not create a replacement, auto-retry a write, or assume a 201 means an assistant reply has finished.
 4. `GET /chat/sessions/{id}/messages` returns the latest chronological page plus `has_more` and `next_cursor`. For an older page, send both `before_created_at` and `before_id` from that cursor verbatim (timestamps can carry nanoseconds). Use message `id` to merge pages and realtime updates, and `task_id` to associate provisional transcript with the final reply.
 
 The Phoenix socket remains at `/socket` (WebSocket transport), using the **PMO** actor token as `params: {token}`. Join `chat:${id}`; the join reply is `{realtime: "ready" | "disconnected"}`. Subscribe before joining, process events on the channel only, and leave the channel on navigation. No Multica PAT or upstream URL goes to the browser.
@@ -21,6 +21,58 @@ The Phoenix socket remains at `/socket` (WebSocket transport), using the **PMO**
 | `sync_error` / `deleted` | `{error: string}`. A temporary sync error leaves existing history alone. `deleted` is terminal for that window; stop sending and refresh the list. Join failure carries the same error object. |
 
 HTTP errors use `{error,message,details}`. Only `404 chat_session_not_found` means the session is missing. Other codes include `409 chat_archived` (read-only), `409 chat_conflict` (reconcile), `422 chat_invalid_request` / `chat_rejected`, `403 chat_forbidden`, `502 chat_unauthorized` (backend credential refused), `502 chat_unexpected_response`, `503 chat_not_configured` / `chat_unavailable`, and `504 chat_timeout`. A bare PMO `401` is the **PMO** actor authentication error, not a remote deletion.
+
+## Chat image upload application (RINTO-151)
+
+`POST /api/v1/chat/attachments/uploads` uses normal PMO actor authentication.
+Send `{ "filename": "example.png", "content_type": "image/png" }`; both fields are
+optional. Omit the declaration if the browser has no MIME type. Do not send a file
+or byte count to PMO.
+The `201` response has `Cache-Control: no-store` and the following `data` fields:
+
+- `res_key`, `uri`: an opaque stable resource key and `rinto://attachment/<res_key>`.
+  There is no suffix inferred from the filename. Do not reconstruct the reference
+  from the storage URL.
+- `upload`: `{method: "PUT", url, headers}`. PUT the raw `File` to this exact
+  URL with the returned headers, with no PMO auth header or credentials and no
+  multipart wrapper. PMO signs a recognized declared image type (PNG, JPEG, GIF,
+  WebP) or uses `application/octet-stream` when no recognized type is declared.
+  The declaration does not replace inspecting the actual format and dimensions.
+- `upload_expires_at`: credential expiry; an unsuccessful PUT may be retried at
+  the same key while it is valid. `bind_expires_at`: deadline for an unused
+  application, separate from credential expiry. On an expired application start
+  a new one and replace the local draft reference.
+
+The private bucket's browser-facing endpoint must allow `PUT` from the PMO frontend
+origin with the returned headers (CORS). The credential can replace the staging
+object until it expires, but cannot access the final key. An upload alone does not
+bind the resource or grant downloads. The browser can use a local `File` URL for
+its draft preview. Do not log the signed URL, include it in message text, or use a
+PMO-authenticated fetch wrapper for the PUT.
+
+### Sending and previewing a chat image
+
+1. Keep the generated `submission_id` and reference the draft attachment in the
+   existing message composer (`refs[].type = "attachment"`, `refs[].id = res_key`,
+   or a Markdown link/image whose destination is the returned stable URI). Only
+   the canonical `rinto://attachment/…` destination is sent to Multica.
+2. Send via `POST /api/v1/chat/sessions/:id/messages`; there is no separate bind call.
+   PMO verifies the actual image format and pixel dimensions and commits all new
+   attachments before calling Multica. A validation or binding error means PMO
+   did not call Multica. A rejection or timeout after binding preserves the
+   images, but is not a successful send. The `201` receipt, error responses and
+   explicit retry behavior are the same as for other messages. The same bound
+   resource key on a retry does not create another attachment.
+3. Reload via `GET /api/v1/attachments/:res_key/content` as before, including
+   historical bare UUIDs. No attachment status polling or upstream receipt is
+   needed. Browser and Agent reads do not get a download before binding.
+
+A private checked copy cannot be overwritten by a browser's staging credential.
+An unused application still expires; an expired staging record for an already
+bound image is removed without deleting the permanent object. Both behaviors
+use the existing attachment cleanup worker. The old multipart upload endpoint
+`POST /api/v1/attachments` has been removed; metadata and content GET URLs are
+unchanged.
 
 ## Actor directory cutover (RINTO-85)
 

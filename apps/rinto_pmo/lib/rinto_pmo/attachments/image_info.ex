@@ -12,6 +12,10 @@ defmodule RintoPMO.Attachments.ImageInfo do
 
   @png_signature <<0x89, "PNG\r\n", 0x1A, "\n">>
 
+  @doc "MIME types recognized for inline image previews."
+  @spec supported_mime_types() :: [String.t()]
+  def supported_mime_types, do: ~w(image/png image/jpeg image/gif image/webp)
+
   @doc """
   Reads format and dimensions out of `bytes`.
 
@@ -49,6 +53,73 @@ defmodule RintoPMO.Attachments.ImageInfo do
   end
 
   def inspect_bytes(bytes) when is_binary(bytes), do: {:error, :unsupported_image}
+
+  @doc "Inspects a private spool file without loading an unbounded upload into memory."
+  @spec inspect_file(Path.t()) :: {:ok, t()} | {:error, term()}
+  def inspect_file(path) do
+    case File.open(path, [:read, :binary, :raw], &inspect_io/1) do
+      {:ok, result} -> result
+      {:error, reason} -> {:error, {:file, reason}}
+    end
+  end
+
+  defp inspect_io(file) do
+    case :file.read(file, 30) do
+      {:ok, <<0xFF, 0xD8, _::binary>>} ->
+        with {:ok, 2} <- :file.position(file, 2), do: jpeg_file(file)
+
+      {:ok, bytes} ->
+        inspect_bytes(bytes)
+
+      :eof ->
+        {:error, :unsupported_image}
+
+      {:error, reason} ->
+        {:error, {:file, reason}}
+    end
+  end
+
+  # The frame can follow arbitrarily many JPEG segments; seek over those
+  # segments in the same immutable spool file rather than imposing a prefix limit.
+  defp jpeg_file(file) do
+    case :file.read(file, 2) do
+      {:ok, <<0xFF, 0xFF>>} ->
+        with {:ok, _pos} <- :file.position(file, {:cur, -1}), do: jpeg_file(file)
+
+      {:ok, <<0xFF, marker>>}
+      when marker in 0xC0..0xCF and marker not in [0xC4, 0xC8, 0xCC] ->
+        jpeg_file_frame(file)
+
+      {:ok, <<0xFF, marker>>} when marker in 0xD0..0xD9 or marker == 0x01 ->
+        jpeg_file(file)
+
+      {:ok, <<0xFF, marker>>} when marker != 0xDA ->
+        skip_jpeg_file_segment(file)
+
+      _ ->
+        {:error, :corrupt_image}
+    end
+  end
+
+  defp jpeg_file_frame(file) do
+    case :file.read(file, 7) do
+      {:ok, <<_length::16, _precision, height::16, width::16>>}
+      when width > 0 and height > 0 ->
+        {:ok, %{mime_type: "image/jpeg", width: width, height: height}}
+
+      _ ->
+        {:error, :corrupt_image}
+    end
+  end
+
+  defp skip_jpeg_file_segment(file) do
+    with {:ok, <<length::16>>} when length >= 2 <- :file.read(file, 2),
+         {:ok, _pos} <- :file.position(file, {:cur, length - 2}) do
+      jpeg_file(file)
+    else
+      _ -> {:error, :corrupt_image}
+    end
+  end
 
   # A JPEG's dimensions live in a start-of-frame segment sitting an arbitrary
   # number of variable-length segments into the file, so the chain has to be
