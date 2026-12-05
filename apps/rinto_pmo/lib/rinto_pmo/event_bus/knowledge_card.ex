@@ -11,6 +11,27 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     {"skill.updated", "edited"} => :skill_confirm
   }
 
+  def render(
+        %{
+          type: "fact." <> _ = type,
+          payload: %{"resource_id" => id, "change" => change} = payload
+        },
+        _delivery
+      )
+      when type in @types do
+    elements = [%{tag: "div", text: text("事实 #{id} · #{change}")}]
+    revision = payload["revision_id"] || get_in(payload, ["confirmation", "revision_id"])
+
+    elements =
+      if is_binary(revision) do
+        elements ++ [fact_snapshot(payload, revision)] ++ fact_link(id, revision)
+      else
+        elements
+      end
+
+    {:ok, %{header: %{title: text(type), template: "blue"}, elements: elements}}
+  end
+
   def render(%{type: type, payload: %{"resource_id" => id, "change" => change}} = event, delivery)
       when type in @types do
     card = %{
@@ -37,6 +58,7 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
 
   def render(_event, _delivery), do: {:error, :unknown_type}
 
+  # Retain receipt validation for callbacks from Fact cards already delivered.
   def action(%{
         type: type,
         payload: %{"resource_id" => id, "change" => change, "confirmation" => version}
@@ -50,6 +72,42 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
   end
 
   def action(_event), do: :none
+
+  defp fact_snapshot(payload, revision) do
+    lines =
+      ["事件所指修订：#{revision}"] ++
+        occurrence_pointer(payload, "base_revision_id", "基准修订") ++
+        occurrence_pointer(payload, "current_revision_id", "正式版") ++
+        occurrence_pointer(payload, "pending_revision_id", "应审版") ++
+        ["以上为事件发生时的记录，打开可查看最新审批状态。"]
+
+    %{tag: "div", text: text(Enum.join(lines, "\n"))}
+  end
+
+  defp occurrence_pointer(payload, key, label) do
+    case Map.fetch(payload, key) do
+      {:ok, value} when is_binary(value) or is_nil(value) -> ["当时#{label}：#{value || "无"}"]
+      _ -> []
+    end
+  end
+
+  defp fact_link(id, revision) do
+    case Application.get_env(:rinto_pmo, :reference_origin) do
+      %URI{} = origin ->
+        query = URI.encode_query([{"fact", id}, {"review", revision}])
+        url = URI.to_string(%{origin | path: "/facts", query: query})
+
+        [
+          %{
+            tag: "action",
+            actions: [%{tag: "button", type: "primary", text: text("查看修订状态"), url: url}]
+          }
+        ]
+
+      nil ->
+        []
+    end
+  end
 
   defp text(content), do: %{tag: "plain_text", content: content}
 
