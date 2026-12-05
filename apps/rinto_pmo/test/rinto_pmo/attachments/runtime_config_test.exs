@@ -1,9 +1,12 @@
 defmodule RintoPMO.Attachments.RuntimeConfigTest do
   use ExUnit.Case, async: false
 
+  alias RintoPMO.Attachments
   alias RintoPMO.Attachments.Storage
 
   @runtime Path.expand("../../../../../config/runtime.exs", __DIR__)
+  @upload_ttl "RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS"
+  @bind_ttl "RINTO_ATTACHMENT_BIND_TTL_SECONDS"
 
   setup do
     env = %{
@@ -22,8 +25,10 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
       "RINTO_INBOUND_WEBHOOK_ORIGIN" => ""
     }
 
-    previous = Map.new(Map.keys(env), &{&1, System.get_env(&1)})
+    previous = Map.new([@upload_ttl, @bind_ttl | Map.keys(env)], &{&1, System.get_env(&1)})
     System.put_env(env)
+    System.delete_env(@upload_ttl)
+    System.delete_env(@bind_ttl)
 
     on_exit(fn ->
       Enum.each(previous, fn
@@ -84,10 +89,37 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
     assert settings(:dev)[:download_endpoint] == "http://s3:9090"
   end
 
-  defp settings(env) do
+  test "loads the attachment deadline defaults and runtime overrides" do
+    assert settings(:test, Attachments) == [upload_expires_in: 600, bind_expires_in: 86_400]
+
+    System.put_env(%{@upload_ttl => "90", @bind_ttl => "90"})
+    assert settings(:test, Attachments) == [upload_expires_in: 90, bind_expires_in: 90]
+  end
+
+  test "fails configuration on invalid deadline values before the application starts" do
+    for variable <- [@upload_ttl, @bind_ttl], value <- ["", "0", "-1", "2.5", "600s"] do
+      System.put_env(variable, value)
+
+      assert_raise RuntimeError, "#{variable} must be a positive integer in seconds", fn ->
+        settings(:test, Attachments)
+      end
+
+      System.delete_env(variable)
+    end
+  end
+
+  test "fails configuration when binding would expire before upload" do
+    System.put_env(%{@upload_ttl => "91", @bind_ttl => "90"})
+
+    assert_raise RuntimeError, ~r/RINTO_ATTACHMENT_BIND_TTL_SECONDS must be at least/, fn ->
+      settings(:test, Attachments)
+    end
+  end
+
+  defp settings(env, module \\ Storage) do
     @runtime
     |> Config.Reader.read!(env: env)
     |> Keyword.fetch!(:rinto_pmo)
-    |> Keyword.fetch!(Storage)
+    |> Keyword.fetch!(module)
   end
 end

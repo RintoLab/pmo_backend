@@ -59,6 +59,7 @@ defmodule RintoPMO.References.Resolver do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Attachments.Attachment
+  alias RintoPMO.Attachments.Key, as: AttachmentKey
   alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
@@ -145,28 +146,29 @@ defmodule RintoPMO.References.Resolver do
   in its place would let a write test pass over references that were never
   checked.
   """
-  @spec validate(term()) :: :ok | {:error, [String.t()]}
-  def validate(""), do: :ok
+  @spec validate(term(), [String.t()]) :: :ok | {:error, [String.t()]}
+  def validate(text, excluded_types \\ [])
+  def validate("", _excluded_types), do: :ok
 
   # Anything that is not text has no references in it, and is refused further
   # along by whatever was going to store it. Deciding here that a number is an
   # invalid body would move a validation into the wrong module and answer with
   # the wrong error.
-  def validate(text) when not is_binary(text), do: :ok
+  def validate(text, _excluded_types) when not is_binary(text), do: :ok
 
-  def validate(text) do
+  def validate(text, excluded_types) do
     case References.extract(text) do
-      {:ok, found} -> refuse_absent(found)
+      {:ok, found} -> refuse_absent(found, excluded_types)
       # A body the Markdown parser cannot read has no references to check, and
       # is refused further along by whatever was going to store it.
       {:error, _reason} -> :ok
     end
   end
 
-  defp refuse_absent(found) do
+  defp refuse_absent(found, excluded_types) do
     found
     |> Enum.map(& &1.reference)
-    |> Enum.filter(&References.linkable?/1)
+    |> Enum.filter(&(References.linkable?(&1) and &1.type not in excluded_types))
     |> Enum.uniq()
     |> missing()
     |> case do
@@ -391,12 +393,15 @@ defmodule RintoPMO.References.Resolver do
     end)
   end
 
-  defp load("attachment", ids) do
+  defp load("attachment", keys) do
+    ids = Enum.map(keys, &AttachmentKey.id/1)
+
     Attachment
     |> where([attachment], attachment.id in ^ids)
     |> Repo.all()
     |> Map.new(fn attachment ->
-      {attachment.id, projection(%{title: attachment.filename, subtitle: attachment.mime_type})}
+      {AttachmentKey.from_record(attachment),
+       projection(%{title: attachment.filename, subtitle: attachment.mime_type})}
     end)
   end
 

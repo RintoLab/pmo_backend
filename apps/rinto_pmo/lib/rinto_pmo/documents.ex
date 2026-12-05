@@ -110,10 +110,11 @@ defmodule RintoPMO.Documents do
   def create_document(attrs) do
     attrs = Web.normalize_fields(attrs, [:markdown, :change_summary])
 
-    with :ok <- Guard.check(attr(attrs, :markdown, nil)) do
-      Repo.transact(&create_document_record(&1, attrs))
-    end
-    |> unwrap_error()
+    Guard.save(
+      Guard.prose(attrs, [:markdown]),
+      Guard.prose(attrs, [:change_summary]),
+      &create_document_record(&1, attrs)
+    )
   end
 
   defp create_document_record(repo, attrs) do
@@ -157,7 +158,7 @@ defmodule RintoPMO.Documents do
   @impl true
   def preview_blocks(markdown) when is_binary(markdown) do
     markdown = Web.normalize(markdown)
-    with :ok <- Guard.check(markdown), do: Markdown.split(markdown)
+    with :ok <- Guard.check_preview(markdown), do: Markdown.split(markdown)
   end
 
   @doc """
@@ -339,9 +340,7 @@ defmodule RintoPMO.Documents do
       |> update_attr(:block_ops, &normalize_op_contents/1)
       |> Web.normalize_fields([:change_summary])
 
-    with :ok <- Guard.check_all(block_op_contents(attrs)) do
-      insert_new_revision(document, attrs)
-    end
+    insert_new_revision(document, attrs)
     |> unwrap_error()
   end
 
@@ -354,17 +353,14 @@ defmodule RintoPMO.Documents do
 
   defp normalize_op_contents(other), do: other
 
-  # Every body a revision carries, checked before any of it is written: a
-  # caller told about the first bad address would fix it and be refused again
-  # for the second.
-  defp block_op_contents(attrs) do
-    attrs
-    |> attr(:block_ops, [])
-    |> List.wrap()
-    |> Enum.map(fn
-      operation when is_map(operation) -> attr(operation, :content, nil)
-      _other -> nil
-    end)
+  # Compare what will actually be stored, not intermediate operations that
+  # might add and then remove an attachment before the revision is saved.
+  defp changed_block_bodies(previous, entries) do
+    old = Map.new(previous, &{&1.block_id, &1.content})
+
+    for %{block_id: id, content: current} <- entries,
+        current != old[id],
+        do: {old[id], current}
   end
 
   defp insert_new_revision(%Document{} = document, attrs) do
@@ -460,11 +456,8 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def propose_block(%Document{} = document, attrs) do
-    attrs = Web.normalize_fields(attrs, [:content])
-
-    with :ok <- Guard.check(attr(attrs, :content, nil)) do
-      propose(document, attrs, &block_intent/3)
-    end
+    attrs = Web.normalize_fields(attrs, [:content, :change_summary])
+    propose(document, attrs, &block_intent/3, &block_prose/2)
   end
 
   @doc """
@@ -478,8 +471,10 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def propose_title(%Document{} = document, attrs) do
+    attrs = Web.normalize_fields(attrs, [:change_summary])
+
     with :ok <- Guard.check(attr(attrs, :content, nil)) do
-      propose(document, attrs, &title_intent/3)
+      propose(document, attrs, &title_intent/3, fn _base, _attrs -> [] end)
     end
   end
 
@@ -502,14 +497,11 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def propose_document(%Document{} = document, attrs) do
-    attrs = Web.normalize_fields(attrs, [:content])
-
-    with :ok <- Guard.check(attr(attrs, :content, nil)) do
-      propose(document, attrs, &document_intent/3)
-    end
+    attrs = Web.normalize_fields(attrs, [:content, :change_summary])
+    propose(document, attrs, &document_intent/3, &document_prose/2)
   end
 
-  defp propose(%Document{} = document, attrs, intent) do
+  defp propose(%Document{} = document, attrs, intent, bodies) do
     Repo.transact(fn repo ->
       locked_document =
         Document
@@ -519,12 +511,31 @@ defmodule RintoPMO.Documents do
 
       with {:ok, author_id} <- proposal_author(attrs),
            {:ok, base} <- fetch_base_revision(repo, locked_document, attrs),
+           :ok <-
+             Guard.bind_and_check(
+               repo,
+               bodies.(base, attrs),
+               Guard.prose(attrs, [:change_summary])
+             ),
            {:ok, wanted} <- intent.(base, author_id, attrs),
            {:ok, proposals} <- insert_intents(repo, locked_document, base, attrs, wanted) do
         {:ok, proposed_result(repo, locked_document, proposals, [])}
       end
     end)
     |> unwrap_error()
+  end
+
+  defp block_prose(base, attrs) do
+    id = attr(attrs, :block_id, nil)
+
+    previous =
+      Enum.find_value(base.blocks, fn block -> if block.block_id == id, do: block.content end)
+
+    [{previous, attr(attrs, :content, nil)}]
+  end
+
+  defp document_prose(base, attrs) do
+    [{Enum.map(base.blocks, & &1.content), attr(attrs, :content, nil)}]
   end
 
   defp block_intent(%DocumentRevision{} = base, actor_id, attrs) do
@@ -786,12 +797,13 @@ defmodule RintoPMO.Documents do
 
       revision = latest_revision!(repo, locked_document, preload_blocks?: true)
 
+      reason = Web.normalize(reason)
+
       with {:ok, proposal} <- fetch_proposal(repo, locked_document, proposal_id, lock?: true),
            :ok <- ensure_live(proposal),
+           :ok <- Guard.bind_and_check(repo, [], [reason]),
            {:ok, rejected} <-
-             decide_one(repo, proposal, :rejected, actor_id, DateTime.utc_now(),
-               reason: Web.normalize(reason)
-             ) do
+             decide_one(repo, proposal, :rejected, actor_id, DateTime.utc_now(), reason: reason) do
         {:ok, describe(repo, locked_document, rejected, revision)}
       end
     end)
@@ -1093,16 +1105,27 @@ defmodule RintoPMO.Documents do
       true ->
         case BlockOps.apply(parent.blocks, attr(attrs, :block_ops, [])) do
           {:ok, block_entries} ->
-            supersede(repo, parent)
-
-            changeset
-            |> put_block_snapshots(block_entries, parent.blocks)
-            |> repo.insert()
-            |> index_revision(repo, parent)
+            bind_and_insert_revision(repo, parent, changeset, block_entries, attrs)
 
           {:error, code, details} ->
             {:error, {code, details}}
         end
+    end
+  end
+
+  defp bind_and_insert_revision(repo, parent, changeset, entries, attrs) do
+    with :ok <-
+           Guard.bind_and_check(
+             repo,
+             changed_block_bodies(parent.blocks, entries),
+             Guard.prose(attrs, [:change_summary])
+           ) do
+      supersede(repo, parent)
+
+      changeset
+      |> put_block_snapshots(entries, parent.blocks)
+      |> repo.insert()
+      |> index_revision(repo, parent)
     end
   end
 
@@ -1584,7 +1607,8 @@ defmodule RintoPMO.Documents do
          :ok <- ensure_all_live(selected),
          :ok <- ensure_selection_compatible(selected),
          {:ok, applying, satisfied} <-
-           partition_selection(repo, locked_document, selected, parent, current) do
+           partition_selection(repo, locked_document, selected, parent, current),
+         :ok <- Guard.bind_and_check(repo, [], [Web.normalize(attr(attrs, :change_summary, nil))]) do
       publish(repo, locked_document, parent, current, attrs, applying, satisfied)
     end
   end

@@ -1,14 +1,10 @@
 defmodule RintoPMO.Attachments.Attachment do
   @moduledoc """
-  Metadata for one uploaded image. The bytes live in S3 via
-  `RintoPMO.Attachments.Storage`; this row is the handle.
+  Metadata for a bound object in private S3.
 
-  Every field except `filename` is derived from the bytes rather than from the
-  request, so nothing here can be asserted by a client.
-
-  `last_used_at` is not cast: it is stamped by
-  `RintoPMO.Attachments.touch_attachments/1` when a reference is actually
-  expanded into a prompt, never by a caller claiming the image was used.
+  Server-validated image uploads carry dimensions and a SHA-256 checksum.
+  Direct uploads carry their declared MIME type and measured byte size, but
+  no dimensions or checksum; their declared type is not trusted for serving.
 
   ## No embedding
 
@@ -32,6 +28,7 @@ defmodule RintoPMO.Attachments.Attachment do
 
   schema "attachments" do
     field :filename, :string
+    field :extension, :string
     field :mime_type, :string
     field :byte_size, :integer
     field :width, :integer

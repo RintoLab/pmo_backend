@@ -18,7 +18,7 @@ defmodule RintoPMO.Projects do
   use RintoPMO, :context
 
   alias RintoPMO.Projects.Project
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
 
   @default_slug "personal"
 
@@ -95,10 +95,11 @@ defmodule RintoPMO.Projects do
   """
   @impl true
   def create_project(attrs) do
-    attrs
-    |> Web.normalize_fields([:description])
-    |> Project.create_changeset()
-    |> Repo.insert()
+    attrs = Web.normalize_fields(attrs, [:description])
+
+    Guard.save([], Guard.prose(attrs, [:description]), fn repo ->
+      attrs |> Project.create_changeset() |> repo.insert()
+    end)
   end
 
   @doc """
@@ -110,9 +111,11 @@ defmodule RintoPMO.Projects do
   """
   @impl true
   def update_project(%Project{} = project, attrs) do
-    project
-    |> Project.update_changeset(Web.normalize_fields(attrs, [:description]))
-    |> Repo.update()
+    attrs = Web.normalize_fields(attrs, [:description])
+
+    Guard.save([], Guard.prose(attrs, [:description], project), fn repo ->
+      project |> Project.update_changeset(attrs) |> repo.update()
+    end)
   end
 
   @doc """

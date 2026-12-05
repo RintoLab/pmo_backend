@@ -227,6 +227,7 @@ config :rinto_pmo, Oban,
        {"12 * * * *", RintoPMO.PublishWebhooks.MaintenanceWorker},
        {"* * * * *", RintoPMO.Notify.RecoveryWorker},
        {"53 3 * * *", RintoPMO.Notify.PruneWorker},
+       {"38 3 * * *", RintoPMO.Attachments.CleanupWorker},
        # Daily, because the State Council amends its announcements: a year read
        # once in January keeps whatever it happened to catch. Early morning so
        # a change lands before anybody looks at a week.

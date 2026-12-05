@@ -1,0 +1,566 @@
+defmodule RintoPMO.Attachments.LifecycleTest do
+  use RintoPMO.DataCase, async: false
+
+  alias Ecto.Adapters.SQL
+  alias Ecto.Adapters.SQL.Sandbox
+  alias RintoPMO.Actors.Actor
+  alias RintoPMO.Attachments
+  alias RintoPMO.Attachments.{Attachment, CleanupWorker, Key, Storage, Upload}
+  alias RintoPMO.Documents
+  alias RintoPMO.Documents.Document
+  alias RintoPMO.Links
+  alias RintoPMO.References
+  alias RintoPMO.References.Resolver
+  alias RintoPMO.Reviews
+
+  @pdf "%PDF-1.7 example"
+
+  setup do
+    objects = start_supervised!({Agent, fn -> %{} end})
+    Req.Test.stub(Storage, &object_request(&1, objects))
+    %{objects: objects}
+  end
+
+  test "registers before upload and signs an exact, size-limited staging POST" do
+    actor = insert(:actor)
+    type = ~s(text/plain; charset="utf-8")
+
+    assert {:ok, application} =
+             Attachments.prepare_upload(%{
+               actor_id: actor.id,
+               content_type: type,
+               filename: "notes.txt"
+             })
+
+    %{res_key: key, uri: uri, upload: grant} = application
+    id = Key.id(key)
+    assert key == id <> ".txt"
+    assert uri == "rinto://attachment/#{key}"
+
+    assert %Upload{actor_id: actor_id, content_type: ^type, filename: "notes.txt"} =
+             Repo.get!(Upload, id)
+
+    assert actor_id == actor.id
+    assert Repo.get!(Upload, id).bind_expires_at == application.bind_expires_at
+    refute Repo.get(Attachment, id)
+    assert {:error, :not_found} = Attachments.download_url(uri)
+    assert Repo.get(Upload, id)
+    assert DateTime.before?(application.upload_expires_at, application.bind_expires_at)
+
+    assert %{method: "POST", url: "https://download.example.test/test-bucket", fields: fields} =
+             grant
+
+    assert fields["key"] == "attachment-uploads/#{key}"
+    assert fields["Content-Type"] == type
+
+    policy = fields["Policy"] |> Base.decode64!() |> JSON.decode!()
+    assert %{"expiration" => expiry, "conditions" => conditions} = policy
+    assert expiry == DateTime.to_iso8601(application.upload_expires_at)
+    assert %{"bucket" => "test-bucket"} in conditions
+    assert %{"key" => fields["key"]} in conditions
+    assert %{"Content-Type" => type} in conditions
+    assert ["content-length-range", 1, Attachments.max_bytes()] in conditions
+    assert byte_size(fields["X-Amz-Signature"]) == 64
+    refute Map.has_key?(fields, "secret_access_key")
+  end
+
+  test "chooses the key suffix from MIME, not the filename, and rejects key aliases", %{
+    objects: objects
+  } do
+    actor = insert(:actor)
+    project = insert(:project)
+
+    assert {:ok, upload} =
+             Attachments.prepare_upload(%{
+               actor_id: actor.id,
+               content_type: "application/pdf",
+               filename: "photo.png"
+             })
+
+    assert {:ok, {id, "pdf"}} = Key.parse(upload.res_key)
+    assert Repo.get!(Upload, id).filename == "photo.png"
+
+    bare = "rinto://attachment/#{id}"
+    wrong = bare <> ".png"
+    stage(objects, upload)
+
+    assert {:error, :unresolvable_references, %{reason: :attachment_not_found, uris: [^wrong]}} =
+             create_document(actor, project, "[file](#{wrong})")
+
+    assert {:ok, _document} = create_document(actor, project, "[file](#{upload.uri})")
+    assert {:ok, _, 300} = Attachments.download_url(upload.uri)
+    assert %Attachment{id: ^id} = Attachments.get_attachment!(upload.res_key)
+    assert %Attachment{id: ^id} = Attachments.get_attachment!(id)
+    assert_raise Ecto.NoResultsError, fn -> Attachments.get_attachment!(id <> ".png") end
+    assert {:error, :not_found} = Attachments.download_url(bare)
+    assert {:error, :not_found} = Attachments.download_url(wrong)
+    assert :ok = Resolver.validate("[file](#{upload.uri})")
+    assert {:error, [^wrong]} = Resolver.validate("[file](#{wrong})")
+  end
+
+  test "persists keys exactly as mapped, or as a bare UUID when MIME has no mapping", %{
+    objects: objects
+  } do
+    actor = insert(:actor)
+    project = insert(:project)
+
+    for {type, extension} <- [
+          {"application/vnd.api+json", "json-api"},
+          {"application/json-patch+json", "json-patch"},
+          {"application/octet-stream", "bin"},
+          {"application/x-rinto-unknown", nil}
+        ] do
+      upload = application(actor, type)
+      id = Key.id(upload.res_key)
+      expected_key = if extension, do: id <> "." <> extension, else: id
+      assert upload.res_key == expected_key
+      assert upload.uri == "rinto://attachment/#{expected_key}"
+      assert upload.upload.fields["key"] == "attachment-uploads/#{expected_key}"
+      assert %Upload{extension: ^extension} = Repo.get!(Upload, id)
+
+      stage(objects, upload, "file", type)
+
+      assert {:ok, _document} = create_document(actor, project, "[file](#{upload.uri})")
+      assert %Attachment{extension: ^extension} = Repo.get!(Attachment, id)
+      assert {:ok, signed_get, 300} = Attachments.download_url(upload.uri)
+      assert URI.parse(signed_get).path == "/test-bucket/attachments/#{expected_key}"
+      assert %Attachment{id: ^id} = Attachments.get_attachment!(expected_key)
+    end
+  end
+
+  test "rejects invalid MIME parameters and invalid actors without creating applications" do
+    actor = insert(:actor)
+
+    for type <- [
+          "text",
+          "image/png; option",
+          "text/plain; foo=bar\r\nx: evil",
+          "text/plain; t=\"unterminated"
+        ] do
+      assert {:error, changeset} =
+               Attachments.prepare_upload(%{actor_id: actor.id, content_type: type})
+
+      assert %{content_type: [_ | _]} = errors_on(changeset)
+    end
+
+    assert {:error, :bad_request, _} =
+             Attachments.prepare_upload(%{content_type: "application/octet-stream"})
+
+    assert {:error, fields} =
+             Attachments.prepare_upload(%{
+               actor_id: UUIDv7.generate(),
+               content_type: "application/pdf"
+             })
+
+    assert %{actor_id: [_ | _]} = errors_on(fields)
+    assert Repo.aggregate(Upload, :count) == 0
+  end
+
+  test "binds links and image nodes, preserves the old revision, and isolates old upload writes",
+       %{objects: objects} do
+    actor = insert(:actor)
+    link = application(actor)
+    image = application(actor, "image/svg+xml")
+    stage(objects, link)
+    stage(objects, image, "<svg/>", "image/svg+xml")
+
+    project = insert(:project)
+    markdown = "[file](#{link.uri})\n\n![image](#{image.uri})"
+    assert {:ok, doc} = create_document(actor, project, markdown)
+    assert Repo.get!(Attachment, Key.id(link.res_key)).byte_size == byte_size(@pdf)
+
+    assert %Attachment{width: nil, height: nil, checksum: nil} =
+             Repo.get!(Attachment, Key.id(image.res_key))
+
+    refute Repo.get(Upload, Key.id(link.res_key))
+    refute Repo.get(Upload, Key.id(image.res_key))
+
+    # A still-valid (or delayed) POST can only replace the staging object.
+    stage(objects, link, "changed")
+    assert {:ok, @pdf} = Attachments.read_attachment(Repo.get!(Attachment, Key.id(link.res_key)))
+    assert {:ok, url, 300} = Attachments.download_url(image.uri)
+    params = url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+    assert params["response-content-disposition"] == "attachment"
+    assert params["response-content-type"] == "application/octet-stream"
+    assert params["X-Amz-Expires"] == "300"
+    assert {:error, :bad_request, _} = Attachments.download_url("rinto://document/#{doc.id}")
+
+    assert {:ok, _another} = create_document(actor, project, "[same file](#{link.uri})")
+    {:ok, image_reference} = References.parse(image.uri)
+    assert [_] = Links.backlinks(image_reference)
+    [%{block_id: block_id}] = doc.latest_revision.blocks
+
+    assert {:ok, _revision} =
+             Documents.create_revision(doc, %{
+               actor_id: actor.id,
+               base_revision_id: doc.latest_revision.id,
+               block_ops: [
+                 %{op: "update", actor_id: actor.id, block_id: block_id, content: "new text"}
+               ]
+             })
+
+    old = Documents.get_revision!(doc, doc.latest_revision.id)
+    assert [%{content: old_markdown}] = old.blocks
+    assert old_markdown =~ image.uri
+    assert Links.backlinks(image_reference) == []
+    assert :ok = Attachments.cleanup_expired(DateTime.add(image.bind_expires_at, 1))
+    assert {:ok, _, 300} = Attachments.download_url(image.uri)
+
+    assert {:ok, "<svg/>"} =
+             Attachments.read_attachment(Repo.get!(Attachment, Key.id(image.res_key)))
+  end
+
+  test "refuses missing, wrong or oversized objects; preview and failures never publish", %{
+    objects: objects
+  } do
+    actor = insert(:actor)
+    project = insert(:project)
+    upload = application(actor)
+    markdown = "![image](#{upload.uri})"
+
+    assert {:ok, [_]} = Documents.preview_blocks(markdown)
+
+    assert {:error, :unresolvable_references, %{reason: :object_missing}} =
+             create_document(actor, project, markdown)
+
+    stage(objects, upload, @pdf, "image/jpeg")
+
+    assert {:error, :unresolvable_references, %{reason: :content_type_mismatch}} =
+             create_document(actor, project, markdown)
+
+    stage(objects, upload, :binary.copy("x", Attachments.max_bytes() + 1))
+
+    assert {:error, :unresolvable_references, %{reason: :object_too_large}} =
+             create_document(actor, project, markdown)
+
+    stage(objects, upload)
+    Req.Test.expect(Storage, &object_request(&1, objects))
+
+    Req.Test.expect(Storage, fn conn ->
+      assert conn.method == "PUT"
+      Plug.Conn.send_resp(conn, 200, "<Error><Code>InternalError</Code></Error>")
+    end)
+
+    assert {:error, :unresolvable_references, %{reason: :storage_failed}} =
+             create_document(actor, project, markdown)
+
+    assert {:error, %Ecto.Changeset{}} = create_document(actor, project, markdown, "")
+    assert Repo.aggregate(Document, :count) == 0
+    assert Repo.get(Upload, Key.id(upload.res_key))
+    refute Repo.get(Attachment, Key.id(upload.res_key))
+    assert {:error, :not_found} = Attachments.download_url(upload.uri)
+
+    stage(objects, upload, "another file")
+
+    assert {:error, :unresolvable_references, %{reason: :object_changed}} =
+             create_document(actor, project, markdown)
+
+    stage(objects, upload)
+    assert {:ok, _doc} = create_document(actor, project, markdown)
+  end
+
+  test "a document edit may keep or remove a dangling legacy attachment, but cannot reintroduce it" do
+    actor = insert(:actor)
+    project = insert(:project)
+    old = insert(:attachment)
+    old_uri = "rinto://attachment/#{old.id}"
+    markdown = "![old image](#{old_uri})"
+    assert {:ok, doc} = create_document(actor, project, markdown)
+    Repo.delete!(old)
+
+    assert {:ok, _proposal} =
+             Documents.propose_block(doc, %{
+               agent_id: insert(:multica_agent).id,
+               base_revision_id: doc.latest_revision.id,
+               block_id: hd(doc.latest_revision.blocks).block_id,
+               content: "fixed typo\n\n" <> markdown
+             })
+
+    assert {:ok, retained} = revise(doc, doc.latest_revision, actor, "fixed typo\n\n" <> markdown)
+    assert {:ok, removed} = revise(doc, retained, actor, "removed the old link")
+
+    assert {:error, :unresolvable_references, %{reason: :attachment_not_found, uris: [^old_uri]}} =
+             revise(doc, removed, actor, markdown)
+  end
+
+  test "a draft edit does not recheck an attachment URI already in the saved body" do
+    attachment = insert(:attachment)
+    {:ok, review} = Reviews.create_review(%{title: "drafts"})
+    markdown = "[old file](rinto://attachment/#{attachment.id})"
+    {:ok, draft} = Reviews.create_document(review.id, %{title: "first", markdown: markdown})
+    Repo.delete!(attachment)
+
+    assert {:ok, _draft} =
+             Reviews.update_document(review.id, draft.id, %{
+               markdown: markdown <> " — corrected",
+               base_version: draft.version
+             })
+
+    assert {:error, :unresolvable_references, _details} =
+             Reviews.create_document(review.id, %{title: "new draft", markdown: markdown})
+  end
+
+  test "draft book snapshot and rejected stale save follow the same binding boundary", %{
+    objects: objects
+  } do
+    actor = insert(:actor)
+    upload = application(actor)
+    stage(objects, upload)
+    {:ok, review} = Reviews.create_review(%{title: "drafts"})
+    {:ok, draft} = Reviews.create_document(review.id, %{title: "first", markdown: "draft"})
+    markdown = "[file](#{upload.uri})"
+
+    assert {:error, :stale_review_document} =
+             Reviews.update_document(review.id, draft.id, %{
+               markdown: markdown,
+               base_version: draft.version + 1
+             })
+
+    refute Repo.get(Attachment, Key.id(upload.res_key))
+
+    assert {:ok, updated} =
+             Reviews.update_document(review.id, draft.id, %{
+               markdown: markdown,
+               base_version: draft.version
+             })
+
+    assert Repo.get!(Attachment, Key.id(upload.res_key)).filename == "example"
+    assert updated.markdown == markdown
+    revisions = Reviews.list_revisions(review.id, draft.id)
+    assert length(revisions) == 2
+  end
+
+  test "daily worker rejects expired saves, removes only expired applications and retries S3 failure",
+       %{objects: objects} do
+    actor = insert(:actor)
+    project = insert(:project)
+    empty = application(actor)
+    uploaded = application(actor)
+    fresh = application(actor)
+    bound = application(actor)
+    stage(objects, uploaded)
+    stage(objects, fresh)
+    stage(objects, bound)
+    assert {:ok, _} = create_document(actor, project, "[bound](#{bound.uri})")
+
+    cutoff = DateTime.utc_now()
+    expire(empty, cutoff)
+    expire(uploaded, cutoff)
+
+    assert {:error, :unresolvable_references, %{reason: :binding_expired}} =
+             create_document(actor, project, "[late](#{uploaded.uri})")
+
+    # The first deletion succeeds; the second loses its storage connection.
+    # The whole pending record must survive for retry.
+    fail = start_supervised!({Agent, fn -> true end}, id: :delete_flag)
+
+    Req.Test.stub(Storage, fn conn ->
+      if conn.method == "DELETE" and
+           conn.path_info == ["test-bucket", "attachments", uploaded.res_key] and
+           Agent.get_and_update(fail, &{&1, false}) do
+        Plug.Conn.send_resp(conn, 503, "")
+      else
+        object_request(conn, objects)
+      end
+    end)
+
+    assert {:error, {:attachment_cleanup_failed, 1}} = CleanupWorker.perform(%Oban.Job{})
+    refute Repo.get(Upload, Key.id(empty.res_key))
+    assert Repo.get(Upload, Key.id(uploaded.res_key))
+    assert :ok = CleanupWorker.perform(%Oban.Job{})
+    assert :ok = CleanupWorker.perform(%Oban.Job{})
+    assert Enum.map(Repo.all(Upload), & &1.id) == [Key.id(fresh.res_key)]
+    refute object(objects, "attachment-uploads", uploaded.res_key)
+    assert object(objects, "attachments", bound.res_key)
+    assert object(objects, "attachment-uploads", fresh.res_key)
+    assert {:error, :not_found} = Attachments.download_url(uploaded.uri)
+  end
+
+  test "concurrent cleanup waits for the binding transaction, then leaves committed bytes alone",
+       %{objects: objects} do
+    {actor, upload} =
+      Sandbox.unboxed_run(Repo, fn ->
+        actor = insert(:actor)
+        {actor, application(actor)}
+      end)
+
+    on_exit(fn ->
+      Sandbox.unboxed_run(Repo, fn ->
+        Repo.delete_all(from a in Attachment, where: a.id == ^Key.id(upload.res_key))
+        Repo.delete_all(from u in Upload, where: u.id == ^Key.id(upload.res_key))
+        Repo.delete_all(from a in Actor, where: a.id == ^actor.id)
+      end)
+    end)
+
+    stage(objects, upload)
+    owner = self()
+
+    binder =
+      Task.async(fn ->
+        receive do
+          :bind ->
+            Sandbox.unboxed_run(Repo, fn ->
+              Repo.transact(fn repo ->
+                :ok = Attachments.bind_references(repo, ["[file](#{upload.uri})"])
+                send(owner, :pending_commit)
+
+                receive do
+                  :commit -> {:ok, :bound}
+                end
+              end)
+            end)
+        end
+      end)
+
+    Req.Test.allow(Storage, owner, binder.pid)
+    send(binder.pid, :bind)
+    assert_receive :pending_commit, 3_000
+
+    cleaner =
+      Task.async(fn ->
+        receive do
+          :clean ->
+            Sandbox.unboxed_run(Repo, fn ->
+              %{rows: [[backend]]} = SQL.query!(Repo, "SELECT pg_backend_pid()")
+              send(owner, {:cleaner_backend, backend})
+              Attachments.cleanup_expired(DateTime.add(upload.bind_expires_at, 1))
+            end)
+        end
+      end)
+
+    Req.Test.allow(Storage, owner, cleaner.pid)
+    send(cleaner.pid, :clean)
+    assert_receive {:cleaner_backend, backend}, 2_000
+    assert_waiting(backend, System.monotonic_time(:millisecond) + 2_000)
+    send(binder.pid, :commit)
+
+    assert {:ok, :bound} = Task.await(binder)
+    assert :ok = Task.await(cleaner)
+    assert object(objects, "attachments", upload.res_key)
+
+    assert {:ok, _, 300} =
+             Sandbox.unboxed_run(Repo, fn -> Attachments.download_url(upload.uri) end)
+  end
+
+  defp assert_waiting(backend, deadline) do
+    case SQL.query!(Repo, "SELECT pg_blocking_pids($1)", [backend]).rows do
+      [[[_blocker | _]]] ->
+        :ok
+
+      [[[]]] ->
+        assert System.monotonic_time(:millisecond) < deadline,
+               "expected cleanup to wait for binding"
+
+        assert_waiting(backend, deadline)
+    end
+  end
+
+  defp application(actor, type \\ "application/pdf") do
+    {:ok, upload} =
+      Attachments.prepare_upload(%{actor_id: actor.id, content_type: type, filename: "example"})
+
+    upload
+  end
+
+  defp expire(application, cutoff) do
+    Repo.get!(Upload, Key.id(application.res_key))
+    |> Ecto.Changeset.change(bind_expires_at: cutoff)
+    |> Repo.update!()
+  end
+
+  defp create_document(actor, project, markdown, title \\ "with attachment") do
+    Documents.create_document(%{
+      actor_id: actor.id,
+      project_id: project.id,
+      title: title,
+      markdown: markdown
+    })
+  end
+
+  defp revise(doc, revision, actor, content) do
+    Documents.create_revision(doc, %{
+      actor_id: actor.id,
+      base_revision_id: revision.id,
+      block_ops: [
+        %{
+          op: "update",
+          actor_id: actor.id,
+          block_id: hd(revision.blocks).block_id,
+          content: content
+        }
+      ]
+    })
+  end
+
+  defp stage(objects, upload, bytes \\ @pdf, type \\ "application/pdf") do
+    put_object(objects, "attachment-uploads", upload.res_key, bytes, type)
+  end
+
+  defp object(objects, prefix, id), do: Agent.get(objects, &Map.get(&1, {prefix, id}))
+
+  defp put_object(objects, prefix, id, bytes, type) do
+    etag = ~s("#{Base.encode16(:crypto.hash(:md5, bytes), case: :lower)}")
+
+    Agent.update(
+      objects,
+      &Map.put(&1, {prefix, id}, %{bytes: bytes, content_type: type, etag: etag})
+    )
+  end
+
+  defp object_request(conn, objects) do
+    ["test-bucket", prefix, id] = conn.path_info
+    assert URI.decode_query(conn.query_string)["X-Amz-Signature"]
+
+    case {conn.method, object(objects, prefix, id)} do
+      {"HEAD", nil} ->
+        Plug.Conn.send_resp(conn, 404, "")
+
+      {"HEAD", info} ->
+        conn
+        |> Plug.Conn.put_resp_header("content-length", Integer.to_string(byte_size(info.bytes)))
+        |> Plug.Conn.put_resp_header("content-type", info.content_type)
+        |> Plug.Conn.put_resp_header("etag", info.etag)
+        |> source_marker_header(Map.get(info, :source_marker))
+        |> Plug.Conn.send_resp(200, "")
+
+      {"GET", info} ->
+        Plug.Conn.send_resp(conn, 200, info.bytes)
+
+      {"PUT", _} ->
+        copy(conn, objects, prefix, id)
+
+      {"DELETE", nil} ->
+        Plug.Conn.send_resp(conn, 404, "<Error><Code>NoSuchKey</Code></Error>")
+
+      {"DELETE", _} ->
+        Agent.update(objects, &Map.delete(&1, {prefix, id}))
+        Plug.Conn.send_resp(conn, 204, "")
+    end
+  end
+
+  defp copy(conn, objects, prefix, id) do
+    assert prefix == "attachments"
+
+    assert ["/test-bucket/attachment-uploads/" <> ^id] =
+             Plug.Conn.get_req_header(conn, "x-amz-copy-source")
+
+    info = object(objects, "attachment-uploads", id)
+    assert Plug.Conn.get_req_header(conn, "x-amz-copy-source-if-match") == [info.etag]
+    assert Plug.Conn.get_req_header(conn, "if-none-match") == ["*"]
+    assert Plug.Conn.get_req_header(conn, "content-disposition") == ["attachment"]
+    assert [marker] = Plug.Conn.get_req_header(conn, "x-amz-meta-rinto-source-etag")
+
+    if object(objects, prefix, id) do
+      Plug.Conn.send_resp(conn, 412, "")
+    else
+      put_object(objects, prefix, id, info.bytes, "application/octet-stream")
+      Agent.update(objects, &put_in(&1, [{prefix, id}, :source_marker], marker))
+      Plug.Conn.send_resp(conn, 200, "<CopyObjectResult><ETag>copied</ETag></CopyObjectResult>")
+    end
+  end
+
+  defp source_marker_header(conn, nil), do: conn
+
+  defp source_marker_header(conn, marker),
+    do: Plug.Conn.put_resp_header(conn, "x-amz-meta-rinto-source-etag", marker)
+end

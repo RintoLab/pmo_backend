@@ -1,14 +1,15 @@
 defmodule RintoPMO.Attachments do
   @moduledoc """
-  The context for uploaded images.
-
-  Validate format, dimensions and size once at upload; reads return the stored bytes.
+  Private attachment storage. Browser image uploads are validated immediately;
+  direct S3 uploads become readable only when a referencing save commits.
   """
 
   use RintoPMO, :context
 
   alias RintoPMO.Attachments.Attachment
   alias RintoPMO.Attachments.ImageInfo
+  alias RintoPMO.Attachments.Key
+  alias RintoPMO.Attachments.Lifecycle
   alias RintoPMO.Attachments.Storage
 
   defmodule Behaviour do
@@ -18,7 +19,7 @@ defmodule RintoPMO.Attachments do
 
     @callback create_attachment(map()) ::
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
-    @callback get_attachment!(UUIDv7.t()) :: Attachment.t()
+    @callback get_attachment!(String.t()) :: Attachment.t()
     @callback delete_attachment(Attachment.t()) ::
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback read_attachment(Attachment.t()) :: {:ok, binary()} | {:error, atom(), map()}
@@ -50,10 +51,16 @@ defmodule RintoPMO.Attachments do
   end
 
   @doc """
-  Fetches an attachment's metadata.
+  Fetches metadata by the REST UUID or by an exact suffixed resource key.
   """
   @impl true
-  def get_attachment!(id), do: Repo.get!(Attachment, id)
+  def get_attachment!(id_or_key) do
+    case Key.parse(id_or_key) do
+      {:ok, {id, nil}} -> Repo.get!(Attachment, id)
+      {:ok, {id, extension}} -> Repo.get_by!(Attachment, id: id, extension: extension)
+      :error -> raise Ecto.NoResultsError, queryable: Attachment
+    end
+  end
 
   @doc """
   Deletes the row and its bytes.
@@ -65,7 +72,7 @@ defmodule RintoPMO.Attachments do
     result =
       Repo.transaction(fn ->
         with {:ok, deleted} <- Repo.delete(attachment),
-             :ok <- Storage.delete(attachment.id) do
+             :ok <- Storage.delete(Key.from_record(attachment)) do
           deleted
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -86,20 +93,71 @@ defmodule RintoPMO.Attachments do
   """
   @impl true
   def read_attachment(%Attachment{} = attachment) do
-    case Storage.read(attachment.id) do
+    case Storage.read(Key.from_record(attachment)) do
       {:ok, bytes} -> {:ok, bytes}
       {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
     end
   end
 
-  @doc "Returns a temporary, read-only download URL for a stored attachment."
+  @doc "Returns a temporary, read-only GET URL for a bound URI or an existing attachment."
+  @spec download_url(Attachment.t() | String.t()) ::
+          {:ok, String.t(), pos_integer()} | {:error, :not_found} | {:error, atom(), map()}
   @impl true
   def download_url(%Attachment{} = attachment) do
-    case Storage.download_url(attachment.id, attachment.mime_type) do
+    case Storage.download_url(Key.from_record(attachment), served_content_type(attachment)) do
       {:ok, _, _} = signed -> signed
       {:error, reason} -> {:error, :attachment_unreadable, %{"reason" => to_string(reason)}}
     end
   end
+
+  def download_url(uri), do: Lifecycle.download_url(uri)
+
+  @doc "Whether the original image-upload path actually inspected this object's bytes."
+  @spec validated_image?(Attachment.t()) :: boolean()
+  def validated_image?(%Attachment{} = attachment),
+    do: is_integer(attachment.width) and is_integer(attachment.height)
+
+  @doc "Safe response type, independent of an unverified direct-upload declaration."
+  @spec served_content_type(Attachment.t()) :: String.t()
+  def served_content_type(%Attachment{} = attachment) do
+    if validated_image?(attachment), do: attachment.mime_type, else: "application/octet-stream"
+  end
+
+  @typedoc "A multipart form; send the returned fields before the file field."
+  @type upload_grant :: %{
+          method: String.t(),
+          url: String.t(),
+          fields: %{String.t() => String.t()}
+        }
+
+  @type upload_application :: %{
+          res_key: String.t(),
+          uri: String.t(),
+          upload: upload_grant(),
+          upload_expires_at: DateTime.t(),
+          bind_expires_at: DateTime.t()
+        }
+
+  @doc "Registers an upload for the supplied authenticated actor and signs one staging POST."
+  @spec prepare_upload(map()) ::
+          {:ok, upload_application()}
+          | {:error, Ecto.Changeset.t() | :storage_unavailable}
+          | {:error, :bad_request, map()}
+  def prepare_upload(attrs) when is_map(attrs) do
+    Lifecycle.prepare_upload(attrs, setting(:upload_expires_in), setting(:bind_expires_in))
+  end
+
+  @doc """
+  Binds new attachment URIs in a content transaction. A body can be passed as
+  `{previous, current}` to leave attachments already present in it alone.
+  """
+  @spec bind_references(Ecto.Repo.t(), [term()]) :: :ok | {:error, {atom(), map()}}
+  defdelegate bind_references(repo, texts), to: Lifecycle
+
+  @doc "Reclaims only applications whose binding deadline has passed. Safe to retry."
+  @spec cleanup_expired(DateTime.t()) ::
+          :ok | {:error, {:attachment_cleanup_failed, pos_integer()}}
+  def cleanup_expired(now \\ DateTime.utc_now()), do: Lifecycle.cleanup_expired(now)
 
   @doc """
   The largest upload accepted, in bytes.

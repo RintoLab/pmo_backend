@@ -4,7 +4,7 @@ defmodule RintoPMO.Knowledge.Facts do
 
   alias RintoPMO.Knowledge.{Change, Fact, FactIndex, FactLabel, FactRevision, Request}
 
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
 
   @library_scope "library"
 
@@ -16,11 +16,16 @@ defmodule RintoPMO.Knowledge.Facts do
         request_registration(actor_id, request_id, input, audit)
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   defp request_registration(actor_id, request_id, input, audit) do
     Request.run("fact_register", @library_scope, request_id, input, fn ->
-      create(%Fact{actor_id: actor_id}, normalize_revision(input), audit)
+      normalized = normalize_revision(input)
+
+      with :ok <- Guard.bind_and_check(Repo, [], Guard.prose(normalized, [:statement, :evidence])) do
+        create(%Fact{actor_id: actor_id}, normalized, audit)
+      end
     end)
   end
 
@@ -51,6 +56,7 @@ defmodule RintoPMO.Knowledge.Facts do
       with {:ok, fact} <- lock_fact(id),
            do: request_candidate(fact, request_id, input, audit)
     end)
+    |> Guard.unwrap_error()
   end
 
   defp request_candidate(fact, request_id, input, audit) do
@@ -82,8 +88,20 @@ defmodule RintoPMO.Knowledge.Facts do
       )
 
     case existing do
-      nil -> insert_candidate(fact, input, audit)
-      revision -> {:ok, %{"revision_id" => revision.id, "status" => "unchanged"}}
+      nil ->
+        previous = if current, do: Repo.get!(FactRevision, current), else: %{}
+
+        with :ok <-
+               Guard.bind_and_check(
+                 Repo,
+                 [],
+                 Guard.prose(input, [:statement, :evidence], previous)
+               ) do
+          insert_candidate(fact, input, audit)
+        end
+
+      revision ->
+        {:ok, %{"revision_id" => revision.id, "status" => "unchanged"}}
     end
   end
 

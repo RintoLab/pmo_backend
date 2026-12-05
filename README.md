@@ -128,6 +128,9 @@ in production. The effective download endpoint (including the fallback) must
 use HTTPS in production and support path-style signing for the same bucket.
 Clients must use the returned URL without rewriting it.
 
+For the unpublished direct-upload domain API, setup prerequisites, and S3
+acceptance tests, see [Direct attachment uploads](deploy/direct-attachments.md).
+
 ### Workset static prototypes
 
 Worksets can also store and preview static website artifacts independently of

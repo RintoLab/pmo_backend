@@ -10,6 +10,24 @@ import Config
 config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+positive_seconds = fn name, default ->
+  case Integer.parse(System.get_env(name, default)) do
+    {seconds, ""} when seconds > 0 -> seconds
+    _invalid -> raise "#{name} must be a positive integer in seconds"
+  end
+end
+
+upload_ttl = positive_seconds.("RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS", "600")
+bind_ttl = positive_seconds.("RINTO_ATTACHMENT_BIND_TTL_SECONDS", "86400")
+
+if bind_ttl < upload_ttl do
+  raise "RINTO_ATTACHMENT_BIND_TTL_SECONDS must be at least RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS"
+end
+
+config :rinto_pmo, RintoPMO.Attachments,
+  upload_expires_in: upload_ttl,
+  bind_expires_in: bind_ttl
+
 if config_env() != :test do
   case System.get_env("RINTO_FRONTEND_ORIGIN") do
     value when value in [nil, ""] ->
