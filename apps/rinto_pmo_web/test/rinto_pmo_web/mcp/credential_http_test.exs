@@ -30,6 +30,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @modern "2026-07-28"
   @legacy "2025-11-25"
   @image_limit 20_000_000
+  @fact_names Enum.sort(~w(fact-list fact-show fact-list_candidates fact-register
+                           fact-propose_correction fact-confirm fact-reject fact-bind_label
+                           fact-unbind_label))
+  @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
+                        fact_label_unbind fact_list fact_propose_correction fact_register
+                        fact_retry_embedding fact_search fact_show fact_skill_read)
 
   setup :set_mox_global
 
@@ -52,13 +58,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  test "the public registry and dispatch stay empty despite historical grants", %{base: base} do
-    assert %{tools: [], prompts: [], resources: [], resource_templates: [], providers: []} =
+  test "only Fact v2 is published; historical grants confer no access", %{base: base} do
+    assert %{tools: tools, prompts: [], resources: [], resource_templates: [], providers: []} =
              All.server([])
 
+    assert Enum.sort(Enum.map(tools, & &1.name)) == @fact_names
+
     agent = insert(:multica_agent)
-    grants = ~w(tool:guide tool:workset_create tool:project_list tool:reference_read
-                tool:bind_requirement_issue)
+
+    grants =
+      ~w(tool:guide tool:workset_create tool:project_list tool:reference_read
+         tool:bind_requirement_issue) ++ Enum.map(@legacy_fact_names, &"tool:#{&1}")
+
     {id, token} = seed_grant(agent, grants)
     {_id, empty} = seed_grant(agent, [])
     project = insert(:project)
@@ -90,6 +101,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     before_writes = Repo.aggregate(Review, :count)
     unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    for name <- @legacy_fact_names ++ @fact_names do
+      assert rejection(call(base, token, name)) == unavailable
+    end
 
     for {name, args} <- [
           {"guide", %{"name" => "rinto-task-execution"}},
@@ -130,9 +145,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
   end
 
-  test "legacy negotiation and credential revocation still work on the closed endpoint", %{
-    base: base
-  } do
+  test "legacy negotiation and credential revocation still work for a token without published grants",
+       %{
+         base: base
+       } do
     {id, token} = seed_grant(insert(:multica_agent), ["tool:project_list"])
 
     assert %{
@@ -162,6 +178,59 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {_status, -32_601} = rejection(mcp(base, token, "tools/list", %{}, opts))
     assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
     assert %{status: 401} = mcp(base, token, "ping", %{}, opts)
+  end
+
+  test "an explicitly issued Fact v2 credential lists and calls only its granted tool", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+    payload = %{actor_id: agent.id, capability_keys: ["tool:fact-list"]}
+
+    assert %{
+             status: 201,
+             body: %{"credential" => %{"id" => id}, "token" => token}
+           } = web(base, :post, @management, payload)
+
+    assert %{status: 200, body: %{"result" => %{"capabilities" => %{"tools" => _}}}} =
+             mcp(base, token, "server/discover")
+
+    assert names(mcp(base, token, "tools/list")) == ["fact-list"]
+    assert value(call(base, token, "fact-list")) == []
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    assert %{
+             status: 200,
+             body: %{"result" => %{"capabilities" => %{"tools" => _}}},
+             headers: %{"mcp-session-id" => [session]}
+           } =
+             mcp(
+               base,
+               token,
+               "initialize",
+               %{
+                 "protocolVersion" => @legacy,
+                 "capabilities" => %{},
+                 "clientInfo" => %{"name" => "rinto-test", "version" => "1"}
+               },
+               version: @legacy
+             )
+
+    opts = [version: @legacy, session: session]
+
+    assert %{status: 202} =
+             mcp(base, token, "notifications/initialized", %{}, opts ++ [notification: true])
+
+    assert names(mcp(base, token, "tools/list", %{}, opts)) == ["fact-list"]
+
+    for hidden <-
+          (@fact_names -- ["fact-list"]) ++
+            @legacy_fact_names ++
+            ~w(project_list fact-request_exploration fact_request_exploration) do
+      assert rejection(call(base, token, hidden)) == unavailable
+    end
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
+    assert %{status: 401} = call(base, token, "fact-list")
   end
 
   @tag :fixture
@@ -466,12 +535,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ])
 
     refute Map.has_key?(catalog, "agents")
-    assert %{"tools" => [], "resources" => [], "resource_templates" => []} = catalog
+    assert %{"tools" => tools, "resources" => [], "resource_templates" => []} = catalog
+    assert Enum.map(tools, & &1["name"]) == @fact_names
+    assert Enum.map(tools, & &1["key"]) == Enum.map(@fact_names, &"tool:#{&1}")
+    assert Enum.all?(tools, &(&1["aliases"] == []))
 
     for bad_keys <- [
           ["tool:*"],
           ["tool:review_list"],
           ["tool:unknown"],
+          ["tool:fact_list"],
+          ["tool:fact-*"],
+          ["tool:fact-list", "tool:fact-list"],
           ["tool:workset_list"],
           ["tool:workset_list", "tool:workset_list"],
           ["tool:workset_list", "tool:unknown"]

@@ -12,6 +12,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
+  alias RintoPMOWeb.MCP.FactTools
   alias RintoPMOWeb.MCP.Guides
   alias RintoPMOWeb.MCP.HabitPrompts
   alias RintoPMOWeb.MCP.JobTools
@@ -27,7 +28,11 @@ defmodule RintoPMOWeb.MCP.Server do
 
   # Exact protocol identities (not canonical token grant aliases). New definitions
   # stay private until an approved release explicitly adds their identities here.
-  @published []
+  @published ~w(
+    tool:fact-list tool:fact-show tool:fact-list_candidates
+    tool:fact-register tool:fact-propose_correction tool:fact-confirm tool:fact-reject
+    tool:fact-bind_label tool:fact-unbind_label
+  )
 
   @doc "Builds the public registry for the combined MCP endpoint."
   @spec build(module(), keyword()) :: FastestMCP.Server.t()
@@ -50,7 +55,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> module.base_server()
     |> FastestMCP.add_auth(&Caller.authenticate/2)
     |> FastestMCP.add_transform(&Capabilities.filter(&1, &2, aliases))
-    |> FastestMCP.add_middleware(&Capabilities.describe_registry/2)
+    |> FastestMCP.add_middleware(&Capabilities.describe_registry(&1, &2, aliases))
     |> Guides.register()
     |> HabitPrompts.register()
     |> ActorTools.register()
@@ -66,5 +71,6 @@ defmodule RintoPMOWeb.MCP.Server do
     |> ScheduleTools.register()
     |> JobTools.register()
     |> KnowledgeTools.register()
+    |> FactTools.register()
   end
 end

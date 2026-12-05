@@ -31,23 +31,24 @@ defmodule RintoPMOWeb.MCP.Capabilities do
     end
   end
 
-  @doc "Do not advertise empty component families in the two protocol handshakes."
-  def describe_registry(%{method: method, context: %{server: server}} = operation, next)
+  @doc "Do not advertise component families the credential cannot use."
+  def describe_registry(%{method: method, context: %{server: server}} = operation, next, aliases)
       when method in ["initialize", "server/discover"] do
     with {:ok, done} <- next.(operation) do
       empty =
-        for {kind, []} <- [
+        for {kind, components} <- [
               {"tools", server.tools},
               {"resources", server.resources ++ server.resource_templates},
               {"prompts", server.prompts}
             ],
+            not Enum.any?(components, &(visible?(&1) and filter(&1, operation, aliases) != nil)),
             do: kind
 
       {:ok, %{done | result: Map.update!(done.result, "capabilities", &Map.drop(&1, empty))}}
     end
   end
 
-  def describe_registry(operation, next), do: next.(operation)
+  def describe_registry(operation, next, _aliases), do: next.(operation)
 
   @doc "Returns grantable capabilities from the same registration used by the combined server."
   def catalog(server \\ Servers.All.server([])) do
