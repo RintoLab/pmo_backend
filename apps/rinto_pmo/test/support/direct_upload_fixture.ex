@@ -6,7 +6,7 @@ defmodule RintoPMO.DirectUploadFixture do
   alias RintoPMO.Attachments.Storage
 
   @impl true
-  def prepare_upload(key, type, _max_bytes, _now, _deadline) do
+  def prepare_upload(key, type, _deadline) do
     {:ok,
      %{
        method: "POST",

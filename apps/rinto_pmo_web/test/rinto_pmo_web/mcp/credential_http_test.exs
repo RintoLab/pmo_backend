@@ -7,7 +7,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Actors,
     Annotations,
     Attachments,
-    AttachmentsMock,
+    DirectUploadFixture,
     Documents,
     ImageFixtures,
     MCPCredentials,
@@ -18,7 +18,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   }
 
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
-  alias RintoPMO.Attachments.Storage
+  alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
   alias RintoPMO.Documents.{BlockProposal, DocumentRevision}
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Requirements.StatusEntry
@@ -31,9 +31,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @modern "2026-07-28"
   @legacy "2025-11-25"
   @image_limit 20_000_000
-  @published_names Enum.sort(~w(fact-list fact-show fact-list_candidates fact-register
+  @prepare "attachment-prepare_upload"
+  @download "attachment-get_download_url"
+  @prepare_grant "tool:attachment-prepare_upload"
+  @download_grant "tool:attachment_download_url"
+  @s3_endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
+  @published_names Enum.sort([
+                     @download,
+                     @prepare | ~w(fact-list fact-show fact-list_candidates fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
-                           fact-unbind_label label-list label-create label-cleanup))
+                           fact-unbind_label label-list label-create label-cleanup)
+                   ])
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
                         fact_retry_embedding fact_search fact_show fact_skill_read)
@@ -96,7 +104,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert [] = value(call(base, token, "label-list"))
   end
 
-  test "only Fact v2 and label catalogue tools are published; historical grants confer no access",
+  test "only Fact v2, label catalogue and the two attachment tools are published",
        %{base: base} do
     assert %{tools: tools, prompts: [], resources: [], resource_templates: [], providers: []} =
              All.server([])
@@ -508,36 +516,245 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
   end
 
-  @tag :fixture
-  test "attachment capabilities are independent, and the signed response is not cacheable", %{
-    base: base
-  } do
+  test "attachment grants are independent and both old protocol names stay hidden",
+       %{base: base, current_actor: human} do
     agent = insert(:multica_agent)
-    attachment = insert(:attachment)
-    uri = "rinto://attachment/#{attachment.id}"
+    {_, legacy_upload} = seed_grant(agent, ["tool:attachment_upload"])
+    {download_id, download} = seed_grant(agent, [@download_grant])
+    {_, empty} = seed_grant(agent, [])
 
-    {_upload_id, upload} = seed_grant(agent, ["tool:attachment_upload"])
-    {download_id, download} = seed_grant(agent, ["tool:attachment_download_url"])
+    assert %{status: 201, body: %{"credential" => %{"id" => prepare_id}, "token" => prepare}} =
+             web(base, :post, @management, %{
+               actor_id: agent.id,
+               capability_keys: [@prepare_grant]
+             })
 
-    assert names(mcp(base, upload, "tools/list")) == ["attachment_upload"]
-    assert names(mcp(base, download, "tools/list")) == ["attachment_download_url"]
+    assert names(mcp(base, prepare, "tools/list")) == [@prepare]
+    assert names(mcp(base, download, "tools/list")) == [@download]
 
+    attachment = insert(:attachment, extension: "pdf")
+    download_args = %{uri: "rinto://attachment/#{attachment.id}.pdf"}
+    prepare_args = %{content_type: "application/pdf", filename: "report"}
     unavailable = rejection(call(base, download, "unregistered_tool"))
-    assert rejection(call(base, upload, "attachment_download_url", %{uri: uri})) == unavailable
 
-    assert rejection(call(base, download, "attachment_upload", %{content_base64: ""})) ==
+    for token <- [legacy_upload, empty] do
+      assert %{status: 200, body: %{"result" => handshake}} = mcp(base, token, "server/discover")
+      assert_no_business_capabilities(handshake)
+      assert names(mcp(base, token, "tools/list")) == []
+      assert rejection(call(base, token, @download, download_args)) == unavailable
+      assert rejection(call(base, token, @prepare, prepare_args)) == unavailable
+    end
+
+    assert rejection(call(base, prepare, @download, download_args)) == unavailable
+    assert rejection(call(base, download, @prepare, prepare_args)) == unavailable
+
+    assert rejection(call(base, download, "attachment_download_url", download_args)) ==
              unavailable
 
-    expect(RintoPMO.AttachmentsMock, :get_attachment!, &RintoPMO.Attachments.get_attachment!/1)
-    expect(RintoPMO.AttachmentsMock, :download_url, &RintoPMO.Attachments.download_url/1)
+    assert rejection(call(base, legacy_upload, "attachment_upload", %{content_base64: "eA=="})) ==
+             unavailable
 
-    response = call(base, download, "attachment_download_url", %{uri: uri})
+    for extra <- [%{actor_id: human.id}, %{content_base64: "eA=="}] do
+      assert %{body: %{"error" => %{"code" => -32_602}}} =
+               call(base, prepare, @prepare, Map.merge(prepare_args, extra))
+    end
+
+    assert Repo.aggregate(Upload, :count) == 0
+    assert Repo.aggregate(Attachment, :count) == 1
+
+    response = call(base, prepare, @prepare, prepare_args)
+    assert %{headers: %{"cache-control" => ["no-store"]}} = response
+
+    assert %{"res_key" => upload_key, "upload" => %{"method" => "PUT", "headers" => headers}} =
+             value(response)
+
+    assert headers["if-none-match"] == "*"
+    assert Repo.get!(Upload, Key.id(upload_key)).actor_id == agent.id
+
+    response = call(base, download, @download, download_args)
     assert %{headers: %{"cache-control" => ["no-store"]}} = response
     assert %{"url" => url, "expires_in" => 300} = value(response)
-    assert URI.parse(url).path == "/test-bucket/attachments/#{attachment.id}"
+    assert URI.parse(url).path == "/test-bucket/attachments/#{attachment.id}.pdf"
 
-    assert %{status: 204} = web(base, :delete, @management <> "/" <> download_id)
-    assert %{status: 401} = call(base, download, "attachment_download_url", %{uri: uri})
+    for {id, token, name, args} <- [
+          {prepare_id, prepare, @prepare, prepare_args},
+          {download_id, download, @download, download_args}
+        ] do
+      assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
+      assert %{status: 401} = mcp(base, token, "tools/list")
+      assert %{status: 401} = call(base, token, name, args)
+    end
+
+    assert Repo.aggregate(Upload, :count) == 1
+  end
+
+  test "upload reports a concrete unsupported COPY route without leaving an application",
+       %{base: base} do
+    storage = Application.fetch_env!(:rinto_pmo, Storage)
+
+    Application.put_env(
+      :rinto_pmo,
+      Storage,
+      Keyword.put(storage, :endpoint, "https://s3.example.test/proxy")
+    )
+
+    on_exit(fn -> Application.put_env(:rinto_pmo, Storage, storage) end)
+
+    {_, token} = seed_grant(insert(:multica_agent), [@prepare_grant])
+    error = tool_error(call(base, token, @prepare, %{content_type: "application/pdf"}))
+
+    assert error =~ "503 (storage_unavailable)"
+    assert error =~ "reason: unsupported_capability"
+    assert error =~ "capability: copy_with_endpoint_prefix"
+    assert Repo.aggregate(Upload, :count) == 0
+  end
+
+  test "upload success is serialized if the domain supplies a POST grant (test adapter only)",
+       %{base: base} do
+    previous = Application.fetch_env(:rinto_pmo, :attachment_direct_upload)
+    Application.put_env(:rinto_pmo, :attachment_direct_upload, DirectUploadFixture)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, adapter} -> Application.put_env(:rinto_pmo, :attachment_direct_upload, adapter)
+        :error -> Application.delete_env(:rinto_pmo, :attachment_direct_upload)
+      end
+    end)
+
+    agent = insert(:multica_agent)
+    {_, token} = seed_grant(agent, [@prepare_grant])
+
+    response = call(base, token, @prepare, %{content_type: "application/pdf", filename: "report"})
+    assert %{headers: %{"cache-control" => ["no-store"]}} = response
+    assert_prepared(value(response), agent.id)
+  end
+
+  test "public attachment requests map invalid, missing, pending and signing errors", %{
+    base: base
+  } do
+    actor = insert(:multica_agent)
+    {_, token} = seed_grant(actor, [@prepare_grant, @download_grant])
+    assert names(mcp(base, token, "tools/list")) == [@download, @prepare]
+
+    assert %{body: %{"error" => %{"code" => -32_602}}} =
+             call(base, token, @prepare, %{filename: "missing-content-type"})
+
+    assert %{body: %{"error" => %{"code" => -32_602}}} =
+             call(base, token, @download, %{uri: 123})
+
+    validation = tool_error(call(base, token, @prepare, %{content_type: "invalid MIME"}))
+    assert validation =~ "422 (validation_error)"
+    assert validation =~ "content_type:"
+    assert Repo.aggregate(Upload, :count) == 0
+
+    assert tool_error(call(base, token, @download, %{uri: "https://example.test/file"})) =~
+             "400 (bad_request)"
+
+    upload =
+      Repo.insert!(%Upload{
+        id: UUIDv7.generate(),
+        actor_id: actor.id,
+        content_type: "text/plain",
+        bind_expires_at: DateTime.add(DateTime.utc_now(), 600)
+      })
+
+    pending = "rinto://attachment/#{upload.id}"
+
+    for uri <- [pending, "rinto://attachment/#{UUIDv7.generate()}"] do
+      assert tool_error(call(base, token, @download, %{uri: uri})) =~ "404 (not_found)"
+    end
+
+    attachment = insert(:attachment)
+    storage = Application.fetch_env!(:rinto_pmo, Storage)
+    Application.put_env(:rinto_pmo, Storage, Keyword.put(storage, :access_key_id, nil))
+    on_exit(fn -> Application.put_env(:rinto_pmo, Storage, storage) end)
+
+    assert tool_error(call(base, token, @download, %{uri: "rinto://attachment/#{attachment.id}"})) =~
+             "500 (attachment_unreadable)"
+
+    assert Repo.aggregate(Upload, :count) == 1
+  end
+
+  if is_nil(@s3_endpoint) do
+    @tag skip: "requires an explicitly configured disposable S3 server"
+  end
+
+  test "MCP PUT over the old limit binds through the real document save and survives replay",
+       %{base: base} do
+    configure_disposable_bucket()
+    actor = insert(:multica_agent)
+    {_, token} = seed_grant(actor, [@prepare_grant, @download_grant])
+
+    args = %{content_type: "application/octet-stream", filename: "artifact.bin"}
+
+    assert %{"res_key" => key, "uri" => uri, "upload" => grant} =
+             value(call(base, token, @prepare, args))
+
+    assert %{"method" => "PUT", "url" => url, "headers" => headers} = grant
+    assert headers["if-none-match"] == "*"
+    assert headers["content-type"] == "application/octet-stream"
+    assert URI.parse(url).path =~ "/attachment-uploads/#{key}"
+
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    wrong_type = Map.put(headers, "content-type", "text/plain")
+    assert Req.put!(url, headers: wrong_type, body: "wrong MIME", retry: false).status == 403
+
+    payload = :binary.copy("x", @image_limit + 1)
+    assert Req.put!(url, headers: headers, body: payload, retry: false).status in 200..299
+
+    assert tool_error(call(base, token, @download, %{uri: uri})) =~ "404 (not_found)"
+    assert %Upload{actor_id: actor_id} = Repo.get!(Upload, Key.id(key))
+    assert actor_id == actor.id
+
+    project = insert(:project)
+    expect(RintoPMO.DocumentsMock, :create_document, &Documents.create_document/1)
+
+    assert %{status: 201} =
+             web(base, :post, "/api/v1/documents", %{
+               title: "MCP attachment integration",
+               project_id: project.id,
+               markdown: "[Artifact](#{uri})"
+             })
+
+    refute Repo.get(Upload, Key.id(key))
+    assert Repo.get!(Attachment, Key.id(key)).byte_size == byte_size(payload)
+
+    assert %{"url" => download, "expires_in" => 300} =
+             value(call(base, token, @download, %{uri: uri}))
+
+    assert URI.parse(download).path =~ "/attachments/#{key}"
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
+
+    replay = :binary.copy("y", byte_size(payload))
+    assert %{status: 412} = Req.put!(url, headers: headers, body: replay, retry: false)
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
+
+    # Even if staging was removed while the grant was live, it cannot target
+    # the permanent object. This also checks the staging/final prefix split.
+    assert :ok = Storage.delete_upload(key)
+    assert Req.put!(url, headers: headers, body: replay, retry: false).status in 200..299
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
+
+    assert %{"res_key" => orphan, "uri" => orphan_uri, "upload" => orphan_grant} =
+             value(call(base, token, @prepare, args))
+
+    assert Req.put!(orphan_grant["url"],
+             headers: orphan_grant["headers"],
+             body: "unbound",
+             retry: false
+           ).status in 200..299
+
+    on_exit(fn -> assert :ok = Storage.delete_upload(orphan) end)
+    assert {:ok, _} = Storage.inspect_upload(orphan)
+    assert :ok = Attachments.cleanup_expired(Repo.get!(Upload, Key.id(orphan)).bind_expires_at)
+    refute Repo.get(Upload, Key.id(orphan))
+    assert {:error, :enoent} = Storage.inspect_upload(orphan)
+    assert tool_error(call(base, token, @download, %{uri: orphan_uri})) =~ "404 (not_found)"
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
   end
 
   test "MCP responses are not published as endpoint telemetry; other API responses are", %{
@@ -560,14 +777,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     on_exit(fn -> :telemetry.detach("credential-http-endpoint-telemetry") end)
 
-    assert names(mcp(base, token, "tools/list")) == []
+    assert names(mcp(base, token, "tools/list")) == [@download]
 
-    denied =
-      call(base, token, "attachment_download_url", %{
-        uri: "rinto://attachment/#{UUIDv7.generate()}"
-      })
-
-    assert rejection(denied) == rejection(call(base, token, "unregistered_tool"))
+    attachment = insert(:attachment)
+    response = call(base, token, @download, %{uri: "rinto://attachment/#{attachment.id}"})
+    assert %{"url" => _signed_url, "expires_in" => 300} = value(response)
 
     # Telemetry fires before the adapter sends the response, so the silence
     # is already complete once the client has the answer.
@@ -576,33 +790,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     # Control: the same listener does see a request that goes through the plug.
     assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
     assert_received {:endpoint_stop, "/api/v1/actors/me"}
-  end
-
-  @tag :fixture
-  test "MCP JSON uploads accept exactly 20 MB decoded and refuse one byte more", %{base: base} do
-    agent = insert(:multica_agent)
-    {_id, token} = seed_grant(agent, ["tool:attachment_upload"])
-    bytes = ImageFixtures.png_of_size(@image_limit)
-    expect_one_image_write(bytes)
-
-    exact = Base.encode64(bytes)
-    assert byte_size(exact) == 26_666_668
-
-    assert %{"attachment" => %{"byte_size" => @image_limit, "mime_type" => "image/png"}} =
-             value(call(base, token, "attachment_upload", %{content_base64: exact}))
-
-    oversize = Base.encode64(ImageFixtures.png_of_size(@image_limit + 1))
-    assert byte_size(oversize) == byte_size(exact)
-
-    assert %{
-             status: 200,
-             body: %{"result" => %{"isError" => true, "content" => [%{"text" => error}]}}
-           } =
-             call(base, token, "attachment_upload", %{content_base64: oversize})
-
-    assert error =~ "413 (image_too_large)"
-    assert error =~ "byte_size: 20000001"
-    assert error =~ "limit: 20000000"
   end
 
   test "the legacy authenticated multipart upload path is no longer routed", %{base: base} do
@@ -727,14 +914,23 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     refute Map.has_key?(catalog, "agents")
     assert %{"tools" => tools, "resources" => [], "resource_templates" => []} = catalog
-    assert Enum.map(tools, & &1["name"]) == @published_names
-    assert Enum.map(tools, & &1["key"]) == Enum.map(@published_names, &"tool:#{&1}")
+
+    assert [{@prepare, @prepare_grant}, {@download, @download_grant} | main_grants] =
+             Enum.map(tools, &{&1["name"], &1["key"]})
+
+    assert main_grants ==
+             Enum.map(@published_names -- [@download, @prepare], &{&1, "tool:#{&1}"})
+
     assert Enum.all?(tools, &(&1["aliases"] == []))
 
     for bad_keys <- [
           ["tool:*"],
           ["tool:review_list"],
           ["tool:unknown"],
+          ["tool:attachment_upload"],
+          ["tool:attachment-get_download_url"],
+          ["tool:attachment"],
+          [@download_grant, @download_grant],
           ["tool:fact_list"],
           ["tool:fact-*"],
           ["tool:fact-list", "tool:fact-list"],
@@ -1025,18 +1221,24 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              web(base, :get, @management)
   end
 
-  defp expect_one_image_write(bytes) do
-    Req.Test.set_req_test_to_shared()
-    Req.Test.verify_on_exit!()
-    expect(AttachmentsMock, :create_attachment, 2, &Attachments.create_attachment/1)
-    digest = :crypto.hash(:sha256, bytes)
+  defp configure_disposable_bucket do
+    storage = [
+      endpoint: @s3_endpoint,
+      download_endpoint: System.get_env("ATTACHMENT_TEST_S3_DOWNLOAD_ENDPOINT", @s3_endpoint),
+      bucket: System.fetch_env!("ATTACHMENT_TEST_S3_BUCKET"),
+      access_key_id: System.fetch_env!("ATTACHMENT_TEST_S3_ACCESS_KEY"),
+      secret_access_key: System.fetch_env!("ATTACHMENT_TEST_S3_SECRET_KEY"),
+      region: System.get_env("ATTACHMENT_TEST_S3_REGION", "us-east-1")
+    ]
 
-    Req.Test.expect(Storage, fn conn ->
-      assert conn.method == "PUT"
-      assert {:ok, uploaded, conn} = Plug.Conn.read_body(conn, length: @image_limit)
-      assert byte_size(uploaded) == @image_limit
-      assert :crypto.hash(:sha256, uploaded) == digest
-      Plug.Conn.send_resp(conn, 200, "")
+    original = Application.fetch_env!(:rinto_pmo, Storage)
+    req_opts = Application.fetch_env!(:ex_aws, :req_opts)
+    Application.put_env(:rinto_pmo, Storage, storage)
+    Application.delete_env(:ex_aws, :req_opts)
+
+    on_exit(fn ->
+      Application.put_env(:rinto_pmo, Storage, original)
+      Application.put_env(:ex_aws, :req_opts, req_opts)
     end)
   end
 
@@ -1111,6 +1313,50 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   defp value(response) do
     assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => text}]}}} = response
     JSON.decode!(text)
+  end
+
+  defp assert_prepared(result, actor_id) do
+    assert %{
+             "res_key" => res_key,
+             "uri" => uri,
+             "upload" => %{
+               "method" => "POST",
+               "url" => "https://fixture.example.test/",
+               "fields" => %{
+                 "key" => staging_key,
+                 "Content-Type" => "application/pdf"
+               }
+             },
+             "upload_expires_at" => upload_deadline,
+             "bind_expires_at" => bind_deadline
+           } = result
+
+    id = Key.id(res_key)
+    assert res_key == id <> ".pdf"
+    assert uri == "rinto://attachment/#{res_key}"
+    assert staging_key == "attachment-uploads/#{res_key}"
+    assert {:ok, upload_expires_at, 0} = DateTime.from_iso8601(upload_deadline)
+    assert {:ok, bind_expires_at, 0} = DateTime.from_iso8601(bind_deadline)
+    assert DateTime.before?(upload_expires_at, bind_expires_at)
+
+    assert %Upload{
+             actor_id: ^actor_id,
+             content_type: "application/pdf",
+             filename: "report",
+             bind_expires_at: ^bind_expires_at
+           } = Repo.get!(Upload, id)
+
+    refute Repo.get(Attachment, id)
+  end
+
+  defp tool_error(response) do
+    assert %{
+             status: 200,
+             body: %{"result" => %{"isError" => true, "content" => [%{"text" => text}]}}
+           } =
+             response
+
+    text
   end
 
   defp assert_no_business_capabilities(handshake) do

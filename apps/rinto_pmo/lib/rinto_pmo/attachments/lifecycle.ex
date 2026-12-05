@@ -76,8 +76,8 @@ defmodule RintoPMO.Attachments.Lifecycle do
 
   defp issue(changeset, _now, _deadline), do: {:error, changeset}
 
-  defp upload_grant(%Upload{purpose: :general, content_type: type}, key, now, deadline),
-    do: direct_upload().prepare_upload(key, type, Attachments.max_bytes(), now, deadline)
+  defp upload_grant(%Upload{purpose: :general, content_type: type}, key, _now, deadline),
+    do: direct_upload().prepare_upload(key, type, deadline)
 
   defp upload_grant(%Upload{purpose: :chat_image, content_type: type}, key, now, deadline) do
     ttl = DateTime.diff(deadline, DateTime.truncate(now, :second), :second)
@@ -232,7 +232,6 @@ defmodule RintoPMO.Attachments.Lifecycle do
   defp validate_metadata(%{size: size, content_type: actual}, expected) do
     cond do
       size <= 0 -> {:error, :invalid_object_metadata}
-      size > Attachments.max_bytes() -> {:error, :object_too_large}
       actual != expected -> {:error, :content_type_mismatch}
       true -> :ok
     end

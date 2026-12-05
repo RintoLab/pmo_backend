@@ -29,6 +29,7 @@ defmodule RintoPMOWeb.MCP.Server do
   # Exact protocol identities (not canonical token grant aliases). New definitions
   # stay private until an approved release explicitly adds their identities here.
   @published ~w(
+    tool:attachment-prepare_upload tool:attachment-get_download_url
     tool:fact-list tool:fact-show tool:fact-list_candidates
     tool:fact-register tool:fact-propose_correction tool:fact-confirm tool:fact-reject
     tool:fact-bind_label tool:fact-unbind_label

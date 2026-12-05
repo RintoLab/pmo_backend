@@ -15,7 +15,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @common ~w(
     guide
     actor_list
-    attachment_upload attachment_download_url
+    attachment-prepare_upload attachment-get_download_url
     project_list project_show
     requirement_list requirement_show bind_requirement_issue requirement_tracking requirement_status_log
     workset_list workset_show workset_create workset_update workset_archive workset_restore

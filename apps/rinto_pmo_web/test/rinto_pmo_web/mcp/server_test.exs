@@ -35,7 +35,10 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert names == Toolsets.names(:all)
       assert length(names) == 120
 
-      for tool <- ~w(attachment_upload attachment_download_url reference_read reference_resolve
+      assert Enum.filter(names, &String.starts_with?(&1, ["attachment-", "attachment_"])) ==
+               ~w(attachment-get_download_url attachment-prepare_upload)
+
+      for tool <- ~w(reference_read reference_resolve
                       bind_requirement_issue requirement_transition requirement_tracking
                       requirement_set_estimate) do
         assert tool in names

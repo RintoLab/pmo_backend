@@ -2,13 +2,24 @@
 
 ## 当前行为
 
-`/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。RINTO-132 全隐藏后，RINTO-153 只恢复 [Fact v2 九项工具](mcp-fact-v2.md)，每项需要同名的显式新 grant；资源、模板、Prompt 和其他工具仍不可发现或调用。知道旧名称或 URI（包括缓存的定义）也不能执行。空目录不代表 token 失效；不要自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
+`/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。RINTO-132 全隐藏后，当前主分支已恢复 [Fact v2 九项工具](mcp-fact-v2.md)与 RINTO-159 的三项标签目录工具，每项需要同名的显式 grant；资源、模板、Prompt 和其他工具仍不可发现或调用。知道旧名称或 URI（包括缓存的定义）也不能执行。空目录不代表 token 失效；不要自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
 
-凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布的九项 Fact v2 新键，拒绝旧键。既有凭据及存储授权原样保留，历史范围不会自动映射到新键。
+凭据管理保留查看、撤销和空授权签发；主分支签发目录提供已发布的事实、标签键，拒绝旧键。既有凭据及存储授权原样保留，历史范围不会自动映射到新键。
+
+## RINTO-135 附件候选（尚未放行合并）
+
+PR #51 保留 Fact v2 九项、标签目录三项及原授权，候选增量仅为以下两项；其他业务能力继续隐藏。
+
+| 工具协议名 | 签发与校验使用的 grant | 当前行为 |
+|---|---|---|
+| `attachment-prepare_upload` | `tool:attachment-prepare_upload` | 旧 Base64 grant 不获权；签发单 key、仅创建的暂存 PUT，不设开关。新直传不执行 PMO 单文件大小上限 |
+| `attachment-get_download_url` | `tool:attachment_download_url` | 仅签发已绑定附件的临时下载 URL；旧协议名不作为别名发布 |
+
+附件组只定义表中的两项。旧名 `attachment_upload`、`attachment_download_url` 已从工具注册和清单移除，不留隐藏注册或别名；`tool:attachment_download_url` 仅作为授权键保留。撤销 token 拒绝后续 MCP 请求，不会撤销已签发的下载 URL。目标桶部署前须验证直传、条件复制与暂存过期规则，见 [Private attachment storage](direct-attachments.md)。
 
 ## 逐 scope 恢复流程
 
-1. 在对应工单核对业务语义、既有作用域与风险；选定允许公开的**确切协议身份**，才在 `server.ex` 的 `@published` 加入 `tool:<name>`、`resource:<uri>` 或 `resource_template:<uri_template>`。放回规范工具不自动放回别名；如批准别名，与其规范工具一并发布，仍使用同一原授权 key。发布目录来自筛选后的注册表，不是一份独立的签发清单。
+1. 在对应工单核对业务语义、既有作用域与风险；选定允许公开的**确切协议身份**，才在 `server.ex` 的 `@published` 加入 `tool:<name>`、`resource:<uri>` 或 `resource_template:<uri_template>`。放回规范工具不自动放回别名；如批准别名，与其规范工具一并发布，仍使用同一原授权 key。仅更换协议名时，可显式映射经批准保留的旧 grant，但不发布旧协议名。发布目录来自筛选后的注册表。
 2. 放回不是授权。RPC 只向已发布且受当前 token 逐项授权的组件分发。已撤销、不可用的 actor 或原未授予该 action 的 token 不会获权；已空授权签发的 token 不会自动升权。两个历史 guidance Prompt 也不再有“只要认证即可取”的旁路；若恢复，需先批准 `prompt:<name>` 的授权和签发契约（本单不增加 Prompt 签发入口）。恢复 `guide` 或提示内容前，先核查它是否引用仍隐藏的行为；不要直接把旧指南摘要放回握手。
 3. 在隔离环境对同一 scope 分别测已授权、未授权和已撤销的凭据，包括直接旧名调用、URI 读取和业务不变量；重新启动服务后用新会话重新发现，通过审批再上线。
 

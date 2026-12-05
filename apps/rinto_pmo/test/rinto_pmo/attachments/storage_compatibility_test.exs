@@ -62,15 +62,13 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
 
     assert Attachments.get_attachment!(id).id == id
 
-    assert {:error, {:unsupported_capability, :size_limited_post}} =
+    assert {:error, {:unsupported_capability, :copy_with_endpoint_prefix}} =
              Attachments.prepare_upload(%{actor_id: actor.id, content_type: "application/pdf"})
 
     assert Repo.aggregate(Upload, :count) == 0
   end
 
-  # The locked SDK cannot promote a staged object. A live pending application
-  # must be refused before any storage request and leave no bound content.
-  test "binding a live pending application is refused without a request or a committed copy" do
+  test "a bucket ignoring signed Range cannot bind or expose the attachment" do
     actor = insert(:actor)
     project = insert(:project)
 
@@ -86,12 +84,15 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
     key = upload.id <> ".pdf"
     uri = "rinto://attachment/#{key}"
 
-    Req.Test.stub(Storage, fn conn ->
-      flunk("unsupported promotion must not reach storage: #{conn.method}")
+    Req.Test.expect(Storage, fn conn ->
+      assert conn.method == "GET"
+      assert conn.path_info == ["test-bucket", "attachment-uploads", key]
+      assert Plug.Conn.get_req_header(conn, "range") == ["bytes=0-0"]
+      Plug.Conn.send_resp(conn, 200, "range ignored")
     end)
 
     assert {:error, :unresolvable_references,
-            %{uris: [^uri], reason: {:unsupported_capability, :conditional_promotion}}} =
+            %{uris: [^uri], reason: {:unsupported_capability, :ranged_object_inspection}}} =
              Documents.create_document(%{
                actor_id: actor.id,
                project_id: project.id,
@@ -102,6 +103,21 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
     assert Repo.get(Upload, upload.id)
     refute Repo.get(Attachment, upload.id)
     assert {:error, :not_found} = Attachments.download_url(uri)
+  end
+
+  test "an explicit storage refusal reports unsupported conditional COPY" do
+    key = UUIDv7.generate()
+
+    Req.Test.expect(Storage, fn conn ->
+      assert conn.method == "PUT"
+      assert conn.path_info == ["test-bucket", "attachments", key]
+      assert Plug.Conn.get_req_header(conn, "if-none-match") == ["*"]
+      assert Plug.Conn.get_req_header(conn, "x-amz-copy-source-if-match") == [~s("source")]
+      Plug.Conn.send_resp(conn, 405, "<Error><Code>MethodNotAllowed</Code></Error>")
+    end)
+
+    assert {:error, {:unsupported_capability, :conditional_copy}} =
+             Storage.promote(key, %{size: 1, identity: ~s("source")})
   end
 
   test "virtual native bucket endpoints do not duplicate the bucket or treat HEAD as deletion",
@@ -144,6 +160,11 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
     assert %URI{host: "public-bucket.example.test", path: path, query: query} = URI.parse(url)
     assert path == "/attachments/#{id}"
     assert URI.decode_query(query)["response-cache-control"] == "private, no-store"
+
+    assert {:error, {:unsupported_capability, :s3_conditional_copy}} =
+             Attachments.prepare_upload(%{actor_id: actor.id, content_type: "application/pdf"})
+
+    assert Repo.aggregate(Upload, :count) == 0
 
     pending =
       Repo.insert!(%Upload{

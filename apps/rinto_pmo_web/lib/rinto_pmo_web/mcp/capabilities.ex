@@ -16,14 +16,14 @@ defmodule RintoPMOWeb.MCP.Capabilities do
         Map.update!(
           acc,
           family,
-          &Enum.filter(&1, fn component -> key(component, %{}) in published end)
+          &Enum.filter(&1, fn component -> protocol_key(component) in published end)
         )
     end)
   end
 
   @doc "Filters already-published business components by the current credential grant."
   def filter(component, %{context: context}, aliases) do
-    with key when is_binary(key) <- key(component, aliases),
+    with key when is_binary(key) <- grant_key(component, aliases),
          true <- key in context.capabilities do
       component
     else
@@ -86,7 +86,7 @@ defmodule RintoPMOWeb.MCP.Capabilities do
     |> Enum.filter(&visible?/1)
     |> Enum.map(fn component ->
       %{
-        key: key(component, aliases),
+        key: grant_key(component, aliases),
         kind: kind(component),
         name: display_name(component),
         description: component.description || "",
@@ -99,14 +99,21 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
   defp visible?(component), do: component.enabled and :model in component.visibility
 
-  defp key(%Tool{name: name}, aliases), do: "tool:" <> Map.get(aliases, name, name)
-  defp key(%Prompt{name: name}, _aliases), do: "prompt:" <> name
-  defp key(%Resource{uri: uri}, _aliases), do: "resource:" <> uri
+  # Renaming the protocol tool does not rename its stored grant or publish an alias.
+  defp grant_key(%Tool{name: "attachment-get_download_url"}, _aliases),
+    do: "tool:attachment_download_url"
 
-  defp key(%ResourceTemplate{uri_template: template}, _aliases),
+  defp grant_key(%Tool{name: name}, aliases), do: "tool:" <> Map.get(aliases, name, name)
+  defp grant_key(component, _aliases), do: protocol_key(component)
+
+  defp protocol_key(%Tool{name: name}), do: "tool:" <> name
+  defp protocol_key(%Prompt{name: name}), do: "prompt:" <> name
+  defp protocol_key(%Resource{uri: uri}), do: "resource:" <> uri
+
+  defp protocol_key(%ResourceTemplate{uri_template: template}),
     do: "resource_template:" <> template
 
-  defp key(_component, _aliases), do: nil
+  defp protocol_key(_component), do: nil
 
   defp kind(%Tool{}), do: "tool"
   defp kind(%Resource{}), do: "resource"

@@ -1,10 +1,10 @@
 defmodule RintoPMO.Attachments.S3IntegrationTest do
   use RintoPMO.DataCase, async: false
 
-  alias ExOss.{Client, UploadCredential}
+  alias ExOss.{Client, StorageTask, UploadCredential}
   alias ExOss.Storage, as: OSS
   alias RintoPMO.{Attachments, ImageFixtures}
-  alias RintoPMO.Attachments.{Attachment, CleanupWorker, Key, Storage, Upload}
+  alias RintoPMO.Attachments.{Attachment, ChatImages, CleanupWorker, Key, Storage, Upload}
   alias RintoPMO.Documents
   alias RintoPMO.MulticaChat.Client, as: ChatClient
   alias RintoPMO.MulticaChat.ImageSend
@@ -96,64 +96,156 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert Repo.get(Attachment, file.id)
   end
 
-  test "the SDK's PUT is not a bounded POST; PMO issues nothing and keeps old applications",
-       ctx do
-    assert {:error, {:unsupported_capability, :size_limited_post}} =
+  test "default storage signs one staging key and cannot bind before the client writes", ctx do
+    assert {:ok, upload} =
              Attachments.prepare_upload(%{
                actor_id: ctx.actor.id,
                content_type: "application/pdf"
              })
 
-    assert Repo.aggregate(Upload, :count) == 0
-
-    upload = pending(ctx.actor, DateTime.add(DateTime.utc_now(), 600))
-    key = Key.from_record(upload)
-    staged = "attachment-uploads/#{key}"
-    uri = "rinto://attachment/#{key}"
+    key = upload.res_key
+    uri = upload.uri
+    grant = upload.upload
+    assert grant.method == "PUT"
+    assert grant.headers["if-none-match"] == "*"
 
     on_exit(fn ->
       assert :ok = Storage.delete_upload(key)
       assert :ok = Storage.delete(key)
     end)
 
-    # Deliberately do not expose this SDK credential through PMO. RustFS
-    # enforces the signed key, but accepts a file beyond the PMO limit.
-    {client, bucket} = client(ctx)
-
-    assert %UploadCredential{uptoken: nil, headers: headers, presigned_url: url} =
-             OSS.upload_credential(client, bucket, staged, 60, content_type: "application/pdf")
-
-    wrong_key = String.replace(url, "/attachment-uploads/", "/attachments/", global: false)
-    assert wrong_key != url
+    wrong_key = String.replace(grant.url, "/attachment-uploads/", "/attachments/", global: false)
+    assert wrong_key != grant.url
 
     assert {:ok, %{status: refused}} =
-             Req.put(wrong_key, headers: headers, body: "wrong", retry: false)
+             Req.put(wrong_key, headers: grant.headers, body: "wrong", retry: false)
 
     assert refused in [401, 403]
 
-    refute Map.has_key?(headers, "content-length")
-    oversized = Attachments.max_bytes() + 1
-
-    assert {:ok, %{status: status}} =
-             Req.put(url, headers: headers, body: :binary.copy("x", oversized), retry: false)
-
-    assert status in 200..299
-    assert {:ok, %{file_size: ^oversized}} = OSS.metadata(client, bucket, staged)
-
-    project = insert(:project)
-
-    assert {:error, :unresolvable_references,
-            %{uris: [^uri], reason: {:unsupported_capability, :conditional_promotion}}} =
+    assert {:error, :unresolvable_references, %{reason: :object_missing}} =
              Documents.create_document(%{
                actor_id: ctx.actor.id,
-               project_id: project.id,
-               title: "Old pending upload",
+               project_id: insert(:project).id,
+               title: "Pending upload has no bytes yet",
                markdown: "[file](#{uri})"
              })
 
-    assert Repo.get(Upload, upload.id)
-    refute Repo.get(Attachment, upload.id)
+    assert Repo.get(Upload, Key.id(key))
+    refute Repo.get(Attachment, Key.id(key))
     assert {:error, :not_found} = Attachments.download_url(uri)
+  end
+
+  test "the SDK refuses length signing but RustFS enforces conditional PUT and COPY",
+       ctx do
+    key = UUIDv7.generate() <> ".pdf"
+    staged = "attachment-uploads/#{key}"
+    final = "attachments/#{key}"
+    original = "%PDF-1.7 issued payload"
+    replay = "%PDF-1.7 replay payload"
+    length_header = Integer.to_string(byte_size(original))
+    {client, bucket} = client(ctx)
+
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    assert_raise ArgumentError, "content-length is managed by ExOss", fn ->
+      OSS.upload_credential(client, bucket, staged, 60,
+        headers: %{"content-length" => length_header}
+      )
+    end
+
+    assert %UploadCredential{headers: headers, presigned_url: url} =
+             OSS.upload_credential(client, bucket, staged, 60,
+               content_type: "application/pdf",
+               headers: %{"if-none-match" => "*"}
+             )
+
+    assert headers["if-none-match"] == "*"
+
+    assert {:ok, %{status: status} = saved} =
+             Req.put(url, headers: headers, body: original, retry: false)
+
+    assert status in 200..299
+    assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, staged), retry: false)
+    assert [etag] = Req.Response.get_header(saved, "etag")
+
+    assert {:ok, meta} = OSS.metadata(client, bucket, staged)
+    assert meta == %{file_size: byte_size(original), mime_type: "application/pdf"}
+
+    # Probe raw COPY support, not the PMO save path: the ETag here came from
+    # the PUT response, not a trusted server-side inspection of a pending key.
+    wrong_etag = ~s("00000000000000000000000000000000")
+    assert wrong_etag != etag
+
+    assert {:error, {:http_error, 412, _}} =
+             conditional_copy(client, bucket, staged, final, wrong_etag)
+
+    assert {:ok, %{status: 404}} = Req.get(object_url(ctx, final), retry: false)
+    assert {:ok, ^final} = conditional_copy(client, bucket, staged, final, etag)
+    assert {:error, {:http_error, 412, _}} = conditional_copy(client, bucket, staged, final, etag)
+
+    assert byte_size(replay) == byte_size(original)
+    assert {:ok, %{status: 412}} = Req.put(url, headers: headers, body: replay, retry: false)
+    assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, staged), retry: false)
+    assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, final), retry: false)
+  end
+
+  test "a real copy survives save rollback and only matching provenance can bind on retry", ctx do
+    assert {:ok, upload} =
+             Attachments.prepare_upload(%{actor_id: ctx.actor.id, content_type: "text/plain"})
+
+    key = upload.res_key
+    application_id = Key.id(key)
+
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    assert %{status: status} =
+             Req.put!(upload.upload.url,
+               headers: upload.upload.headers,
+               body: "original",
+               retry: false
+             )
+
+    assert status in 200..299
+
+    markdown = "[file](#{upload.uri})"
+    assert {:error, :image_not_ready} = ChatImages.bind_for_send(ctx.actor.id, markdown)
+
+    # Match size and MIME so the retry guard must check source provenance.
+    assert :ok = Storage.write(key, "foreign!", "application/octet-stream")
+
+    assert {:error, {:unresolvable_references, %{reason: :object_changed}}} =
+             Repo.transact(fn repo -> Attachments.bind_references(repo, [markdown]) end)
+
+    assert {:ok, "foreign!"} = Storage.read(key)
+    assert {:error, :not_found} = Attachments.download_url(upload.uri)
+    assert :ok = Storage.delete(key)
+
+    assert {:error, :forced_rollback} =
+             Repo.transact(fn repo ->
+               assert :ok = Attachments.bind_references(repo, [markdown])
+               {:error, :forced_rollback}
+             end)
+
+    assert {:ok, "original"} = Storage.read(key)
+    assert Repo.get(Upload, application_id)
+    assert {:error, :not_found} = Attachments.download_url(upload.uri)
+
+    assert {:ok, _doc} =
+             Documents.create_document(%{
+               actor_id: ctx.actor.id,
+               project_id: insert(:project).id,
+               title: "Saved after COPY retry",
+               markdown: markdown
+             })
+
+    assert {:ok, url, 300} = Attachments.download_url(upload.uri)
+    assert %{status: 200, body: "original"} = Req.get!(url, retry: false)
   end
 
   test "the chat grant accepts an image over the old limit only at its staging key", ctx do
@@ -193,6 +285,15 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
 
     {client, bucket} = client(ctx)
     assert {:ok, %{file_size: ^size}} = OSS.metadata(client, bucket, staged)
+
+    assert {:error, :unresolvable_references, %{reason: :attachment_not_found}} =
+             Documents.create_document(%{
+               actor_id: ctx.actor.id,
+               project_id: insert(:project).id,
+               title: "Pending chat image cannot bind as a document attachment",
+               markdown: "![paste](#{uri})"
+             })
+
     assert {:error, :not_found} = Attachments.download_url(uri)
     assert :ok = Attachments.cleanup_expired(DateTime.utc_now())
     assert Repo.get(Upload, key)
@@ -274,6 +375,14 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
              Req.get(object_url(ctx, "attachment-uploads/#{key}"), retry: false)
   end
 
+  defp conditional_copy(client, bucket, source, target, etag) do
+    OSS.run(client, %StorageTask{
+      source: {:cloud, bucket, source},
+      target: {:cloud, bucket, target},
+      opts: [headers: %{"x-amz-copy-source-if-match" => etag, "if-none-match" => "*"}]
+    })
+  end
+
   defp pending(actor, expires_at) do
     Repo.insert!(%Upload{
       id: UUIDv7.generate(),
@@ -286,7 +395,7 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
 
   defp seed(ctx, key, bytes) do
     {client, bucket} = client(ctx)
-    OSS.run(client, %ExOss.StorageTask{source: {:content, bytes}, target: {:cloud, bucket, key}})
+    OSS.run(client, %StorageTask{source: {:content, bytes}, target: {:cloud, bucket, key}})
   end
 
   defp object_url(ctx, key) do

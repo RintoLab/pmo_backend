@@ -1,6 +1,21 @@
 # Private attachment storage — RINTO-156
 
-PMO uses the public interfaces of ExOss 1.2.0. It does not sign requests, construct provider object URLs, expose credentials for server-side image writes, change existing attachment URIs, or publish any new tools. Private buckets are required; do not add anonymous/CDN access to make a configuration pass.
+PMO uses the public interfaces of ExOss 1.2.0. It does not sign requests, construct provider object URLs, expose credentials for server-side image writes, or change existing attachment URIs. Private buckets are required; do not add anonymous/CDN access to make a configuration pass.
+
+## RINTO-135 MCP candidate
+
+- `attachment-prepare_upload(content_type, filename?)` uses the independent
+  `tool:attachment-prepare_upload` grant and takes the actor from authenticated
+  context. The response returns the permanent URI, both deadlines, and
+  `upload: {method: "PUT", url, headers}`. Send the file as the PUT body with all
+  returned headers, including `If-None-Match: *` and `Content-Type`. Keep the URL
+  private. Only a supported PMO content save can bind the attachment; neither
+  a successful PUT nor signing a GET binds it.
+- `attachment-get_download_url(uri)` uses the existing
+  `tool:attachment_download_url` grant and returns `url` and `expires_in` for
+  an already-bound attachment. These are the only two attachment tool
+  definitions. Both old protocol names were removed, with no aliases; the
+  existing download grant is a key, not an extra tool.
 
 ## Configuration and compatibility
 
@@ -16,24 +31,80 @@ PMO uses the public interfaces of ExOss 1.2.0. It does not sign requests, constr
 | Delete / expired cleanup | Use `ExOss.Storage.run/2` with an immediate delete task. The four-second per-call deadline includes SDK retries. A confirmed deletion or an explicit S3 missing-key error envelope can converge. Ambiguous 404s (including native OSS 404s whose envelope the SDK does not expose), missing bucket, denied requests and transport failures retain the row for retry. PMO never uses `metadata/3` to decide this. |
 | S3 task routing | ExOss 1.2.0 can drop an internal path prefix, force a bucket path on virtual addressing or replace an explicit endpoint. PMO refuses DELETE in those cases rather than sending it to the wrong URL. A prefixed endpoint still supports signed image reads/writes and downloads at the configured paths. Do not switch a deployment that requires an operation this configuration cannot perform. |
 
-## Generic direct uploads: deliberately unavailable with the locked version
+## Direct uploads: required storage capabilities
 
 The RINTO-151 [chat image flow](multica-chat.md#chat-image-upload-application-rinto-151)
-is separate: it issues a fixed staging PUT for chat only and validates the
-actual image before sending. It does not relax the generic bounded contract.
+uses a separate upload purpose and validates actual image bytes before sending.
+Both paths store staging objects separately from the bound download objects.
 
-`RintoPMO.Attachments.prepare_upload/1` retains the RINTO-150 bounded multipart POST contract. ExOss 1.2.0 exposes a presigned PUT, not the existing bundle of exact key, type, actual byte interval and expiration. PMO returns `{:error, {:unsupported_capability, :size_limited_post}}` and rolls back registration; it does not expose the SDK PUT as a substitute. A declaration or post-upload size check is not a server-enforced upload limit. `RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS` (default 600) and `RINTO_ATTACHMENT_BIND_TTL_SECONDS` (default 86,400) are unchanged, including the ordering check.
+Kenton's updated RINTO-135 decision removes the PMO per-file maximum for new
+MCP direct uploads at both PUT and binding. Provider limits still apply; in
+particular PUT and single-operation COPY support and size limits may differ
+by provider. Storage and transfer costs can grow. Chat still verifies the actual
+image format and pixel dimensions; the legacy multipart upload route remains
+removed. ExOss remains at 1.2.0.
 
-Old pending submissions cannot be safely promoted on this version: `metadata/3` does not expose a stable source identity or final provenance, and normal cloud-to-cloud copy does not prove both source-version and target-create-only conditions. An attempt to bind a still-live pending application reports `{:unsupported_capability, :conditional_promotion}` as its reference error reason; no content is committed, the pending row remains, and the object is not exposed for download. Already bound references still work. **Drain in-flight submissions before switching an environment that issued grants.** Do not delete their rows to force the switch.
+Direct upload has no feature switch. The internal and caller-facing endpoints
+must address the same private bucket. Native OSS conditional COPY and S3
+routes that ExOss cannot safely address (such as a prefixed internal endpoint)
+return a specific unsupported capability rather than issuing an unusable
+grant. A bucket that ignores the signed one-byte range cannot bind a pending
+application. Existing bound downloads and REST image reads retain their routing
+and errors.
+The temporary grant lives for at most the upload window (default 600 s);
+the separate bind window defaults to 86,400 s.
 
-The daily Oban worker at 03:38 UTC still locks expired pending rows and retries unresolved staging/final deletions. Only those two keys are in scope: it does not scan the bound table or historical images. For deployments with old uploads, keep any bucket-side expiry restricted to `attachment-uploads/`, longer than the binding window (including noncurrent staged versions if applicable).
+For generic uploads, PMO signs a create-only PUT for exactly one key under
+`attachment-uploads/`.
+It deliberately does not sign a PUT to the permanent key: a late upload could
+otherwise leave an orphan after expiry cleanup, or recreate an explicitly
+deleted object while an old URL still works. Keeping the prefixes separate also
+lets the bucket expire staging without expiring objects in use by historical
+content.
 
-To enable direct uploads, the minimum missing public operations are: a bounded single-key grant in the existing contract, inspection with opaque source identity, and atomic conditional promotion with proof of matching destination on retry. A prefix-preserving/bounded delete with an unambiguous missing-key result is also needed for affected routes. Verify these capabilities on the configured service, including empty/oversize rejection, wrong key, old-credential replay, copy conflicts and full upload → bind → private download → expiry cleanup. No provider configuration is certified for generic direct upload by this change.
+Binding locks the application row in the same database transaction as the
+content save. A signed one-byte GET range supplies the actual object size,
+declared type and store ETag without buffering the file. PMO rejects missing,
+empty, wrongly typed or uninspectable objects. It asks ExOss to copy that source
+with the ETag condition into a create-only `attachments/` key, and checks the
+final size, octet-stream type and server-written source marker before committing
+the permanent row. A failed content save leaves the key inaccessible through PMO;
+a retry only accepts a matching copy. Unrelated or replaced objects do not bind.
+The old upload grant cannot write the permanent key even if staging is deleted
+and the grant is replayed.
+
+The Oban worker at 03:38 UTC locks expired applications and retries failed
+deletions. For a bound chat image it removes only the staging key and application,
+not the permanent image. General applications are removed on successful binding.
+Configure bucket expiration **only** on `attachment-uploads/`, longer than the binding window (for example
+three days with the defaults; include noncurrent staged versions where needed).
+This removes staging objects for successful binds and catches writes that
+finish after the database cleanup. No expiration rule may cover
+`attachments/`. A provider-side COPY that finishes after both a timed-out
+save and its later cleanup can leave an inaccessible permanent orphan; do
+not use a permanent-prefix TTL to sweep it. Verify the deployment bucket before
+cutover, and do not move in-flight grants to a different storage configuration.
 
 ## Verification
 
-- Real RustFS 1.0.7, private S3-compatible `custom` / `path` bucket, `us-east-1`, distinct loopback internal and caller-facing hosts. Verified backend image PUT/GET, anonymous and PUT rejection on the download URL, suffixed file response overrides, and repeated worker cleanup of both staged and rollback objects. The raw SDK PUT rejected a changed key but accepted an object one byte beyond PMO's configured maximum; PMO refuses issuance of a generic bounded upload and refuses binding of an old generic staged application. This is **not** a generic direct-upload acceptance pass.
-- HTTP boundary tests with native OSS `virtual` / `bucket` addressing in `cn-hangzhou`: exercise signed requests without duplicating the bucket, signed response overrides, HEAD 403/404 collapsing to `:no_metadata`, and actual DELETE responses driving retention and cleanup. A separate `custom` boundary test observes both configured prefixes and verifies unsupported deletion sends no request. These tests do **not** authenticate against native OSS or a real prefixed gateway.
+For the target private bucket, verify signed create-only PUT rejects changed
+keys, MIME headers and replacement; signed one-byte GET reports size, MIME,
+ETag and copy provenance. Check COPY rejects a changed source and an occupied
+destination, matching retries succeed, and DELETE only affects the intended
+object. Inspect bucket lifecycle rules to confirm they cannot expire the
+permanent prefix. Then bind a real file through the PMO flow, compare download
+bytes before and after replay, and exercise expired unbound cleanup.
+
+Isolated RustFS 1.0.7 covers the S3-compatible path layout. The MCP socket test
+uploads 20,000,001 bytes, saves a document with the attachment URI through REST,
+downloads the full file and verifies unchanged bytes after replay, including
+after recreating staging. It also checks unbound cleanup. The real storage
+tests cover legacy reads, default issuance, and copy conflict/rollback/retry.
+They also exercise the checked chat copy on RustFS while substituting a local
+Multica HTTP response; they do not verify receipt recovery against live Multica.
+HTTP-boundary tests cover concrete rejections for unsupported S3 routing,
+native OSS conditional COPY and an ignored range; they do not certify a real
+native OSS bucket or prefixed gateway for direct uploads.
 
 Run the real-service tests with a disposable, pre-created private bucket and an isolated test database:
 
@@ -46,4 +117,9 @@ ATTACHMENT_TEST_S3_SECRET_KEY=… \
 mix test apps/rinto_pmo/test/rinto_pmo/attachments/s3_integration_test.exs
 ```
 
-`ATTACHMENT_TEST_S3_REGION` defaults to `us-east-1`; the download endpoint defaults to the internal endpoint. Both integration tests are skipped unless a test endpoint is supplied. The storage compatibility and database lifecycle tests run without any external object service.
+`ATTACHMENT_TEST_S3_REGION` defaults to `us-east-1`; the download endpoint defaults to the internal endpoint. The real-service tests are skipped unless a test endpoint is supplied. The storage compatibility and database lifecycle tests run without any external object service.
+
+With the same bucket settings, run the real MCP socket test via
+`mix test apps/rinto_pmo_web/test/rinto_pmo_web/mcp/credential_http_test.exs`.
+The test exercises the configured bucket without any feature toggle and makes
+no production configuration changes.
