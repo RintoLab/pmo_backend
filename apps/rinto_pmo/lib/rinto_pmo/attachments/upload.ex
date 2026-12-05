@@ -17,9 +17,6 @@ defmodule RintoPMO.Attachments.Upload do
     field :content_type, :string
     field :purpose, Ecto.Enum, values: [:general, :chat_image], default: :general
     field :bind_expires_at, :utc_datetime_usec
-    field :chat_submission_id, Ecto.UUID
-    field :chat_snapshot, :map
-    field :chat_bound, :boolean, default: false
 
     belongs_to :actor, Actor
 

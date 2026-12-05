@@ -248,8 +248,8 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
       assert upstream.request_path == "/api/chat/sessions/#{session}/messages"
       assert {:ok, body_json, _} = Plug.Conn.read_body(upstream)
       assert JSON.decode!(body_json) == %{"content" => body, "submission_id" => submission}
-      refute Repo.get(Attachment, key)
-      assert {:error, :not_found} = Attachments.download_url(uri)
+      assert %Attachment{byte_size: ^size, mime_type: "image/png"} = Repo.get!(Attachment, key)
+      assert {:ok, _download, _expires} = Attachments.download_url(uri)
 
       assert {:ok, %{status: 200}} =
                Req.put(url, headers: headers, body: ImageFixtures.png(2, 2), retry: false)
@@ -259,7 +259,7 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
       |> Req.Test.json(%{"message_id" => message, "task_id" => task})
     end)
 
-    assert {:ok, %{"message_id" => ^message, "attachment_status" => "ready"}} =
+    assert {:ok, %{"message_id" => ^message, "task_id" => ^task}} =
              ImageSend.send(ctx.actor.id, session, submission, body)
 
     assert %Attachment{mime_type: "image/png", byte_size: ^size, width: 1, height: 1} =

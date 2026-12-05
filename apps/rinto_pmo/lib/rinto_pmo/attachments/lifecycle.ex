@@ -251,7 +251,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
   defp cleanup_page(now, after_key, errors) do
     query =
       from u in Upload,
-        where: u.bind_expires_at <= ^now and (is_nil(u.chat_submission_id) or u.chat_bound),
+        where: u.bind_expires_at <= ^now,
         order_by: [u.bind_expires_at, u.id],
         limit: @cleanup_page_size,
         select: {u.bind_expires_at, u.id}
@@ -296,32 +296,26 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end)
   end
 
-  # The browser credential can still rewrite staging until it expires, so
-  # keep a bound upload record through the normal cleanup window.
-  defp reclaim_upload(repo, %Upload{chat_bound: true} = upload) do
-    with :ok <- Storage.delete_upload(Key.from_record(upload)),
-         {:ok, _deleted} <- repo.delete(upload) do
-      {:ok, :reclaimed_or_skipped}
-    end
-  end
-
-  defp reclaim_upload(_repo, %Upload{chat_submission_id: id}) when not is_nil(id),
-    do: {:ok, :reclaimed_or_skipped}
-
-  defp reclaim_upload(repo, upload), do: delete_unbound(repo, upload)
-
-  # The private final key may exist after a failed/rolled-back save. It is not
-  # readable via PMO until a permanent row exists. Both deletes must succeed
-  # before throwing away the only durable record of these keys.
-  defp delete_unbound(repo, upload) do
+  defp reclaim_upload(repo, upload) do
     key = Key.from_record(upload)
 
     with :ok <- Storage.delete_upload(key),
-         :ok <- Storage.delete(key),
+         :ok <- delete_unbound_copy(repo, upload, key),
          {:ok, _deleted} <- repo.delete(upload) do
       {:ok, :reclaimed_or_skipped}
     end
   end
+
+  # Chat bindings retain the upload record so the staging object can be
+  # collected after the PUT grant expires. The permanent row is the binding
+  # record. Check it under the same upload lock used by the send path.
+  defp delete_unbound_copy(repo, %Upload{purpose: :chat_image, id: id}, key) do
+    if repo.exists?(from a in Attachment, where: a.id == ^id),
+      do: :ok,
+      else: Storage.delete(key)
+  end
+
+  defp delete_unbound_copy(_repo, _upload, key), do: Storage.delete(key)
 
   defp expired?(upload, now), do: DateTime.compare(upload.bind_expires_at, now) != :gt
 

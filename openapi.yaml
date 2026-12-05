@@ -4453,11 +4453,10 @@ paths:
       operationId: sendChatMessage
       description: >-
         Reuse a submission ID only for the same unchanged payload on the same session.
-        For a message with newly uploaded chat images, PMO protects the checked images
-        and sends to Multica at most once per tracked ID. Use the local submission
-        status endpoint after an ambiguous response; do not send another message to
-        recover image attachments. An attachment reference must already be bound or
-        be an active, uploaded chat-image application owned by the caller.
+        PMO validates and binds any active chat-image applications referenced by
+        this message before sending it to Multica. All referenced attachments must
+        be ready or PMO does not send. A Multica rejection or timeout leaves bound
+        images in place and is reported through the normal send error contract.
       requestBody:
         required: true
         content:
@@ -4491,40 +4490,6 @@ paths:
                       message_task_id: {type: string, format: uuid}
                       message_created_at: {type: string, format: date-time}
                       queued: {type: boolean}
-                      submission_id: {type: string, format: uuid}
-                      status: {type: string, enum: [saved]}
-                      attachment_status: {type: string, enum: [processing, ready]}
-        "202":
-          description: The original image submission is protected, but acceptance is still unknown.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data: {$ref: "#/components/schemas/ChatImageSubmission"}
-        default: {$ref: "#/components/responses/ChatError"}
-  /chat/sessions/{id}/submissions/{submission_id}:
-    parameters:
-      - $ref: "#/components/parameters/ChatSessionId"
-      - in: path
-        name: submission_id
-        required: true
-        schema: {type: string, format: uuid}
-    get:
-      tags: [Multica Chat]
-      operationId: getChatImageSubmission
-      description: Read-only PMO status of an image submission owned by the current actor. Does not send or enqueue a message.
-      responses:
-        "200":
-          description: Current submission state
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data: {$ref: "#/components/schemas/ChatImageSubmission"}
         default: {$ref: "#/components/responses/ChatError"}
 
   "/tasks":
@@ -5475,12 +5440,6 @@ paths:
                 format: binary
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          description: A chat image owned by the caller is protected by a submission but not yet bound (attachment_processing).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
         "500":
           description: The stored bytes are missing or unreadable
           content:
@@ -10393,23 +10352,6 @@ components:
         created_at: {type: string, format: date-time}
         message_kind: {type: string, nullable: true}
         failure_reason: {type: string, nullable: true}
-    ChatImageSubmission:
-      type: object
-      required: [submission_id, status]
-      properties:
-        submission_id: {type: string, format: uuid}
-        status: {type: string, enum: [pending_confirmation, saved, rejected]}
-        attachment_status:
-          type: string
-          enum: [processing, ready]
-          description: Present while confirming or after acceptance.
-        message_id: {type: string, format: uuid}
-        task_id: {type: string, format: uuid}
-        message_task_id: {type: string, format: uuid}
-        message_created_at: {type: string, format: date-time}
-        queued: {type: boolean}
-        error:
-          $ref: "#/components/schemas/APIErrorCode"
     ChatMessagePage:
       type: object
       required: [messages, has_more, next_cursor]
@@ -10627,9 +10569,7 @@ components:
       - chat_image_not_ready
       - chat_image_invalid
       - chat_image_snapshot_unavailable
-      - chat_image_submission_unavailable
-      - chat_submission_not_found
-      - attachment_processing
+      - chat_image_binding_unavailable
       - attachment_unwritable
       - attachment_undeletable
       - attachment_unreadable

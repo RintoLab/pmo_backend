@@ -3,35 +3,77 @@ defmodule RintoPMO.Attachments.ChatImages do
 
   use RintoPMO, :context
 
+  require Logger
+
   alias RintoPMO.Attachments
   alias RintoPMO.Attachments.{Attachment, ImageInfo, Key, Storage, Upload}
   alias RintoPMO.References
   alias RintoPMO.References.Reference
 
-  def keys(text) do
+  @spec bind_for_send(String.t(), String.t()) ::
+          :ok
+          | {:error,
+             :invalid_request
+             | :image_invalid
+             | :image_not_ready
+             | :image_snapshot_unavailable
+             | :image_binding_unavailable}
+  def bind_for_send(actor_id, text) do
+    case keys(text) do
+      {:ok, []} -> :ok
+      {:ok, keys} -> bind_images(actor_id, keys)
+      error -> error
+    end
+  end
+
+  defp keys(text) do
     if String.contains?(text, "rinto://attachment/") do
-      extract_keys(text)
+      case References.extract(text) do
+        {:ok, found} ->
+          {:ok,
+           Enum.uniq(for %{reference: %Reference{type: "attachment", key: key}} <- found, do: key)}
+
+        {:error, _} ->
+          {:error, :invalid_request}
+      end
     else
       {:ok, []}
     end
   end
 
-  defp extract_keys(text) do
-    case References.extract(text) do
-      {:ok, found} ->
-        {:ok,
-         Enum.uniq(for %{reference: %Reference{type: "attachment", key: key}} <- found, do: key)}
+  defp bind_images(actor_id, keys) do
+    # Locks serialize binding with expiry cleanup and concurrent sends. Do
+    # not hold a DB transaction or row locks across the Multica request.
+    case Repo.transact(&bind_locked(&1, actor_id, keys), timeout: :infinity) do
+      {:ok, :bound} -> :ok
+      {:error, %Ecto.Changeset{}} -> {:error, :image_binding_unavailable}
+      {:error, _} = error -> error
+    end
+  rescue
+    error in [DBConnection.ConnectionError, Ecto.ConstraintError, Postgrex.Error] ->
+      Logger.warning("Chat image binding failed (#{inspect(error.__struct__)})")
+      {:error, :image_binding_unavailable}
+  end
 
-      {:error, _} ->
-        {:error, :invalid_request}
+  defp bind_locked(repo, actor_id, keys) do
+    ids = Enum.map(keys, &Key.id/1)
+    uploads = lock_uploads(repo, ids)
+
+    # Look up permanent rows AFTER taking the locks. Another send may have
+    # bound this image already; its original key can be reused without S3 IO.
+    bound = bound_keys(repo, ids)
+    pending = Enum.reject(keys, &MapSet.member?(bound, &1))
+    candidates = Enum.map(pending, &Map.get(uploads, &1))
+    now = DateTime.utc_now()
+
+    if Enum.all?(candidates, &available?(&1, actor_id, now)) do
+      bind_uploads(repo, candidates)
+    else
+      {:error, :image_not_ready}
     end
   end
 
-  def lock_uploads(_repo, []), do: %{}
-
-  def lock_uploads(repo, keys) do
-    ids = Enum.map(keys, &Key.id/1)
-
+  defp lock_uploads(repo, ids) do
     Upload
     |> where([u], u.id in ^ids and u.purpose == :chat_image)
     |> order_by([u], u.id)
@@ -40,59 +82,37 @@ defmodule RintoPMO.Attachments.ChatImages do
     |> Map.new(&{Key.from_record(&1), &1})
   end
 
-  def pending(_repo, [], _locked), do: {:ok, []}
-
-  def pending(repo, keys, locked) do
-    ids = Enum.map(keys, &Key.id/1)
-
-    # Read after locking: if a concurrent bind has committed, treat that key
-    # like any other already bound resource rather than trying to reserve it.
-    bound =
-      Attachment
-      |> where([a], a.id in ^ids)
-      |> select([a], map(a, [:id, :extension]))
-      |> repo.all()
-      |> MapSet.new(&Key.from_record/1)
-
-    pending = Enum.reject(keys, &MapSet.member?(bound, &1))
-
-    if Enum.all?(pending, &Map.has_key?(locked, &1)) do
-      {:ok, Enum.map(pending, &Map.fetch!(locked, &1))}
-    else
-      {:error, :image_not_ready}
-    end
+  defp bound_keys(repo, ids) do
+    Attachment
+    |> where([a], a.id in ^ids)
+    |> select([a], map(a, [:id, :extension]))
+    |> repo.all()
+    |> MapSet.new(&Key.from_record/1)
   end
 
-  def reserve(repo, uploads, actor_id, submission_id) do
-    now = DateTime.utc_now()
-
-    if Enum.all?(uploads, &available?(&1, actor_id, now)) do
-      each(uploads, fn upload -> snapshot_upload(repo, upload, submission_id) end)
-    else
-      {:error, :image_not_ready}
-    end
-  end
-
-  defp available?(
-         %Upload{actor_id: owner, chat_submission_id: nil, bind_expires_at: deadline},
-         owner,
-         now
-       ),
-       do: DateTime.after?(deadline, now)
+  defp available?(%Upload{actor_id: owner, bind_expires_at: deadline}, owner, now),
+    do: DateTime.after?(deadline, now)
 
   defp available?(_upload, _actor, _now), do: false
 
-  defp snapshot_upload(repo, upload, submission_id) do
-    with {:ok, snapshot} <- snapshot(Key.from_record(upload)),
-         :ok <- check_deadline(upload),
-         {:ok, _} <-
-           repo.update(
-             Ecto.Changeset.change(upload,
-               chat_submission_id: submission_id,
-               chat_snapshot: snapshot
-             )
-           ) do
-      :ok
+  defp bind_uploads(repo, uploads) do
+    Enum.reduce_while(uploads, {:ok, :bound}, fn upload, done ->
+      case bind_upload(repo, upload) do
+        {:ok, _attachment} -> {:cont, done}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp bind_upload(repo, upload) do
+    with {:ok, metadata} <- snapshot(Key.from_record(upload)),
+         :ok <- check_deadline(upload) do
+      # Retain the application until cleanup: a live PUT grant can still
+      # recreate its staging object. The Attachment row protects the final key.
+      metadata
+      |> Map.merge(%{id: upload.id, actor_id: upload.actor_id, filename: upload.filename})
+      |> then(&struct!(Attachment, &1))
+      |> repo.insert()
     end
   end
 
@@ -102,9 +122,9 @@ defmodule RintoPMO.Attachments.ChatImages do
       else: {:error, :image_not_ready}
   end
 
-  # The final key is server-only. Stream the browser object into a private
-  # spool, then inspect, hash and send that very same file. Only its metadata
-  # becomes durable here; the caller still needs an acceptance to publish it.
+  # The final key is server-only. Spool the staged bytes once and send
+  # exactly that checked file. A failed transaction can leave a private
+  # copy, but it stays unreadable and the upload row still tracks cleanup.
   defp snapshot(key) do
     dir = Path.join(System.tmp_dir!(), "rinto-chat-image-#{Ecto.UUID.generate()}")
 
@@ -131,14 +151,7 @@ defmodule RintoPMO.Attachments.ChatImages do
          {:ok, info} <- inspect_image(path),
          {:ok, %{size: size}} <- File.stat(path),
          :ok <- Storage.write_chat_snapshot(key, path, size, info.mime_type) do
-      {:ok,
-       %{
-         "mime_type" => info.mime_type,
-         "width" => info.width,
-         "height" => info.height,
-         "byte_size" => size,
-         "checksum" => checksum(path)
-       }}
+      {:ok, Map.merge(info, %{byte_size: size, checksum: checksum(path)})}
     else
       {:error, :enoent} -> {:error, :image_not_ready}
       {:error, :image_invalid} -> {:error, :image_invalid}
@@ -169,81 +182,5 @@ defmodule RintoPMO.Attachments.ChatImages do
     end)
     |> :crypto.hash_final()
     |> Base.encode16(case: :lower)
-  end
-
-  def bind(repo, submission_id, image_ids) do
-    uploads =
-      repo.all(
-        from u in Upload,
-          where: u.chat_submission_id == ^submission_id,
-          order_by: u.id,
-          lock: "FOR UPDATE"
-      )
-
-    if Enum.map(uploads, & &1.id) == Enum.sort(image_ids) and uploads != [] do
-      each(uploads, &bind_upload(repo, &1))
-    else
-      {:error, :image_submission_unavailable}
-    end
-  end
-
-  defp bind_upload(repo, upload) do
-    %{
-      "mime_type" => mime,
-      "width" => width,
-      "height" => height,
-      "byte_size" => size,
-      "checksum" => checksum
-    } =
-      upload.chat_snapshot
-
-    row = %Attachment{
-      id: upload.id,
-      actor_id: upload.actor_id,
-      filename: upload.filename,
-      mime_type: mime,
-      width: width,
-      height: height,
-      byte_size: size,
-      checksum: checksum
-    }
-
-    with {:ok, _} <- repo.insert(row),
-         {:ok, _} <- repo.update(Ecto.Changeset.change(upload, chat_bound: true)) do
-      :ok
-    end
-  end
-
-  def release(repo, submission_id) do
-    repo.update_all(
-      from(u in Upload, where: u.chat_submission_id == ^submission_id),
-      set: [chat_submission_id: nil, chat_snapshot: nil]
-    )
-
-    :ok
-  end
-
-  def processing?(key, actor_id) do
-    case Key.parse(key) do
-      {:ok, {id, nil}} ->
-        Repo.exists?(
-          from u in Upload,
-            where:
-              u.id == ^id and u.actor_id == ^actor_id and not is_nil(u.chat_submission_id) and
-                not u.chat_bound
-        )
-
-      _ ->
-        false
-    end
-  end
-
-  defp each(items, fun) do
-    Enum.reduce_while(items, :ok, fn item, :ok ->
-      case fun.(item) do
-        :ok -> {:cont, :ok}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
   end
 end

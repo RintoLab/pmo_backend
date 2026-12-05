@@ -70,16 +70,8 @@ defmodule RintoPMOWeb.V1.ChatController do
 
   def send_message(conn, _params), do: respond(conn, {:error, :invalid_request})
 
-  def submission(conn, %{"id" => id, "submission_id" => submission}) do
-    result = ImageSend.status(ActorToken.current_actor!(conn).id, id, submission)
-    conn |> put_resp_header("cache-control", "no-store") |> respond(result)
-  end
-
   defp respond(conn, result, code \\ 200)
   defp respond(conn, {:ok, value}, code), do: conn |> put_status(code) |> json(%{data: value})
-
-  defp respond(conn, {:pending, value}, _code),
-    do: conn |> put_status(202) |> json(%{data: value})
 
   defp respond(conn, {:error, reason}, _code) do
     code = ErrorJSON.chat_code(reason)

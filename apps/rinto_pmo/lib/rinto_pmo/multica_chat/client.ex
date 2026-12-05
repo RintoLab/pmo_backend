@@ -95,44 +95,6 @@ defmodule RintoPMO.MulticaChat.Client do
 
   def send_message(_session_id, _content, _submission_id), do: {:error, :invalid_request}
 
-  @doc "Queries an explicitly enabled, read-only submission receipt capability."
-  @spec submission_receipt(String.t(), String.t(), String.t()) :: result(map() | nil)
-  def submission_receipt(session_id, submission_id, content_sha256) do
-    settings = Application.get_env(:rinto_pmo, __MODULE__, [])
-
-    if settings[:submission_receipts] do
-      with {:ok, session} <- uuid(session_id),
-           {:ok, submission} <- uuid(submission_id) do
-        request(:get, "#{@sessions}/#{session}/submissions/#{submission}", 200, [], :receipt)
-        |> receipt(submission, content_sha256)
-      end
-    else
-      {:error, :not_configured}
-    end
-  end
-
-  defp receipt(
-         {:ok,
-          %{
-            "submission_id" => id,
-            "content_sha256" => hash,
-            "message_id" => msg,
-            "task_id" => task
-          } = body},
-         id,
-         hash
-       ) do
-    with {:ok, _} <- uuid(msg), {:ok, _} <- uuid(task) do
-      {:ok, Map.take(body, @submission_fields)}
-    else
-      _ -> {:error, :unexpected_response}
-    end
-  end
-
-  defp receipt({:ok, nil}, _id, _hash), do: {:ok, nil}
-  defp receipt({:ok, _body}, _id, _hash), do: {:error, :unexpected_response}
-  defp receipt(error, _id, _hash), do: error
-
   @spec pending_task(String.t()) :: result(map() | nil)
   def pending_task(session_id) do
     with {:ok, id} <- uuid(session_id),
@@ -230,8 +192,6 @@ defmodule RintoPMO.MulticaChat.Client do
        )
        when status in [400, 409],
        do: {:error, :archived}
-
-  defp response({:ok, %Req.Response{status: 404}}, _expected, :receipt), do: {:ok, nil}
 
   defp response({:ok, %Req.Response{status: 401}}, _expected, _scope), do: {:error, :unauthorized}
   defp response({:ok, %Req.Response{status: 403}}, _expected, _scope), do: {:error, :forbidden}
