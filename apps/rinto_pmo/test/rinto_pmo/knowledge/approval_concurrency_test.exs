@@ -6,38 +6,29 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habit, Habits}
+  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits}
   alias RintoPMO.Repo
 
   test "two independent DB transactions approve the same generation only once" do
-    {agent, habit} =
+    request_id = UUIDv7.generate()
+
+    {agent, id, revision_id} =
       db(fn ->
         agent = insert(:multica_agent)
 
-        {agent,
-         Repo.insert!(%Habit{
-           actor_id: agent.id,
-           body: "One candidate",
-           registered_at: DateTime.utc_now(),
-           registered_via: %{}
-         })}
+        assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision_id}} =
+                 Habits.register(
+                   %{statement: "One candidate", request_id: request_id},
+                   %{actor_id: agent.id, channel: "mcp"}
+                 )
+
+        {agent, id, revision_id}
       end)
 
-    receipts = from(r in Receipt, where: fragment("?->>'resource_id' = ?", r.payload, ^habit.id))
+    receipts = from(r in Receipt, where: fragment("?->>'resource_id' = ?", r.payload, ^id))
+    on_exit(fn -> cleanup_revision(agent, id, revision_id, request_id, receipts) end)
 
-    on_exit(fn ->
-      db(fn ->
-        jobs = Repo.all(from r in receipts, select: r.job_id)
-        Repo.delete_all(receipts)
-        Repo.delete_all(from j in Oban.Job, where: j.id in ^jobs)
-        resource_id = Ecto.UUID.dump!(habit.id)
-        Repo.delete_all(from c in "knowledge_changes", where: c.resource_id == ^resource_id)
-        Repo.delete!(habit)
-        Repo.delete!(agent)
-      end)
-    end)
-
-    approval = %{id: habit.id, expected_content_seq: 1}
+    approval = %{id: id, revision_id: revision_id, expected_current_revision_id: nil}
 
     results =
       ["mcp", "http_api"]
@@ -54,11 +45,14 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
 
     db(fn ->
       assert [%{type: "habit.updated", payload: %{"change" => "confirmed"}, job_id: job}] =
-               Repo.all(receipts)
+               Repo.all(from r in receipts, where: r.type == "habit.updated")
 
       assert Repo.get!(Oban.Job, job)
-      assert [%{action: "confirmed", operator_id: id}] = Change.list(:habit, habit.id)
-      assert id == agent.id
+
+      assert [%{action: "confirmed", operator_id: confirmer}, %{action: "created"}] =
+               Change.list(:habit, id)
+
+      assert confirmer == agent.id
     end)
   end
 
@@ -81,31 +75,7 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
 
     receipts = from r in Receipt, where: fragment("?->>'fact_id' = ?", r.payload, ^id)
 
-    on_exit(fn ->
-      db(fn ->
-        jobs = Repo.all(from r in receipts, select: r.job_id)
-        Repo.delete_all(receipts)
-
-        Repo.delete_all(
-          from j in Oban.Job,
-            where: j.id in ^jobs or fragment("?->>'revision_id' = ?", j.args, ^revision_id)
-        )
-
-        Repo.delete_all(
-          from c in "knowledge_changes", where: c.resource_id == ^Ecto.UUID.dump!(id)
-        )
-
-        Repo.delete_all(from r in "knowledge_requests", where: r.request_id == ^request_id)
-
-        Repo.update_all(from(f in Fact, where: f.id == ^id),
-          set: [current_revision_id: nil, pending_revision_id: nil]
-        )
-
-        Repo.delete!(Repo.get!(FactRevision, revision_id))
-        Repo.delete!(Repo.get!(Fact, id))
-        Repo.delete!(agent)
-      end)
-    end)
+    on_exit(fn -> cleanup_revision(agent, id, revision_id, request_id, receipts) end)
 
     caller = self()
     target = %{id: id, revision_id: revision_id}
@@ -156,6 +126,29 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
 
       assert %{pending_revision_id: nil, current_revision_id: current} = Repo.get!(Fact, id)
       assert current == if(status == "confirmed", do: revision_id, else: nil)
+    end)
+  end
+
+  defp cleanup_revision(agent, id, revision_id, request_id, receipts) do
+    db(fn ->
+      jobs = Repo.all(from r in receipts, select: r.job_id)
+      Repo.delete_all(receipts)
+
+      Repo.delete_all(
+        from j in Oban.Job,
+          where: j.id in ^jobs or fragment("?->>'revision_id' = ?", j.args, ^revision_id)
+      )
+
+      Repo.delete_all(from c in "knowledge_changes", where: c.resource_id == ^Ecto.UUID.dump!(id))
+      Repo.delete_all(from r in "knowledge_requests", where: r.request_id == ^request_id)
+
+      Repo.update_all(from(f in Fact, where: f.id == ^id),
+        set: [current_revision_id: nil, pending_revision_id: nil]
+      )
+
+      Repo.delete!(Repo.get!(FactRevision, revision_id))
+      Repo.delete!(Repo.get!(Fact, id))
+      Repo.delete!(agent)
     end)
   end
 

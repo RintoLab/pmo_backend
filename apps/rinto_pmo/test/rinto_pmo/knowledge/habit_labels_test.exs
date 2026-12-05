@@ -6,7 +6,7 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Knowledge.{Habit, HabitLabels, Label, Labels, Skill}
+  alias RintoPMO.Knowledge.{Fact, HabitLabels, Label, Labels, Skill}
   alias RintoPMO.Repo
 
   test "cleanup retains a label bound by a transaction it had to wait for" do
@@ -17,7 +17,7 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
     # Exercise two real transactions; a shared sandbox connection can't reproduce this race.
     on_exit(fn ->
       Sandbox.unboxed_run(Repo, fn ->
-        Repo.delete_all(from h in Habit, where: h.id == ^habit_id)
+        Repo.delete_all(from h in Fact.of_type(:habit), where: h.id == ^habit_id)
         Repo.delete_all(from a in Actor, where: a.id == ^actor_id)
         Repo.delete_all(from l in Label, where: l.id == ^label_id)
       end)
@@ -26,10 +26,10 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
     Sandbox.unboxed_run(Repo, fn ->
       insert(:multica_agent, id: actor_id)
 
-      Repo.insert!(%Habit{
+      Repo.insert!(%Fact{
         id: habit_id,
+        type: :habit,
         actor_id: actor_id,
-        body: "Keep the label while its binding commits.",
         registered_at: DateTime.utc_now(),
         registered_via: %{}
       })

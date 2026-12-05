@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   @moduledoc false
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, SemanticRead}
+  alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, Labels, SemanticRead}
   alias RintoPMO.Utils
 
   @dimensions 1024
@@ -10,9 +10,9 @@ defmodule RintoPMO.Knowledge.FactIndex do
   @worker_batch_size 5
   @worker_timeout_ms 30_000
 
-  def fill do
+  def fill(type \\ :fact) do
     rows =
-      current()
+      current(type)
       |> missing()
       |> where(
         [revision],
@@ -152,11 +152,11 @@ defmodule RintoPMO.Knowledge.FactIndex do
     })
   end
 
-  defp visible_library(nil), do: current()
+  defp visible_library(nil), do: current(:fact)
 
   defp visible_library(label_id) do
     binds = from b in FactLabel, where: b.label_id == ^label_id, select: b.fact_id
-    where(current(), [_revision, fact], fact.id in subquery(binds))
+    where(current(:fact), [_revision, fact], fact.id in subquery(binds))
   end
 
   def status(%{embedding: %Pgvector{}}), do: %{state: "ready"}
@@ -178,30 +178,28 @@ defmodule RintoPMO.Knowledge.FactIndex do
     revision.id |> then(&Repo.get!(FactRevision, &1)) |> status()
   end
 
-  def filter_labels(query, nil), do: query
+  def filter_labels(query, _type, nil), do: query
 
-  def filter_labels(query, {"any", ids}) do
-    bound = from b in FactLabel, where: b.label_id in ^ids, select: b.fact_id
-    where(query, [_r, f], f.id in subquery(bound))
-  end
-
-  def filter_labels(query, {"all", ids}) do
-    count = length(ids)
+  def filter_labels(query, type, {mode, ids}) do
+    {binding, key} = Labels.binding_schema(type)
+    bound = from b in binding, where: b.label_id in ^ids, select: field(b, ^key)
 
     bound =
-      from b in FactLabel,
-        where: b.label_id in ^ids,
-        group_by: b.fact_id,
-        having: count(b.label_id) == ^count,
-        select: b.fact_id
+      if mode == "all" do
+        bound
+        |> group_by([b], field(b, ^key))
+        |> having([b], count(b.label_id) == ^length(ids))
+      else
+        bound
+      end
 
     where(query, [_r, f], f.id in subquery(bound))
   end
 
-  def current do
+  def current(type) do
     from r in FactRevision,
       join: f in Fact,
-      on: f.id == r.fact_id and f.current_revision_id == r.id,
+      on: f.id == r.fact_id and f.current_revision_id == r.id and f.type == ^type,
       where: is_nil(f.archived_at) and r.status == :confirmed
   end
 
@@ -214,7 +212,9 @@ defmodule RintoPMO.Knowledge.FactIndex do
       embedding_retry_at: revision.embedding_retry_at,
       text:
         fragment(
-          "concat_ws(E'\\n\\n', ?, ?, ?)",
+          "concat_ws(E'\\n\\n', CASE WHEN ? IS NOT NULL THEN NULLIF(?, '') ELSE ? END, ?, ?)",
+          revision.habit_content_seq,
+          revision.subject,
           revision.subject,
           revision.applies_to,
           revision.statement

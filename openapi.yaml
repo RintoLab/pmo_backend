@@ -695,7 +695,7 @@ paths:
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Stale version."
+          description: "Stale version, a version no longer awaiting review, or an archived habit."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /skills/{id}/confirm:
@@ -888,7 +888,7 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "readKnowledgeLibraryPage"
       summary: "Read the authenticated knowledge-library page projection"
-      description: "A list returns the label catalogue; a detail returns direct labels, review content and change history. No writes."
+      description: "Lists include unapproved Fact and Habit entries by default. Their summaries prefer the current confirmed revision, then the live pending revision, then the latest revision. Details include all revisions and their states, direct labels, and change history. No writes."
       parameters:
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
@@ -6842,32 +6842,43 @@ components:
           nullable: true
         confirmed: {"type": "boolean"}
         archived: {"type": "boolean"}
-      required: ["id", "actor_id", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived"]
+        status: {type: string, enum: [confirmed, pending, rejected]}
+        classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+      required: ["id", "actor_id", "content_seq", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived", "status", "classification"]
     KnowledgeHabitDetail:
-      type: "object"
-      properties:
-        id: {"type": "string", "format": "uuid"}
-        actor_id: {"type": "string", "format": "uuid"}
-        content_seq: {"type": "integer", "minimum": 1}
-        body: {"type": "string"}
-        reference: {"type": "string", "nullable": true}
-        registered_at: {"type": "string", "format": "date-time"}
-        registered_via: {"$ref": "#/components/schemas/KnowledgeAudit"}
-        confirmed_at: {"type": "string", "format": "date-time", "nullable": true}
-        confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
-        archived_at: {"type": "string", "format": "date-time", "nullable": true}
-        archived_by: {"type": "string", "format": "uuid", "nullable": true}
-        archived_via:
-          type: "object"
+      allOf:
+        - $ref: "#/components/schemas/KnowledgeHabit"
+        - type: object
           properties:
-            actor_id: {"type": "string", "format": "uuid"}
-            channel: {"type": "string", "enum": ["http_api", "mcp", "pmo_ui"]}
-            topic_id: {"type": "string", "format": "uuid", "nullable": true}
-          nullable: true
-        confirmed: {"type": "boolean"}
-        archived: {"type": "boolean"}
-        skills: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeSkill"}}
-      required: ["id", "actor_id", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived", "skills"]
+            skills: {type: array, items: {$ref: '#/components/schemas/KnowledgeSkill'}}
+            revisions:
+              type: array
+              description: All revisions, newest first, including the displayed revision.
+              items: {$ref: '#/components/schemas/KnowledgeHabitRevision'}
+          required: [skills, revisions]
+    KnowledgeRevisionClassification:
+      type: string
+      enum: [current_confirmed, historical_confirmed, current_pending, superseded, rejected]
+    KnowledgeHabitRevision:
+      type: object
+      properties:
+        revision_id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid, nullable: true}
+        content_seq: {type: integer, minimum: 1}
+        body: {type: string}
+        subject: {type: string}
+        applies_to: {type: string, nullable: true}
+        evidence: {type: string, nullable: true}
+        proposed_at: {type: string, format: date-time}
+        proposed_via: {$ref: '#/components/schemas/KnowledgeAudit'}
+        reviewed_at: {type: string, format: date-time, nullable: true}
+        reviewed_by: {type: string, format: uuid, nullable: true}
+        confirmed: {type: boolean}
+        confirmed_at: {type: string, format: date-time, nullable: true}
+        confirmed_by: {type: string, format: uuid, nullable: true}
+        status: {type: string, enum: [confirmed, pending, rejected]}
+        classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+      required: [revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, proposed_at, proposed_via, reviewed_at, reviewed_by, confirmed, confirmed_at, confirmed_by, status, classification]
     KnowledgeSkill:
       type: "object"
       properties:

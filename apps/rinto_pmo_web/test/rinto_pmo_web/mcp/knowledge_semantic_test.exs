@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.AIMock
-  alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, Habit, HabitIndex, HabitLabel, Label}
+  alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, HabitIndex, HabitLabel, Label}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -122,7 +122,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     %{id: id} = stored(:habit, "current", nil, nil)
     assert refusal!(call(All, "habit_list", %{"q" => "check"})) =~ "habit_index_updating"
 
-    Repo.get!(Habit, id)
+    id
+    |> current_revision()
     |> Ecto.Changeset.change(embedding: Pgvector.new(vector()))
     |> Repo.update!()
 
@@ -140,23 +141,29 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
 
   test "a late habit index job cannot attach a former generation's vector" do
     %{id: id} = stored(:habit, "H1", nil, nil)
+    auth = caller()
 
     expect(AIMock, :embed_documents, fn ["H1"] ->
       assert {:ok, %{content_seq: 2}} =
-               call(All, "habit_update", %{
-                 "id" => id,
-                 "body" => "H2",
-                 "expected_content_seq" => 1
-               })
+               call(
+                 All,
+                 "habit_update",
+                 %{
+                   "id" => id,
+                   "body" => "H2",
+                   "expected_content_seq" => 1
+                 },
+                 auth
+               )
 
       assert {:ok, %{confirmed: true}} =
-               call(All, "habit_confirm", %{"id" => id, "expected_content_seq" => 2})
+               call(All, "habit_confirm", %{"id" => id, "expected_content_seq" => 2}, auth)
 
       {:ok, [vector()]}
     end)
 
     assert :done = HabitIndex.fill()
-    assert %{content_seq: 2, embedding: nil} = Repo.get!(Habit, id)
+    assert %{habit_content_seq: 2, embedding: nil} = current_revision(id)
     assert refusal!(call(All, "habit_search", %{"q" => "check"})) =~ "habit_index_updating"
 
     expect(AIMock, :embed_documents, fn ["H2"] -> {:ok, [vector()]} end)
@@ -193,29 +200,15 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
      end)}
   end
 
-  defp stored(:habit, text, label, vec) do
-    now = DateTime.utc_now()
+  defp current_revision(id), do: Repo.get!(FactRevision, Repo.get!(Fact, id).current_revision_id)
 
-    habit =
-      Repo.insert!(%Habit{
-        actor_id: insert(:multica_agent).id,
-        body: text,
-        registered_at: now,
-        registered_via: %{},
-        confirmed_at: now,
-        last_confirmed_content_seq: 1,
-        embedding: pgvector(vec)
-      })
-
-    if label, do: Repo.insert!(%HabitLabel{habit_id: habit.id, label_id: label})
-    habit
-  end
-
-  defp stored(:fact, text, label, vec) do
+  defp stored(type, text, label, vec) do
     now = DateTime.utc_now()
 
     fact =
       Repo.insert!(%Fact{
+        type: type,
+        habit_content_seq: if(type == :habit, do: 1),
         actor_id: insert(:multica_agent).id,
         registered_at: now,
         registered_via: %{}
@@ -224,7 +217,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     revision =
       Repo.insert!(%FactRevision{
         fact_id: fact.id,
-        subject: "Example",
+        subject: if(type == :habit, do: "", else: "Example"),
+        habit_content_seq: if(type == :habit, do: 1),
         statement: text,
         proposed_at: now,
         proposed_via: %{},
@@ -233,7 +227,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
         embedding: pgvector(vec)
       })
 
-    if label, do: Repo.insert!(%FactLabel{fact_id: fact.id, label_id: label})
+    case {type, label} do
+      {_, nil} -> :ok
+      {:fact, label} -> Repo.insert!(%FactLabel{fact_id: fact.id, label_id: label})
+      {:habit, label} -> Repo.insert!(%HabitLabel{habit_id: fact.id, label_id: label})
+    end
+
     fact |> Ecto.Changeset.change(current_revision_id: revision.id) |> Repo.update!()
   end
 

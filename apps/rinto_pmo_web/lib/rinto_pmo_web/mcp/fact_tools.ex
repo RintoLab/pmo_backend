@@ -1,15 +1,15 @@
 defmodule RintoPMOWeb.MCP.FactTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{Facts, Input, Labels}
+  alias RintoPMO.Knowledge.{Facts, Input}
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
   @tools [
     {"fact-list", :list,
      "List current confirmed facts; optional direct labels and semantic search.", true},
-    {"fact-show", :show, "Read a current confirmed fact; optionally include confirmed history.",
-     true},
+    {"fact-show", :show,
+     "Read the current effective revision, or explicitly request every revision.", true},
     {"fact-list_candidates", :list_candidates,
      "List reviewable candidates or explicitly rejected revisions.", true},
     {"fact-register", :register,
@@ -74,7 +74,9 @@ defmodule RintoPMOWeb.MCP.FactTools do
         "id" => Schema.uuid("Fact UUID."),
         "view" => view(),
         "include_revisions" =>
-          Schema.boolean("Include only earlier confirmed revisions, excluding the current one.")
+          Schema.boolean(
+            "True returns all revisions with their states, even if none is effective. Omitted or false returns only the current effective revision, or not_found."
+          )
       },
       ["id"]
     )
@@ -152,8 +154,8 @@ defmodule RintoPMOWeb.MCP.FactTools do
   defp execute(operation, input, audit) when operation in [:bind_label, :unbind_label] do
     with {:ok, %{id: id, label_id: label_id}} <- Input.parse(input, id: :id, label_id: :id) do
       case operation do
-        :bind_label -> Labels.bind(:fact, id, {:id, label_id}, audit)
-        :unbind_label -> Labels.unbind(:fact, id, label_id, audit)
+        :bind_label -> Facts.bind_label(id, {:id, label_id}, audit)
+        :unbind_label -> Facts.unbind_label(id, label_id, audit)
       end
     end
   end
