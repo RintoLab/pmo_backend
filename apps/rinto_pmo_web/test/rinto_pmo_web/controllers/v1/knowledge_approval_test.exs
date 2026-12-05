@@ -250,7 +250,11 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert_receive {:card, delivery, card}
     assert notice_targets(card) == %{"fact" => id, "review" => revision}
     assert card["schema"] == "2.0"
-    assert preview_before_buttons(card) == ["待审正文\nsensitive body", "待审依据\nsensitive evidence"]
+    assert card["header"]["title"]["content"] == "新事实"
+
+    assert [{"待审正文", "sensitive body"}, {"依据", "sensitive evidence"}] =
+             preview_before_buttons(card)
+
     [confirm, reject, explore] = fact_buttons(card)
     assert Enum.map([confirm, reject, explore], & &1["token"]) |> Enum.uniq() |> length() == 3
 
@@ -302,11 +306,15 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     drain()
     assert_receive {:card, old_delivery, old}
     assert notice_targets(old) == %{"fact" => id, "review" => a}
+    assert old["header"]["title"]["content"] == "事实纠错"
+    {snapshot, _url} = fact_footer(old)
+    assert snapshot =~ "事件所指修订：#{a}"
+    assert snapshot =~ "当时基准修订：#{base}"
 
     assert preview_before_buttons(old) == [
-             "待审正文\n" <> statement,
-             "待审依据\n" <> evidence,
-             "基准版正文\n" <> base_statement
+             {"待审正文", statement},
+             {"基准版正文", base_statement},
+             {"依据", evidence}
            ]
 
     [confirm_a, reject_a, explore_a] = fact_buttons(old)
@@ -318,9 +326,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert_receive {:card, delivery, newest}
 
     assert preview_before_buttons(newest) == [
-             "待审正文\nCorrection B",
-             "待审依据\n" <> evidence,
-             "基准版正文\n" <> base_statement
+             {"待审正文", "Correction B"},
+             {"基准版正文", base_statement},
+             {"依据", evidence}
            ]
 
     [_, reject_b, _] = fact_buttons(newest)
@@ -374,9 +382,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert_receive {:card, _, card}
 
     assert preview_before_buttons(card) == [
-             "待审正文\nB" <> String.duplicate("乙", 399) <> "\n（已截断）",
-             "待审依据\nE" <> String.duplicate("证", 399) <> "\n（已截断）",
-             "基准版正文\nA" <> String.duplicate("甲", 399) <> "\n（已截断）"
+             {"待审正文", "B" <> String.duplicate("乙", 399) <> "\n（已截断）"},
+             {"基准版正文", "A" <> String.duplicate("甲", 399) <> "\n（已截断）"},
+             {"依据", "E" <> String.duplicate("证", 399) <> "\n（已截断）"}
            ]
 
     assert [_, _, _] = fact_buttons(card)
@@ -619,28 +627,47 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   end
 
   defp assert_candidate_preview(:fact, card) do
-    assert preview_before_buttons(card) == ["待审正文\nsensitive body", "待审依据\nsensitive evidence"]
+    assert [{"待审正文", "sensitive body"}, {"依据", "sensitive evidence"}] =
+             preview_before_buttons(card)
   end
 
   defp assert_candidate_preview(_kind, card) do
     refute String.contains?(Jason.encode!(card), ["sensitive body", "sensitive evidence"])
   end
 
-  defp preview_before_buttons(%{"body" => %{"elements" => [_, _ | elements]}}) do
+  defp preview_before_buttons(%{"body" => %{"elements" => elements}}) do
     elements
     |> Enum.take_while(&(&1["tag"] == "div"))
     |> Enum.map(fn %{"text" => %{"tag" => "plain_text", "content" => content}} -> content end)
+    |> Enum.chunk_every(2)
+    |> Enum.map(fn [label, content] -> {label, content} end)
   end
 
-  defp fact_buttons(%{"body" => %{"elements" => elements}}) do
-    assert [confirm, reject, form] =
-             Enum.filter(elements, &(&1["tag"] in ~w(button form))) |> Enum.take(3)
+  defp fact_buttons(%{"header" => header, "body" => %{"elements" => elements}} = card) do
+    assert [%{"text" => %{"content" => "待审批"}}] = header["text_tag_list"]
 
-    assert %{"text" => %{"content" => "审批通过"}} = confirm
-    assert %{"text" => %{"content" => "审批拒绝"}} = reject
-    assert %{"tag" => "form", "elements" => [input, explore]} = form
+    assert {[%{}, %{"text" => %{"text_size" => "heading-2"}} | _],
+            [%{"tag" => "hr"}, decisions, form, %{"tag" => "hr"}, _footer]} =
+             Enum.split_while(elements, &(&1["tag"] == "div"))
+
+    assert %{
+             "tag" => "column_set",
+             "columns" => [%{"elements" => [confirm]}, %{"elements" => [reject]}]
+           } = decisions
+
+    assert %{"type" => "primary_filled", "text" => %{"content" => "审批通过"}} = confirm
+    assert %{"type" => "default", "text" => %{"content" => "审批拒绝"}} = reject
+    assert %{"tag" => "form", "name" => "fact_exploration", "elements" => [panel]} = form
+
+    assert %{
+             "tag" => "collapsible_panel",
+             "expanded" => false,
+             "header" => %{"title" => %{"content" => "探索 · 提出问题，不影响审批"}},
+             "elements" => [input, explore]
+           } = panel
+
     assert %{"tag" => "input", "name" => "question", "required" => true} = input
-    assert %{"form_action_type" => "submit", "text" => %{"content" => "探索"}} = explore
+    assert %{"form_action_type" => "submit", "text" => %{"content" => "发起探索"}} = explore
 
     for {button, action} <- Enum.zip([confirm, reject, explore], ~w(confirm reject explorations)) do
       assert %{
@@ -648,16 +675,38 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              } = button
 
       refute Map.has_key?(button, "url")
-      refute inspect(notice_targets(%{"body" => %{"elements" => elements}})) =~ value["token"]
+      refute inspect(notice_targets(card)) =~ value["token"]
       value
     end
+  end
+
+  defp fact_footer(%{"body" => %{"elements" => elements}}) do
+    assert %{
+             "tag" => "column_set",
+             "columns" => [%{"elements" => [record]}, %{"elements" => [link]}]
+           } = List.last(elements)
+
+    assert %{
+             "tag" => "collapsible_panel",
+             "expanded" => false,
+             "header" => %{"title" => %{"content" => "版本记录"}},
+             "elements" => [_, %{"text" => %{"content" => snapshot}}]
+           } = record
+
+    assert %{
+             "text" => %{"content" => "查看修订状态"},
+             "behaviors" => [%{"type" => "open_url", "default_url" => url}]
+           } = link
+
+    {snapshot, url}
   end
 
   defp notice_targets(card) do
     url =
       case card do
-        %{"body" => %{"elements" => elements}} ->
-          Enum.find_value(elements, &get_in(&1, ["behaviors", Access.at(0), "default_url"]))
+        %{"body" => _body} ->
+          {_snapshot, url} = fact_footer(card)
+          url
 
         %{"elements" => elements} ->
           Enum.find_value(elements, &get_in(&1, ["actions", Access.at(0), "url"]))

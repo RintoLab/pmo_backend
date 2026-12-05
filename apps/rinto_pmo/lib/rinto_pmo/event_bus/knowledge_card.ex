@@ -33,23 +33,23 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     revision = payload["revision_id"] || get_in(payload, ["confirmation", "revision_id"])
     summary = [%{tag: "div", text: text("事实 #{id} · #{change}")}]
 
-    if is_binary(revision) do
-      elements = summary ++ [fact_snapshot(payload, revision)]
+    case fact_review_elements(event, delivery, bot) do
+      {:ok, review} ->
+        {:ok,
+         %{
+           schema: "2.0",
+           header: review_header(change),
+           body: %{elements: review ++ [%{tag: "hr"}, review_footer(id, revision, payload)]}
+         }}
 
-      case fact_review_elements(event, delivery, bot) do
-        [] ->
-          {:ok, %{header: header, elements: elements ++ fact_link(id, revision, :legacy)}}
+      :notice when is_binary(revision) ->
+        elements =
+          summary ++ [fact_snapshot(payload, revision)] ++ fact_link(id, revision, :legacy)
 
-        review ->
-          {:ok,
-           %{
-             schema: "2.0",
-             header: header,
-             body: %{elements: elements ++ review ++ fact_link(id, revision, :v2)}
-           }}
-      end
-    else
-      {:ok, %{header: header, elements: summary}}
+        {:ok, %{header: header, elements: elements}}
+
+      :notice ->
+        {:ok, %{header: header, elements: summary}}
     end
   end
 
@@ -88,29 +88,43 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
          {:ok, %{reviewable: true} = revision} <-
            Facts.approval(%{id: target["id"], revision_id: target["revision_id"]}),
          {:ok, secret} <- Bot.credential(bot) do
-      fact_preview(revision) ++ fact_actions(delivery, target, secret)
+      {:ok, fact_preview(revision) ++ [%{tag: "hr"} | fact_actions(delivery, target, secret)]}
     else
-      _unavailable -> []
+      _unavailable -> :notice
     end
   end
 
+  defp review_header(change) do
+    title = if change == "created", do: "新事实", else: "事实纠错"
+
+    %{
+      title: text(title),
+      template: "blue",
+      text_tag_list: [%{tag: "text_tag", text: text("待审批"), color: "yellow"}]
+    }
+  end
+
   defp fact_preview(revision) do
-    [
-      preview("待审正文", revision.statement),
-      preview("待审依据", revision.evidence || "未提供")
-    ] ++ base_preview(revision.fact_id, revision.base_revision_id)
+    preview("待审正文", revision.statement, "heading-2") ++
+      base_preview(revision.fact_id, revision.base_revision_id) ++
+      preview("依据", revision.evidence || "未提供", "normal")
   end
 
   defp base_preview(_id, nil), do: []
 
   defp base_preview(id, base) do
-    case Facts.approval(%{id: id, revision_id: base}) do
-      {:ok, %{statement: statement}} -> [preview("基准版正文", statement)]
-      {:error, :not_found} -> [preview("基准版正文", "无法读取，请查看修订状态。")]
-    end
+    statement =
+      case Facts.approval(%{id: id, revision_id: base}) do
+        {:ok, %{statement: statement}} -> statement
+        {:error, :not_found} -> "无法读取，请查看修订状态。"
+      end
+
+    "基准版正文"
+    |> preview(statement, "normal")
+    |> Enum.map(&Map.put(&1, :margin, "0px 0px 0px 12px"))
   end
 
-  defp preview(label, content) do
+  defp preview(label, content, size) do
     excerpt =
       if byte_size(content) <= @preview_bytes do
         content
@@ -118,7 +132,7 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
         String.byte_slice(content, 0, @preview_bytes) <> "\n（已截断）"
       end
 
-    %{tag: "div", text: text(label <> "\n" <> excerpt)}
+    [text_block(label, "notation"), text_block(excerpt, size)]
   end
 
   defp fact_actions(delivery, target, secret) do
@@ -143,21 +157,57 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
       }
     end
 
-    explore = button.("explorations", "探索", "default")
-
-    [
-      button.("confirm", "审批通过", "primary"),
-      button.("reject", "审批拒绝", "danger"),
-      %{
-        tag: "form",
-        name: "fact_exploration",
-        elements: [
-          %{tag: "input", name: "question", required: true, placeholder: text("填写调查问题")},
-          Map.merge(explore, %{name: "explore", form_action_type: "submit"})
-        ]
-      }
+    decisions = [
+      column(button.("confirm", "审批通过", "primary_filled")),
+      column(button.("reject", "审批拒绝", "default"))
     ]
+
+    explore = button.("explorations", "发起探索", "default")
+    question = %{tag: "input", name: "question", required: true, placeholder: text("填写调查问题")}
+    submit = Map.merge(explore, %{name: "explore", form_action_type: "submit"})
+
+    # JSON 2.0 allows a collapsible panel inside a form, not a form inside a panel.
+    form = %{
+      tag: "form",
+      name: "fact_exploration",
+      elements: [collapsed("探索 · 提出问题，不影响审批", [question, submit])]
+    }
+
+    [%{tag: "column_set", columns: decisions}, form]
   end
+
+  defp review_footer(id, revision, payload) do
+    record =
+      collapsed("版本记录", [
+        text_block("事实 #{id} · #{payload["change"]}", "notation"),
+        fact_snapshot(payload, revision)
+      ])
+
+    columns = [
+      %{tag: "column", width: "weighted", weight: 1, elements: [record]}
+      | Enum.map(fact_link(id, revision, :v2), &column/1)
+    ]
+
+    %{tag: "column_set", background_style: "grey", columns: columns}
+  end
+
+  defp collapsed(title, elements) do
+    %{
+      tag: "collapsible_panel",
+      expanded: false,
+      header: %{
+        title: text(title),
+        icon: %{tag: "standard_icon", token: "down-small-ccm_outlined", size: "16px 16px"},
+        icon_position: "left"
+      },
+      elements: elements
+    }
+  end
+
+  defp column(element), do: %{tag: "column", width: "auto", elements: [element]}
+
+  defp text_block(content, size),
+    do: %{tag: "div", text: Map.put(text(content), :text_size, size)}
 
   # Retain receipt validation for callbacks from Fact cards already delivered.
   def action(%{
@@ -201,8 +251,16 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
         button = %{tag: "button", type: "default", text: text("查看修订状态")}
 
         case schema do
-          :legacy -> [%{tag: "action", actions: [Map.put(button, :url, url)]}]
-          :v2 -> [Map.put(button, :behaviors, [%{type: "open_url", default_url: url}])]
+          :legacy ->
+            [%{tag: "action", actions: [Map.put(button, :url, url)]}]
+
+          :v2 ->
+            [
+              Map.merge(button, %{
+                type: "primary_text",
+                behaviors: [%{type: "open_url", default_url: url}]
+              })
+            ]
         end
 
       nil ->
