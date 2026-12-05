@@ -21,6 +21,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Attachments.Storage
   alias RintoPMO.Documents.{BlockProposal, DocumentRevision}
   alias RintoPMO.MCPCredentials.Credential
+  alias RintoPMO.Requirements.StatusEntry
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
   alias RintoPMOWeb.MCP.FixtureEndpoint
@@ -68,7 +69,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     grants =
       ~w(tool:guide tool:workset_create tool:project_list tool:reference_read
-         tool:bind_requirement_issue) ++ Enum.map(@legacy_fact_names, &"tool:#{&1}")
+         tool:bind_requirement_issue tool:requirement_set_estimate) ++
+        Enum.map(@legacy_fact_names, &"tool:#{&1}")
 
     {id, token} = seed_grant(agent, grants)
     {_id, empty} = seed_grant(agent, [])
@@ -112,7 +114,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           {"reference_read", %{"uri" => uri}},
           {"workset_create", %{"title" => "Not created"}},
           {"review_create", %{"title" => "Not created by alias"}},
-          {"bind_requirement_issue", binding}
+          {"bind_requirement_issue", binding},
+          {"requirement_set_estimate", estimate_group(requirement.id, 15, 30, 60, 3)}
         ] do
       assert rejection(call(base, token, name, args)) == unavailable
     end
@@ -144,6 +147,164 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
   end
+
+  @tag :fixture
+  test "two granted MCP writers replace a leaf estimate read through real REST HTTP", %{
+    base: base
+  } do
+    tool = "requirement_set_estimate"
+    {_id, first} = seed_grant(insert(:multica_agent), ["tool:" <> tool])
+    {_id, second} = seed_grant(insert(:multica_agent), ["tool:" <> tool])
+    project = insert(:project)
+
+    assert %{status: 201, body: %{"data" => %{"id" => id, "updated_at" => initial_updated_at}}} =
+             web(base, :post, "/api/v1/requirements", %{
+               project_slug: project.slug,
+               title: "No task"
+             })
+
+    assert %{"expected" => 33} = value(call(base, first, tool, estimate_group(id, 15, 30, 60, 3)))
+
+    assert %{"expected" => 65} =
+             value(call(base, second, tool, estimate_group(id, 30, 60, 120, 5)))
+
+    path = "/api/v1/requirements/#{id}"
+    last = estimate_group(id, 30, 60, 120, 5) |> Map.delete("id") |> Map.put("expected", 65)
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "tracking" => %{"estimate" => ^last},
+                 "updated_at" => ^initial_updated_at,
+                 "workload" => %{"task_count" => 0}
+               }
+             }
+           } =
+             web(base, :get, path)
+
+    assert %{
+             status: 200,
+             body: %{"data" => %{"status_sequence" => 1, "tracking" => %{"estimate" => ^last}}}
+           } =
+             web(base, :patch, path, %{title: "New title"})
+
+    assert %{status: 404} = web(base, :get, path <> "/estimate-history")
+    refute Repo.exists?(RintoPMO.EventBus.Receipt)
+  end
+
+  @tag :fixture
+  test "R41-04 keeps estimated and unestimated completed leaves in the same parent scope",
+       %{base: base} do
+    {_id, token} = seed_grant(insert(:multica_agent), ["tool:requirement_tracking"])
+    project = insert(:project)
+    # Pin the observation to a single instant with the last log entry in the
+    # future. The accepting and completed entries have the same timestamp.
+    start = DateTime.add(DateTime.utc_now(), 1, :day)
+
+    for {estimated?, expected, missing} <- [{true, 100, 0}, {false, 40, 1}] do
+      parent = create_requirement_http(base, %{project_slug: project.slug, title: "P"})
+      branch = create_requirement_http(base, %{parent_id: parent, title: "Intermediate"})
+      a = create_requirement_http(base, %{parent_id: branch, title: "A"})
+      b = create_requirement_http(base, %{parent_id: parent, title: "B"})
+      if estimated?, do: set_estimate_http(base, a, 60)
+      set_estimate_http(base, b, 40)
+
+      advance_to_accepting(base, a, start)
+      before = requirement_tracking_http(base, token, parent)
+
+      assert %{
+               "effective_minutes" => 60.0,
+               "total_leaves" => 2,
+               "completed_leaves" => 0,
+               "missing_estimates" => ^missing,
+               "estimate" => estimate
+             } = before
+
+      assert estimate == %{
+               "optimistic" => expected,
+               "likely" => expected,
+               "pessimistic" => expected,
+               "expected" => expected
+             }
+
+      transition_at(base, a, 6, "completed", DateTime.add(start, 60, :minute))
+      assert requirement_tracking_http(base, token, parent) == %{before | "completed_leaves" => 1}
+
+      assert %{status: 200, body: %{"data" => %{"status" => "completed", "tracking" => leaf}}} =
+               web(base, :get, "/api/v1/requirements/#{a}")
+
+      assert is_nil(leaf["estimate"]) == not estimated?
+    end
+  end
+
+  defp create_requirement_http(base, params) do
+    assert %{status: 201, body: %{"data" => %{"id" => id}}} =
+             web(base, :post, "/api/v1/requirements", params)
+
+    id
+  end
+
+  defp set_estimate_http(base, id, minutes) do
+    group = estimate_group(id, minutes, minutes, minutes, 3) |> Map.delete("id")
+    assert %{status: 200} = web(base, :put, "/api/v1/requirements/#{id}/estimate", group)
+  end
+
+  defp advance_to_accepting(base, id, start) do
+    steps = [
+      {"analyzing", 0},
+      {"waiting_execution", 15},
+      {"executing", 15},
+      {"waiting_acceptance", 60},
+      {"accepting", 60}
+    ]
+
+    for {{status, minutes}, sequence} <- Enum.with_index(steps, 1) do
+      transition_at(base, id, sequence, status, DateTime.add(start, minutes, :minute))
+    end
+  end
+
+  defp transition_at(base, id, seq, status, timestamp) do
+    attrs = %{command_id: Ecto.UUID.generate(), expected_sequence: seq, to_status: status}
+
+    attrs =
+      if status == "waiting_acceptance" do
+        Map.put(attrs, :review_evidence, %{
+          issue_id: Ecto.UUID.generate(),
+          evidence: "Verified whole leaf"
+        })
+      else
+        attrs
+      end
+
+    assert %{status: 200, body: %{"data" => %{"id" => entry_id}}} =
+             web(base, :post, "/api/v1/requirements/#{id}/transitions", attrs)
+
+    Repo.get!(StatusEntry, entry_id)
+    |> Ecto.Changeset.change(occurred_at: timestamp)
+    |> Repo.update!()
+  end
+
+  defp requirement_tracking_http(base, token, id) do
+    path = "/api/v1/requirements/#{id}"
+    assert %{status: 200, body: %{"data" => tracking}} = web(base, :get, path <> "/tracking")
+
+    assert %{
+             status: 200,
+             body: %{"data" => %{"status" => "waiting_analysis", "tracking" => ^tracking}}
+           } =
+             web(base, :get, path)
+
+    assert %{status: 200, body: %{"data" => list}} =
+             web(base, :get, "/api/v1/requirements?parent_id=all")
+
+    assert %{"tracking" => ^tracking} = Enum.find(list, &(&1["id"] == id))
+    assert value(call(base, token, "requirement_tracking", %{"id" => id})) == tracking
+    tracking
+  end
+
+  defp estimate_group(id, o, l, p, d),
+    do: %{"id" => id, "optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d}
 
   test "legacy negotiation and credential revocation still work for a token without published grants",
        %{

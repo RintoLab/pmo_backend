@@ -33,15 +33,15 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(names) == 113
+      assert length(names) == 117
 
-      for tool <- ~w(attachment_upload attachment_download_url reference_read reference_resolve) do
+      for tool <- ~w(attachment_upload attachment_download_url reference_read reference_resolve
+                      bind_requirement_issue requirement_transition requirement_tracking
+                      requirement_set_estimate) do
         assert tool in names
       end
 
-      assert "bind_requirement_issue" in names
-
-      refute "requirement_estimate" in names
+      refute Enum.any?(names, &String.starts_with?(&1, "requirement_estimate"))
       refute "requirement_prioritize" in names
       refute "topic_create" in names
     end
