@@ -29,6 +29,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     chat_unexpected_response: {502, "Multica returned an unexpected chat response.", %{}},
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
+    fact_card_expired: {401, "The Feishu Fact card action has expired.", %{}},
     invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON.", %{}},
     invalid_capability_keys:
       {422, "Select distinct keys from the current MCP capability catalog.", %{}},

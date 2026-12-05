@@ -5,8 +5,8 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.Plugs.KnowledgeApprovalCaller
 
-  # Existing bot proofs authorize only their recorded confirmation; the
-  # version read and new review actions use the bearer path.
+  # The legacy bot proof remains confirm-only. New Fact card grants are
+  # scoped separately; ordinary callers still use the ActorToken path.
   def action(conn, _opts) do
     operation = action_name(conn)
 

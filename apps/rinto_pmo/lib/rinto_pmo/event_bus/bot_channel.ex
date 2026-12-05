@@ -12,10 +12,10 @@ defmodule RintoPMO.EventBus.BotChannel do
   @impl true
   def send_event(target_id, delivery_id, %{source: "pmo", type: type} = event)
       when type in @knowledge_types do
-    with {:ok, card} <- KnowledgeCard.render(event, delivery_id),
-         {:ok, bot} <- ready_binding(target_id),
+    with {:ok, bot} <- ready_binding(target_id),
          {:ok, token} <- Tokens.get(bot.id),
-         {:ok, bot} <- ready_binding(target_id) do
+         {:ok, bot} <- ready_binding(target_id),
+         {:ok, card} <- KnowledgeCard.render(event, delivery_id, bot) do
       case Feishu.send_card(bot, delivery_id, card, token) do
         {:token_invalid, _detail} -> refresh(bot, token)
         {result, _detail} -> outcome(result)
