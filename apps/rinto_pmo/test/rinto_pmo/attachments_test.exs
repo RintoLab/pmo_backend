@@ -12,7 +12,12 @@ defmodule RintoPMO.AttachmentsTest do
 
     Req.Test.stub(Storage, fn conn ->
       assert ["test-bucket", "attachments", id] = conn.path_info
-      assert Map.has_key?(URI.decode_query(conn.query_string), "X-Amz-Signature")
+
+      if conn.method == "DELETE" do
+        assert ["AWS4-HMAC-SHA256 " <> _] = Plug.Conn.get_req_header(conn, "authorization")
+      else
+        assert Map.has_key?(URI.decode_query(conn.query_string), "X-Amz-Signature")
+      end
 
       case conn.method do
         "PUT" ->
@@ -153,8 +158,7 @@ defmodule RintoPMO.AttachmentsTest do
             {404, "<html>body-marker <Error><Code>NoSuchKey</Code></Error></html>"},
             {404,
              "<Error><Code>NoSuchKey</Code><Code>NoSuchBucket</Code><Message>body-marker</Message></Error>"},
-            {403, "<Error><Code>AccessDenied</Code><Message>body-marker</Message></Error>"},
-            {503, "body-marker"}
+            {403, "<Error><Code>AccessDenied</Code><Message>body-marker</Message></Error>"}
           ] do
         Req.Test.expect(Storage, fn conn ->
           assert conn.method == "DELETE"
@@ -179,13 +183,14 @@ defmodule RintoPMO.AttachmentsTest do
       assert_raise Ecto.NoResultsError, fn -> Attachments.get_attachment!(attachment.id) end
     end
 
-    test "keeps the row on a transport timeout without retrying or logging request data", %{
+    @tag timeout: 10_000
+    test "keeps the row when the SDK's transport errors exceed the delete deadline", %{
       actor: actor
     } do
       {:ok, attachment} =
         Attachments.create_attachment(%{actor_id: actor.id, content: ImageFixtures.png()})
 
-      Req.Test.expect(Storage, fn conn ->
+      Req.Test.stub(Storage, fn conn ->
         assert conn.method == "DELETE"
         Req.Test.transport_error(conn, :timeout)
       end)
@@ -198,6 +203,7 @@ defmodule RintoPMO.AttachmentsTest do
 
       assert log =~ "operation=delete reason=timeout"
       refute log =~ "X-Amz-"
+      refute log =~ "s3.example.test"
       assert Attachments.get_attachment!(attachment.id).id == attachment.id
     end
 

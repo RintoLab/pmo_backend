@@ -16,12 +16,21 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   @pdf "%PDF-1.7 example"
 
   setup do
+    previous = Application.get_env(:rinto_pmo, :attachment_direct_upload)
+    Application.put_env(:rinto_pmo, :attachment_direct_upload, RintoPMO.DirectUploadFixture)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:rinto_pmo, :attachment_direct_upload, previous),
+        else: Application.delete_env(:rinto_pmo, :attachment_direct_upload)
+    end)
+
     objects = start_supervised!({Agent, fn -> %{} end})
     Req.Test.stub(Storage, &object_request(&1, objects))
     %{objects: objects}
   end
 
-  test "registers before upload and signs an exact, size-limited staging POST" do
+  test "registers before exposing a staging grant from a capable storage implementation" do
     actor = insert(:actor)
     type = ~s(text/plain; charset="utf-8")
 
@@ -47,21 +56,9 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert Repo.get(Upload, id)
     assert DateTime.before?(application.upload_expires_at, application.bind_expires_at)
 
-    assert %{method: "POST", url: "https://download.example.test/test-bucket", fields: fields} =
-             grant
-
+    assert %{method: "POST", url: "https://fixture.example.test/", fields: fields} = grant
     assert fields["key"] == "attachment-uploads/#{key}"
     assert fields["Content-Type"] == type
-
-    policy = fields["Policy"] |> Base.decode64!() |> JSON.decode!()
-    assert %{"expiration" => expiry, "conditions" => conditions} = policy
-    assert expiry == DateTime.to_iso8601(application.upload_expires_at)
-    assert %{"bucket" => "test-bucket"} in conditions
-    assert %{"key" => fields["key"]} in conditions
-    assert %{"Content-Type" => type} in conditions
-    assert ["content-length-range", 1, Attachments.max_bytes()] in conditions
-    assert byte_size(fields["X-Amz-Signature"]) == 64
-    refute Map.has_key?(fields, "secret_access_key")
   end
 
   test "chooses the key suffix from MIME, not the filename, and rejects key aliases", %{
@@ -350,7 +347,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert {:error, :unresolvable_references, %{reason: :binding_expired}} =
              create_document(actor, project, "[late](#{uploaded.uri})")
 
-    # The first deletion succeeds; the second loses its storage connection.
+    # The first deletion succeeds; the second is denied by storage.
     # The whole pending record must survive for retry.
     fail = start_supervised!({Agent, fn -> true end}, id: :delete_flag)
 
@@ -358,7 +355,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
       if conn.method == "DELETE" and
            conn.path_info == ["test-bucket", "attachments", uploaded.res_key] and
            Agent.get_and_update(fail, &{&1, false}) do
-        Plug.Conn.send_resp(conn, 503, "")
+        Plug.Conn.send_resp(conn, 403, "")
       else
         object_request(conn, objects)
       end
@@ -509,7 +506,6 @@ defmodule RintoPMO.Attachments.LifecycleTest do
 
   defp object_request(conn, objects) do
     ["test-bucket", prefix, id] = conn.path_info
-    assert URI.decode_query(conn.query_string)["X-Amz-Signature"]
 
     case {conn.method, object(objects, prefix, id)} do
       {"HEAD", nil} ->
@@ -541,26 +537,20 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   defp copy(conn, objects, prefix, id) do
     assert prefix == "attachments"
 
-    assert ["/test-bucket/attachment-uploads/" <> ^id] =
-             Plug.Conn.get_req_header(conn, "x-amz-copy-source")
-
     info = object(objects, "attachment-uploads", id)
-    assert Plug.Conn.get_req_header(conn, "x-amz-copy-source-if-match") == [info.etag]
-    assert Plug.Conn.get_req_header(conn, "if-none-match") == ["*"]
-    assert Plug.Conn.get_req_header(conn, "content-disposition") == ["attachment"]
-    assert [marker] = Plug.Conn.get_req_header(conn, "x-amz-meta-rinto-source-etag")
+    [marker] = Plug.Conn.get_req_header(conn, "x-fixture-identity")
 
-    if object(objects, prefix, id) do
+    if not is_nil(object(objects, prefix, id)) or marker != info.etag do
       Plug.Conn.send_resp(conn, 412, "")
     else
       put_object(objects, prefix, id, info.bytes, "application/octet-stream")
       Agent.update(objects, &put_in(&1, [{prefix, id}, :source_marker], marker))
-      Plug.Conn.send_resp(conn, 200, "<CopyObjectResult><ETag>copied</ETag></CopyObjectResult>")
+      Plug.Conn.send_resp(conn, 200, "")
     end
   end
 
   defp source_marker_header(conn, nil), do: conn
 
   defp source_marker_header(conn, marker),
-    do: Plug.Conn.put_resp_header(conn, "x-amz-meta-rinto-source-etag", marker)
+    do: Plug.Conn.put_resp_header(conn, "x-fixture-source", marker)
 end

@@ -1,7 +1,8 @@
 defmodule RintoPMO.Attachments do
   @moduledoc """
-  Private attachment storage. Browser image uploads are validated immediately;
-  direct S3 uploads become readable only when a referencing save commits.
+  Private attachment storage. Browser image uploads are validated immediately.
+  Direct uploads require a storage implementation that can enforce a bounded
+  grant and immutable promotion; they become readable only on save.
   """
 
   use RintoPMO, :context
@@ -80,6 +81,10 @@ defmodule RintoPMO.Attachments do
       end)
 
     case result do
+      {:error, {:unsupported_capability, capability}} ->
+        {:error, :attachment_undeletable,
+         %{"reason" => "unsupported_capability", "capability" => to_string(capability)}}
+
       {:error, reason} when is_atom(reason) ->
         {:error, :attachment_undeletable, %{"reason" => to_string(reason)}}
 
@@ -141,7 +146,8 @@ defmodule RintoPMO.Attachments do
   @doc "Registers an upload for the supplied authenticated actor and signs one staging POST."
   @spec prepare_upload(map()) ::
           {:ok, upload_application()}
-          | {:error, Ecto.Changeset.t() | :storage_unavailable}
+          | {:error,
+             Ecto.Changeset.t() | :storage_unavailable | {:unsupported_capability, atom()}}
           | {:error, :bad_request, map()}
   def prepare_upload(attrs) when is_map(attrs) do
     Lifecycle.prepare_upload(attrs, setting(:upload_expires_in), setting(:bind_expires_in))

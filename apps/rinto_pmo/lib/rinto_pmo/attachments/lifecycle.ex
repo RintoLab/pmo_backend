@@ -38,7 +38,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
       with {:ok, upload} <- repo.insert(changeset),
            key = Key.from_record(upload),
            {:ok, grant} <-
-             Storage.prepare_upload(key, type, Attachments.max_bytes(), now, deadline) do
+             direct_upload().prepare_upload(key, type, Attachments.max_bytes(), now, deadline) do
         {:ok,
          %{
            res_key: key,
@@ -178,12 +178,10 @@ defmodule RintoPMO.Attachments.Lifecycle do
   defp promote(upload) do
     key = Key.from_record(upload)
 
-    with {:ok, source} <- Storage.head_upload(key),
-         :ok <- validate_metadata(source, upload.content_type) do
-      case Storage.promote(key, source.etag) do
-        result when result in [:ok, :precondition_failed] -> validate_copy(key, source)
-        error -> error
-      end
+    with {:ok, source} <- direct_upload().inspect_upload(key),
+         :ok <- validate_metadata(source, upload.content_type),
+         :ok <- direct_upload().promote(key, source) do
+      {:ok, source.size}
     else
       {:error, :enoent} -> {:error, :object_missing}
       error -> error
@@ -192,34 +190,15 @@ defmodule RintoPMO.Attachments.Lifecycle do
 
   defp validate_metadata(%{size: size, content_type: actual}, expected) do
     cond do
+      size <= 0 -> {:error, :invalid_object_metadata}
       size > Attachments.max_bytes() -> {:error, :object_too_large}
       actual != expected -> {:error, :content_type_mismatch}
       true -> :ok
     end
   end
 
-  defp validate_copy(id, %{size: expected_size, etag: source_etag}) do
-    marker = Storage.source_marker(source_etag)
-
-    case Storage.head_attachment(id) do
-      {:ok,
-       %{
-         size: ^expected_size,
-         content_type: "application/octet-stream",
-         source_markers: [^marker]
-       }} ->
-        {:ok, expected_size}
-
-      {:ok, _other} ->
-        {:error, :object_changed}
-
-      {:error, :enoent} ->
-        {:error, :object_changed}
-
-      error ->
-        error
-    end
-  end
+  defp direct_upload,
+    do: Application.get_env(:rinto_pmo, :attachment_direct_upload, Storage)
 
   def cleanup_expired(now) do
     case cleanup_page(now, nil, 0) do
