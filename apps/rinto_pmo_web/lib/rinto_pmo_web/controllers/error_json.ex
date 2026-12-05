@@ -24,6 +24,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
     invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON."},
+    invalid_mcp_token_update_request: {422, "Send only capability_keys as JSON."},
     invalid_capability_keys:
       {422, "Select distinct keys from the current MCP capability catalog."},
     ineligible_actor: {422, "Select an enabled, unarchived PMO actor."},

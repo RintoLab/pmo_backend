@@ -30,6 +30,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
     invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON.", %{}},
+    invalid_mcp_token_update_request: {422, "Send only capability_keys as JSON.", %{}},
     invalid_capability_keys:
       {422, "Select distinct keys from the current MCP capability catalog.", %{}},
     ineligible_actor: {422, "Select an enabled, unarchived PMO actor.", %{}},

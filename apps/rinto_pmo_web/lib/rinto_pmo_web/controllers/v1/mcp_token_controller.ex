@@ -39,6 +39,21 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
     end
   end
 
+  def update(%{body_params: body} = conn, _params) do
+    with {:ok, keys} <- update_params(conn, body),
+         :ok <- Capabilities.validate(keys),
+         {:ok, credential} <-
+           MCPCredentials.replace_capabilities(
+             conn.assigns.current_actor,
+             conn.path_params["id"],
+             keys
+           ) do
+      json(conn, %{credential: public_token(credential)})
+    else
+      {:error, code} -> error(conn, code)
+    end
+  end
+
   def delete(conn, _params) do
     case MCPCredentials.revoke(conn.assigns.current_actor, conn.path_params["id"]) do
       :ok -> send_resp(conn, :no_content, "")
@@ -48,15 +63,23 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
 
   defp issue_params(conn, %{"actor_id" => actor_id, "capability_keys" => keys} = body)
        when map_size(body) == 2 do
-    with [type] <- get_req_header(conn, "content-type"),
-         {:ok, "application", "json", _params} <- ConnUtils.media_type(type) do
-      {:ok, actor_id, keys}
-    else
-      _invalid -> {:error, :invalid_mcp_token_request}
-    end
+    if json_request?(conn), do: {:ok, actor_id, keys}, else: {:error, :invalid_mcp_token_request}
   end
 
   defp issue_params(_conn, _body), do: {:error, :invalid_mcp_token_request}
+
+  defp update_params(conn, %{"capability_keys" => keys} = body) when map_size(body) == 1 do
+    if json_request?(conn), do: {:ok, keys}, else: {:error, :invalid_mcp_token_update_request}
+  end
+
+  defp update_params(_conn, _body), do: {:error, :invalid_mcp_token_update_request}
+
+  defp json_request?(conn) do
+    case get_req_header(conn, "content-type") do
+      [type] -> match?({:ok, "application", "json", _params}, ConnUtils.media_type(type))
+      _invalid -> false
+    end
+  end
 
   defp public_token(credential) do
     %{
