@@ -4,8 +4,8 @@ defmodule RintoPMOWeb.NotificationBusTest do
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
-  alias RintoPMO.{Documents, Notify, Repo}
-  alias RintoPMO.EventBus.{Delivery, ProcessEvent, Receipt, Rule, Target}
+  alias RintoPMO.{Documents, Notify, Repo, Requirements}
+  alias RintoPMO.EventBus.{Deliver, Delivery, ProcessEvent, Receipt, Rule, Target}
   alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
 
   @base "/api/v1/notifications"
@@ -1185,6 +1185,63 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert Enum.any?(rows, &match?(%{"tag" => "markdown", "content" => "运行：" <> _}, &1))
   end
 
+  test "requirement webhook retries the same committed event and hierarchy snapshot", %{
+    conn: conn
+  } do
+    attempt = :atomics.new(1, [])
+
+    target =
+      register(%{
+        channel: "webhook",
+        name: "Requirements",
+        destination_url:
+          receiver(:requirement, fn ->
+            if :atomics.add_get(attempt, 1, 1) == 1, do: 503, else: 204
+          end)
+      })
+
+    rule([target], ["requirement.status_changed"])
+
+    project = insert(:project)
+    {:ok, root} = Requirements.create_requirement(project, %{title: "Root"})
+    refute Repo.exists?(Receipt)
+
+    command = %{command_id: Ecto.UUID.generate(), expected_sequence: 1, to_status: "analyzing"}
+    path = "/api/v1/requirements/#{root.id}/transitions"
+    event = conn |> post(path, command) |> json_response(200) |> Map.fetch!("data")
+    assert conn |> post(path, command) |> json_response(200) |> Map.fetch!("data") == event
+
+    {:ok, _child} =
+      Requirements.create_requirement(project, %{title: "Child", parent_id: root.id})
+
+    receipt = Repo.one!(Receipt)
+    assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, receipt.job_id))
+    delivery = Repo.one!(Delivery)
+    job = Repo.get!(Oban.Job, delivery.job_id)
+    assert {:error, :temporary} = Deliver.perform(%{job | attempt: 1})
+    assert_receive {:hook, :requirement, first, key}
+
+    assert :ok = Deliver.perform(%{job | attempt: 2})
+    assert_receive {:hook, :requirement, ^first, ^key}
+
+    assert first == %{
+             "source" => "pmo",
+             "type" => "requirement.status_changed",
+             "event_id" => event["id"],
+             "payload" => %{
+               "requirement_id" => root.id,
+               "parent_id" => nil,
+               "is_leaf" => true,
+               "from_status" => "waiting_analysis",
+               "to_status" => "analyzing",
+               "sequence" => event["sequence"],
+               "occurred_at" => event["occurred_at"]
+             }
+           }
+
+    assert Repo.get!(Delivery, delivery.id).outcome == "succeeded"
+  end
+
   defp register(attrs),
     do:
       build_conn()
@@ -1248,7 +1305,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
   defp drain, do: Oban.drain_queue(queue: :default, with_recursion: true)
 
-  defp receiver(label \\ nil) do
+  defp receiver(label \\ nil, response \\ fn -> 204 end) do
     parent = self()
 
     plug = fn conn, _ ->
@@ -1258,7 +1315,11 @@ defmodule RintoPMOWeb.NotificationBusTest do
       key = Plug.Conn.get_req_header(conn, "idempotency-key")
       send(parent, if(label, do: {:hook, label, envelope, key}, else: {:hook, envelope, key}))
 
-      Plug.Conn.send_resp(conn, if(conn.request_path == "/recv/reject", do: 400, else: 204), "")
+      Plug.Conn.send_resp(
+        conn,
+        if(conn.request_path == "/recv/reject", do: 400, else: response.()),
+        ""
+      )
     end
 
     pid =

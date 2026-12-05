@@ -58,10 +58,14 @@ defmodule RintoPMO.EventBus.ProcessEvent do
           r.source == ^receipt.source and r.type == ^receipt.type and r.enabled and t.enabled and
             (is_nil(r.rule_id) or g.enabled),
         where: ^matching_ingress(receipt.inbound_webhook_id),
+        where: ^matching_channel(receipt.type),
         distinct: true,
         select: {r.rule_id, t}
     )
   end
+
+  defp matching_channel("requirement.status_changed"), do: dynamic([_, t], t.channel == "webhook")
+  defp matching_channel(_), do: true
 
   defp matching_ingress(nil), do: dynamic([r], is_nil(r.inbound_webhook_id))
 

@@ -79,6 +79,49 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
              get(shared(), path <> "&label_id=#{missing}") |> json_response(200)
   end
 
+  test "REST and MCP share catalogue filters and only clean the selected unused labels" do
+    path = "/api/v1/labels"
+    cleanup = path <> "/cleanup"
+    keep = create_label("topic", "alpha")
+    other = create_label("other", "beta")
+    bind(register("protected"), keep.id)
+
+    assert %{"id" => id} =
+             post(shared(), path, %{name: "topic", value: "beta"}) |> json_response(200)
+
+    assert [%{"id" => first}, %{"id" => ^id}] =
+             get(shared(), path <> "?k=topic") |> json_response(200)
+
+    assert first == keep.id
+    assert {:ok, [%{id: ^id}]} = call(All, "label_list", %{"k" => "topic", "v" => "beta"})
+
+    assert %{"error" => "validation_error"} =
+             get(shared(), path <> "?v=beta") |> json_response(422)
+
+    for bad <- [nil, "bad"] do
+      assert %{"error" => "validation_error"} =
+               post(shared(), cleanup, %{id: bad, execute: true}) |> json_response(422)
+    end
+
+    assert %{"labels" => [%{"id" => ^id}], "execute" => false} =
+             post(shared(), cleanup, %{id: id}) |> json_response(200)
+
+    assert {:ok, %{labels: []}} =
+             call(All, "label_cleanup", %{"id" => keep.id, "execute" => true})
+
+    assert {:ok, %{labels: [%{id: ^id}]}} =
+             call(All, "label_cleanup", %{"id" => id, "execute" => true})
+
+    assert %{"labels" => [%{"id" => remaining}]} =
+             post(shared(), cleanup, %{execute: true}) |> json_response(200)
+
+    assert remaining == other.id
+    assert {:ok, [^keep]} = call(All, "label_list", %{})
+
+    assert %{"error" => "unauthorized"} =
+             post(build_conn(), cleanup, %{execute: true}) |> json_response(401)
+  end
+
   defp register(key) do
     assert {:ok, %{"habit_id" => id}} =
              call(All, "habit_register", %{"body" => key, "request_id" => key})

@@ -74,7 +74,7 @@ defmodule RintoPMO.References.ResolverTest do
                state: :ok,
                type: "requirement",
                title: "登录",
-               subtitle: "draft",
+               subtitle: "waiting_analysis",
                project_slug: nil,
                excerpt: "支持短信登录",
                archived: false

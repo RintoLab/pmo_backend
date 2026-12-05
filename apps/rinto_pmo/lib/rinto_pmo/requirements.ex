@@ -7,10 +7,7 @@ defmodule RintoPMO.Requirements do
   alias RintoPMO.Documents.Document
   alias RintoPMO.Projects.Project
   alias RintoPMO.References.{Guard, Web}
-  alias RintoPMO.Requirements.MulticaIssue
-  alias RintoPMO.Requirements.Requirement
-  alias RintoPMO.Requirements.Workload
-  alias RintoPMO.Tasks.Task
+  alias RintoPMO.Requirements.{Estimates, Lifecycle, MulticaIssue, Requirement, Tree, Workload}
 
   # Match Multica's workspace slug syntax; only one literal URL path segment.
   @workspace_slug_pattern ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
@@ -96,11 +93,14 @@ defmodule RintoPMO.Requirements do
 
   @spec create_requirement(Project.t(), map()) ::
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
-  def create_requirement(%Project{} = project, attrs) do
+  def create_requirement(%Project{} = project, attrs),
+    do: create_requirement(project, attrs, nil, :internal)
+
+  def create_requirement(%Project{} = project, attrs, actor_id, channel) do
     attrs = Web.normalize_fields(attrs, [:description])
 
     Repo.transact(fn repo ->
-      current_project = repo.get!(Project, project.id)
+      current_project = Lifecycle.lock_project(project.id)
 
       with {:ok, requirement} <-
              %Requirement{project_id: project.id}
@@ -108,7 +108,9 @@ defmodule RintoPMO.Requirements do
              |> validate_project(current_project)
              |> put_parent(attrs)
              |> repo.insert(),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])) do
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])),
+           {:ok, _} <- Lifecycle.record_creation(requirement, actor_id, channel) do
+        Estimates.clear_parent(requirement.parent_id)
         {:ok, requirement}
       end
     end)
@@ -121,8 +123,8 @@ defmodule RintoPMO.Requirements do
     attrs = Web.normalize_fields(attrs, [:description])
 
     Repo.transact(fn repo ->
+      project = Lifecycle.lock_project(requirement.project_id)
       current = lock_requirement!(requirement)
-      project = repo.get!(Project, current.project_id)
 
       with {:ok, updated} <-
              current
@@ -141,10 +143,12 @@ defmodule RintoPMO.Requirements do
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
   def archive_requirement(%Requirement{} = requirement) do
     Repo.transact(fn ->
+      project = Lifecycle.lock_project(requirement.project_id)
       current = lock_requirement!(requirement)
 
       current
       |> Ecto.Changeset.change(archived_at: current.archived_at || DateTime.utc_now())
+      |> validate_project(project)
       |> validate_archivable(current)
       |> Repo.update()
     end)
@@ -158,16 +162,7 @@ defmodule RintoPMO.Requirements do
   end
 
   defp persist_issue_binding(%{requirement_id: requirement_id} = binding, workspace_slug) do
-    # Hold both lifecycle states stable until commit, without serializing
-    # registrants. The composite primary key arbitrates concurrent retries.
-    query =
-      from requirement in Requirement,
-        join: project in assoc(requirement, :project),
-        where: requirement.id == ^requirement_id,
-        lock: "FOR SHARE",
-        select: {requirement.archived_at, project.status}
-
-    case Repo.one(query) do
+    case binding_lifecycle(requirement_id) do
       nil ->
         {:error, :not_found}
 
@@ -182,6 +177,20 @@ defmodule RintoPMO.Requirements do
       {archived_at, _project_status} ->
         field = if archived_at, do: :requirement_id, else: :project_id
         retry_archived_binding(binding, field)
+    end
+  end
+
+  # Match lifecycle writers' project-before-requirement lock order. Bindings
+  # use shared locks; concurrent retries still arbitrate on the composite key.
+  defp binding_lifecycle(id) do
+    with %Requirement{project_id: project_id} <- Repo.get(Requirement, id),
+         %Project{status: status} <-
+           Repo.one(from project in Project, where: project.id == ^project_id, lock: "FOR SHARE"),
+         %Requirement{archived_at: archived_at} <-
+           Repo.one(
+             from requirement in Requirement, where: requirement.id == ^id, lock: "FOR SHARE"
+           ) do
+      {archived_at, status}
     end
   end
 
@@ -290,26 +299,37 @@ defmodule RintoPMO.Requirements do
     assign_parent(changeset, parent)
   end
 
-  defp assign_parent(changeset, %Requirement{archived_at: nil, status: status} = parent)
-       when status in [:draft, :analyzed, :active] do
-    if Repo.exists?(from task in Task, where: task.requirement_id == ^parent.id) do
+  defp assign_parent(changeset, parent) do
+    if open_parent?(parent) do
+      Ecto.Changeset.put_change(changeset, :parent_id, parent.id)
+    else
       Ecto.Changeset.add_error(
         changeset,
         :parent_id,
-        "already has tasks; only leaf requirements can own tasks"
+        "must have an open ancestry in this project"
       )
-    else
-      Ecto.Changeset.put_change(changeset, :parent_id, parent.id)
     end
   end
 
-  defp assign_parent(changeset, _parent),
-    do:
-      Ecto.Changeset.add_error(
-        changeset,
-        :parent_id,
-        "must be an open requirement in this project"
-      )
+  defp open_parent?(nil), do: false
+
+  defp open_parent?(parent) do
+    [parent.project_id]
+    |> Tree.load()
+    |> Tree.ancestry(parent.id)
+    |> Enum.all?(&Tree.open?/1)
+  end
+
+  @open Requirement.open_statuses()
+
+  defp validate_archivable(changeset, %Requirement{archived_at: nil, status: status})
+       when status in @open do
+    Ecto.Changeset.add_error(
+      changeset,
+      :status,
+      "complete or cancel the requirement before archiving"
+    )
+  end
 
   defp validate_archivable(changeset, %Requirement{archived_at: nil, id: id}) do
     children =
@@ -336,30 +356,15 @@ defmodule RintoPMO.Requirements do
     Ecto.Changeset.add_error(changeset, :project_id, "is archived")
   end
 
-  # Status-only changes are allowed in either direction, including on parents.
-  defp validate_editable(%Ecto.Changeset{changes: changes} = changeset, %Requirement{
-         archived_at: nil
-       })
-       when map_size(changes) == 0 or (map_size(changes) == 1 and is_map_key(changes, :status)),
+  defp validate_editable(changeset, %Requirement{archived_at: nil, status: status})
+       when status in @open,
        do: changeset
 
-  defp validate_editable(changeset, %Requirement{archived_at: nil, status: :draft}),
-    do: changeset
-
-  defp validate_editable(changeset, %Requirement{archived_at: nil, status: status})
-       when status in [:analyzed, :active] do
-    if Enum.any?([:title, :description], &Ecto.Changeset.changed?(changeset, &1)) do
-      Ecto.Changeset.add_error(
-        changeset,
-        :status,
-        "only priority can be edited on #{status} requirements"
-      )
-    else
-      changeset
-    end
-  end
-
   defp validate_editable(changeset, %Requirement{}) do
-    Ecto.Changeset.add_error(changeset, :status, "only unarchived drafts can be edited")
+    Ecto.Changeset.add_error(
+      changeset,
+      :status,
+      "only open, unarchived requirements can be edited"
+    )
   end
 end
