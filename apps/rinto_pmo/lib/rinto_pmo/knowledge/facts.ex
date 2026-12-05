@@ -64,15 +64,24 @@ defmodule RintoPMO.Knowledge.Facts do
   end
 
   def propose(attrs, audit) do
-    content = @content ++ @optional_content
-    required = [id: :id, base_revision_id: :id, request_id: @request_id]
+    required = [id: :id, base_revision_id: {:nullable, :id}, request_id: @request_id]
 
     with {:ok, %{id: id, request_id: request_id} = attrs} <-
-           Input.parse(attrs, required ++ present(attrs, content, content)) do
+           Input.parse(attrs, required ++ correction_fields(attrs)) do
       input = Map.drop(attrs, [:id, :request_id])
 
       Repo.transact(fn -> propose_request(id, request_id, input, audit) end)
     end
+  end
+
+  # Without a confirmed snapshot to inherit, resubmission requires subject
+  # and statement; the rejected revision is not a source of content.
+  defp correction_fields(%{base_revision_id: nil} = attrs),
+    do: @content ++ present(attrs, @optional_content, @optional_content)
+
+  defp correction_fields(attrs) do
+    content = @content ++ @optional_content
+    present(attrs, content, content)
   end
 
   defp propose_request(id, request_id, input, audit) do
@@ -86,9 +95,27 @@ defmodule RintoPMO.Knowledge.Facts do
   defp propose_current(fact, input, audit) do
     with :ok <- active(fact),
          :ok <- check_current(fact, input.base_revision_id),
-         {:ok, base} <- find_revision(fact, input.base_revision_id) do
-      content = Map.merge(snapshot(base), input |> normalize() |> Map.take(@snapshot))
+         {:ok, base, content} <- correction_snapshot(fact, input) do
       propose_snapshot(fact, base, content, audit)
+    end
+  end
+
+  defp correction_snapshot(fact, %{base_revision_id: nil} = input) do
+    rejected =
+      from r in FactRevision,
+        where: r.fact_id == ^fact.id and is_nil(r.base_revision_id) and r.status == :rejected
+
+    if Repo.exists?(rejected) do
+      {:ok, nil, input |> snapshot() |> normalize()}
+    else
+      conflict(fact, nil)
+    end
+  end
+
+  defp correction_snapshot(fact, %{base_revision_id: id} = input) do
+    with {:ok, base} <- find_revision(fact, id) do
+      content = Map.merge(snapshot(base), input |> normalize() |> Map.take(@snapshot))
+      {:ok, base, content}
     end
   end
 
@@ -96,7 +123,7 @@ defmodule RintoPMO.Knowledge.Facts do
     pending = fact.pending_revision_id && Repo.get!(FactRevision, fact.pending_revision_id)
 
     cond do
-      content == snapshot(base) ->
+      not is_nil(base) and content == snapshot(base) ->
         unchanged(base)
 
       pending && content == snapshot(pending) ->

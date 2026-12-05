@@ -125,6 +125,84 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert Repo.get!(FactRevision, r2).status == :pending
   end
 
+  test "first rejection permits a new full candidate on the same fact with no confirmed base", %{
+    a: a,
+    b: b
+  } do
+    {id, first} = register(a, %{evidence: "Old evidence", applies_to: "Old condition"})
+
+    input = %{
+      id: id,
+      base_revision_id: nil,
+      request_id: "resubmit",
+      subject: "New subject",
+      statement: "New assertion"
+    }
+
+    assert {:error, {:fact_revision_conflict, %{pending_revision_id: ^first}}} =
+             Facts.propose(input, a)
+
+    assert {:ok, %{reviewed_at: rejected_at}} = reject(id, first, b)
+
+    assert {:error, :validation_error, %{subject: [_]}} =
+             Facts.propose(Map.delete(input, :subject), a)
+
+    assert {:error, {:fact_revision_conflict, %{current_revision_id: nil}}} =
+             Facts.propose(%{input | base_revision_id: first}, a)
+
+    assert {:ok, %{"revision_id" => second}} = Facts.propose(input, a)
+    assert second != first
+
+    assert {:ok,
+            [
+              %{
+                fact_id: ^id,
+                revision_id: ^second,
+                base_revision_id: nil,
+                current_revision_id: nil,
+                subject: "New subject",
+                statement: "New assertion",
+                evidence: nil,
+                applies_to: nil
+              }
+            ]} = Facts.list_candidates()
+
+    assert {:ok, [%{revision_id: ^first, reviewed_at: ^rejected_at, evidence: "Old evidence"}]} =
+             Facts.list_candidates(%{status: "rejected"})
+
+    assert {:error, :not_found} = Facts.show(%{id: id})
+
+    assert {:ok, %{"revision_id" => ^second, "status" => "unchanged"}} =
+             Facts.propose(%{input | request_id: "duplicate-live-snapshot"}, b)
+
+    assert {:error, {:fact_revision_conflict, %{classification: "rejected"}}} =
+             confirm(id, first, nil, b)
+
+    assert {:ok, %{current_revision_id: ^second}} = confirm(id, second, nil, b)
+    assert {:ok, %{"revision_id" => ^second}} = Facts.propose(input, a)
+    assert {:error, :request_id_conflict} = Facts.propose(%{input | statement: "Different"}, a)
+
+    assert {:error, {:fact_revision_conflict, %{current_revision_id: ^second}}} =
+             Facts.propose(%{input | request_id: "no-longer-null"}, a)
+
+    assert {:ok, %{fact_id: ^id, revision_id: ^second}} = Facts.show(%{id: id})
+    assert {:ok, []} = Facts.list_candidates()
+
+    assert [
+             %{
+               "revision_id" => ^second,
+               "pending_revision_id" => ^second,
+               "base_revision_id" => nil,
+               "confirmation" => %{
+                 "revision_id" => ^second,
+                 "expected_current_revision_id" => nil
+               }
+             }
+           ] = change_payloads(id, "corrected")
+
+    assert_enqueued_embedding(second)
+  end
+
   test "request exploration, confirm, and submit a durable idempotent follow-up", %{a: a, b: b} do
     {id, r1} = register(a)
     input = %{id: id, revision_id: r1, request_id: "research", question: "Can we verify A?"}
@@ -182,6 +260,69 @@ defmodule RintoPMO.Knowledge.FactV2Test do
              Facts.complete_exploration(%{result | exploration_request_id: req2}, a)
 
     assert {:ok, []} = Facts.list_candidates()
+  end
+
+  test "exploration completion replaces its still-pending target without moving the confirmed pointer",
+       %{a: a, b: b} do
+    {id, base} = register(a)
+    assert {:ok, _} = confirm(id, base, nil, a)
+
+    target =
+      correction(
+        id,
+        base,
+        "target",
+        %{subject: "Candidate subject", statement: "Candidate statement"},
+        b
+      )
+
+    exploration = %{
+      id: id,
+      revision_id: target,
+      request_id: "investigate",
+      question: "Is the candidate supported?"
+    }
+
+    assert {:ok, %{"exploration_request_id" => request}} =
+             Facts.request_exploration(exploration, a)
+
+    attrs = %{exploration_request_id: request, evidence: "Research evidence"}
+    assert {:ok, %{"revision_id" => revised}} = Facts.complete_exploration(attrs, b)
+    assert {:ok, %{"revision_id" => ^revised}} = Facts.complete_exploration(attrs, b)
+
+    assert {:error, :request_id_conflict} =
+             Facts.complete_exploration(%{attrs | evidence: "Different"}, b)
+
+    assert {:ok, %{revision_id: ^base, subject: "Subject"}} = Facts.show(%{id: id})
+
+    assert {:ok,
+            [
+              %{
+                revision_id: ^revised,
+                base_revision_id: ^base,
+                current_revision_id: ^base,
+                subject: "Candidate subject",
+                statement: "Candidate statement",
+                evidence: "Research evidence"
+              }
+            ]} = Facts.list_candidates()
+
+    assert {:ok, %{classification: "superseded", status: "pending", reviewed_at: nil}} =
+             Facts.approval(%{id: id, revision_id: target})
+
+    assert {:error, {:fact_revision_conflict, %{pending_revision_id: ^revised}}} =
+             confirm(id, target, base, a)
+
+    assert [
+             %{"revision_id" => ^target},
+             %{
+               "revision_id" => ^revised,
+               "pending_revision_id" => ^revised,
+               "exploration_request_id" => ^request
+             }
+           ] = change_payloads(id, "corrected")
+
+    assert_enqueued_embedding(revised)
   end
 
   test "a superseded exploration cannot replace the latest candidate", %{a: a, b: b} do
