@@ -107,9 +107,10 @@ The attachment group defines only two tools. Use separate grants on a
 [scoped MCP credential](deploy/mcp-credentials.md):
 
 - `attachment-prepare_upload(content_type, filename?)` uses
-  `tool:attachment-prepare_upload`. It accepts no file bytes. ExOss 1.2.0
-  cannot issue a storage-enforced bounded upload grant, so valid requests are refused
-  without issuing credentials or saving an application.
+  `tool:attachment-prepare_upload`. It accepts no file bytes and returns a
+  short-lived, create-only PUT for one private staging key on a verified bucket.
+  Send the file directly to storage. A PMO content save binds a private copy;
+  new direct uploads do not use the REST image size limit.
 - `attachment-get_download_url(uri)` uses the existing
   `tool:attachment_download_url` grant. For an already-bound attachment, it
   returns `url` and `expires_in` (300 seconds). Anyone holding the URL can
@@ -124,8 +125,7 @@ if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP
 in production. The effective download endpoint must use HTTPS in production
 and address the same bucket. Clients must use the signed URL without rewriting it.
 
-For ExOss configuration, compatibility limits, and why direct uploads are not
-currently enabled, see [Private attachment storage](deploy/direct-attachments.md).
+For ExOss configuration and the verified-bucket requirement for direct uploads, see [Private attachment storage](deploy/direct-attachments.md).
 
 ### Workset static prototypes
 

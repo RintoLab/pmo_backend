@@ -96,7 +96,7 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
 
   test "a PUT without a signed length accepts oversize bytes; PMO issues no grant and cannot bind",
        ctx do
-    assert {:error, {:unsupported_capability, :size_limited_post}} =
+    assert {:error, {:unsupported_capability, :direct_upload_unverified}} =
              Attachments.prepare_upload(%{
                actor_id: ctx.actor.id,
                content_type: "application/pdf"
@@ -147,7 +147,7 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     project = insert(:project)
 
     assert {:error, :unresolvable_references,
-            %{uris: [^uri], reason: {:unsupported_capability, :conditional_promotion}}} =
+            %{uris: [^uri], reason: {:unsupported_capability, :direct_upload_unverified}}} =
              Documents.create_document(%{
                actor_id: ctx.actor.id,
                project_id: project.id,
@@ -215,6 +215,66 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert {:ok, %{status: 412}} = Req.put(url, headers: headers, body: replay, retry: false)
     assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, staged), retry: false)
     assert {:ok, %{status: 200, body: ^original}} = Req.get(object_url(ctx, final), retry: false)
+  end
+
+  test "a real copy survives save rollback and only matching provenance can bind on retry", ctx do
+    Application.put_env(
+      :rinto_pmo,
+      Storage,
+      Keyword.put(ctx.storage, :direct_upload_verified, true)
+    )
+
+    assert {:ok, upload} =
+             Attachments.prepare_upload(%{actor_id: ctx.actor.id, content_type: "text/plain"})
+
+    key = upload.res_key
+    application_id = Key.id(key)
+
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
+
+    assert %{status: status} =
+             Req.put!(upload.upload.url,
+               headers: upload.upload.headers,
+               body: "original",
+               retry: false
+             )
+
+    assert status in 200..299
+
+    markdown = "[file](#{upload.uri})"
+    # Match size and MIME so the retry guard must check source provenance.
+    assert :ok = Storage.write(key, "foreign!", "application/octet-stream")
+
+    assert {:error, {:unresolvable_references, %{reason: :object_changed}}} =
+             Repo.transact(fn repo -> Attachments.bind_references(repo, [markdown]) end)
+
+    assert {:ok, "foreign!"} = Storage.read(key)
+    assert {:error, :not_found} = Attachments.download_url(upload.uri)
+    assert :ok = Storage.delete(key)
+
+    assert {:error, :forced_rollback} =
+             Repo.transact(fn repo ->
+               assert :ok = Attachments.bind_references(repo, [markdown])
+               {:error, :forced_rollback}
+             end)
+
+    assert {:ok, "original"} = Storage.read(key)
+    assert Repo.get(Upload, application_id)
+    assert {:error, :not_found} = Attachments.download_url(upload.uri)
+
+    assert {:ok, _doc} =
+             Documents.create_document(%{
+               actor_id: ctx.actor.id,
+               project_id: insert(:project).id,
+               title: "Saved after COPY retry",
+               markdown: markdown
+             })
+
+    assert {:ok, url, 300} = Attachments.download_url(upload.uri)
+    assert %{status: 200, body: "original"} = Req.get!(url, retry: false)
   end
 
   defp conditional_copy(client, bucket, source, target, etag) do

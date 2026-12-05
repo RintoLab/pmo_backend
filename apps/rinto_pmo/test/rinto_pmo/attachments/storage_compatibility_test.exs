@@ -62,7 +62,7 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
 
     assert Attachments.get_attachment!(id).id == id
 
-    assert {:error, {:unsupported_capability, :size_limited_post}} =
+    assert {:error, {:unsupported_capability, :direct_upload_unverified}} =
              Attachments.prepare_upload(%{actor_id: actor.id, content_type: "application/pdf"})
 
     assert Repo.aggregate(Upload, :count) == 0
@@ -91,7 +91,7 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
     end)
 
     assert {:error, :unresolvable_references,
-            %{uris: [^uri], reason: {:unsupported_capability, :conditional_promotion}}} =
+            %{uris: [^uri], reason: {:unsupported_capability, :direct_upload_unverified}}} =
              Documents.create_document(%{
                actor_id: actor.id,
                project_id: project.id,

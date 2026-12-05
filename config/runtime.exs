@@ -339,7 +339,15 @@ if config_env() != :test do
       raise "Incompatible RINTO_S3_PROVIDER, RINTO_S3_BUCKET_ADDRESSING or RINTO_S3_ENDPOINT_MODE"
   end
 
+  direct_upload_verified =
+    enum.(
+      "RINTO_S3_DIRECT_UPLOAD_VERIFIED",
+      %{"true" => :verified, "false" => :disabled},
+      :disabled
+    )
+
   config :rinto_pmo, RintoPMO.Attachments.Storage,
+    direct_upload_verified: direct_upload_verified == :verified,
     provider: provider,
     bucket_addressing: addressing,
     endpoint_mode: endpoint_mode,

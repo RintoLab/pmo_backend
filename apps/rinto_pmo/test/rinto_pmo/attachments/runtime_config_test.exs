@@ -15,6 +15,7 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
       "RINTO_S3_PROVIDER" => "",
       "RINTO_S3_BUCKET_ADDRESSING" => "",
       "RINTO_S3_ENDPOINT_MODE" => "",
+      "RINTO_S3_DIRECT_UPLOAD_VERIFIED" => "",
       "RINTO_S3_REGION" => "us-east-1",
       "RINTO_S3_BUCKET" => "test-bucket",
       "RINTO_S3_ACCESS_KEY_ID" => "test-key",
@@ -115,6 +116,22 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
 
     System.put_env("RINTO_S3_PROVIDER", "secret-unknown-option")
     assert_raise RuntimeError, "unknown value for RINTO_S3_PROVIDER", fn -> settings(:prod) end
+  end
+
+  test "direct upload requires an explicit verified-bucket setting" do
+    refute settings(:prod)[:direct_upload_verified]
+
+    System.put_env("RINTO_S3_DIRECT_UPLOAD_VERIFIED", "false")
+    refute settings(:prod)[:direct_upload_verified]
+
+    System.put_env("RINTO_S3_DIRECT_UPLOAD_VERIFIED", "true")
+    assert settings(:prod)[:direct_upload_verified]
+
+    System.put_env("RINTO_S3_DIRECT_UPLOAD_VERIFIED", "yes")
+
+    assert_raise RuntimeError, "unknown value for RINTO_S3_DIRECT_UPLOAD_VERIFIED", fn ->
+      settings(:prod)
+    end
   end
 
   test "loads the attachment deadline defaults and runtime overrides" do

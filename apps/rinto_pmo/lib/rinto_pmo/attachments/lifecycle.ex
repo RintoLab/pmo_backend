@@ -27,18 +27,17 @@ defmodule RintoPMO.Attachments.Lifecycle do
       content_type: attr(attrs, :content_type),
       filename: attr(attrs, :filename)
     })
-    |> issue(now, upload_deadline)
+    |> issue(upload_deadline)
   end
 
-  defp issue(%Ecto.Changeset{valid?: true} = changeset, now, deadline) do
+  defp issue(%Ecto.Changeset{valid?: true} = changeset, deadline) do
     type = Ecto.Changeset.get_field(changeset, :content_type)
     changeset = Ecto.Changeset.put_change(changeset, :extension, Key.extension_for_type(type))
 
     Repo.transact(fn repo ->
       with {:ok, upload} <- repo.insert(changeset),
            key = Key.from_record(upload),
-           {:ok, grant} <-
-             direct_upload().prepare_upload(key, type, Attachments.max_bytes(), now, deadline) do
+           {:ok, grant} <- direct_upload().prepare_upload(key, type, deadline) do
         {:ok,
          %{
            res_key: key,
@@ -51,7 +50,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end)
   end
 
-  defp issue(changeset, _now, _deadline), do: {:error, changeset}
+  defp issue(changeset, _deadline), do: {:error, changeset}
 
   def download_url(uri) when is_binary(uri) do
     case References.parse(uri) do
@@ -191,7 +190,6 @@ defmodule RintoPMO.Attachments.Lifecycle do
   defp validate_metadata(%{size: size, content_type: actual}, expected) do
     cond do
       size <= 0 -> {:error, :invalid_object_metadata}
-      size > Attachments.max_bytes() -> {:error, :object_too_large}
       actual != expected -> {:error, :content_type_mismatch}
       true -> :ok
     end

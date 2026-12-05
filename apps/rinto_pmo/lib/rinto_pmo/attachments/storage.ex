@@ -9,7 +9,7 @@ defmodule RintoPMO.Attachments.Storage do
   alias ExOss.Storage, as: OSS
 
   @expires_in 300
-  @delete_timeout 4_000
+  @storage_task_timeout 4_000
   @transfer_options [
     redirect: false,
     retry: false,
@@ -48,20 +48,140 @@ defmodule RintoPMO.Attachments.Storage do
   def delete(id), do: delete_key(object_key(id))
 
   @spec delete_upload(String.t()) :: :ok | {:error, atom() | {:unsupported_capability, atom()}}
-  def delete_upload(id), do: delete_key("attachment-uploads/#{id}")
-
-  # PUT credentials are not the existing bounded POST contract. A normal
-  # copy and metadata/3 also cannot prove an immutable, checked promotion.
-  @impl true
-  def prepare_upload(_id, _type, _max_bytes, _now, _deadline),
-    do: {:error, {:unsupported_capability, :size_limited_post}}
+  def delete_upload(id), do: delete_key(staging_key(id))
 
   @impl true
-  def inspect_upload(_id), do: {:error, {:unsupported_capability, :conditional_promotion}}
+  def prepare_upload(id, type, deadline) do
+    with :ok <- direct_upload_available(),
+         {client, bucket} = client(:download_endpoint),
+         ttl when ttl > 0 <-
+           DateTime.diff(deadline, DateTime.truncate(DateTime.utc_now(), :second)),
+         {:ok, %UploadCredential{presigned_url: url, headers: headers}} <-
+           sign(:prepare_upload, fn ->
+             OSS.upload_credential(client, bucket, staging_key(id), ttl,
+               content_type: type,
+               headers: %{"if-none-match" => "*"}
+             )
+           end) do
+      {:ok, %{method: "PUT", url: url, headers: headers}}
+    else
+      ttl when is_integer(ttl) -> {:error, :storage_unavailable}
+      error -> error
+    end
+  end
 
   @impl true
-  def promote(_id, _checked_object),
-    do: {:error, {:unsupported_capability, :conditional_promotion}}
+  def inspect_upload(id) do
+    with :ok <- direct_upload_available(), do: inspect_object(staging_key(id))
+  end
+
+  @impl true
+  def promote(id, %{size: size, identity: identity}) do
+    with :ok <- direct_upload_available() do
+      {client, bucket} = client(:endpoint)
+      destination = object_key(id)
+      marker = Base.encode16(:crypto.hash(:sha256, identity), case: :lower)
+
+      task = %StorageTask{
+        source: {:cloud, bucket, staging_key(id)},
+        target: {:cloud, bucket, destination},
+        opts: [
+          headers: %{
+            "x-amz-copy-source-if-match" => identity,
+            "if-none-match" => "*",
+            "x-amz-metadata-directive" => "REPLACE",
+            "x-amz-meta-rinto-source-etag" => marker,
+            "content-type" => "application/octet-stream",
+            "content-disposition" => "attachment",
+            "cache-control" => "private, no-store"
+          }
+        ]
+      }
+
+      case run_storage_task(client, task) do
+        {:ok, ^destination} ->
+          verify_copy(destination, size, marker)
+
+        {:error, {:http_error, status, _}} when status in [409, 412] ->
+          verify_copy(destination, size, marker)
+
+        {:error, :timeout} ->
+          failure(:copy, :timeout, :storage_unavailable)
+
+        {:error, _} ->
+          failure(:copy, :storage_failed, :storage_failed)
+      end
+    end
+  end
+
+  defp direct_upload_available do
+    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+
+    if config[:direct_upload_verified] == true do
+      {client, bucket} = client(:endpoint)
+
+      with %{provider: provider} when provider != :aliyun <- client,
+           :ok <- delete_route(client, bucket) do
+        :ok
+      else
+        {:error, capability} -> {:error, {:unsupported_capability, capability}}
+        _native_oss -> {:error, {:unsupported_capability, :conditional_promotion}}
+      end
+    else
+      {:error, {:unsupported_capability, :direct_upload_unverified}}
+    end
+  end
+
+  defp verify_copy(destination, size, marker) do
+    case inspect_object(destination) do
+      {:ok, %{size: ^size, content_type: "application/octet-stream", source_marker: ^marker}} ->
+        :ok
+
+      {:ok, _mismatch} ->
+        {:error, :object_changed}
+
+      {:error, :enoent} ->
+        {:error, :object_changed}
+
+      error ->
+        error
+    end
+  end
+
+  # metadata/3 discards the ETag and copy provenance. Read a signed one-byte
+  # range through the public GET API instead. Never buffer a full file if the
+  # provider ignores Range, and don't trust a client-supplied ETag.
+  defp inspect_object(key) do
+    {client, bucket} = client(:endpoint)
+    range = %{"range" => "bytes=0-0"}
+
+    with {:ok, url} <-
+           sign(:inspect, fn ->
+             OSS.authorize_download_url(client, bucket, key, @expires_in, headers: range)
+           end) do
+      options = [headers: range, into: fn {:data, _chunk}, acc -> {:halt, acc} end]
+
+      case request(:get, url, options) do
+        {:ok, %{status: 206} = response} -> range_metadata(response)
+        {:ok, %{status: 404}} -> {:error, :enoent}
+        {:ok, %{status: status}} when status in [200, 416] -> {:error, :invalid_object_metadata}
+        {:ok, %{status: status}} -> failure(:inspect, status, :storage_failed)
+        {:error, reason} -> transport_failure(:inspect, reason)
+      end
+    end
+  end
+
+  defp range_metadata(response) do
+    with ["bytes 0-0/" <> total] <- Req.Response.get_header(response, "content-range"),
+         {size, ""} when size > 0 <- Integer.parse(total),
+         [etag] when etag != "" <- Req.Response.get_header(response, "etag"),
+         [type] <- Req.Response.get_header(response, "content-type") do
+      marker = List.first(Req.Response.get_header(response, "x-amz-meta-rinto-source-etag"))
+      {:ok, %{size: size, content_type: type, identity: etag, source_marker: marker}}
+    else
+      _invalid -> {:error, :invalid_object_metadata}
+    end
+  end
 
   @doc "Signs a short-lived GET for a validated attachment, on the caller-facing endpoint."
   @spec download_url(String.t(), String.t()) ::
@@ -117,17 +237,21 @@ defmodule RintoPMO.Attachments.Storage do
   end
 
   defp transfer(method, url, options) do
+    transfer_result(method, request(method, url, options))
+  end
+
+  defp request(method, url, options) do
     req_options = Application.get_env(:rinto_pmo, __MODULE__, [])[:req_options] || []
 
     options =
       Keyword.merge(req_options, @transfer_options ++ [method: method, url: url] ++ options)
 
-    transfer_result(method, Req.request(options))
+    Req.request(options)
   rescue
     e in RuntimeError ->
       case e.message do
         "Finch was unable to provide a connection within the timeout" <> _ ->
-          failure(method, :timeout, :storage_unavailable)
+          {:error, %Req.TransportError{reason: :pool_timeout}}
 
         _ ->
           reraise e, __STACKTRACE__
@@ -174,17 +298,24 @@ defmodule RintoPMO.Attachments.Storage do
   end
 
   defp run_delete(client, bucket, key) do
+    case run_storage_task(client, %StorageTask{source: {:cloud, bucket, key}}) do
+      {:error, :timeout} -> failure(:delete, :timeout, :storage_unavailable)
+      result -> delete_result(result)
+    end
+  end
+
+  defp run_storage_task(client, storage_task) do
     task =
       Task.async(fn ->
         # ExAws can retry and log its request on transport errors. Bound the
         # whole call under the row lock; log only the classified result here.
         Logger.put_process_level(self(), :none)
-        OSS.run(client, %StorageTask{source: {:cloud, bucket, key}})
+        OSS.run(client, storage_task)
       end)
 
-    case Task.yield(task, @delete_timeout) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> delete_result(result)
-      nil -> failure(:delete, :timeout, :storage_unavailable)
+    case Task.yield(task, @storage_task_timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {:error, :timeout}
     end
   end
 
@@ -239,4 +370,5 @@ defmodule RintoPMO.Attachments.Storage do
   end
 
   defp object_key(id), do: "attachments/#{id}"
+  defp staging_key(id), do: "attachment-uploads/#{id}"
 end

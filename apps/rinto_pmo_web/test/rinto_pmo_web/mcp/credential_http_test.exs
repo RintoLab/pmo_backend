@@ -452,37 +452,82 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     @tag skip: "requires an explicitly configured disposable S3 server"
   end
 
-  test "real storage downloads a bound file through MCP but cannot issue a bounded upload grant",
+  test "MCP PUT over the old limit binds through the real document save and survives replay",
        %{base: base} do
     configure_disposable_bucket()
     actor = insert(:multica_agent)
     {_, token} = seed_grant(actor, [@prepare_grant, @download_grant])
 
-    response = call(base, token, @prepare, %{content_type: "application/pdf"})
-    assert_upload_unsupported(response)
-    assert Repo.aggregate(Upload, :count) == 0
-    assert Repo.aggregate(Attachment, :count) == 0
+    args = %{content_type: "application/octet-stream", filename: "artifact.bin"}
 
-    attachment =
-      insert(:attachment,
-        actor: actor,
-        extension: "pdf",
-        mime_type: "application/pdf",
-        width: nil,
-        height: nil,
-        checksum: nil
-      )
+    assert %{"res_key" => key, "uri" => uri, "upload" => grant} =
+             value(call(base, token, @prepare, args))
 
-    # Seed an already-bound object via a server-owned write; this is not an MCP upload.
-    key = Key.from_record(attachment)
-    pdf = "%PDF-1.7 existing bound attachment"
-    assert :ok = Storage.write(key, pdf, "application/octet-stream")
-    on_exit(fn -> assert :ok = Storage.delete(key) end)
+    assert %{"method" => "PUT", "url" => url, "headers" => headers} = grant
+    assert headers["if-none-match"] == "*"
+    assert headers["content-type"] == "application/octet-stream"
+    assert URI.parse(url).path =~ "/attachment-uploads/#{key}"
 
-    assert %{"url" => url, "expires_in" => 300} =
-             value(call(base, token, @download, %{uri: "rinto://attachment/#{key}"}))
+    on_exit(fn ->
+      assert :ok = Storage.delete_upload(key)
+      assert :ok = Storage.delete(key)
+    end)
 
-    assert %Req.Response{status: 200, body: ^pdf} = Req.get!(url, retry: false)
+    wrong_type = Map.put(headers, "content-type", "text/plain")
+    assert Req.put!(url, headers: wrong_type, body: "wrong MIME", retry: false).status == 403
+
+    payload = :binary.copy("x", @image_limit + 1)
+    assert Req.put!(url, headers: headers, body: payload, retry: false).status in 200..299
+
+    assert tool_error(call(base, token, @download, %{uri: uri})) =~ "404 (not_found)"
+    assert %Upload{actor_id: actor_id} = Repo.get!(Upload, Key.id(key))
+    assert actor_id == actor.id
+
+    project = insert(:project)
+    expect(RintoPMO.DocumentsMock, :create_document, &Documents.create_document/1)
+
+    assert %{status: 201} =
+             web(base, :post, "/api/v1/documents", %{
+               title: "MCP attachment integration",
+               project_id: project.id,
+               markdown: "[Artifact](#{uri})"
+             })
+
+    refute Repo.get(Upload, Key.id(key))
+    assert Repo.get!(Attachment, Key.id(key)).byte_size == byte_size(payload)
+
+    assert %{"url" => download, "expires_in" => 300} =
+             value(call(base, token, @download, %{uri: uri}))
+
+    assert URI.parse(download).path =~ "/attachments/#{key}"
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
+
+    replay = :binary.copy("y", byte_size(payload))
+    assert %{status: 412} = Req.put!(url, headers: headers, body: replay, retry: false)
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
+
+    # Even if staging was removed while the grant was live, it cannot target
+    # the permanent object. This also checks the staging/final prefix split.
+    assert :ok = Storage.delete_upload(key)
+    assert Req.put!(url, headers: headers, body: replay, retry: false).status in 200..299
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
+
+    assert %{"res_key" => orphan, "uri" => orphan_uri, "upload" => orphan_grant} =
+             value(call(base, token, @prepare, args))
+
+    assert Req.put!(orphan_grant["url"],
+             headers: orphan_grant["headers"],
+             body: "unbound",
+             retry: false
+           ).status in 200..299
+
+    on_exit(fn -> assert :ok = Storage.delete_upload(orphan) end)
+    assert {:ok, _} = Storage.inspect_upload(orphan)
+    assert :ok = Attachments.cleanup_expired(Repo.get!(Upload, Key.id(orphan)).bind_expires_at)
+    refute Repo.get(Upload, Key.id(orphan))
+    assert {:error, :enoent} = Storage.inspect_upload(orphan)
+    assert tool_error(call(base, token, @download, %{uri: orphan_uri})) =~ "404 (not_found)"
+    assert %{status: 200, body: ^payload} = Req.get!(download, retry: false)
   end
 
   test "MCP responses are not published as endpoint telemetry; other API responses are", %{
@@ -957,6 +1002,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   defp configure_disposable_bucket do
     storage = [
+      direct_upload_verified: true,
       endpoint: @s3_endpoint,
       download_endpoint: System.get_env("ATTACHMENT_TEST_S3_DOWNLOAD_ENDPOINT", @s3_endpoint),
       bucket: System.fetch_env!("ATTACHMENT_TEST_S3_BUCKET"),
@@ -1120,7 +1166,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     error = tool_error(response)
     assert error =~ "503 (storage_unavailable)"
     assert error =~ "reason: unsupported_capability"
-    assert error =~ "capability: size_limited_post"
+    assert error =~ "capability: direct_upload_unverified"
   end
 
   defp assert_no_business_capabilities(handshake) do

@@ -128,11 +128,12 @@ defmodule RintoPMO.Attachments do
     if validated_image?(attachment), do: attachment.mime_type, else: "application/octet-stream"
   end
 
-  @typedoc "A multipart form; send the returned fields before the file field."
+  @typedoc "Direct-upload instructions. Send the required headers or form fields for the method."
   @type upload_grant :: %{
-          method: String.t(),
-          url: String.t(),
-          fields: %{String.t() => String.t()}
+          required(:method) => String.t(),
+          required(:url) => String.t(),
+          optional(:headers) => %{String.t() => String.t()},
+          optional(:fields) => %{String.t() => String.t()}
         }
 
   @type upload_application :: %{
@@ -143,7 +144,7 @@ defmodule RintoPMO.Attachments do
           bind_expires_at: DateTime.t()
         }
 
-  @doc "Registers an upload for the supplied authenticated actor and signs one staging POST."
+  @doc "Registers an upload for the supplied authenticated actor and signs one staging upload."
   @spec prepare_upload(map()) ::
           {:ok, upload_application()}
           | {:error,

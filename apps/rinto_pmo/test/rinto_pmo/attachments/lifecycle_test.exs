@@ -208,7 +208,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
              Attachments.read_attachment(Repo.get!(Attachment, Key.id(image.res_key)))
   end
 
-  test "refuses missing, wrong or oversized objects; preview and failures never publish", %{
+  test "refuses missing or wrong objects; preview and failures never publish", %{
     objects: objects
   } do
     actor = insert(:actor)
@@ -224,11 +224,6 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     stage(objects, upload, @pdf, "image/jpeg")
 
     assert {:error, :unresolvable_references, %{reason: :content_type_mismatch}} =
-             create_document(actor, project, markdown)
-
-    stage(objects, upload, :binary.copy("x", Attachments.max_bytes() + 1))
-
-    assert {:error, :unresolvable_references, %{reason: :object_too_large}} =
              create_document(actor, project, markdown)
 
     stage(objects, upload)
