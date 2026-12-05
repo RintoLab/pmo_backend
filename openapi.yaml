@@ -5325,43 +5325,6 @@ paths:
                 $ref: "#/components/schemas/JobResponse"
         "404":
           $ref: "#/components/responses/NotFound"
-  /attachments:
-    post:
-      tags: [Attachments]
-      operationId: createAttachment
-      summary: Upload an image
-      description: >
-        Accepts `multipart/form-data` rather than base64 JSON: base64 is a third
-        larger and would have to be decoded before anything could be validated.
-
-
-        Format and dimensions are read from the bytes themselves, so the
-        uploaded filename and `Content-Type` do not influence the stored
-        `mime_type`. Only the formats a model accepts inline are stored --
-        PNG, JPEG, GIF, WebP.
-
-
-        Each image may be up to 20,000,000 bytes, with neither edge over 8,000
-        pixels. The whole multipart request may be up to 22,000,000 bytes.
-        Nothing is resized; downscale client-side if needed. Large images also
-        cost tokens on every turn they stay in the conversation.
-      requestBody:
-        $ref: "#/components/requestBodies/AttachmentCreate"
-      responses:
-        "201":
-          description: Attachment stored
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AttachmentResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "413":
-          $ref: "#/components/responses/ImageTooLarge"
-        "415":
-          $ref: "#/components/responses/UnsupportedImage"
-        "422":
-          $ref: "#/components/responses/ValidationError"
   /attachments/{id}:
     parameters:
       - $ref: "#/components/parameters/AttachmentId"
@@ -5691,15 +5654,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AnnotationReplyCreateInput"
-    AttachmentCreate:
-      required: true
-      content:
-        multipart/form-data:
-          schema:
-            $ref: "#/components/schemas/AttachmentCreateInput"
-          encoding:
-            file:
-              contentType: image/png, image/jpeg, image/gif, image/webp
     AnnotationReplyUpdate:
       required: true
       content:
@@ -6067,18 +6021,6 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/APIError"
-    ImageTooLarge:
-      description: The image exceeds the byte or pixel limit accepted for inline use
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
-    UnsupportedImage:
-      description: The file is not an image format a model accepts inline
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
   schemas:
     WorksetPrototype:
       type: object
@@ -10445,17 +10387,6 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/AnnotationReply"
-      additionalProperties: false
-    AttachmentCreateInput:
-      type: object
-      required: [file]
-      properties:
-        file:
-          type: string
-          format: binary
-          description: >
-            The image itself. Its declared content type is ignored; the format
-            is sniffed from the bytes.
       additionalProperties: false
     Attachment:
       type: object

@@ -70,7 +70,9 @@ PMO-authenticated fetch wrapper for the PUT.
 A private checked copy cannot be overwritten by a browser's staging credential.
 An unused application still expires; an expired staging record for an already
 bound image is removed without deleting the permanent object. Both behaviors
-use the existing attachment cleanup worker.
+use the existing attachment cleanup worker. The old multipart upload endpoint
+`POST /api/v1/attachments` has been removed; metadata and content GET URLs are
+unchanged.
 
 ## Actor directory cutover (RINTO-85)
 

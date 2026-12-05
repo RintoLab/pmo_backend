@@ -342,7 +342,7 @@ defmodule RintoPMOWeb.Router do
     # see `RintoPMO.Jobs`.
     get "/jobs/:id", JobController, :show
 
-    resources "/attachments", AttachmentController, only: [:show, :create, :delete]
+    resources "/attachments", AttachmentController, only: [:show, :delete]
     get "/attachments/:id/content", AttachmentController, :content
 
     get "/publish_webhook_rules", PublishWebhookRuleController, :index

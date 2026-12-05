@@ -34,7 +34,7 @@ defmodule RintoPMO.Attachments do
   Stores an upload and records what it turned out to be.
 
   `attrs` carries `actor_id`, an optional `filename`, and the bytes as either
-  `path` (a file already on disk, which is what a multipart upload gives us) or
+  `path` (a file already on disk) or
   `content`.
 
   The row is written only after S3 accepts the bytes, so a failed write
