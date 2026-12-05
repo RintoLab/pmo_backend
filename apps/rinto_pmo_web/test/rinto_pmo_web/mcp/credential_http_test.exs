@@ -21,6 +21,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Attachments.Storage
   alias RintoPMO.Documents.{BlockProposal, DocumentRevision}
   alias RintoPMO.MCPCredentials.Credential
+  alias RintoPMO.Requirements.StatusEntry
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
   alias RintoPMOWeb.MCP.FixtureEndpoint
@@ -30,6 +31,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @modern "2026-07-28"
   @legacy "2025-11-25"
   @image_limit 20_000_000
+  @fact_names Enum.sort(~w(fact-list fact-show fact-list_candidates fact-register
+                           fact-propose_correction fact-confirm fact-reject fact-bind_label
+                           fact-unbind_label))
+  @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
+                        fact_label_unbind fact_list fact_propose_correction fact_register
+                        fact_retry_embedding fact_search fact_show fact_skill_read)
 
   setup :set_mox_global
 
@@ -52,13 +59,19 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  test "the public registry and dispatch stay empty despite historical grants", %{base: base} do
-    assert %{tools: [], prompts: [], resources: [], resource_templates: [], providers: []} =
+  test "only Fact v2 is published; historical grants confer no access", %{base: base} do
+    assert %{tools: tools, prompts: [], resources: [], resource_templates: [], providers: []} =
              All.server([])
 
+    assert Enum.sort(Enum.map(tools, & &1.name)) == @fact_names
+
     agent = insert(:multica_agent)
-    grants = ~w(tool:guide tool:workset_create tool:project_list tool:reference_read
-                tool:bind_requirement_issue tool:requirement_set_estimate)
+
+    grants =
+      ~w(tool:guide tool:workset_create tool:project_list tool:reference_read
+         tool:bind_requirement_issue tool:requirement_set_estimate) ++
+        Enum.map(@legacy_fact_names, &"tool:#{&1}")
+
     {id, token} = seed_grant(agent, grants)
     {_id, empty} = seed_grant(agent, [])
     project = insert(:project)
@@ -90,6 +103,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     before_writes = Repo.aggregate(Review, :count)
     unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    for name <- @legacy_fact_names ++ @fact_names do
+      assert rejection(call(base, token, name)) == unavailable
+    end
 
     for {name, args} <- [
           {"guide", %{"name" => "rinto-task-execution"}},
@@ -176,12 +193,123 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     refute Repo.exists?(RintoPMO.EventBus.Receipt)
   end
 
+  @tag :fixture
+  test "R41-04 keeps estimated and unestimated completed leaves in the same parent scope",
+       %{base: base} do
+    {_id, token} = seed_grant(insert(:multica_agent), ["tool:requirement_tracking"])
+    project = insert(:project)
+    # Pin the observation to a single instant with the last log entry in the
+    # future. The accepting and completed entries have the same timestamp.
+    start = DateTime.add(DateTime.utc_now(), 1, :day)
+
+    for {estimated?, expected, missing} <- [{true, 100, 0}, {false, 40, 1}] do
+      parent = create_requirement_http(base, %{project_slug: project.slug, title: "P"})
+      branch = create_requirement_http(base, %{parent_id: parent, title: "Intermediate"})
+      a = create_requirement_http(base, %{parent_id: branch, title: "A"})
+      b = create_requirement_http(base, %{parent_id: parent, title: "B"})
+      if estimated?, do: set_estimate_http(base, a, 60)
+      set_estimate_http(base, b, 40)
+
+      advance_to_accepting(base, a, start)
+      before = requirement_tracking_http(base, token, parent)
+
+      assert %{
+               "effective_minutes" => 60.0,
+               "total_leaves" => 2,
+               "completed_leaves" => 0,
+               "missing_estimates" => ^missing,
+               "estimate" => estimate
+             } = before
+
+      assert estimate == %{
+               "optimistic" => expected,
+               "likely" => expected,
+               "pessimistic" => expected,
+               "expected" => expected
+             }
+
+      transition_at(base, a, 6, "completed", DateTime.add(start, 60, :minute))
+      assert requirement_tracking_http(base, token, parent) == %{before | "completed_leaves" => 1}
+
+      assert %{status: 200, body: %{"data" => %{"status" => "completed", "tracking" => leaf}}} =
+               web(base, :get, "/api/v1/requirements/#{a}")
+
+      assert is_nil(leaf["estimate"]) == not estimated?
+    end
+  end
+
+  defp create_requirement_http(base, params) do
+    assert %{status: 201, body: %{"data" => %{"id" => id}}} =
+             web(base, :post, "/api/v1/requirements", params)
+
+    id
+  end
+
+  defp set_estimate_http(base, id, minutes) do
+    group = estimate_group(id, minutes, minutes, minutes, 3) |> Map.delete("id")
+    assert %{status: 200} = web(base, :put, "/api/v1/requirements/#{id}/estimate", group)
+  end
+
+  defp advance_to_accepting(base, id, start) do
+    steps = [
+      {"analyzing", 0},
+      {"waiting_execution", 15},
+      {"executing", 15},
+      {"waiting_acceptance", 60},
+      {"accepting", 60}
+    ]
+
+    for {{status, minutes}, sequence} <- Enum.with_index(steps, 1) do
+      transition_at(base, id, sequence, status, DateTime.add(start, minutes, :minute))
+    end
+  end
+
+  defp transition_at(base, id, seq, status, timestamp) do
+    attrs = %{command_id: Ecto.UUID.generate(), expected_sequence: seq, to_status: status}
+
+    attrs =
+      if status == "waiting_acceptance" do
+        Map.put(attrs, :review_evidence, %{
+          issue_id: Ecto.UUID.generate(),
+          evidence: "Verified whole leaf"
+        })
+      else
+        attrs
+      end
+
+    assert %{status: 200, body: %{"data" => %{"id" => entry_id}}} =
+             web(base, :post, "/api/v1/requirements/#{id}/transitions", attrs)
+
+    Repo.get!(StatusEntry, entry_id)
+    |> Ecto.Changeset.change(occurred_at: timestamp)
+    |> Repo.update!()
+  end
+
+  defp requirement_tracking_http(base, token, id) do
+    path = "/api/v1/requirements/#{id}"
+    assert %{status: 200, body: %{"data" => tracking}} = web(base, :get, path <> "/tracking")
+
+    assert %{
+             status: 200,
+             body: %{"data" => %{"status" => "waiting_analysis", "tracking" => ^tracking}}
+           } =
+             web(base, :get, path)
+
+    assert %{status: 200, body: %{"data" => list}} =
+             web(base, :get, "/api/v1/requirements?parent_id=all")
+
+    assert %{"tracking" => ^tracking} = Enum.find(list, &(&1["id"] == id))
+    assert value(call(base, token, "requirement_tracking", %{"id" => id})) == tracking
+    tracking
+  end
+
   defp estimate_group(id, o, l, p, d),
     do: %{"id" => id, "optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d}
 
-  test "legacy negotiation and credential revocation still work on the closed endpoint", %{
-    base: base
-  } do
+  test "legacy negotiation and credential revocation still work for a token without published grants",
+       %{
+         base: base
+       } do
     {id, token} = seed_grant(insert(:multica_agent), ["tool:project_list"])
 
     assert %{
@@ -211,6 +339,59 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {_status, -32_601} = rejection(mcp(base, token, "tools/list", %{}, opts))
     assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
     assert %{status: 401} = mcp(base, token, "ping", %{}, opts)
+  end
+
+  test "an explicitly issued Fact v2 credential lists and calls only its granted tool", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+    payload = %{actor_id: agent.id, capability_keys: ["tool:fact-list"]}
+
+    assert %{
+             status: 201,
+             body: %{"credential" => %{"id" => id}, "token" => token}
+           } = web(base, :post, @management, payload)
+
+    assert %{status: 200, body: %{"result" => %{"capabilities" => %{"tools" => _}}}} =
+             mcp(base, token, "server/discover")
+
+    assert names(mcp(base, token, "tools/list")) == ["fact-list"]
+    assert value(call(base, token, "fact-list")) == []
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    assert %{
+             status: 200,
+             body: %{"result" => %{"capabilities" => %{"tools" => _}}},
+             headers: %{"mcp-session-id" => [session]}
+           } =
+             mcp(
+               base,
+               token,
+               "initialize",
+               %{
+                 "protocolVersion" => @legacy,
+                 "capabilities" => %{},
+                 "clientInfo" => %{"name" => "rinto-test", "version" => "1"}
+               },
+               version: @legacy
+             )
+
+    opts = [version: @legacy, session: session]
+
+    assert %{status: 202} =
+             mcp(base, token, "notifications/initialized", %{}, opts ++ [notification: true])
+
+    assert names(mcp(base, token, "tools/list", %{}, opts)) == ["fact-list"]
+
+    for hidden <-
+          (@fact_names -- ["fact-list"]) ++
+            @legacy_fact_names ++
+            ~w(project_list fact-request_exploration fact_request_exploration) do
+      assert rejection(call(base, token, hidden)) == unavailable
+    end
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
+    assert %{status: 401} = call(base, token, "fact-list")
   end
 
   @tag :fixture
@@ -515,12 +696,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ])
 
     refute Map.has_key?(catalog, "agents")
-    assert %{"tools" => [], "resources" => [], "resource_templates" => []} = catalog
+    assert %{"tools" => tools, "resources" => [], "resource_templates" => []} = catalog
+    assert Enum.map(tools, & &1["name"]) == @fact_names
+    assert Enum.map(tools, & &1["key"]) == Enum.map(@fact_names, &"tool:#{&1}")
+    assert Enum.all?(tools, &(&1["aliases"] == []))
 
     for bad_keys <- [
           ["tool:*"],
           ["tool:review_list"],
           ["tool:unknown"],
+          ["tool:fact_list"],
+          ["tool:fact-*"],
+          ["tool:fact-list", "tool:fact-list"],
           ["tool:workset_list"],
           ["tool:workset_list", "tool:workset_list"],
           ["tool:workset_list", "tool:unknown"]

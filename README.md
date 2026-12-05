@@ -122,11 +122,13 @@ A 20,000,000-byte image encodes to 26,666,668 Base64 characters. The complete
 `POST /mcp` JSON envelope is capped at 30,000,000 bytes. The REST
 `POST /api/v1/attachments` multipart envelope is capped at 22,000,000 bytes.
 
-Downloads go directly to the private S3 bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
+Downloads go directly to the private object bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
 if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP
-in production. The effective download endpoint (including the fallback) must
-use HTTPS in production and support path-style signing for the same bucket.
-Clients must use the returned URL without rewriting it.
+in production. The effective download endpoint must use HTTPS in production
+and address the same bucket. Clients must use the signed URL without rewriting it.
+
+For ExOss configuration, compatibility limits, and why direct uploads are not
+currently enabled, see [Private attachment storage](deploy/direct-attachments.md).
 
 ### Workset static prototypes
 

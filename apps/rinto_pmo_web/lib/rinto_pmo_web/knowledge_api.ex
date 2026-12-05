@@ -101,6 +101,11 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   end
 
   def fields(:fact_confirm), do: @revision ++ [expected_current_revision_id: {:nullable, :id}]
+  def fields(operation) when operation in [:fact_approval, :fact_reject], do: @revision
+
+  def fields(:fact_request_exploration),
+    do: @revision ++ [request_id: @request_id, question: @fact_text]
+
   def fields(:fact_archive), do: [ids: :ids]
   def fields(:fact_retry_embedding), do: @revision
 
@@ -110,8 +115,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp error_details({:error, {:fact_revision_conflict, current}}),
-    do: {:error, :fact_revision_conflict, %{current_revision_id: current}}
+  defp error_details({:error, {:fact_revision_conflict, details}}),
+    do: {:error, :fact_revision_conflict, details}
 
   defp error_details({:error, {:knowledge_content_conflict, current}}),
     do: {:error, :knowledge_content_conflict, %{current_content_seq: current}}
@@ -240,7 +245,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp execute(:fact_register, attrs, audit, :mcp), do: Facts.register(attrs, audit)
   defp execute(:fact_list, attrs, _audit, :mcp), do: list_knowledge(:fact, attrs)
-  defp execute(:fact_show, attrs, _audit, :mcp), do: Facts.show(attrs)
+  defp execute(:fact_show, attrs, _audit, :mcp), do: Facts.management_show(attrs)
 
   defp execute(:fact_search, attrs, _audit, _transport), do: Facts.search(attrs)
 
@@ -248,6 +253,12 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     do: Facts.propose(attrs, audit)
 
   defp execute(:fact_confirm, attrs, audit, _transport), do: Facts.confirm(attrs, audit)
+
+  defp execute(:fact_approval, attrs, _audit, :http), do: Facts.approval(attrs)
+  defp execute(:fact_reject, attrs, audit, :http), do: Facts.reject(attrs, audit)
+
+  defp execute(:fact_request_exploration, attrs, audit, :http),
+    do: Facts.request_exploration(attrs, audit)
 
   defp execute(:fact_archive, attrs, audit, _transport), do: Facts.archive(attrs, audit)
   defp execute(:fact_retry_embedding, attrs, _audit, _transport), do: Facts.retry_embedding(attrs)
@@ -283,16 +294,17 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   end
 
   defp list_management(:habit, attrs), do: {:ok, Habits.list(attrs)}
-  defp list_management(:fact, attrs), do: Facts.list(attrs)
+  defp list_management(:fact, attrs), do: Facts.management_list(attrs)
 
   defp list_effective(:habit, %{label_id: label_id, q: q}), do: Habits.list_effective(label_id, q)
 
   defp list_effective(:fact, %{label_id: label_id, q: q}),
     do: FactIndex.list_effective(label_id, q)
 
-  defp within_budget(answer, error) do
+  @doc false
+  def within_budget(answer, error, serializer_opts \\ []) do
     with {:ok, result} <- answer do
-      required = result |> encoded_result() |> IO.iodata_length()
+      required = result |> encoded_result(serializer_opts) |> IO.iodata_length()
       available = min(config(:skill_server_bytes), config(:skill_client_bytes))
 
       if required <= available do
@@ -303,9 +315,9 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp encoded_result(result) do
+  defp encoded_result(result, serializer_opts) do
     # The MCP library includes a JSON text fallback in addition to structuredContent.
-    result |> Serializer.tool_result() |> JSON.encode_to_iodata!()
+    result |> Serializer.tool_result(nil, serializer_opts) |> JSON.encode_to_iodata!()
   end
 
   defp config(key),

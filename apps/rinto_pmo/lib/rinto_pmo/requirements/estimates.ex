@@ -92,9 +92,8 @@ defmodule RintoPMO.Requirements.Estimates do
   end
 
   def rollup(leaves) do
-    open_leaves = Enum.filter(leaves, &Tree.open?/1)
-    known = Enum.reject(open_leaves, &is_nil(&1.estimate_optimistic))
-    missing = length(open_leaves) - length(known)
+    known = Enum.reject(leaves, &is_nil(&1.estimate_optimistic))
+    missing = length(leaves) - length(known)
     {time_sum(known, missing), missing}
   end
 

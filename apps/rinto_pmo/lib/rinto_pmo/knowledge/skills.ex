@@ -5,17 +5,21 @@ defmodule RintoPMO.Knowledge.Skills do
   alias RintoPMO.EventBus
   alias RintoPMO.Knowledge.{Change, Habit, Request, Skill, SkillLabel, SkillSource}
 
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
 
   def submit(%{request_id: request_id} = attrs, audit) do
     input = Map.delete(attrs, :request_id)
 
     Request.run("skill_submit", "", request_id, input, fn ->
+      normalized = Web.normalize_fields(input, [:body])
+
       with {:ok, actor_id} <- Change.creator(audit),
-           :ok <- lock_source_versions(input.sources) do
-        insert_candidate(Web.normalize_fields(input, [:body]), actor_id, audit)
+           :ok <- lock_source_versions(input.sources),
+           :ok <- Guard.bind_and_check(Repo, [], [normalized.body]) do
+        insert_candidate(normalized, actor_id, audit)
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   defp insert_candidate(input, actor_id, audit) do
@@ -61,12 +65,16 @@ defmodule RintoPMO.Knowledge.Skills do
 
   def update(%{id: id, expected_content_seq: seq} = input, audit) do
     Repo.transact(fn ->
+      normalized = Web.normalize_fields(input, [:body])
+
       with :ok <- lock_source_versions(input.sources),
            {:ok, skill} <- lock_skill(id),
-           :ok <- check_seq(skill, seq) do
-        update_candidate(skill, Web.normalize_fields(input, [:body]), audit)
+           :ok <- check_seq(skill, seq),
+           :ok <- Guard.bind_and_check(Repo, [], [{skill.body, normalized.body}]) do
+        update_candidate(skill, normalized, audit)
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   defp update_candidate(skill, input, audit) do

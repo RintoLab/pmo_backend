@@ -46,6 +46,7 @@ defmodule RintoPMO.Documents.Markdown do
 
   alias MDEx.Document
   alias MDEx.Heading
+  alias MDEx.Image
   alias MDEx.Link
   alias MDEx.Text
 
@@ -150,11 +151,19 @@ defmodule RintoPMO.Documents.Markdown do
       {:ok, []}
   """
   @spec links(String.t()) :: {:ok, [link()]} | {:error, term()}
-  def links(markdown) when is_binary(markdown) do
+  def links(markdown), do: links(markdown, fn _url -> false end)
+
+  @doc "Also includes image nodes selected by their destination."
+  @spec links(String.t(), (String.t() -> boolean())) :: {:ok, [link()]} | {:error, term()}
+  def links(markdown, include_image?) when is_binary(markdown) do
     with {:ok, document} <- MDEx.parse_document(markdown, @options) do
       links =
         document
-        |> Enum.filter(&match?(%Link{}, &1))
+        |> Enum.filter(fn
+          %Link{} -> true
+          %Image{url: url} -> include_image?.(url)
+          _other -> false
+        end)
         |> Enum.with_index()
         |> Enum.map(fn {link, position} ->
           %{url: link.url, label: label_of(link), position: position}
@@ -349,7 +358,7 @@ defmodule RintoPMO.Documents.Markdown do
   # A label is inline markdown -- `[**bold**](url)` is a link node holding a
   # strong node holding text -- so the literals are gathered from wherever they
   # sit rather than read off the first child.
-  defp label_of(%Link{nodes: nodes}), do: literals(nodes)
+  defp label_of(%{nodes: nodes}), do: literals(nodes)
 
   defp literals(nodes) when is_list(nodes), do: Enum.map_join(nodes, &literal/1)
 

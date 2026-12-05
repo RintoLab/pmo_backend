@@ -125,16 +125,14 @@ defmodule RintoPMO.Annotations do
   def create_annotation(%Document{} = document, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    with :ok <- Guard.check(content_of(attrs)) do
+    Guard.save([content_of(attrs)], fn repo ->
       attrs = anchor(attrs, document, attr(attrs, :block_id, nil))
 
-      Repo.transact(fn repo ->
-        %Annotation{document_id: document.id}
-        |> Annotation.changeset(attrs)
-        |> repo.insert()
-        |> index(repo)
-      end)
-    end
+      %Annotation{document_id: document.id}
+      |> Annotation.changeset(attrs)
+      |> repo.insert()
+      |> index(repo)
+    end)
   end
 
   @doc """
@@ -144,14 +142,12 @@ defmodule RintoPMO.Annotations do
   def update_annotation(%Annotation{} = annotation, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    with :ok <- Guard.check(content_of(attrs)) do
-      Repo.transact(fn repo ->
-        annotation
-        |> Annotation.update_changeset(attrs)
-        |> repo.update()
-        |> index(repo)
-      end)
-    end
+    Guard.save(Guard.prose(attrs, [:content], annotation), fn repo ->
+      annotation
+      |> Annotation.update_changeset(attrs)
+      |> repo.update()
+      |> index(repo)
+    end)
   end
 
   @doc """
@@ -215,22 +211,23 @@ defmodule RintoPMO.Annotations do
   def create_reply(%Annotation{} = annotation, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    with :ok <- Guard.check(content_of(attrs)) do
-      Repo.transact(fn repo ->
-        locked =
-          Annotation
-          |> where([candidate], candidate.id == ^annotation.id)
-          |> lock("FOR UPDATE")
-          |> repo.one!()
+    Repo.transact(fn repo ->
+      locked =
+        Annotation
+        |> where([candidate], candidate.id == ^annotation.id)
+        |> lock("FOR UPDATE")
+        |> repo.one!()
 
+      with :ok <- Guard.bind_and_check(repo, [content_of(attrs)]) do
         position = next_reply_position(repo, locked.id)
 
         %AnnotationReply{annotation_id: locked.id, position: position}
         |> AnnotationReply.changeset(attrs)
         |> repo.insert()
         |> index_reply(repo)
-      end)
-    end
+      end
+    end)
+    |> Guard.unwrap_error()
   end
 
   # Both key shapes, because a controller hands this string keys and everything
@@ -260,14 +257,12 @@ defmodule RintoPMO.Annotations do
   def update_reply(%AnnotationReply{} = reply, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    with :ok <- Guard.check(content_of(attrs)) do
-      Repo.transact(fn repo ->
-        reply
-        |> AnnotationReply.update_changeset(attrs)
-        |> repo.update()
-        |> index_reply(repo)
-      end)
-    end
+    Guard.save(Guard.prose(attrs, [:content], reply), fn repo ->
+      reply
+      |> AnnotationReply.update_changeset(attrs)
+      |> repo.update()
+      |> index_reply(repo)
+    end)
   end
 
   @doc """

@@ -1,14 +1,19 @@
 defmodule RintoPMO.Attachments.Storage do
-  @moduledoc "Stores validated attachment bytes in a private, path-style S3 bucket."
+  @moduledoc "Private attachment object access through the locked ExOss client."
+
+  @behaviour RintoPMO.Attachments.DirectUpload
 
   require Logger
 
-  alias ExOss.Storage.S3Signer
+  alias ExOss.{Client, StorageTask, UploadCredential}
+  alias ExOss.Storage, as: OSS
 
   @expires_in 300
-  # DELETE runs while a database transaction holds the attachment row. Bound
-  # pool checkout, connect, inactivity and the whole HTTP/1 response, with no retries.
-  @delete_options [
+  @delete_timeout 4_000
+  @transfer_options [
+    redirect: false,
+    retry: false,
+    decode_body: false,
     finch: [
       protocols: [:http1],
       conn_opts: [transport_opts: [timeout: 2_000]],
@@ -18,98 +23,190 @@ defmodule RintoPMO.Attachments.Storage do
     ]
   ]
 
-  @spec write(UUIDv7.t(), binary(), String.t()) :: :ok | {:error, atom()}
+  @spec write(String.t(), binary(), String.t()) :: :ok | {:error, atom()}
   def write(id, bytes, mime_type) do
-    request(:put, id, %{"content-type" => mime_type}, body: bytes)
+    {client, bucket} = client(:endpoint)
+
+    # Server-owned transfer only. Storage.run/2 drops the path prefix for S3
+    # tasks; the public credential API preserves it and signs the MIME header.
+    with {:ok, %UploadCredential{presigned_url: url, headers: headers}} <-
+           sign(:put, fn ->
+             OSS.upload_credential(client, bucket, object_key(id), @expires_in,
+               content_type: mime_type
+             )
+           end) do
+      transfer(:put, url, body: bytes, headers: headers)
+    end
   end
 
-  def read(id), do: request(:get, id, %{}, [])
-  def delete(id), do: request(:delete, id, %{}, @delete_options)
+  @spec read(String.t()) :: {:ok, binary()} | {:error, atom()}
+  def read(id) do
+    with {:ok, url} <- signed_get(id, :endpoint, []), do: transfer(:get, url, [])
+  end
 
-  @doc "Signs a short-lived GET for a validated attachment, for use outside the backend."
-  @spec download_url(UUIDv7.t(), String.t()) ::
+  @spec delete(String.t()) :: :ok | {:error, atom() | {:unsupported_capability, atom()}}
+  def delete(id), do: delete_key(object_key(id))
+
+  @spec delete_upload(String.t()) :: :ok | {:error, atom() | {:unsupported_capability, atom()}}
+  def delete_upload(id), do: delete_key("attachment-uploads/#{id}")
+
+  # PUT credentials are not the existing bounded POST contract. A normal
+  # copy and metadata/3 also cannot prove an immutable, checked promotion.
+  @impl true
+  def prepare_upload(_id, _type, _max_bytes, _now, _deadline),
+    do: {:error, {:unsupported_capability, :size_limited_post}}
+
+  @impl true
+  def inspect_upload(_id), do: {:error, {:unsupported_capability, :conditional_promotion}}
+
+  @impl true
+  def promote(_id, _checked_object),
+    do: {:error, {:unsupported_capability, :conditional_promotion}}
+
+  @doc "Signs a short-lived GET for a validated attachment, on the caller-facing endpoint."
+  @spec download_url(String.t(), String.t()) ::
           {:ok, String.t(), pos_integer()} | {:error, atom()}
   def download_url(id, mime_type) do
-    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
-
     params = [
       {"response-cache-control", "private, no-store"},
       {"response-content-disposition", "attachment"},
       {"response-content-type", mime_type}
     ]
 
-    case presign(:get, id, config[:download_endpoint], config, %{}, params) do
-      {:ok, url} -> {:ok, url, @expires_in}
-      {:error, _} -> failure(:download_url, :signing, :storage_unavailable)
-    end
+    with {:ok, url} <- signed_get(id, :download_endpoint, params), do: {:ok, url, @expires_in}
   end
 
-  defp request(method, id, headers, options) do
-    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+  defp signed_get(id, endpoint, params) do
+    {client, bucket} = client(endpoint)
 
-    case presign(method, id, config[:endpoint], config, headers, []) do
-      {:ok, url} ->
-        options =
-          options ++
-            [
-              url: url,
-              method: method,
-              headers: headers,
-              redirect: false,
-              retry: false,
-              decode_body: false
-            ] ++
-            Keyword.get(config, :req_options, [])
-
-        case http_request(options) do
-          {:ok, response} ->
-            result(method, response)
-
-          {:error, %Req.TransportError{reason: reason}}
-          when reason in [:timeout, :request_timeout, :pool_timeout] ->
-            failure(method, :timeout, :storage_unavailable)
-
-          {:error, _} ->
-            failure(method, :transport, :storage_unavailable)
-        end
-
-      {:error, _} ->
-        failure(method, :signing, :storage_unavailable)
-    end
+    sign(:get, fn ->
+      OSS.authorize_download_url(client, bucket, object_key(id), @expires_in,
+        query_params: params
+      )
+    end)
   end
 
-  defp http_request(options) do
-    Req.request(options)
+  # Locked ExOss presigners match on {:ok, url}; convert a failed signature to
+  # the existing storage error without returning credentials or config details.
+  defp sign(operation, authorize) do
+    {:ok, authorize.()}
   rescue
-    # Req/Finch raises a RuntimeError specifically for a timed-out pool
-    # checkout. Leave unrelated exceptions untouched.
-    error in RuntimeError ->
-      case error.message do
-        "Finch was unable to provide a connection within the timeout" <> _ ->
-          {:error, %Req.TransportError{reason: :pool_timeout}}
-
-        _ ->
-          reraise error, __STACKTRACE__
+    e in MatchError ->
+      case e.term do
+        {:error, _} -> failure(operation, :signing, :storage_unavailable)
+        _ -> reraise e, __STACKTRACE__
       end
   end
 
-  defp presign(method, id, endpoint, config, headers, params) do
-    path = "/#{config[:bucket]}/attachments/#{id}"
-    credentials = Map.new(Keyword.take(config, [:region, :access_key_id, :secret_access_key]))
-    S3Signer.presign(method, endpoint, path, credentials, @expires_in, headers, params)
+  defp client(endpoint) do
+    config = Application.fetch_env!(:rinto_pmo, __MODULE__)
+
+    options =
+      config
+      |> Keyword.take([:region, :access_key_id, :secret_access_key, :bucket])
+      |> Keyword.merge(
+        provider: Keyword.get(config, :provider, :custom),
+        endpoint: Keyword.fetch!(config, endpoint),
+        bucket_addressing: Keyword.get(config, :bucket_addressing, :path),
+        endpoint_mode: Keyword.get(config, :endpoint_mode, :service),
+        cdn_upload: false,
+        cdn_download: false
+      )
+
+    {Client.new(options), Keyword.fetch!(config, :bucket)}
   end
 
-  defp result(:get, %{status: 200, body: bytes}), do: {:ok, bytes}
-  defp result(:get, %{status: 404}), do: failure(:get, 404, :enoent)
+  defp transfer(method, url, options) do
+    req_options = Application.get_env(:rinto_pmo, __MODULE__, [])[:req_options] || []
 
-  defp result(method, %{status: status}) when method in [:put, :delete] and status in 200..299,
-    do: :ok
+    options =
+      Keyword.merge(req_options, @transfer_options ++ [method: method, url: url] ++ options)
 
-  defp result(:delete, %{status: 404, body: body}) do
+    transfer_result(method, Req.request(options))
+  rescue
+    e in RuntimeError ->
+      case e.message do
+        "Finch was unable to provide a connection within the timeout" <> _ ->
+          failure(method, :timeout, :storage_unavailable)
+
+        _ ->
+          reraise e, __STACKTRACE__
+      end
+  end
+
+  defp transfer_result(:get, {:ok, %{status: 200, body: bytes}}), do: {:ok, bytes}
+  defp transfer_result(:put, {:ok, %{status: status}}) when status in 200..299, do: :ok
+  defp transfer_result(:get, {:ok, %{status: 404}}), do: failure(:get, 404, :enoent)
+
+  defp transfer_result(method, {:ok, %{status: status}}),
+    do: failure(method, status, :storage_failed)
+
+  defp transfer_result(method, {:error, reason}), do: transport_failure(method, reason)
+
+  defp delete_key(key) do
+    {client, bucket} = client(:endpoint)
+
+    case delete_route(client, bucket) do
+      :ok -> run_delete(client, bucket, key)
+      {:error, capability} -> failure(:delete, capability, {:unsupported_capability, capability})
+    end
+  end
+
+  # Native OSS resolves the bucket at the host and validates an origin-only
+  # endpoint. In the S3 branch, run/2 drops prefixes, always builds a bucket
+  # path, and can replace an explicit endpoint with an inferred one.
+  defp delete_route(%{provider: :aliyun}, _bucket), do: :ok
+
+  defp delete_route(client, bucket) do
+    cond do
+      URI.parse(client.endpoint).path not in [nil, "", "/"] ->
+        {:error, :delete_with_endpoint_prefix}
+
+      client.bucket_addressing != :path ->
+        {:error, :delete_with_virtual_addressing}
+
+      OSS.attach_endpoint(client, bucket).endpoint != client.endpoint ->
+        {:error, :delete_with_explicit_endpoint}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp run_delete(client, bucket, key) do
+    task =
+      Task.async(fn ->
+        # ExAws can retry and log its request on transport errors. Bound the
+        # whole call under the row lock; log only the classified result here.
+        Logger.put_process_level(self(), :none)
+        OSS.run(client, %StorageTask{source: {:cloud, bucket, key}})
+      end)
+
+    case Task.yield(task, @delete_timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> delete_result(result)
+      nil -> failure(:delete, :timeout, :storage_unavailable)
+    end
+  end
+
+  defp delete_result({:ok, nil}), do: :ok
+
+  defp delete_result({:error, {:http_error, 404, %{body: body}}}) do
     if missing_key?(body), do: :ok, else: failure(:delete, 404, :storage_failed)
   end
 
-  defp result(method, %{status: status}), do: failure(method, status, :storage_failed)
+  defp delete_result({:error, {:http_error, status, _}}),
+    do: failure(:delete, status, :storage_failed)
+
+  # Native OSS exposes a Code extracted from anywhere in the response XML,
+  # not a verified error envelope. Let successful immediate deletes converge
+  # but do not treat an unverified native 404 as proof of object absence.
+  defp delete_result({:error, {:oss_error, %{status_code: status}}}),
+    do: failure(:delete, status, :storage_failed)
+
+  defp delete_result({:error, %Req.TransportError{} = reason}),
+    do: transport_failure(:delete, reason)
+
+  defp delete_result({:error, _}), do: failure(:delete, :unexpected_result, :storage_failed)
 
   # A 404 alone is ambiguous (missing bucket, proxy error, etc.). Only accept
   # the explicit S3 error code in a small, canonical XML error envelope.
@@ -123,17 +220,23 @@ defmodule RintoPMO.Attachments.Storage do
     )
   end
 
-  defp missing_key?(_body), do: false
+  defp missing_key?(_), do: false
 
-  # Log only our operation, status, or a fixed request-failure category. The
-  # raw exception/request/response can contain a signed URL or object data.
-  defp failure(method, status, error) when is_integer(status) do
-    Logger.warning("S3 attachment operation=#{method} http_status=#{status}")
+  defp transport_failure(operation, %Req.TransportError{reason: reason})
+       when reason in [:timeout, :request_timeout, :pool_timeout],
+       do: failure(operation, :timeout, :storage_unavailable)
+
+  defp transport_failure(operation, _), do: failure(operation, :transport, :storage_unavailable)
+
+  defp failure(operation, status, error) when is_integer(status) do
+    Logger.warning("S3 attachment operation=#{operation} http_status=#{status}")
     {:error, error}
   end
 
-  defp failure(method, reason, error) do
-    Logger.warning("S3 attachment operation=#{method} reason=#{reason}")
+  defp failure(operation, reason, error) do
+    Logger.warning("S3 attachment operation=#{operation} reason=#{reason}")
     {:error, error}
   end
+
+  defp object_key(id), do: "attachments/#{id}"
 end

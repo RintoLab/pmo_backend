@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(names) == 108
+      assert length(names) == 117
 
       for tool <- ~w(attachment_upload attachment_download_url reference_read reference_resolve
                       bind_requirement_issue requirement_transition requirement_tracking

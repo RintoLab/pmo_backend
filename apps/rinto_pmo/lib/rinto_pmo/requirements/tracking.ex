@@ -105,7 +105,11 @@ defmodule RintoPMO.Requirements.Tracking do
   end
 
   defp aggregate(leaves, views, cutoff) do
-    {estimate, missing} = Estimates.rollup(leaves)
+    # Completion does not remove a leaf from the budget or missing count.
+    # Cancellation remains unresolved: preserve the existing estimate
+    # exclusion and actual-time total until the paired rule is approved.
+    budget_leaves = Enum.reject(leaves, &(&1.status == :cancelled))
+    {estimate, missing} = Estimates.rollup(budget_leaves)
 
     %{
       kind: :aggregate,

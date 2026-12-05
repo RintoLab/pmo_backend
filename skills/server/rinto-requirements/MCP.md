@@ -35,7 +35,7 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 - 使用 `requirement_transition`，传 `id`、UUID `command_id`、`expected_sequence` 和 `to_status`；重试复用同一 ID 和期望序号。冲突先重读 `requirement_status_log`。创建日志始于 `waiting_analysis`；任务、文档、PR 及子需求的进展都不替代显式状态命令。
 - 受授权的交验负责人只在 Multica 主 issue 确认整项 review pass 后，调用叶子 `executing → waiting_acceptance`，同时传 `review_evidence: {issue_id, evidence}`；证据列出验收标准、可验版本和验证结果。单 PR 过审不足以推进。只有人类 owner 可标记 `completed`；父级进度不自动关闭父级。
 - 估时在 Multica 中完成。业务工具经批准发布后，获授 `tool:requirement_set_estimate` 的调用方一次提交叶子 `id` 和 `optimistic / likely / pessimistic / difficulty`。三点是依次不减的非负整数全程有效分钟，包含已经发生及预计发生的分析、执行、验收，不含等待。分析结束后宜做初估，中途补估或重估仍写全程。难度用 Fibonacci 点；不要提交派生的 `expected`。只保留最后成功写入的一组，不设请求、等待、失败、历史或估值版本；单独写估值不更新 `updated_at`。
-- `requirement_tracking` 返回叶子的最后一组全程估时，完成、取消和归档不清零；叶子 `null` 表示未估。父级只逐列相加开放未归档叶子的全程值后计算 PERT，有部分值时结合 `missing_estimates` 解读，不称剩余时间。实际用时由状态日志独立计算；估计减实际是预算差额，不是剩余工作。估值、读取均不启动规格、排期或实施。
+- `requirement_tracking` 返回叶子的最后一组全程估时，完成、取消和归档不清零；叶子 `null` 表示未估。父级对开放与已完成的未归档后代叶子各计一次，逐列相加全程估值再算 PERT；完成后仍未估也计入 `missing_estimates`，有缺估时仅为已知小计。取消叶子在父项的口径尚待确认，目前沿用实际计入、预估不计的旧行为。实际用时由状态日志独立计算；可比预算减实际是预算差额，不是剩余工作。估值、读取均不启动规格、排期或实施。
 
 ## 旧 Task 排期与同步（仅在明确维护旧流程时使用）
 

@@ -100,6 +100,20 @@ defmodule RintoPMOWeb.V1.AttachmentControllerTest do
       assert get_resp_header(conn, "content-disposition") == [~s(inline; filename="chart.png")]
     end
 
+    test "never uses a direct upload's declaration for inline serving", %{conn: conn} do
+      file =
+        insert(:attachment, mime_type: "image/svg+xml", width: nil, height: nil, checksum: nil)
+
+      expect(AttachmentsMock, :get_attachment!, fn _id -> file end)
+      expect(AttachmentsMock, :read_attachment, fn ^file -> {:ok, "<svg/>"} end)
+
+      conn = get(conn, ~p"/api/v1/attachments/#{file.id}/content")
+      assert response(conn, 200) == "<svg/>"
+      assert get_resp_header(conn, "content-disposition") == ["attachment"]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+      assert get_resp_header(conn, "content-type") == ["application/octet-stream; charset=utf-8"]
+    end
+
     test "reports missing bytes as a server error, not an empty image", %{conn: conn} do
       attachment = insert(:attachment)
 

@@ -42,7 +42,7 @@ defmodule RintoPMO.PromptShortcuts do
   use RintoPMO, :context
 
   alias RintoPMO.PromptShortcuts.PromptShortcut
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
 
   @doc """
   Every shortcut, oldest first.
@@ -74,12 +74,14 @@ defmodule RintoPMO.PromptShortcuts do
   `key` is generated and `default_prompt` is left null -- a row made here is
   nobody's default, so there is nothing for `reset_shortcut/1` to return it to.
   """
-  @spec create_shortcut(map()) :: {:ok, PromptShortcut.t()} | {:error, Ecto.Changeset.t()}
+  @spec create_shortcut(map()) ::
+          {:ok, PromptShortcut.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
   def create_shortcut(attrs) do
-    attrs
-    |> Web.normalize_fields([:prompt])
-    |> PromptShortcut.changeset()
-    |> Repo.insert()
+    attrs = Web.normalize_fields(attrs, [:prompt])
+
+    Guard.save([], Guard.prose(attrs, [:prompt]), fn repo ->
+      attrs |> PromptShortcut.changeset() |> repo.insert()
+    end)
   end
 
   @doc """
@@ -90,11 +92,13 @@ defmodule RintoPMO.PromptShortcuts do
   wording alone, and `reset_shortcut/1` is the way back.
   """
   @spec update_shortcut(PromptShortcut.t(), map()) ::
-          {:ok, PromptShortcut.t()} | {:error, Ecto.Changeset.t()}
+          {:ok, PromptShortcut.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
   def update_shortcut(%PromptShortcut{} = shortcut, attrs) do
-    shortcut
-    |> PromptShortcut.changeset(Web.normalize_fields(attrs, [:prompt]))
-    |> Repo.update()
+    attrs = Web.normalize_fields(attrs, [:prompt])
+
+    Guard.save([], Guard.prose(attrs, [:prompt], shortcut), fn repo ->
+      shortcut |> PromptShortcut.changeset(attrs) |> repo.update()
+    end)
   end
 
   @doc """

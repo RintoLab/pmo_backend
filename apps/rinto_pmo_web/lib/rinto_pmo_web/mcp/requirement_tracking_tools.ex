@@ -9,7 +9,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
     [
       tool(
         "requirement_tracking",
-        "Read a leaf's latest whole-duration estimate or the sum for open descendant leaves, plus independent actual time.",
+        "Read whole-duration timing. Parent estimates and missing counts include open and completed unarchived descendant leaves once. Cancelled leaves retain legacy treatment (actual only) pending a paired comparison policy.",
         &tracking/2,
         %{},
         [],

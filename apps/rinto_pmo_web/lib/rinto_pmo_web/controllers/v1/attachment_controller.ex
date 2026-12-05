@@ -16,6 +16,7 @@ defmodule RintoPMOWeb.V1.AttachmentController do
   use RintoPMOWeb, :controller
 
   alias Plug.Upload
+  alias RintoPMO.Attachments
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
 
@@ -49,7 +50,8 @@ defmodule RintoPMOWeb.V1.AttachmentController do
 
     with {:ok, bytes} <- attachments().read_attachment(attachment) do
       conn
-      |> put_resp_content_type(attachment.mime_type)
+      |> put_resp_content_type(Attachments.served_content_type(attachment))
+      |> put_resp_header("x-content-type-options", "nosniff")
       |> put_resp_header("content-disposition", disposition(attachment))
       |> send_resp(:ok, bytes)
     end
@@ -65,10 +67,15 @@ defmodule RintoPMOWeb.V1.AttachmentController do
 
   # `inline` so a browser renders it in an <img> instead of downloading it, with
   # the original name kept for a deliberate save.
-  defp disposition(%{filename: nil}), do: "inline"
-
-  defp disposition(%{filename: filename}) do
-    ~s(inline; filename="#{String.replace(filename, "\"", "")}")
+  defp disposition(attachment) do
+    if Attachments.validated_image?(attachment) do
+      case attachment.filename do
+        nil -> "inline"
+        filename -> ~s(inline; filename="#{String.replace(filename, "\"", "")}")
+      end
+    else
+      "attachment"
+    end
   end
 
   defp attachments, do: Utils.module(:attachments)

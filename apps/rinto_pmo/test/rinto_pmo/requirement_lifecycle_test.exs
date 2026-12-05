@@ -84,7 +84,13 @@ defmodule RintoPMO.RequirementLifecycleTest do
     assert {:ok, %{effective_minutes: 95.0, estimate: ^estimate}} = Tracking.summary(r.id)
     assert {:ok, %{effective_minutes: 95.0, status: :completed}} = Tracking.status_log(r.id)
 
-    assert {:ok, %{completed_leaves: 1, missing_estimates: 1, estimate: nil}} =
+    assert {:ok,
+            %{
+              completed_leaves: 1,
+              missing_estimates: 1,
+              estimate: %{expected: 65},
+              effective_minutes: 95.0
+            }} =
              Tracking.summary(parent.id)
 
     assert {:ok, _} = Requirements.archive_requirement(r)
@@ -260,7 +266,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
       advance(ctx.owner, r, [:accepting, :completed])
     end
 
-    assert {:ok, %{completed_leaves: 2, estimate: %{expected: 0}}} = Tracking.summary(p.id)
+    assert {:ok, %{completed_leaves: 2, estimate: ^rolled}} = Tracking.summary(p.id)
     assert Lifecycle.entries(p.id) == parent_entries
     assert Repo.get!(Requirement, p.id).status == :accepting
 

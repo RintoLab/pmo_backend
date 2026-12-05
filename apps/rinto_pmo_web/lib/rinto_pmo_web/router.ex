@@ -53,7 +53,10 @@ defmodule RintoPMOWeb.Router do
     pipe_through :knowledge_approval
 
     post "/habits/:id/confirm", KnowledgeController, :habit_confirm
+    get "/facts/:id/revisions/:revision_id/approval", KnowledgeController, :fact_approval
     post "/facts/:id/confirm", KnowledgeController, :fact_confirm
+    post "/facts/:id/reject", KnowledgeController, :fact_reject
+    post "/facts/:id/explorations", KnowledgeController, :fact_request_exploration
     post "/skills/:id/confirm", KnowledgeController, :skill_confirm
   end
 

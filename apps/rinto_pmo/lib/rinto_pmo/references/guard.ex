@@ -23,18 +23,59 @@ defmodule RintoPMO.References.Guard do
   the broken one simply does not become a link.
   """
 
+  alias RintoPMO.Attachments
   alias RintoPMO.References.Resolver
+  alias RintoPMO.Repo
+
+  @doc """
+  Checks existing reference rules and binds pending attachments in the same
+  transaction as the content write. Extra prose fields can bind attachments
+  without introducing the generic existence check for other resource types.
+  """
+  def save(checked, extra \\ [], save) do
+    Repo.transact(fn repo ->
+      with :ok <- bind_and_check(repo, checked, extra) do
+        save.(repo)
+      end
+    end)
+    |> unwrap_error()
+  end
+
+  @doc false
+  def bind_and_check(repo, checked, extra \\ []) do
+    with :ok <- Attachments.bind_references(repo, checked ++ extra),
+         :ok <- check_all(Enum.map(checked, &current_body/1), ["attachment"]) do
+      :ok
+    else
+      {:error, code, details} -> {:error, {code, details}}
+      error -> error
+    end
+  end
+
+  @doc false
+  def prose(attrs, fields, previous \\ %{}) do
+    Enum.map(fields, fn field ->
+      {Map.get(previous, field), Map.get(attrs, field, Map.get(attrs, Atom.to_string(field)))}
+    end)
+  end
+
+  defp current_body({_previous, current}), do: current
+  defp current_body(current), do: current
+
+  @doc false
+  def unwrap_error({:error, {code, details}}) when is_atom(code) and is_map(details),
+    do: {:error, code, details}
+
+  def unwrap_error(result), do: result
 
   @doc """
   Returns `:ok`, or the refusal shape `RintoPMOWeb.FallbackController` renders.
   """
   @spec check(String.t() | nil) :: :ok | {:error, :unresolvable_references, map()}
-  def check(text) do
-    case Resolver.validate(text) do
-      :ok -> :ok
-      {:error, uris} -> {:error, :unresolvable_references, %{uris: uris}}
-    end
-  end
+  def check(text), do: check_all([text])
+
+  @doc "Checks preview prose without applying save-time attachment rules."
+  def check_preview(text), do: check_all([text], ["attachment"])
 
   @doc """
   Checks several bodies at once, answering every bad address across all of them.
@@ -42,11 +83,12 @@ defmodule RintoPMO.References.Guard do
   A revision carries one body per block it touches, and a caller told about the
   first bad address would fix it and be refused again for the second.
   """
-  @spec check_all([String.t() | nil]) :: :ok | {:error, :unresolvable_references, map()}
-  def check_all(texts) when is_list(texts) do
+  @spec check_all([String.t() | nil], [String.t()]) ::
+          :ok | {:error, :unresolvable_references, map()}
+  def check_all(texts, excluded_types \\ []) when is_list(texts) do
     texts
     |> Enum.flat_map(fn text ->
-      case Resolver.validate(text) do
+      case Resolver.validate(text, excluded_types) do
         :ok -> []
         {:error, uris} -> uris
       end

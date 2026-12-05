@@ -6,7 +6,7 @@ defmodule RintoPMO.Requirements do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Projects.Project
-  alias RintoPMO.References.Web
+  alias RintoPMO.References.{Guard, Web}
   alias RintoPMO.Requirements.{Estimates, Lifecycle, MulticaIssue, Requirement, Tree, Workload}
 
   # Match Multica's workspace slug syntax; only one literal URL path segment.
@@ -92,44 +92,51 @@ defmodule RintoPMO.Requirements do
   end
 
   @spec create_requirement(Project.t(), map()) ::
-          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
+          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
   def create_requirement(%Project{} = project, attrs),
     do: create_requirement(project, attrs, nil, :internal)
 
   def create_requirement(%Project{} = project, attrs, actor_id, channel) do
-    Repo.transact(fn ->
+    attrs = Web.normalize_fields(attrs, [:description])
+
+    Repo.transact(fn repo ->
       current_project = Lifecycle.lock_project(project.id)
 
-      changeset =
-        %Requirement{project_id: project.id}
-        |> Requirement.creation_changeset(Web.normalize_fields(attrs, [:description]))
-        |> validate_project(current_project)
-        |> put_parent(attrs)
-
-      with {:ok, requirement} <- Repo.insert(changeset),
+      with {:ok, requirement} <-
+             %Requirement{project_id: project.id}
+             |> Requirement.creation_changeset(attrs)
+             |> validate_project(current_project)
+             |> put_parent(attrs)
+             |> repo.insert(),
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])),
            {:ok, _} <- Lifecycle.record_creation(requirement, actor_id, channel) do
         Estimates.clear_parent(requirement.parent_id)
         {:ok, requirement}
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   @spec update_requirement(Requirement.t(), map()) ::
-          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
+          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
   def update_requirement(%Requirement{} = requirement, attrs) do
-    Repo.transact(fn ->
+    attrs = Web.normalize_fields(attrs, [:description])
+
+    Repo.transact(fn repo ->
       project = Lifecycle.lock_project(requirement.project_id)
       current = lock_requirement!(requirement)
 
       with {:ok, updated} <-
              current
-             |> Requirement.changeset(Web.normalize_fields(attrs, [:description]))
+             |> Requirement.changeset(attrs)
              |> validate_project(project)
              |> validate_editable(current)
-             |> Repo.update() do
+             |> repo.update(),
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)) do
         {:ok, get_requirement!(project, updated.id)}
       end
     end)
+    |> Guard.unwrap_error()
   end
 
   @spec archive_requirement(Requirement.t()) ::
