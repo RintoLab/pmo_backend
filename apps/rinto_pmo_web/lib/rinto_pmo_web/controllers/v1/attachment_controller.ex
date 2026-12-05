@@ -1,45 +1,16 @@
 defmodule RintoPMOWeb.V1.AttachmentController do
   @moduledoc """
-  Image uploads for chat references.
+  Reads or deletes bound attachments. Chat uploads start at the authenticated
+  chat credential endpoint instead of uploading bytes through this controller.
 
-  Upload is `multipart/form-data` rather than base64 JSON on purpose: base64 is
-  a third larger, and the bytes would have to be decoded before anything could
-  be checked. Multipart lets Plug stream to a temp file, which the context then
-  stats before reading, so an oversize upload is refused without being pulled
-  into memory.
-
-  `GET /attachments/:id/content` exists for the client, not the agent: after a
-  reload the chat has ids but no bytes, and a referenced image still has to
-  render in the transcript.
+  `GET /attachments/:id/content` serves browser previews, including historical
+  images referenced by bare UUIDs.
   """
 
   use RintoPMOWeb, :controller
 
-  alias Plug.Upload
   alias RintoPMO.Attachments
   alias RintoPMO.Utils
-  alias RintoPMOWeb.Plugs.ActorToken
-
-  # The uploader is the token holder, and the body no longer says. An upload is
-  # something a person did at a file picker; there is no case where one arrives
-  # on somebody else's behalf.
-  def create(conn, %{"file" => %Upload{} = upload}) do
-    attrs = %{
-      "actor_id" => ActorToken.current_actor!(conn).id,
-      "filename" => upload.filename,
-      "path" => upload.path
-    }
-
-    with {:ok, attachment} <- attachments().create_attachment(attrs) do
-      conn
-      |> put_status(:created)
-      |> render(:show, attachment: attachment)
-    end
-  end
-
-  def create(_conn, _params) do
-    {:error, :bad_request, %{"file" => ["is required"]}}
-  end
 
   def show(conn, %{"id" => id}) do
     render(conn, :show, attachment: attachments().get_attachment!(id))
@@ -71,7 +42,7 @@ defmodule RintoPMOWeb.V1.AttachmentController do
     if Attachments.validated_image?(attachment) do
       case attachment.filename do
         nil -> "inline"
-        filename -> ~s(inline; filename="#{String.replace(filename, "\"", "")}")
+        filename -> ~s(inline; filename="#{String.replace(filename, ["\"", "\r", "\n"], "")}")
       end
     else
       "attachment"

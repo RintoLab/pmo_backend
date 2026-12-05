@@ -695,7 +695,7 @@ paths:
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Stale version."
+          description: "Stale version, a version no longer awaiting review, or an archived habit."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /skills/{id}/confirm:
@@ -820,12 +820,75 @@ paths:
           description: "Revision no longer reviewable, fact archived, or request_id reused with different parameters."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /labels:
+    get:
+      operationId: listLabels
+      summary: List the shared catalogue in name/value order (exact, case-sensitive filters)
+      parameters:
+        - {in: query, name: k, schema: {type: string}, description: Label name}
+        - {in: query, name: v, schema: {type: string}, description: Label value (requires k)}
+      responses:
+        '200':
+          description: Matching labels (including unbound entries)
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+    post:
+      operationId: createLabel
+      summary: Create a shared label or return the existing pair
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, value]
+              properties:
+                name: {type: string, description: Nonblank key (at most 128 UTF-8 bytes)}
+                value: {type: string, description: Nonblank value (at most 256 UTF-8 bytes)}
+      responses:
+        '200':
+          description: Created or existing label
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/KnowledgeLabel'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+  /labels/cleanup:
+    post:
+      operationId: cleanupLabels
+      summary: Preview or delete unused catalogue labels
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                id: {type: string, format: uuid, description: Restrict cleanup to one label}
+                execute: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Labels eligible for cleanup (preview) or actually deleted (execute)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [execute, labels]
+                properties:
+                  execute: {type: boolean}
+                  labels: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
   /knowledge-library:
     get:
       tags: ["Knowledge Library"]
       operationId: "readKnowledgeLibraryPage"
       summary: "Read the authenticated knowledge-library page projection"
-      description: "A list returns the label catalogue; a detail returns direct labels, review content and change history. No writes."
+      description: "Lists include unapproved Fact and Habit entries by default. Their summaries prefer the current confirmed revision, then the live pending revision, then the latest revision. Details include all revisions and their states, direct labels, and change history. No writes."
       parameters:
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
@@ -2297,7 +2360,7 @@ paths:
       summary: Atomically schedule a requirement's live backlog tasks
       description: >-
         Expands the requirement and its open descendants within the project. The selected
-        requirement and all ancestors must be open (draft, analyzed or active) and unarchived
+        requirement and all ancestors must be open and unarchived
         in an active project. Closed or archived descendant branches are excluded entirely.
         Only open/in_progress tasks with a null planned_start_on are changed. Existing plans,
         done/cancelled tasks and tasks outside this hierarchy are preserved. Skipped tasks
@@ -2401,11 +2464,11 @@ paths:
       description: >-
         Supply project_slug for a root or parent_id for a child, not both.
         Children inherit their parent's project. The project must be active,
-        and the parent must be an unarchived draft, analyzed or active requirement.
+        and the parent and its ancestors must be open and unarchived.
         Missing or conflicting scope and malformed parent IDs return 400;
         unknown projects or parents return 404. Closed or archived parents,
         archived projects and invalid metadata return 422. The system always
-        creates a draft; project_id, status and archived_at are not writable.
+        starts at waiting_analysis; project_id, status and archived_at are not writable.
       requestBody:
         required: true
         content:
@@ -2431,6 +2494,216 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /requirements/{id}/transitions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Requirements]
+      operationId: transitionRequirement
+      summary: Record a state change or replay an identical command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequirementTransitionInput"
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementStatusEntry"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "403":
+          description: Actor not permitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "409":
+          description: State, version or request ID conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "422":
+          description: Invalid request or transition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "503":
+          description: State event admission unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/status-log:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      operationId: getRequirementStatusLog
+      summary: Read the ordered status log and effective duration
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementStatusLog"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/tracking:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Requirements]
+      operationId: getRequirementTracking
+      summary: Read the leaf estimate or descendant leaf rollup
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementTracking"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /requirements/{id}/estimate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      tags: [Requirements]
+      operationId: replaceRequirementEstimate
+      summary: Replace the current whole-duration leaf estimate
+      description: >-
+        The last successfully committed group wins, including a valid replay.
+        All four fields are required. The three points estimate total effective
+        time from start to delivery, including work already done, excluding waits.
+        Does not change updated_at or status, start estimation, or create history.
+        Reads use tracking.estimate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequirementEstimateInput"
+      responses:
+        "200":
+          description: The group that this write committed, including computed expected minutes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementLeafEstimate"
+        "400":
+          description: Malformed ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "404":
+          description: Unknown requirement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "409":
+          description: Archived requirement or project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "422":
+          description: Invalid group or not a leaf
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /requirements/{id}:
     parameters:
       - name: id
@@ -2444,11 +2717,11 @@ paths:
       operationId: getRequirementById
       summary: Read a requirement by ID, including its document summaries
       description: >-
-        Includes description, hierarchy metadata and every directly associated
-        unarchived document's summary. The detail is read by ID without loading
-        project metadata or requiring a project slug. Document bodies, ancestors'
-        documents and descendants' documents are not included. Read a document
-        through GET /documents/{id}. Archived requirements remain readable.
+        Includes project, description, hierarchy, lifecycle tracking, Multica issue references
+        and every directly associated unarchived document's summary. No project slug is
+        required. Document bodies, ancestors' documents and descendants' documents are not
+        included. Read a document through GET /documents/{id}. Archived requirements
+        remain readable.
       responses:
         "200":
           description: Requirement detail
@@ -2469,14 +2742,11 @@ paths:
     patch:
       tags: [Requirements]
       operationId: updateRequirementById
-      summary: Edit requirement metadata or progress marker by ID
+      summary: Edit requirement metadata by ID
       description: >-
-        Titles and descriptions are editable only on unarchived drafts in active projects. Priority can also be changed on unarchived analyzed or active requirements. Updates only
-        supplied fields. Priority is an integer from 1 (highest) to 5, inherited
-        by the requirement's tasks. An empty description clears it; null is invalid.
-        Project and parent cannot be changed. Status can be set to draft,
-        analyzed, active or completed on any unarchived requirement in an active project, including parents.
-        It is reversible, has no document or task prerequisites, and does not change tasks.
+        Updates only supplied metadata fields in an open, non-archived requirement of an active project.
+        Project and parent assignment are immutable. Status writes on this endpoint return 422;
+        use POST /requirements/{id}/transitions instead.
       requestBody:
         required: true
         content:
@@ -2547,11 +2817,11 @@ paths:
     post:
       tags: [Requirements]
       operationId: createRequirement
-      summary: Create a requirement draft
+      summary: Create a requirement in waiting_analysis
       description: >-
-        The project comes from the path and must be active. Status always starts as draft. Supplying
+        The project comes from the path and must be active. Status always starts as waiting_analysis. Supplying
         project_id, status or archived_at in the body returns 422. An optional
-        parent_id creates a child under a draft, analyzed or active, unarchived requirement
+        parent_id creates a child under an open, unarchived requirement with open ancestry
         in the same project. Unknown, closed or cross-project parents return 422.
       requestBody:
         required: true
@@ -2600,12 +2870,11 @@ paths:
     patch:
       tags: [Requirements]
       operationId: updateRequirement
-      summary: Edit requirement metadata or progress marker
+      summary: Edit requirement metadata
       description: >-
-        Titles and descriptions are editable only on unarchived drafts in active projects. Priority can also be changed on unarchived analyzed or active requirements. Both PUT and
-        PATCH update only supplied fields. Project is not writable. Parent assignment is create-only; supplying parent_id returns
-        422, including null or the current value. Archived requirements return 422. Status-only updates to draft, analyzed, active or completed
-        are allowed regardless of current status, without document/task prerequisites or task changes.
+        Updates only supplied metadata fields in a non-archived requirement of an active project.
+        Project and parent assignment are immutable. Status writes on this endpoint return 422;
+        use POST /requirements/{id}/transitions instead.
       requestBody:
         required: true
         content:
@@ -2628,12 +2897,11 @@ paths:
     put:
       tags: [Requirements]
       operationId: replaceRequirementMetadata
-      summary: Edit requirement metadata or progress marker
+      summary: Edit requirement metadata
       description: >-
-        Titles and descriptions are editable only on unarchived drafts in active projects. Priority can also be changed on unarchived analyzed or active requirements. Both PUT and
-        PATCH update only supplied fields. Project is not writable. Parent assignment is create-only; supplying parent_id returns
-        422, including null or the current value. Archived requirements return 422. Status-only updates to draft, analyzed, active or completed
-        are allowed regardless of current status, without document/task prerequisites or task changes.
+        Updates only supplied metadata fields in a non-archived requirement of an active project.
+        Project and parent assignment are immutable. Status writes on this endpoint return 422;
+        use POST /requirements/{id}/transitions instead.
       requestBody:
         required: true
         content:
@@ -2659,7 +2927,7 @@ paths:
       summary: Archive a requirement
       description: >-
         Idempotent soft archive. Does not change business status or delete
-        content, the project. Direct GET remains available.
+        content. Direct GET remains available. Open requirements must first complete or cancel.
         Returns 422 with a children error while any direct child is unarchived;
         descendants are never implicitly archived or detached.
       responses:
@@ -4328,6 +4596,57 @@ paths:
                   data:
                     type: array
                     items: {$ref: "#/components/schemas/ChatAgent"}
+  /chat/attachments/uploads:
+    post:
+      tags: [Multica Chat]
+      operationId: prepareChatImageUpload
+      description: >-
+        Registers an unbound chat-image application for the authenticated actor before
+        issuing a short-lived PUT to one private staging key. Send the raw file bytes
+        and the returned headers to the URL exactly as signed, with no PMO authorization
+        header. A successful PUT does not bind the resource or make it readable.
+        The application neither accepts image bytes nor imposes a file byte limit.
+        The declared content type is only a staging hint: PMO signs the recognized
+        image media type or uses application/octet-stream if absent or unsupported.
+        It does not establish actual format or suitability for preview.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filename: {type: string, maxLength: 255}
+                content_type: {type: string, maxLength: 255, example: image/png}
+      responses:
+        "201":
+          description: The upload application and private staging credential
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [res_key, uri, upload_expires_at, bind_expires_at, upload]
+                    properties:
+                      res_key: {type: string, format: uuid}
+                      uri: {type: string, example: 'rinto://attachment/018cccc4-7abf-7000-8000-000000000031'}
+                      upload_expires_at: {type: string, format: date-time}
+                      bind_expires_at: {type: string, format: date-time}
+                      upload:
+                        type: object
+                        required: [method, url, headers]
+                        properties:
+                          method: {type: string, enum: [PUT]}
+                          url: {type: string, format: uri}
+                          headers:
+                            type: object
+                            additionalProperties: {type: string}
+        default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions:
     get:
       tags: [Multica Chat]
@@ -4400,7 +4719,12 @@ paths:
     post:
       tags: [Multica Chat]
       operationId: sendChatMessage
-      description: Reuse an unchanged submission ID and payload for the same send on the same session after reconciliation. Create a new submission ID for a different message.
+      description: >-
+        Reuse a submission ID only for the same unchanged payload on the same session.
+        PMO validates and binds any active chat-image applications referenced by
+        this message before sending it to Multica. All referenced attachments must
+        be ready or PMO does not send. A Multica rejection or timeout leaves bound
+        images in place and is reported through the normal send error contract.
       requestBody:
         required: true
         content:
@@ -5269,43 +5593,6 @@ paths:
                 $ref: "#/components/schemas/JobResponse"
         "404":
           $ref: "#/components/responses/NotFound"
-  /attachments:
-    post:
-      tags: [Attachments]
-      operationId: createAttachment
-      summary: Upload an image
-      description: >
-        Accepts `multipart/form-data` rather than base64 JSON: base64 is a third
-        larger and would have to be decoded before anything could be validated.
-
-
-        Format and dimensions are read from the bytes themselves, so the
-        uploaded filename and `Content-Type` do not influence the stored
-        `mime_type`. Only the formats a model accepts inline are stored --
-        PNG, JPEG, GIF, WebP.
-
-
-        Each image may be up to 20,000,000 bytes, with neither edge over 8,000
-        pixels. The whole multipart request may be up to 22,000,000 bytes.
-        Nothing is resized; downscale client-side if needed. Large images also
-        cost tokens on every turn they stay in the conversation.
-      requestBody:
-        $ref: "#/components/requestBodies/AttachmentCreate"
-      responses:
-        "201":
-          description: Attachment stored
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AttachmentResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "413":
-          $ref: "#/components/responses/ImageTooLarge"
-        "415":
-          $ref: "#/components/responses/UnsupportedImage"
-        "422":
-          $ref: "#/components/responses/ValidationError"
   /attachments/{id}:
     parameters:
       - $ref: "#/components/parameters/AttachmentId"
@@ -5635,15 +5922,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AnnotationReplyCreateInput"
-    AttachmentCreate:
-      required: true
-      content:
-        multipart/form-data:
-          schema:
-            $ref: "#/components/schemas/AttachmentCreateInput"
-          encoding:
-            file:
-              contentType: image/png, image/jpeg, image/gif, image/webp
     AnnotationReplyUpdate:
       required: true
       content:
@@ -6011,18 +6289,6 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/APIError"
-    ImageTooLarge:
-      description: The image exceeds the byte or pixel limit accepted for inline use
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
-    UnsupportedImage:
-      description: The file is not an image format a model accepts inline
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/APIError"
   schemas:
     WorksetPrototype:
       type: object
@@ -6277,7 +6543,7 @@ components:
     BusEventType:
       oneOf:
         - {$ref: '#/components/schemas/BusGiteaEventType'}
-        - {type: string, enum: [conversation.stage_completed, document.created, document.published]}
+        - {type: string, enum: [conversation.stage_completed, document.created, document.published, requirement.status_changed]}
     BusInboundWebhook:
       type: object
       required: [id, name, path, url, supported_events]
@@ -6576,32 +6842,43 @@ components:
           nullable: true
         confirmed: {"type": "boolean"}
         archived: {"type": "boolean"}
-      required: ["id", "actor_id", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived"]
+        status: {type: string, enum: [confirmed, pending, rejected]}
+        classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+      required: ["id", "actor_id", "content_seq", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived", "status", "classification"]
     KnowledgeHabitDetail:
-      type: "object"
-      properties:
-        id: {"type": "string", "format": "uuid"}
-        actor_id: {"type": "string", "format": "uuid"}
-        content_seq: {"type": "integer", "minimum": 1}
-        body: {"type": "string"}
-        reference: {"type": "string", "nullable": true}
-        registered_at: {"type": "string", "format": "date-time"}
-        registered_via: {"$ref": "#/components/schemas/KnowledgeAudit"}
-        confirmed_at: {"type": "string", "format": "date-time", "nullable": true}
-        confirmed_by: {"type": "string", "format": "uuid", "nullable": true}
-        archived_at: {"type": "string", "format": "date-time", "nullable": true}
-        archived_by: {"type": "string", "format": "uuid", "nullable": true}
-        archived_via:
-          type: "object"
+      allOf:
+        - $ref: "#/components/schemas/KnowledgeHabit"
+        - type: object
           properties:
-            actor_id: {"type": "string", "format": "uuid"}
-            channel: {"type": "string", "enum": ["http_api", "mcp", "pmo_ui"]}
-            topic_id: {"type": "string", "format": "uuid", "nullable": true}
-          nullable: true
-        confirmed: {"type": "boolean"}
-        archived: {"type": "boolean"}
-        skills: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeSkill"}}
-      required: ["id", "actor_id", "body", "reference", "registered_at", "registered_via", "confirmed_at", "confirmed_by", "archived_at", "archived_by", "archived_via", "confirmed", "archived", "skills"]
+            skills: {type: array, items: {$ref: '#/components/schemas/KnowledgeSkill'}}
+            revisions:
+              type: array
+              description: All revisions, newest first, including the displayed revision.
+              items: {$ref: '#/components/schemas/KnowledgeHabitRevision'}
+          required: [skills, revisions]
+    KnowledgeRevisionClassification:
+      type: string
+      enum: [current_confirmed, historical_confirmed, current_pending, superseded, rejected]
+    KnowledgeHabitRevision:
+      type: object
+      properties:
+        revision_id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid, nullable: true}
+        content_seq: {type: integer, minimum: 1}
+        body: {type: string}
+        subject: {type: string}
+        applies_to: {type: string, nullable: true}
+        evidence: {type: string, nullable: true}
+        proposed_at: {type: string, format: date-time}
+        proposed_via: {$ref: '#/components/schemas/KnowledgeAudit'}
+        reviewed_at: {type: string, format: date-time, nullable: true}
+        reviewed_by: {type: string, format: uuid, nullable: true}
+        confirmed: {type: boolean}
+        confirmed_at: {type: string, format: date-time, nullable: true}
+        confirmed_by: {type: string, format: uuid, nullable: true}
+        status: {type: string, enum: [confirmed, pending, rejected]}
+        classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+      required: [revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, proposed_at, proposed_via, reviewed_at, reviewed_by, confirmed, confirmed_at, confirmed_by, status, classification]
     KnowledgeSkill:
       type: "object"
       properties:
@@ -7594,9 +7871,170 @@ components:
                 additionalProperties: false
           additionalProperties: false
       additionalProperties: false
+    RequirementStatus:
+      type: string
+      enum: [waiting_analysis, analyzing, waiting_execution, executing, waiting_acceptance, accepting, completed, cancelled]
+    RequirementReviewEvidence:
+      type: object
+      required: [issue_id, evidence]
+      properties:
+        issue_id: {type: string, format: uuid}
+        evidence:
+          type: string
+          description: Whole-item review pass with testable version, acceptance criteria and verification; not a single PR pass.
+      additionalProperties: false
+    RequirementTransitionInput:
+      type: object
+      required: [command_id, expected_sequence, to_status]
+      properties:
+        command_id: {type: string, format: uuid}
+        expected_sequence: {type: integer, format: int64, minimum: 1}
+        to_status:
+          $ref: "#/components/schemas/RequirementStatus"
+        review_evidence:
+          $ref: "#/components/schemas/RequirementReviewEvidence"
+      additionalProperties: false
+    RequirementStatusEntry:
+      type: object
+      required: [id, requirement_id, actor_id, sequence, from_status, to_status, occurred_at, command_id, source, review_evidence, leaf_at_transition]
+      properties:
+        id: {type: string, format: uuid}
+        requirement_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid, nullable: true}
+        sequence: {type: integer, format: int64, minimum: 1}
+        from_status:
+          type: string
+          nullable: true
+          enum: [waiting_analysis, analyzing, waiting_execution, executing, waiting_acceptance, accepting, completed, cancelled, null]
+        to_status:
+          $ref: "#/components/schemas/RequirementStatus"
+        occurred_at: {type: string, format: date-time}
+        command_id: {type: string, format: uuid, nullable: true}
+        source: {type: string, enum: [rest, mcp, internal, multica_review_pass]}
+        review_evidence:
+          type: object
+          nullable: true
+          properties:
+            issue_id: {type: string, format: uuid}
+            evidence: {type: string}
+        leaf_at_transition: {type: boolean}
+      additionalProperties: false
+    RequirementStatusLog:
+      type: object
+      required: [requirement_id, status, status_sequence, as_of, effective_minutes, entries]
+      properties:
+        requirement_id: {type: string, format: uuid}
+        status:
+          $ref: "#/components/schemas/RequirementStatus"
+        status_sequence: {type: integer, format: int64}
+        as_of: {type: string, format: date-time}
+        effective_minutes: {type: number, minimum: 0}
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequirementStatusEntry"
+      additionalProperties: false
+    RequirementEstimateInput:
+      type: object
+      description: >-
+        Total effective minutes from start to delivery, including completed and
+        forecast analysis, implementation and acceptance, excluding waiting.
+        Applies even when estimating midstream. Ordered optimistic <= likely <= pessimistic.
+      required: [optimistic, likely, pessimistic, difficulty]
+      properties:
+        optimistic: {type: integer, minimum: 0, maximum: 2147483647}
+        likely: {type: integer, minimum: 0, maximum: 2147483647}
+        pessimistic: {type: integer, minimum: 0, maximum: 2147483647}
+        difficulty: {type: integer, enum: [1, 2, 3, 5, 8, 13, 21]}
+      additionalProperties: false
+    RequirementLeafEstimate:
+      type: object
+      nullable: true
+      description: >-
+        Latest whole-duration estimate, returned unchanged after completion,
+        cancellation or archive. Null means the leaf has no estimate, not zero.
+        Not a remaining-time prediction. Read actuals independently from the log.
+      required: [optimistic, likely, pessimistic, difficulty, expected]
+      properties:
+        optimistic: {type: integer, minimum: 0}
+        likely: {type: integer, minimum: 0}
+        pessimistic: {type: integer, minimum: 0}
+        difficulty: {type: integer, enum: [1, 2, 3, 5, 8, 13, 21]}
+        expected: {type: integer, minimum: 0, readOnly: true, description: Rounded PERT of the three points}
+      additionalProperties: false
+    RequirementAggregateEstimate:
+      type: object
+      nullable: true
+      description: >-
+        Whole-duration sum of known estimates for open and completed,
+        unarchived descendant leaves. Count each leaf once, sum each point
+        before rounding PERT, and do not include intermediate nodes or difficulty.
+        See missing_estimates to distinguish a known subtotal from a complete
+        sum. Null means there are eligible leaves, but none is estimated.
+        Cancelled leaves still have the legacy treatment pending a paired
+        actual/estimate policy: their actual time remains in effective_minutes,
+        but their estimates do not contribute.
+      required: [optimistic, likely, pessimistic, expected]
+      properties:
+        optimistic: {type: integer, minimum: 0}
+        likely: {type: integer, minimum: 0}
+        pessimistic: {type: integer, minimum: 0}
+        expected: {type: integer, minimum: 0, readOnly: true, description: Rounded PERT of the three points}
+      additionalProperties: false
+    RequirementTracking:
+      oneOf:
+        - $ref: "#/components/schemas/RequirementLeafTracking"
+        - $ref: "#/components/schemas/RequirementAggregateTracking"
+    RequirementLeafTracking:
+      type: object
+      required: [kind, as_of, status_since, effective_minutes, estimate]
+      properties:
+        kind: {type: string, enum: [leaf]}
+        as_of: {type: string, format: date-time}
+        status_since: {type: string, format: date-time, nullable: true}
+        effective_minutes: {type: number, minimum: 0}
+        estimate:
+          $ref: "#/components/schemas/RequirementLeafEstimate"
+      additionalProperties: false
+    RequirementAggregateTracking:
+      type: object
+      required: [kind, as_of, total_leaves, completed_leaves, cancelled_leaves, missing_estimates, estimate, effective_minutes]
+      properties:
+        kind: {type: string, enum: [aggregate]}
+        as_of: {type: string, format: date-time}
+        total_leaves: {type: integer, minimum: 0}
+        completed_leaves: {type: integer, minimum: 0}
+        cancelled_leaves: {type: integer, minimum: 0}
+        missing_estimates: {type: integer, minimum: 0, description: Open and completed unarchived descendant leaves without an estimate}
+        estimate:
+          $ref: "#/components/schemas/RequirementAggregateEstimate"
+        effective_minutes: {type: number, minimum: 0}
+      additionalProperties: false
+    RequirementStatusChangedWebhook:
+      type: object
+      required: [source, type, event_id, payload]
+      properties:
+        source: {type: string, enum: [pmo]}
+        type: {type: string, enum: [requirement.status_changed]}
+        event_id: {type: string, format: uuid}
+        payload:
+          type: object
+          required: [requirement_id, parent_id, is_leaf, from_status, to_status, sequence, occurred_at]
+          properties:
+            requirement_id: {type: string, format: uuid}
+            parent_id: {type: string, format: uuid, nullable: true}
+            is_leaf: {type: boolean}
+            from_status:
+              $ref: "#/components/schemas/RequirementStatus"
+            to_status:
+              $ref: "#/components/schemas/RequirementStatus"
+            sequence: {type: integer, format: int64}
+            occurred_at: {type: string, format: date-time}
+          additionalProperties: false
+      additionalProperties: false
     Requirement:
       type: object
-      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, stage, archived_at, inserted_at, updated_at]
+      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, status_sequence, tracking, stage, archived_at, inserted_at, updated_at]
       properties:
         workload:
           $ref: "#/components/schemas/RequirementWorkload"
@@ -7614,7 +8052,7 @@ components:
         project:
           type: object
           readOnly: true
-          description: Included in global lists and project-scoped details or create/update responses, including archived projects. Omitted from project-scoped lists and GET /requirements/{id}.
+          description: Included in global lists and all requirement detail or create/update responses, including archived projects. Omitted from project-scoped lists.
           required: [id, slug, name, status]
           properties:
             id:
@@ -7674,13 +8112,10 @@ components:
           type: string
           description: Requirement description, optionally containing Markdown. May be empty.
         status:
-          type: string
-          enum: [draft, analyzed, active, completed, cancelled]
-          description: >-
-            Reversible progress marker. New requirements start as draft. analyzed means
-            documents and planning are ready for implementation, which has not started.
-            Starting a task changes its unarchived draft or analyzed requirement to active.
-            Marking analyzed is manual and does not validate documents or record analysis approval.
+          $ref: "#/components/schemas/RequirementStatus"
+        status_sequence: {type: integer, format: int64, minimum: 1}
+        tracking:
+          $ref: "#/components/schemas/RequirementTracking"
         stage:
           type: string
           enum: [spec, plan, task, null]
@@ -7761,7 +8196,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Omit or null for a root. A child must name an open parent in the same project that has no tasks.
+          description: Omit or null for a root. A child must name an open parent with open ancestry in the same project. Legacy tasks do not prevent splitting.
         title:
           type: string
           minLength: 1
@@ -7774,10 +8209,6 @@ components:
     RequirementUpdateInput:
       type: object
       properties:
-        status:
-          type: string
-          enum: [draft, analyzed, active, completed]
-          description: Reversible progress marker; does not change tasks or aggregate children.
         priority:
           type: integer
           enum: [1, 2, 3, 4, 5]
@@ -10390,17 +10821,6 @@ components:
         data:
           $ref: "#/components/schemas/AnnotationReply"
       additionalProperties: false
-    AttachmentCreateInput:
-      type: object
-      required: [file]
-      properties:
-        file:
-          type: string
-          format: binary
-          description: >
-            The image itself. Its declared content type is ignored; the format
-            is sniffed from the bytes.
-      additionalProperties: false
     Attachment:
       type: object
       required:
@@ -10509,6 +10929,11 @@ components:
       - chat_timeout
       - chat_unavailable
       - chat_unexpected_response
+      - chat_image_storage_unavailable
+      - chat_image_not_ready
+      - chat_image_invalid
+      - chat_image_snapshot_unavailable
+      - chat_image_binding_unavailable
       - attachment_unwritable
       - attachment_undeletable
       - attachment_unreadable

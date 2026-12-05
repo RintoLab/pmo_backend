@@ -20,6 +20,12 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     chat_not_configured: {503, "The server has no usable Multica chat configuration.", %{}},
     chat_timeout: {504, "The Multica chat request timed out.", %{}},
     chat_unavailable: {503, "Multica chat is temporarily unavailable.", %{}},
+    chat_image_storage_unavailable: {503, "Chat image upload credentials are unavailable.", %{}},
+    chat_image_not_ready: {409, "A chat image is unavailable or expired.", %{}},
+    chat_image_invalid:
+      {422, "The uploaded content is not a supported image within the pixel limit.", %{}},
+    chat_image_snapshot_unavailable: {503, "The chat image could not be safely prepared.", %{}},
+    chat_image_binding_unavailable: {503, "The chat images could not be bound.", %{}},
     chat_unexpected_response: {502, "Multica returned an unexpected chat response.", %{}},
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
@@ -168,10 +174,26 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {409, "The artifact is already registered with different sources.", %{}},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly.", %{}},
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
+    requirement_version_conflict:
+      {409, "Read the current requirement status sequence before retrying.", %{}},
+    requirement_read_only: {409, "Archived requirements and projects are read-only.", %{}},
+    requirement_open_descendants:
+      {409, "Finish or cancel open descendants before completing the parent.", %{}},
+    requirement_actor_forbidden: {403, "This operation requires a different kind of actor.", %{}},
+    requirement_not_leaf: {422, "Only leaves have independent estimates.", %{}},
+    requirement_review_evidence:
+      {422,
+       "Whole-requirement review evidence is required only when submitting a leaf for acceptance."},
+    invalid_requirement_transition: {422, "This requirement transition is not allowed.", %{}},
+    invalid_requirement_estimate:
+      {422,
+       "Send all four fields: ordered non-negative integer minutes and Fibonacci difficulty."},
     fact_revision_conflict:
       {409, "The fact no longer has the expected current revision.",
        %{current_revision_id: "rev-2"}},
     fact_archived: {409, "The fact has been archived.", %{}},
+    habit_archived: {409, "The habit has been archived.", %{}},
+    habit_revision_conflict: {409, "The habit no longer has the expected current revision.", %{}},
     skill_source_conflict:
       {409, "The skill's source versions or confirmed coverage do not match.", %{}},
     knowledge_result_too_large:

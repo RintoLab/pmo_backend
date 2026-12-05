@@ -1,7 +1,6 @@
 defmodule RintoPMOWeb.V1.RequirementJSON do
   alias RintoPMO.Projects.Project
-  alias RintoPMO.Requirements.MulticaIssue
-  alias RintoPMO.Requirements.Requirement
+  alias RintoPMO.Requirements.{MulticaIssue, Requirement, Tracking}
   alias RintoPMOWeb.V1.DocumentJSON
   alias RintoPMOWeb.V1.TaskJSON
 
@@ -9,17 +8,20 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
     %{data: Map.update!(result, :tasks, &Enum.map(&1, fn task -> TaskJSON.data(task) end))}
   end
 
-  def index(%{requirements: requirements}), do: %{data: Enum.map(requirements, &data/1)}
+  def index(%{requirements: requirements}) do
+    tracking = Tracking.summaries(requirements)
+    %{data: Enum.map(requirements, &data(&1, tracking[&1.id]))}
+  end
 
   def show(%{requirement: requirement, documents: documents, multica_issues: issues}) do
+    {:ok, tracking} = Tracking.summary(requirement.id)
     origin = Application.get_env(:rinto_pmo_web, :multica_web_origin)
-    multica_issues = Enum.map(issues, &issue_reference(&1, origin))
 
     result =
       requirement
-      |> data()
+      |> data(tracking)
       |> Map.put(:documents, Enum.map(documents, &DocumentJSON.summary/1))
-      |> Map.put(:multica_issues, multica_issues)
+      |> Map.put(:multica_issues, Enum.map(issues, &issue_reference(&1, origin)))
 
     %{data: result}
   end
@@ -29,7 +31,7 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
     %{issue_id: id, url: if(origin, do: "#{origin}/#{slug}/issues/#{id}")}
   end
 
-  defp data(%Requirement{} = requirement) do
+  defp data(%Requirement{} = requirement, tracking) do
     fields =
       Map.take(requirement, [
         :id,
@@ -40,12 +42,14 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
         :description,
         :priority,
         :status,
+        :status_sequence,
         :stage,
         :archived_at,
         :inserted_at,
         :updated_at
       ])
       |> Map.put(:workload, requirement.workload)
+      |> Map.put(:tracking, tracking)
 
     case requirement.project do
       %Project{} = project ->

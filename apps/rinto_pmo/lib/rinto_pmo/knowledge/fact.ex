@@ -2,9 +2,14 @@ defmodule RintoPMO.Knowledge.Fact do
   @moduledoc false
   use RintoPMO, :schema
 
+  import Ecto.Query
+
   alias RintoPMO.Knowledge.FactRevision
 
   schema "facts" do
+    field :type, Ecto.Enum, values: [:fact, :habit], default: :fact
+    field :habit_reference, :string
+    field :habit_content_seq, :integer
     field :actor_id, UUIDv7
     field :registered_at, :utc_datetime_usec
     field :registered_via, :map
@@ -16,4 +21,7 @@ defmodule RintoPMO.Knowledge.Fact do
 
     has_many :revisions, FactRevision, preload_order: [asc: :id]
   end
+
+  def of_type(type) when type in [:fact, :habit],
+    do: from(f in __MODULE__, where: f.type == ^type)
 end

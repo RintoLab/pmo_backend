@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
   @moduledoc false
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Knowledge.{Change, Facts, Habits, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{Change, Facts, HabitManagement, Input, Labels, Skills}
 
   @tabs %{"habit" => :habit, "fact" => :fact, "skill" => :skill}
 
@@ -42,11 +42,11 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
     end
   end
 
-  defp list(:habit, filters), do: {:ok, Habits.list(filters)}
+  defp list(:habit, filters), do: {:ok, HabitManagement.list(filters)}
   defp list(:fact, filters), do: Facts.management_list(filters)
   defp list(:skill, %{label_id: label_id}), do: {:ok, Skills.list(label_id, true)}
 
-  defp record(:habit, id), do: Habits.show(id)
+  defp record(:habit, id), do: HabitManagement.show(id)
   defp record(:skill, id), do: Skills.show(id, true)
 
   defp record(:fact, id), do: Facts.management_show(%{id: id})

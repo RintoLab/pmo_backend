@@ -8,6 +8,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   alias RintoPMO.Projects
   alias RintoPMO.ProjectsMock
   alias RintoPMO.Requirements
+  alias RintoPMO.Requirements.Lifecycle
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
@@ -170,16 +171,27 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert Requirements.list_multica_issues(requirement) == []
     end
 
-    test "rejects new bindings after requirement or project archive but permits retries" do
+    test "rejects new bindings after requirement or project archive but permits retries", ctx do
       for archive <- [:requirement, :project] do
-        requirement = insert(:requirement)
+        project = insert(:project)
+        {:ok, requirement} = Requirements.create_requirement(project, %{title: "Binding history"})
         issue_id = Ecto.UUID.generate()
         args = bind_args(requirement.id, issue_id)
         assert {:ok, binding} = call(@server, "bind_requirement_issue", args)
 
         case archive do
-          :requirement -> assert {:ok, _} = Requirements.archive_requirement(requirement)
-          :project -> assert {:ok, _} = Projects.archive_project(requirement.project)
+          :requirement ->
+            assert {:ok, _} =
+                     Lifecycle.transition(requirement.id, ctx.human_actor, :rest, %{
+                       "command_id" => Ecto.UUID.generate(),
+                       "expected_sequence" => 1,
+                       "to_status" => "cancelled"
+                     })
+
+            assert {:ok, _} = Requirements.archive_requirement(requirement)
+
+          :project ->
+            assert {:ok, _} = Projects.archive_project(project)
         end
 
         assert {:ok, ^binding} =
@@ -246,7 +258,8 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
       assert shown["title"] == "Export"
       assert shown["priority"] == 2
-      assert shown["status"] == "draft"
+      assert shown["status"] == "waiting_analysis"
+      assert shown["status_sequence"] == 1
       assert shown["project_id"] == project.id
     end
 
@@ -265,13 +278,19 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert {:ok, shown} =
                call(@server, "requirement_update", %{
                  "id" => requirement.id,
-                 "title" => "New",
-                 "status" => "active"
+                 "title" => "New"
                })
 
       assert shown["title"] == "New"
       assert shown["priority"] == 3
-      assert shown["status"] == "active"
+      assert shown["status"] == "waiting_analysis"
+      assert shown["status_sequence"] == 1
+
+      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+               call(@server, "requirement_update", %{
+                 "id" => requirement.id,
+                 "status" => "analyzing"
+               })
     end
 
     test "needs something to change" do

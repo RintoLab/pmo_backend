@@ -97,6 +97,9 @@ defmodule RintoPMOWeb.Router do
     post "/notifications/rules/:id/deliveries/:delivery_id/retry", NotificationController, :retry
     get "/notifications/receipts/:id", NotificationController, :receipt
 
+    get "/labels", LabelController, :label_list
+    post "/labels", LabelController, :label_create
+    post "/labels/cleanup", LabelController, :label_cleanup
     get "/knowledge-library", KnowledgeLibraryController, :show
 
     resources "/worksets", WorksetController, only: [:index, :show, :create, :update, :delete]
@@ -175,6 +178,10 @@ defmodule RintoPMOWeb.Router do
     get "/requirements", RequirementController, :overview
     post "/requirements", RequirementController, :create_unscoped
     post "/requirements/:id/schedule", RequirementController, :schedule
+    post "/requirements/:id/transitions", RequirementTrackingController, :transition
+    get "/requirements/:id/status-log", RequirementTrackingController, :status_log
+    get "/requirements/:id/tracking", RequirementTrackingController, :summary
+    put "/requirements/:id/estimate", RequirementTrackingController, :replace_estimate
 
     get "/requirements/:id", RequirementController, :show_by_id
     patch "/requirements/:id", RequirementController, :update_by_id
@@ -285,6 +292,7 @@ defmodule RintoPMOWeb.Router do
       delete "/annotations/:id/confirm", AnnotationController, :unconfirm
     end
 
+    post "/chat/attachments/uploads", ChatController, :prepare_image_upload
     get "/chat/agents", ChatController, :agents
     get "/chat/sessions", ChatController, :index
     post "/chat/sessions", ChatController, :create
@@ -341,7 +349,7 @@ defmodule RintoPMOWeb.Router do
     # see `RintoPMO.Jobs`.
     get "/jobs/:id", JobController, :show
 
-    resources "/attachments", AttachmentController, only: [:show, :create, :delete]
+    resources "/attachments", AttachmentController, only: [:show, :delete]
     get "/attachments/:id/content", AttachmentController, :content
 
     get "/publish_webhook_rules", PublishWebhookRuleController, :index

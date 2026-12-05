@@ -110,7 +110,7 @@ The attachment group defines only two tools. Use separate grants on a
   `tool:attachment-prepare_upload`. It accepts no file bytes and returns a
   short-lived, create-only PUT for one private staging key.
   Send the file directly to storage. A PMO content save binds a private copy;
-  new direct uploads do not use the REST image size limit.
+  general direct uploads have no PMO per-file size cap.
 - `attachment-get_download_url(uri)` uses the existing
   `tool:attachment_download_url` grant. For an already-bound attachment, it
   returns `url` and `expires_in` (300 seconds). Anyone holding the URL can
@@ -118,7 +118,7 @@ The attachment group defines only two tools. Use separate grants on a
   durable `rinto://attachment/<res_key>` URI; do not log or persist the URL.
 
 The two former protocol names have no registrations or compatibility aliases.
-The existing REST multipart image upload is unchanged.
+Chat uses its own [authenticated upload grants](deploy/multica-chat.md#chat-image-upload-application-rinto-151); the old REST multipart upload endpoint is removed.
 
 Downloads go directly to the private object bucket. Set `RINTO_S3_DOWNLOAD_ENDPOINT`
 if MCP clients cannot reach `RINTO_S3_ENDPOINT` or that endpoint uses HTTP

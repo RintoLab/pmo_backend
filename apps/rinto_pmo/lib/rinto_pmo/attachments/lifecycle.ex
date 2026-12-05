@@ -4,40 +4,64 @@ defmodule RintoPMO.Attachments.Lifecycle do
   use RintoPMO, :context
 
   alias RintoPMO.Attachments
-  alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
+  alias RintoPMO.Attachments.{Attachment, ImageInfo, Key, Storage, Upload}
   alias RintoPMO.References
   alias RintoPMO.References.Reference
 
   @cleanup_page_size 100
+  @opaque_content_type "application/octet-stream"
 
   def prepare_upload(attrs, upload_ttl, bind_ttl) do
+    prepare(attrs, :general, upload_ttl, bind_ttl)
+  end
+
+  def prepare_chat_image_upload(%{content_type: nil} = attrs, upload_ttl, bind_ttl) do
+    prepare_chat_image_upload(%{attrs | content_type: @opaque_content_type}, upload_ttl, bind_ttl)
+  end
+
+  def prepare_chat_image_upload(attrs, upload_ttl, bind_ttl) do
+    prepare(attrs, :chat_image, upload_ttl, bind_ttl)
+  end
+
+  defp prepare(attrs, purpose, upload_ttl, bind_ttl) do
     case Ecto.UUID.cast(attr(attrs, :actor_id)) do
-      {:ok, actor_id} -> prepare(actor_id, attrs, upload_ttl, bind_ttl)
+      {:ok, actor_id} -> issue_application(actor_id, attrs, purpose, upload_ttl, bind_ttl)
       :error -> {:error, :bad_request, %{actor_id: ["must be a valid actor UUID"]}}
     end
   end
 
-  defp prepare(actor_id, attrs, upload_ttl, bind_ttl) do
+  defp issue_application(actor_id, attrs, purpose, upload_ttl, bind_ttl) do
     now = DateTime.utc_now()
     upload_deadline = now |> DateTime.add(upload_ttl, :second) |> DateTime.truncate(:second)
     bind_deadline = DateTime.add(now, bind_ttl, :second)
 
-    %Upload{id: UUIDv7.generate(), actor_id: actor_id, bind_expires_at: bind_deadline}
+    %Upload{
+      id: UUIDv7.generate(),
+      actor_id: actor_id,
+      purpose: purpose,
+      bind_expires_at: bind_deadline
+    }
     |> Upload.changeset(%{
       content_type: attr(attrs, :content_type),
       filename: attr(attrs, :filename)
     })
-    |> issue(upload_deadline)
+    |> issue(now, upload_deadline)
   end
 
-  defp issue(%Ecto.Changeset{valid?: true} = changeset, deadline) do
+  defp issue(%Ecto.Changeset{valid?: true} = changeset, now, deadline) do
     type = Ecto.Changeset.get_field(changeset, :content_type)
-    changeset = Ecto.Changeset.put_change(changeset, :extension, Key.extension_for_type(type))
+    # Chat format is unknown until byte inspection. Do not derive the stable
+    # resource key from a filename or a declared MIME type.
+    changeset =
+      case Ecto.Changeset.get_field(changeset, :purpose) do
+        :general -> Ecto.Changeset.put_change(changeset, :extension, Key.extension_for_type(type))
+        :chat_image -> changeset
+      end
 
     Repo.transact(fn repo ->
       with {:ok, upload} <- repo.insert(changeset),
            key = Key.from_record(upload),
-           {:ok, grant} <- direct_upload().prepare_upload(key, type, deadline) do
+           {:ok, grant} <- upload_grant(upload, key, now, deadline) do
         {:ok,
          %{
            res_key: key,
@@ -50,7 +74,25 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end)
   end
 
-  defp issue(changeset, _deadline), do: {:error, changeset}
+  defp issue(changeset, _now, _deadline), do: {:error, changeset}
+
+  defp upload_grant(%Upload{purpose: :general, content_type: type}, key, _now, deadline),
+    do: direct_upload().prepare_upload(key, type, deadline)
+
+  defp upload_grant(%Upload{purpose: :chat_image, content_type: type}, key, now, deadline) do
+    ttl = DateTime.diff(deadline, DateTime.truncate(now, :second), :second)
+    Storage.chat_image_upload_grant(key, staging_image_content_type(type), ttl)
+  end
+
+  # The validated declaration is only a staging hint. Do not give unverified
+  # active content such as SVG a browser-renderable type, or use this value as
+  # evidence about the bytes when the message is eventually sent.
+  defp staging_image_content_type(declared_type) do
+    type =
+      declared_type |> String.split(";", parts: 2) |> hd() |> String.trim() |> String.downcase()
+
+    if type in ImageInfo.supported_mime_types(), do: type, else: @opaque_content_type
+  end
 
   def download_url(uri) when is_binary(uri) do
     case References.parse(uri) do
@@ -120,7 +162,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
 
     uploads =
       Upload
-      |> where([upload], upload.id in ^ids)
+      |> where([upload], upload.id in ^ids and upload.purpose == :general)
       |> order_by([upload], asc: upload.id)
       |> lock("FOR UPDATE")
       |> repo.all()
@@ -213,21 +255,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
         limit: @cleanup_page_size,
         select: {u.bind_expires_at, u.id}
 
-    query =
-      case after_key do
-        nil ->
-          query
-
-        {deadline, id} ->
-          where(
-            query,
-            [u],
-            u.bind_expires_at > ^deadline or
-              (u.bind_expires_at == ^deadline and u.id > ^id)
-          )
-      end
-
-    page = Repo.all(query)
+    page = query |> after_cleanup_cursor(after_key) |> Repo.all()
 
     errors =
       Enum.reduce(page, errors, fn {_deadline, id}, count ->
@@ -244,31 +272,49 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end
   end
 
+  defp after_cleanup_cursor(query, nil), do: query
+
+  defp after_cleanup_cursor(query, {deadline, id}) do
+    where(
+      query,
+      [u],
+      u.bind_expires_at > ^deadline or (u.bind_expires_at == ^deadline and u.id > ^id)
+    )
+  end
+
   defp reclaim(id, now) do
     Repo.transact(fn repo ->
       upload = repo.one(from u in Upload, where: u.id == ^id, lock: "FOR UPDATE")
 
       with %Upload{} <- upload,
            true <- expired?(upload, now) do
-        delete_unbound(repo, upload)
+        reclaim_upload(repo, upload)
       else
         _skip -> {:ok, :reclaimed_or_skipped}
       end
     end)
   end
 
-  # The private final key may exist after a failed/rolled-back save. It is not
-  # readable via PMO until a permanent row exists. Both deletes must succeed
-  # before throwing away the only durable record of these keys.
-  defp delete_unbound(repo, upload) do
+  defp reclaim_upload(repo, upload) do
     key = Key.from_record(upload)
 
     with :ok <- Storage.delete_upload(key),
-         :ok <- Storage.delete(key),
+         :ok <- delete_unbound_copy(repo, upload, key),
          {:ok, _deleted} <- repo.delete(upload) do
       {:ok, :reclaimed_or_skipped}
     end
   end
+
+  # Chat bindings retain the upload record so the staging object can be
+  # collected after the PUT grant expires. The permanent row is the binding
+  # record. Check it under the same upload lock used by the send path.
+  defp delete_unbound_copy(repo, %Upload{purpose: :chat_image, id: id}, key) do
+    if repo.exists?(from a in Attachment, where: a.id == ^id),
+      do: :ok,
+      else: Storage.delete(key)
+  end
+
+  defp delete_unbound_copy(_repo, _upload, key), do: Storage.delete(key)
 
   defp expired?(upload, now), do: DateTime.compare(upload.bind_expires_at, now) != :gt
 

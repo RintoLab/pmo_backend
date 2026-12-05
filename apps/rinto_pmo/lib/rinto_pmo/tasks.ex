@@ -258,8 +258,8 @@ defmodule RintoPMO.Tasks do
 
   @impl true
   def transition_task(%Task{} = task, :start, actor_id, attrs) when is_map(attrs) do
-    # Match document sync's lock order: requirement before task. A manual status
-    # change cannot be overwritten by an automatic start based on stale data.
+    # Match document sync's lock order: requirement before task. Starting a
+    # legacy scheduling task is not evidence of a requirement transition.
     Repo.transaction(fn ->
       Repo.one!(
         from r in RintoPMO.Requirements.Requirement,
@@ -271,13 +271,6 @@ defmodule RintoPMO.Tasks do
 
       case do_transition_task(current, :start, actor_id, attrs) do
         {:ok, started} ->
-          from(r in RintoPMO.Requirements.Requirement,
-            where:
-              r.id == ^started.requirement_id and r.status in [:draft, :analyzed] and
-                is_nil(r.archived_at)
-          )
-          |> Repo.update_all(set: [status: :active, updated_at: DateTime.utc_now()])
-
           started
 
         error ->
@@ -953,7 +946,7 @@ defmodule RintoPMO.Tasks do
 
     case requirement do
       %Requirement{project_id: ^project_id, archived_at: nil, status: status}
-      when status in [:draft, :analyzed, :active] ->
+      when status not in [:completed, :cancelled] ->
         if Repo.exists?(
              from child in Requirement,
                where: child.parent_id == ^id and is_nil(child.archived_at)

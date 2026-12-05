@@ -23,8 +23,31 @@ defmodule RintoPMO.Attachments.Storage do
     ]
   ]
 
+  # Chat snapshots use disk-backed transfers. A long transfer can exceed the
+  # legacy short wall-clock budget without bypassing the idle/connection limits.
+  @stream_finch Keyword.delete(@transfer_options[:finch], :request_timeout)
+
   @spec write(String.t(), binary(), String.t()) :: :ok | {:error, atom()}
-  def write(id, bytes, mime_type) do
+  def write(id, bytes, mime_type), do: write_object(id, mime_type, body: bytes)
+
+  @doc false
+  def write_chat_snapshot(id, path, size, mime_type) do
+    write_object(id, mime_type,
+      body: File.stream!(path, 128 * 1024),
+      finch: @stream_finch,
+      upload_size: size
+    )
+  end
+
+  @doc false
+  def stage_chat_image(id, path) do
+    with {:ok, url} <- signed_key_get(staging_key(id), :endpoint, []),
+         {:ok, _} <- transfer(:get, url, into: File.stream!(path), finch: @stream_finch) do
+      :ok
+    end
+  end
+
+  defp write_object(id, mime_type, options) do
     {client, bucket} = client(:endpoint)
 
     # Server-owned transfer only. Storage.run/2 drops the path prefix for S3
@@ -35,7 +58,12 @@ defmodule RintoPMO.Attachments.Storage do
                content_type: mime_type
              )
            end) do
-      transfer(:put, url, body: bytes, headers: headers)
+      {size, options} = Keyword.pop(options, :upload_size)
+
+      headers =
+        if size, do: Map.put(headers, "content-length", Integer.to_string(size)), else: headers
+
+      transfer(:put, url, Keyword.put(options, :headers, headers))
     end
   end
 
@@ -49,6 +77,23 @@ defmodule RintoPMO.Attachments.Storage do
 
   @spec delete_upload(String.t()) :: :ok | {:error, atom() | {:unsupported_capability, atom()}}
   def delete_upload(id), do: delete_key(staging_key(id))
+
+  @doc "Signs a browser PUT to the staging key, using the chat image upload contract."
+  @spec chat_image_upload_grant(String.t(), String.t(), pos_integer()) ::
+          {:ok, %{method: String.t(), url: String.t(), headers: %{String.t() => String.t()}}}
+          | {:error, :storage_unavailable}
+  def chat_image_upload_grant(id, mime_type, expires_in) do
+    {client, bucket} = client(:download_endpoint)
+
+    with {:ok, %UploadCredential{presigned_url: url, headers: headers}} <-
+           sign(:put, fn ->
+             OSS.upload_credential(client, bucket, staging_key(id), expires_in,
+               content_type: mime_type
+             )
+           end) do
+      {:ok, %{method: "PUT", url: url, headers: headers}}
+    end
+  end
 
   @impl true
   def prepare_upload(id, type, deadline) do
@@ -210,13 +255,13 @@ defmodule RintoPMO.Attachments.Storage do
     with {:ok, url} <- signed_get(id, :download_endpoint, params), do: {:ok, url, @expires_in}
   end
 
-  defp signed_get(id, endpoint, params) do
+  defp signed_get(id, endpoint, params), do: signed_key_get(object_key(id), endpoint, params)
+
+  defp signed_key_get(key, endpoint, params) do
     {client, bucket} = client(endpoint)
 
     sign(:get, fn ->
-      OSS.authorize_download_url(client, bucket, object_key(id), @expires_in,
-        query_params: params
-      )
+      OSS.authorize_download_url(client, bucket, key, @expires_in, query_params: params)
     end)
   end
 
@@ -258,7 +303,10 @@ defmodule RintoPMO.Attachments.Storage do
     req_options = Application.get_env(:rinto_pmo, __MODULE__, [])[:req_options] || []
 
     options =
-      Keyword.merge(req_options, @transfer_options ++ [method: method, url: url] ++ options)
+      req_options
+      |> Keyword.merge(@transfer_options)
+      |> Keyword.merge(options)
+      |> Keyword.merge(method: method, url: url)
 
     Req.request(options)
   rescue
@@ -391,6 +439,6 @@ defmodule RintoPMO.Attachments.Storage do
     {:error, error}
   end
 
-  defp object_key(id), do: "attachments/#{id}"
   defp staging_key(id), do: "attachment-uploads/#{id}"
+  defp object_key(id), do: "attachments/#{id}"
 end

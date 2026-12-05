@@ -45,7 +45,7 @@ defmodule RintoPMO.Knowledge.Change do
 
     suffix = event_suffix(action)
     payload = %{"resource_id" => id, "change" => action}
-    payload = if type == :fact, do: Map.merge(version, payload), else: payload
+    payload = if type in [:fact, :habit], do: Map.merge(version, payload), else: payload
     payload = if confirmation, do: Map.put(payload, "confirmation", confirmation), else: payload
     EventBus.record_knowledge(event_id, "#{type}.#{suffix}", payload)
   end

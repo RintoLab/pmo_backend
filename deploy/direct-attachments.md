@@ -33,23 +33,29 @@ PMO uses the public interfaces of ExOss 1.2.0. It does not sign requests, constr
 
 ## Direct uploads: required storage capabilities
 
+The RINTO-151 [chat image flow](multica-chat.md#chat-image-upload-application-rinto-151)
+uses a separate upload purpose and validates actual image bytes before sending.
+Both paths store staging objects separately from the bound download objects.
+
 Kenton's updated RINTO-135 decision removes the PMO per-file maximum for new
 MCP direct uploads at both PUT and binding. Provider limits still apply; in
 particular PUT and single-operation COPY support and size limits may differ
-by provider. Storage and transfer costs can grow. The existing REST image
-upload limits and validation are unchanged. ExOss remains at 1.2.0.
+by provider. Storage and transfer costs can grow. Chat still verifies the actual
+image format and pixel dimensions; the legacy multipart upload route remains
+removed. ExOss remains at 1.2.0.
 
 Direct upload has no feature switch. The internal and caller-facing endpoints
 must address the same private bucket. Native OSS conditional COPY and S3
 routes that ExOss cannot safely address (such as a prefixed internal endpoint)
 return a specific unsupported capability rather than issuing an unusable
 grant. A bucket that ignores the signed one-byte range cannot bind a pending
-application. Existing bound downloads and legacy REST image operations retain
-their original routing and errors.
+application. Existing bound downloads and REST image reads retain their routing
+and errors.
 The temporary grant lives for at most the upload window (default 600 s);
 the separate bind window defaults to 86,400 s.
 
-PMO signs a create-only PUT for exactly one key under `attachment-uploads/`.
+For generic uploads, PMO signs a create-only PUT for exactly one key under
+`attachment-uploads/`.
 It deliberately does not sign a PUT to the permanent key: a late upload could
 otherwise leave an orphan after expiry cleanup, or recreate an explicitly
 deleted object while an old URL still works. Keeping the prefixes separate also
@@ -67,9 +73,10 @@ a retry only accepts a matching copy. Unrelated or replaced objects do not bind.
 The old upload grant cannot write the permanent key even if staging is deleted
 and the grant is replayed.
 
-The Oban worker at 03:38 UTC locks expired unbound rows and retries failed
-staging/final deletions; it never scans bound rows. Configure bucket expiration
-**only** on `attachment-uploads/`, longer than the binding window (for example
+The Oban worker at 03:38 UTC locks expired applications and retries failed
+deletions. For a bound chat image it removes only the staging key and application,
+not the permanent image. General applications are removed on successful binding.
+Configure bucket expiration **only** on `attachment-uploads/`, longer than the binding window (for example
 three days with the defaults; include noncurrent staged versions where needed).
 This removes staging objects for successful binds and catches writes that
 finish after the database cleanup. No expiration rule may cover
@@ -93,6 +100,8 @@ uploads 20,000,001 bytes, saves a document with the attachment URI through REST,
 downloads the full file and verifies unchanged bytes after replay, including
 after recreating staging. It also checks unbound cleanup. The real storage
 tests cover legacy reads, default issuance, and copy conflict/rollback/retry.
+They also exercise the checked chat copy on RustFS while substituting a local
+Multica HTTP response; they do not verify receipt recovery against live Multica.
 HTTP-boundary tests cover concrete rejections for unsupported S3 routing,
 native OSS conditional COPY and an ignored range; they do not certify a real
 native OSS bucket or prefixed gateway for direct uploads.

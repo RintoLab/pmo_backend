@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
   alias FastestMCP.Transport.Serializer
-  alias RintoPMO.Knowledge.{FactIndex, Facts, Habits, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{FactIndex, Facts, HabitManagement, Input, Labels, Skills}
   alias RintoPMOWeb.MCP.Schema
 
   @fact_text {:nonblank, 8_192}
@@ -41,7 +41,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def fields(:habit_update),
     do: fields(:habit_confirm) ++ [body: {:nonblank, config(:habit_body_bytes)}]
 
-  def fields(:label_list), do: []
+  def fields(:label_list), do: [k: optional(@label_name), v: optional(@label_value)]
   def fields(:label_create), do: [name: @label_name, value: @label_value]
   def fields(operation) when operation in @label_ops, do: [id: :id]
 
@@ -50,7 +50,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   def fields(operation) when operation in @label_unbinds, do: [id: :id, label_id: :id]
 
-  def fields(:label_cleanup), do: [execute: {:default, :boolean, false}]
+  def fields(:label_cleanup), do: [execute: {:default, :boolean, false}, id: {:default, :id, nil}]
 
   def fields(:skill_submit) do
     [
@@ -115,8 +115,9 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp error_details({:error, {:fact_revision_conflict, details}}),
-    do: {:error, :fact_revision_conflict, details}
+  defp error_details({:error, {code, details}})
+       when code in [:fact_revision_conflict, :habit_revision_conflict],
+       do: {:error, code, details}
 
   defp error_details({:error, {:knowledge_content_conflict, current}}),
     do: {:error, :knowledge_content_conflict, %{current_content_seq: current}}
@@ -199,22 +200,34 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp description(:applies_to), do: "Applicable version or condition."
   defp description(key), do: key |> to_string() |> String.replace("_", " ") |> String.capitalize()
 
-  defp execute(:habit_register, attrs, audit, :mcp), do: Habits.register(attrs, audit)
+  defp execute(:habit_register, attrs, audit, :mcp), do: HabitManagement.register(attrs, audit)
   defp execute(:habit_list, attrs, _audit, :mcp), do: list_knowledge(:habit, attrs)
-  defp execute(:habit_show, attrs, _audit, _transport), do: Habits.show(attrs.id)
+
+  defp execute(:habit_show, attrs, _audit, _transport),
+    do: HabitManagement.show(attrs.id, :latest)
 
   defp execute(:habit_skill_read, attrs, _audit, :mcp),
-    do: within_budget(Habits.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
+    do: within_budget(HabitManagement.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
 
   defp execute(:fact_skill_read, attrs, _audit, :mcp),
     do: within_budget(FactIndex.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
 
-  defp execute(:habit_search, attrs, _audit, :mcp), do: Habits.search(attrs)
-  defp execute(:habit_update, attrs, audit, :mcp), do: Habits.update(attrs, audit)
-  defp execute(:habit_archive, attrs, audit, _transport), do: Habits.archive(attrs, audit)
-  defp execute(:habit_confirm, attrs, audit, _transport), do: Habits.confirm(attrs, audit)
-  defp execute(:label_list, _attrs, _audit, _transport), do: {:ok, Labels.list()}
-  defp execute(:label_create, attrs, _audit, :mcp), do: Labels.create(attrs.name, attrs.value)
+  defp execute(:habit_search, attrs, _audit, :mcp), do: HabitManagement.search(attrs)
+  defp execute(:habit_update, attrs, audit, :mcp), do: HabitManagement.update(attrs, audit)
+
+  defp execute(:habit_archive, attrs, audit, _transport),
+    do: HabitManagement.archive(attrs, audit)
+
+  defp execute(:habit_confirm, attrs, audit, _transport),
+    do: HabitManagement.confirm(attrs, audit)
+
+  defp execute(:label_list, %{k: nil, v: v}, _audit, _transport) when not is_nil(v),
+    do: Input.invalid(:k, "is required with v")
+
+  defp execute(:label_list, attrs, _audit, _transport), do: {:ok, Labels.list(attrs.k, attrs.v)}
+
+  defp execute(:label_create, attrs, _audit, _transport),
+    do: Labels.create(attrs.name, attrs.value)
 
   defp execute(operation, attrs, _audit, _transport) when operation in @label_ops,
     do: Labels.list_for(label_target(operation), attrs.id)
@@ -231,7 +244,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(operation, attrs, audit, _transport) when operation in @label_unbinds,
     do: Labels.unbind(label_target(operation), attrs.id, attrs.label_id, audit)
 
-  defp execute(:label_cleanup, attrs, _audit, :mcp), do: Labels.cleanup(attrs.execute)
+  defp execute(:label_cleanup, attrs, _audit, _transport),
+    do: Labels.cleanup(attrs.execute, attrs.id)
 
   defp execute(:skill_submit, attrs, audit, :mcp), do: Skills.submit(attrs, audit)
   defp execute(:skill_update, attrs, audit, :mcp), do: Skills.update(attrs, audit)
@@ -293,10 +307,11 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp list_management(:habit, attrs), do: {:ok, Habits.list(attrs)}
+  defp list_management(:habit, attrs), do: {:ok, HabitManagement.list(attrs, :latest)}
   defp list_management(:fact, attrs), do: Facts.management_list(attrs)
 
-  defp list_effective(:habit, %{label_id: label_id, q: q}), do: Habits.list_effective(label_id, q)
+  defp list_effective(:habit, %{label_id: label_id, q: q}),
+    do: HabitManagement.list_effective(label_id, q)
 
   defp list_effective(:fact, %{label_id: label_id, q: q}),
     do: FactIndex.list_effective(label_id, q)

@@ -15,7 +15,25 @@ defmodule RintoPMO.Requirements.Tree do
   end
 
   def open?(requirement),
-    do: is_nil(requirement.archived_at) and requirement.status in [:draft, :analyzed, :active]
+    do: is_nil(requirement.archived_at) and requirement.status in Requirement.open_statuses()
+
+  def leaf?(requirement_id) do
+    not Repo.exists?(
+      from r in Requirement, where: r.parent_id == ^requirement_id and is_nil(r.archived_at)
+    )
+  end
+
+  def active_descendants(requirements, id) do
+    children = requirements |> Enum.reject(& &1.archived_at) |> Enum.group_by(& &1.parent_id)
+    active_descendants(children, Map.get(children, id, []), [])
+  end
+
+  defp active_descendants(_children, [], acc), do: acc
+
+  defp active_descendants(children, [node | rest], acc) do
+    acc = active_descendants(children, Map.get(children, node.id, []), [node | acc])
+    active_descendants(children, rest, acc)
+  end
 
   def leaf_ids(requirements) do
     parents = requirements |> Enum.filter(&is_nil(&1.archived_at)) |> MapSet.new(& &1.parent_id)
