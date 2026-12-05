@@ -12,6 +12,9 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
     env = %{
       "RINTO_S3_ENDPOINT" => "https://s3.example.test",
       "RINTO_S3_DOWNLOAD_ENDPOINT" => "",
+      "RINTO_S3_PROVIDER" => "",
+      "RINTO_S3_BUCKET_ADDRESSING" => "",
+      "RINTO_S3_ENDPOINT_MODE" => "",
       "RINTO_S3_REGION" => "us-east-1",
       "RINTO_S3_BUCKET" => "test-bucket",
       "RINTO_S3_ACCESS_KEY_ID" => "test-key",
@@ -87,6 +90,31 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
     System.put_env("RINTO_S3_ENDPOINT", "http://s3:9090/")
     assert settings(:dev)[:endpoint] == "http://s3:9090"
     assert settings(:dev)[:download_endpoint] == "http://s3:9090"
+  end
+
+  test "maps legacy configuration to a custom path-style service without changing region" do
+    config = settings(:prod)
+    assert config[:provider] == :custom
+    assert config[:bucket_addressing] == :path
+    assert config[:endpoint_mode] == :service
+    assert config[:region] == "us-east-1"
+  end
+
+  test "maps native OSS bucket endpoints and rejects unsupported option combinations" do
+    System.put_env(%{"RINTO_S3_PROVIDER" => "aliyun", "RINTO_S3_ENDPOINT_MODE" => "bucket"})
+    config = settings(:prod)
+    assert config[:provider] == :aliyun
+    assert config[:bucket_addressing] == :virtual
+    assert config[:endpoint_mode] == :bucket
+
+    System.put_env("RINTO_S3_DOWNLOAD_ENDPOINT", "https://download.example.test/wrong-prefix")
+    assert_raise RuntimeError, ~r/origin-only endpoints/, fn -> settings(:prod) end
+
+    System.put_env("RINTO_S3_BUCKET_ADDRESSING", "path")
+    assert_raise RuntimeError, ~r/Incompatible RINTO_S3_PROVIDER/, fn -> settings(:prod) end
+
+    System.put_env("RINTO_S3_PROVIDER", "secret-unknown-option")
+    assert_raise RuntimeError, "unknown value for RINTO_S3_PROVIDER", fn -> settings(:prod) end
   end
 
   test "loads the attachment deadline defaults and runtime overrides" do
