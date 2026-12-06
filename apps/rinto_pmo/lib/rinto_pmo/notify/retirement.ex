@@ -4,6 +4,7 @@ defmodule RintoPMO.Notify.Retirement do
 
   alias RintoPMO.EventBus.{Delivery, NotificationRule, Rule, Target}
   alias RintoPMO.Notify
+  alias RintoPMO.Notify.ApprovalListeners
   alias RintoPMO.Notify.Delivery, as: RelayDelivery
   alias RintoPMO.Repo
 
@@ -12,7 +13,7 @@ defmodule RintoPMO.Notify.Retirement do
   @relay_terminal ~w(sent failed unknown)
 
   def delete(id) do
-    Repo.transact(fn ->
+    ApprovalListeners.transact_paused(id, fn ->
       with {:ok, bot} <- Notify.lock_bot(id),
            :ok <- removable(bot.id) do
         retire(bot)

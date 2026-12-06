@@ -1,10 +1,7 @@
 defmodule RintoPMO.EventBus.KnowledgeApproval do
   @moduledoc """
-  Authenticates a trusted bot adapter, not arbitrary Feishu event JSON.
-
-  The adapter signs only after receiving an authenticated Feishu card callback
-  for its bot. Its proof never appears on a card. Fact actions additionally
-  require the separate, pre-issued PMO action credential.
+  Handles callbacks from the private Feishu listener for a known bot. The
+  original message ID comes from the SDK event context, not the card value.
   """
 
   use RintoPMO, :context
@@ -21,99 +18,142 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     Target
   }
 
+  alias RintoPMO.Knowledge.{Facts, HabitManagement, Input, Skills}
   alias RintoPMO.Notify.Bot
 
-  @clock_window_seconds 120
+  @fact_fields [id: :id, revision_id: :id, expected_current_revision_id: {:nullable, :id}]
+  @sequence_fields [id: :id, expected_content_seq: {:integer, 1..9_007_199_254_740_991}]
+  @fact_actions %{
+    "confirm" => :fact_confirm,
+    "reject" => :fact_reject,
+    "explorations" => :fact_explore
+  }
 
-  def authenticate([delivery, message, timestamp, signature], operation, params) do
-    with {:ok, delivery} <- cast_delivery(delivery),
-         true <- byte_size(message) in 1..256,
-         true <- fresh?(timestamp),
-         {:ok, proof} <- decode(signature),
-         {%Bot{} = bot, event} <- Repo.one(delivered_card(delivery, message, :legacy)),
-         {:ok, secret} <- Bot.credential(bot),
-         true <- :crypto.hash_equals(mac(secret, delivery, message, timestamp), proof),
-         {:ok, ^operation, expected} <- KnowledgeCard.action(event),
-         true <- expected == params do
-      {:ok, %{actor_id: nil, channel: "feishu_bot", channel_subject: bot.id}}
+  def handle(bot_id, %{"message_id" => message, "value" => value} = callback)
+      when is_binary(message) and byte_size(message) in 1..256 do
+    with true <- Regex.match?(~r/\A[\x21-\x7e]+\z/, message),
+         {:ok, mode, delivery} <- scope(value),
+         %{} = event <- Repo.one(delivered_card(bot_id, delivery, message, mode)) do
+      run(mode, event, value, callback["form_value"], {bot_id, delivery, message})
     else
-      _ -> {:error, :unauthorized}
+      _invalid -> toast(:error, "无法核验此卡片操作，请查看修订状态。")
     end
   end
 
-  @doc "Authenticate the original POST and project its scope without retaining either credential."
-  def authenticate_fact_card([delivery, message, timestamp, signature, token], "POST", path) do
-    with {:ok, secret, event} <- callback(delivery, message, timestamp, signature, token),
-         {:ok, target} <- FactCardAction.candidate(event),
-         {:ok, operation, params} <-
-           FactCardAction.authorize(
-             secret,
-             delivery,
-             path,
-             target,
-             token,
-             System.system_time(:second)
-           ),
+  def handle(_bot_id, _callback), do: result(nil, :unauthorized)
+
+  defp scope(%{"kind" => kind, "delivery_id" => delivery}) when byte_size(delivery) == 36 do
+    with {:ok, id} <- Ecto.UUID.cast(delivery),
+         {:ok, mode} <-
+           Map.fetch(%{"knowledge_confirm" => :legacy, "fact_card_action" => :fact}, kind) do
+      {:ok, mode, id}
+    end
+  end
+
+  defp scope(_value), do: :error
+
+  defp run(:legacy, event, value, _form, {bot_id, _delivery, _message}) do
+    with {:ok, operation, params} <- KnowledgeCard.action(event),
+         true <- Atom.to_string(operation) == value["operation"] and params === value["params"],
+         {:ok, attrs} <- parse_target(params, fields(operation)) do
+      audit = %{actor_id: nil, channel: "feishu_bot", channel_subject: bot_id}
+      result(:legacy, execute(operation, attrs, audit))
+    else
+      _invalid -> result(:legacy, :unauthorized)
+    end
+  end
+
+  defp run(:fact, event, value, form, {_bot_id, delivery, message}) do
+    with {:ok, operation} <- Map.fetch(@fact_actions, value["action"]),
+         {:ok, params} <- FactCardAction.candidate(event),
+         {:ok, attrs} <- parse_target(params, @fact_fields),
          {:ok, owner} <- Actors.get_unique_human() do
-      audit = %{
-        actor_id: owner.id,
-        channel: "feishu_card_single_owner",
-        channel_subject: message
-      }
-
-      {:ok, operation, params, audit}
+      audit = %{actor_id: owner.id, channel: "feishu_card_single_owner", channel_subject: message}
+      result(operation, execute_fact(operation, attrs, audit, delivery, form))
     else
-      {:error, :fact_card_expired} = expired -> expired
-      _invalid -> {:error, :unauthorized}
+      _invalid -> result(:fact, :unauthorized)
     end
   end
 
-  def authenticate_fact_card(_headers, _method, _path), do: {:error, :unauthorized}
+  defp fields(:fact_confirm), do: @fact_fields
+  defp fields(operation) when operation in [:habit_confirm, :skill_confirm], do: @sequence_fields
 
-  defp callback(delivery, message, timestamp, signature, token) do
-    with {:ok, ^delivery} <- cast_delivery(delivery),
-         true <- byte_size(message) in 1..256 and byte_size(token) in 66..77,
-         true <- fresh?(timestamp),
-         {:ok, proof} <- decode(signature),
-         {%Bot{} = bot, event} <- Repo.one(delivered_card(delivery, message, :fact_card)),
-         {:ok, secret} <- Bot.credential(bot),
-         true <-
-           :crypto.hash_equals(card_mac(secret, [delivery, message, timestamp, token]), proof) do
-      {:ok, secret, event}
-    else
-      _invalid -> {:error, :unauthorized}
+  defp parse_target(params, fields) do
+    # Read only the known keys, with no atom conversion of callback input.
+    attrs =
+      for {key, _spec} <- fields,
+          {:ok, field} <- [Map.fetch(params, Atom.to_string(key))],
+          into: %{},
+          do: {key, field}
+
+    Input.parse(attrs, fields)
+  end
+
+  defp execute_fact(:fact_explore, attrs, audit, delivery, form) do
+    question = if is_map(form), do: form["question"]
+
+    with {:ok, input} <- Input.parse(%{question: question}, question: {:nonblank, 8_192}) do
+      attrs
+      |> Map.take([:id, :revision_id])
+      |> Map.merge(input)
+      |> Map.put(:request_id, "feishu-card:" <> delivery)
+      |> Facts.request_exploration(audit)
     end
   end
 
-  defp card_mac(secret, scope) do
-    key = :crypto.mac(:hmac, :sha256, secret, "pmo:feishu:fact-card-callback:v1")
-    :crypto.mac(:hmac, :sha256, key, Jason.encode!(scope))
-  end
+  defp execute_fact(:fact_reject, attrs, audit, _delivery, _form),
+    do: Facts.reject(Map.take(attrs, [:id, :revision_id]), audit)
 
-  defp cast_delivery(delivery) when byte_size(delivery) == 36, do: Ecto.UUID.cast(delivery)
-  defp cast_delivery(_delivery), do: :error
+  defp execute_fact(:fact_confirm, attrs, audit, _delivery, _form),
+    do: Facts.confirm(attrs, audit)
 
-  defp fresh?(timestamp) when byte_size(timestamp) in 1..12 do
-    case Integer.parse(timestamp) do
-      {seconds, ""} -> abs(System.system_time(:second) - seconds) <= @clock_window_seconds
-      _ -> false
-    end
-  end
+  defp execute(:fact_confirm, attrs, audit), do: Facts.confirm(attrs, audit)
+  defp execute(:habit_confirm, attrs, audit), do: HabitManagement.confirm(attrs, audit)
+  defp execute(:skill_confirm, attrs, audit), do: Skills.confirm(attrs, audit)
 
-  defp fresh?(_timestamp), do: false
+  defp result(:legacy, {:ok, %{status: "confirmed"}}), do: toast(:success, "已确认此版本。")
 
-  defp decode(signature) when byte_size(signature) == 64,
-    do: Base.decode16(signature, case: :lower)
+  defp result(:legacy, {:ok, %{status: "already_confirmed"}}),
+    do: toast(:info, "此版本此前已确认，无需重复操作。")
 
-  defp decode(_signature), do: :error
+  defp result(:fact_confirm, {:ok, %{status: "confirmed"}}), do: toast(:success, "已审批通过此修订。")
 
-  defp mac(secret, delivery, message, timestamp) do
-    key = :crypto.mac(:hmac, :sha256, secret, "pmo:feishu:knowledge-approval:v1")
-    data = Jason.encode!([delivery, message, timestamp])
-    :crypto.mac(:hmac, :sha256, key, data)
-  end
+  defp result(:fact_confirm, {:ok, %{status: "already_confirmed"}}),
+    do: toast(:info, "此修订此前已通过，无需重复操作。")
 
-  defp delivered_card(delivery, message, mode) do
+  defp result(:fact_reject, {:ok, %{status: "rejected"}}), do: toast(:success, "此修订已拒绝。")
+
+  defp result(:fact_explore, {:ok, %{"exploration_request_id" => _id}}),
+    do: toast(:success, "已发起探索；仍可继续审批。")
+
+  defp result(:fact_explore, {:error, :validation_error, _}),
+    do: toast(:error, "请填写非空调查问题（最多 8192 字节）。")
+
+  defp result(_operation, {:error, :request_id_conflict}),
+    do: toast(:warning, "此卡已发起探索，请查看修订状态。")
+
+  defp result(:legacy, {:error, {code, _}})
+       when code in [
+              :knowledge_content_conflict,
+              :fact_revision_conflict,
+              :habit_revision_conflict
+            ],
+       do: toast(:warning, "此版本无法确认，请刷新知识库后重新核对。")
+
+  defp result(_operation, {:error, {:fact_revision_conflict, _}}),
+    do: toast(:warning, "此修订已不可操作，请查看修订状态。")
+
+  defp result(_operation, {:error, code}) when code in [:not_found, :fact_archived],
+    do: toast(:warning, "此修订已不可操作，请查看修订状态。")
+
+  defp result(_operation, :unauthorized), do: toast(:error, "无法核验此卡片操作，请查看修订状态。")
+
+  defp result(_operation, _unknown),
+    do: toast(:warning, "未取得操作结果，请查看修订状态后重试。")
+
+  defp toast(type, content), do: %{type: Atom.to_string(type), content: content}
+
+  defp delivered_card(bot_id, delivery, message, mode) do
     query =
       from d in delivered_message(delivery, message),
         join: target in Target,
@@ -124,12 +164,11 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
         on: i.id == d.instance_id,
         join: receipt in Receipt,
         on: receipt.id == i.receipt_id,
-        where: target.channel == "feishu",
+        where: target.channel == "feishu" and bot.id == ^bot_id,
         where: bot.state == "ready" and is_nil(bot.deleted_at) and receipt.source == "pmo",
-        select: {bot, map(receipt, [:type, :payload])}
+        select: map(receipt, [:type, :payload])
 
-    # The legacy authorization is unchanged. New Fact cards bind to the
-    # original delivery and bot, not the recipient or its current binding.
+    # Legacy confirmation cards also bind to the current recipient binding.
     if mode == :legacy do
       where(
         query,

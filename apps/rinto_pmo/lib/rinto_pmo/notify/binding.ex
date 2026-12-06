@@ -2,12 +2,16 @@ defmodule RintoPMO.Notify.Binding do
   @moduledoc false
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{BindingListener, Onboarding}
+  alias RintoPMO.Notify.{ApprovalListeners, BindingListener, Onboarding}
   alias RintoPMO.Repo
 
   @challenge_seconds 600
 
   def begin(id, version) do
+    ApprovalListeners.paused(id, fn -> begin_challenge(id, version) end)
+  end
+
+  defp begin_challenge(id, version) do
     challenge_id = Ecto.UUID.generate()
 
     with {:ok, bot} <- reserve(id, version, challenge_id) do
@@ -87,6 +91,12 @@ defmodule RintoPMO.Notify.Binding do
   end
 
   def close(id, challenge_id) do
+    result = clear_reservation(id, challenge_id)
+    ApprovalListeners.reconcile(id)
+    result
+  end
+
+  defp clear_reservation(id, challenge_id) do
     Repo.transact(fn ->
       case Notify.lock_bot(id) do
         {:ok, %{challenge_id: ^challenge_id} = bot} ->

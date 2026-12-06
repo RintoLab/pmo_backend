@@ -2,8 +2,19 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   use RintoPMOWeb.MCPHelpers, async: false
   import RintoPMOWeb.MCPHelpers
 
-  alias RintoPMO.{EventBus, Notify, Repo}
-  alias RintoPMO.EventBus.{Delivery, FactCardAction, KnowledgeCard, Receipt, Routing, Targets}
+  alias RintoPMO.{ApprovalSidecar, EventBus, Notify, Repo}
+
+  alias RintoPMO.EventBus.{
+    Attempt,
+    Delivery,
+    KnowledgeApproval,
+    KnowledgeCard,
+    Receipt,
+    Routing,
+    Target,
+    Targets
+  }
+
   alias RintoPMO.Knowledge.{Change, Fact, Facts, Habits}
   alias RintoPMO.Notify.Bot
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -20,7 +31,13 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       end
     end)
 
-    Application.put_env(:rinto_pmo, Notify, req_options: [plug: {Req.Test, __MODULE__}])
+    {app_id, sidecar} = ApprovalSidecar.listen()
+
+    Application.put_env(:rinto_pmo, Notify,
+      req_options: [plug: {Req.Test, __MODULE__}],
+      approval_script: ApprovalSidecar.script(:approval)
+    )
+
     Req.Test.set_req_test_to_shared()
     parent = self()
     Req.Test.stub(__MODULE__, &fake_feishu(&1, parent))
@@ -28,7 +45,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     bot =
       Repo.insert!(%Bot{
         name: "Fake knowledge bot",
-        app_id: "test-knowledge",
+        app_id: app_id,
         secret: @secret,
         secret_plaintext: true,
         open_id: "test-recipient",
@@ -49,13 +66,14 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
         "enabled" => true
       })
 
-    %{bot: bot}
+    %{bot: bot, sidecar: sidecar, target_id: target}
   end
 
   for type <- [:habit, :fact, :skill] do
     @type_under_test type
     test "#{type}: real bus delivery and exact, receipt-backed confirmation",
-         %{bot: bot} do
+         %{bot: bot} = context do
+      socket = start_listener(context)
       kind = @type_under_test
       id = register(kind)
       receipt = get_created(kind)
@@ -72,26 +90,22 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
       body = Map.delete(button["params"], "id")
       path = "/api/v1/#{kind}s/#{id}/confirm"
-      timestamp = timestamp()
-      conn = proof(delivery, message(delivery), timestamp, String.duplicate("0", 64))
-      assert %{"error" => "unauthorized"} = post(conn, path, body) |> json_response(401)
 
       assert %{"error" => "unauthorized"} =
-               post(valid_proof(delivery, "wrong-message"), path, body) |> json_response(401)
+               post(valid_proof(delivery), path, body) |> json_response(401)
 
-      wrong_path = "/api/v1/#{kind}s/#{UUIDv7.generate()}/confirm"
+      assert %{"type" => "error"} = click(socket, "wrong-message", button)
 
-      assert %{"error" => "unauthorized"} =
-               post(valid_proof(delivery), wrong_path, body) |> json_response(401)
+      assert %{"type" => "error"} =
+               click(
+                 socket,
+                 message(delivery),
+                 put_in(button, ["params", "id"], Ecto.UUID.generate())
+               )
 
       assert Repo.aggregate(Receipt, :count) == 1
-
-      assert %{"status" => "confirmed"} =
-               post(valid_proof(delivery), path, body) |> json_response(200)
-
-      assert %{"status" => "already_confirmed"} =
-               post(valid_proof(delivery), path, body) |> json_response(200)
-
+      assert %{"type" => "success"} = click(socket, message(delivery), button)
+      assert %{"type" => "info"} = click(socket, message(delivery), button)
       assert Repo.aggregate(Receipt, :count) == 2
 
       query = "/api/v1/knowledge-library?tab=#{kind}&id=#{id}"
@@ -129,19 +143,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
                "sensitive evidence"
              ])
     end
-
-    test "#{type}: Node click adapter confirms only the recorded version (legacy callback for Fact)" do
-      port = start_loopback_endpoint()
-      kind = @type_under_test
-      register(kind)
-      drain()
-      assert_receive {:card, delivery, card}
-      button = confirmation_button(kind, card, get_created(kind), delivery)
-      assert %{"type" => "error"} = click(port, "other-message", button)
-      assert %{"type" => "success"} = click(port, message(delivery), button)
-      assert %{"type" => "info"} = click(port, message(delivery), button)
-      assert Repo.aggregate(Receipt, :count) == 2
-    end
   end
 
   test "a delayed Fact card points to the old target and the protected read reports the live pointers",
@@ -165,7 +166,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     drain()
     assert_receive {:card, _, _initial}
     assert_receive {:card, _, _confirmed}
-    assert_receive {:card, old_delivery, old}
+    assert_receive {:card, _, old}
     assert_receive {:card, _, newest}
 
     assert notice_targets(newest) == %{"fact" => id, "review" => latest}
@@ -192,15 +193,16 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
            } = get(authenticate(build_conn()), approval) |> json_response(200)
 
     assert %{"error" => "fact_revision_conflict"} =
-             post(valid_proof(old_delivery), "/api/v1/facts/#{id}/confirm", %{
+             post(authenticate(build_conn()), "/api/v1/facts/#{id}/confirm", %{
                revision_id: b,
                expected_current_revision_id: a
              })
              |> json_response(409)
   end
 
-  test "clicking a delivered skill card after an edit does not approve its replacement" do
-    port = start_loopback_endpoint()
+  test "clicking a delivered skill card after an edit does not approve its replacement",
+       context do
+    port = start_listener(context)
     id = register(:skill)
     drain()
     assert_receive {:card, delivery, card}
@@ -224,26 +226,21 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert Repo.aggregate(Receipt, :count) == 2
   end
 
-  defp start_loopback_endpoint do
-    listener =
-      start_supervised!({Bandit, plug: RintoPMOWeb.Endpoint, ip: {127, 0, 0, 1}, port: 0})
-
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
-    port
+  defp start_listener(%{bot: bot, sidecar: sidecar}) do
+    ApprovalSidecar.start()
+    {socket, config} = ApprovalSidecar.accept(sidecar)
+    assert config == %{"app_id" => bot.app_id, "brand" => bot.brand, "secret" => @secret}
+    socket
   end
 
-  defp click(port, message_id, button, form \\ %{}) do
-    script = Path.expand("../../../../../../test_support/knowledge_card_click.cjs", __DIR__)
-    args = [script, to_string(port), message_id, Jason.encode!(button), Jason.encode!(form)]
-    {result, 0} = System.cmd("node", args)
-    Jason.decode!(result)["toast"]
-  end
+  defp click(socket, message, button, form \\ %{}),
+    do: ApprovalSidecar.click(socket, message, button, form)
 
   test "the Fact card approves in one click and attributes the decision to the human by convention",
        %{
          human_actor: owner
-       } do
-    port = start_loopback_endpoint()
+       } = context do
+    port = start_listener(context)
     id = register(:fact)
     revision = get_created(:fact).payload["revision_id"]
     drain()
@@ -256,7 +253,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              preview_before_buttons(card)
 
     [confirm, reject, explore] = fact_buttons(card)
-    assert Enum.map([confirm, reject, explore], & &1["token"]) |> Enum.uniq() |> length() == 3
+    for button <- [confirm, reject, explore], do: assert(button["delivery_id"] == delivery)
 
     assert %{"type" => "success", "content" => "已审批通过此修订。"} =
              click(port, message(delivery), confirm)
@@ -272,8 +269,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   end
 
   test "a delivered correction card is stale once replaced; rejecting the replacement keeps the official version",
-       %{human_actor: actor} do
-    port = start_loopback_endpoint()
+       %{human_actor: actor} = context do
+    port = start_listener(context)
     base_statement = "退款审核通过后，款项将在 7 个工作日内原路退回。"
     statement = "退款审核通过后，款项将在 3–5 个工作日内原路退回。"
     evidence = "《退款处理说明》第 4 条，12 月修订。"
@@ -334,8 +331,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     [_, reject_b, _] = fact_buttons(newest)
 
     for button <- [confirm_a, reject_a, explore_a] do
-      assert button["revision_id"] == a
-
       assert %{"type" => "warning", "content" => "此修订已不可操作，请查看修订状态。"} =
                click(port, message(old_delivery), button, %{"question" => "Stale?"})
     end
@@ -391,8 +386,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert notice_targets(card) == %{"fact" => id, "review" => revision}
   end
 
-  test "exploration submits the isolated form once and does not gate approval" do
-    port = start_loopback_endpoint()
+  test "exploration submits the isolated form once and does not gate approval", context do
+    port = start_listener(context)
     id = register(:fact)
     revision = get_created(:fact).payload["revision_id"]
     drain()
@@ -400,12 +395,16 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     [confirm, _, explore] = fact_buttons(card)
     message = message(delivery)
 
-    assert %{"type" => "error", "content" => "请填写非空调查问题（最多 8192 字节）。"} =
-             click(port, message, explore, %{"question" => "  "})
+    for question <- ["  ", String.duplicate("证", 2731), nil] do
+      assert %{"type" => "error", "content" => "请填写非空调查问题（最多 8192 字节）。"} =
+               click(port, message, explore, %{"question" => question})
 
-    refute Repo.get_by(Receipt, type: "fact.exploration_requested")
+      refute Repo.get_by(Receipt, type: "fact.exploration_requested")
+    end
 
-    form = %{"question" => "What supports this claim?"}
+    question = String.duplicate("证", 2730) <> "??"
+    assert byte_size(question) == 8192
+    form = %{"question" => question}
 
     for _ <- 1..2 do
       assert %{"type" => "success", "content" => "已发起探索；仍可继续审批。"} =
@@ -421,7 +420,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
                "resource_id" => ^id,
                "revision_id" => ^revision,
                "exploration_request_id" => request,
-               "question" => "What supports this claim?"
+               "question" => ^question
              }
            } = Repo.get_by!(Receipt, type: "fact.exploration_requested")
 
@@ -434,78 +433,113 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert %{current_revision_id: ^revision, pending_revision_id: nil} = Repo.get!(Fact, id)
   end
 
-  test "Fact action tokens fail closed for other scopes, untrusted callbacks, and expiration" do
-    port = start_loopback_endpoint()
+  test "Fact callback is scoped to a successful original delivery and ignores obsolete claims",
+       context do
+    socket = start_listener(context)
     id = register(:fact)
-    receipt = get_created(:fact)
-    revision = receipt.payload["revision_id"]
+    revision = get_created(:fact).payload["revision_id"]
     drain()
     assert_receive {:card, delivery, card}
     [confirm, _, _] = fact_buttons(card)
-    token = confirm["token"]
-    path = "/api/v1/facts/#{id}/confirm"
-    body = %{"revision_id" => revision, "expected_current_revision_id" => nil}
+    message_id = message(delivery)
 
-    for {request_path, params} <- [
-          {"/api/v1/facts/#{id}/reject", Map.delete(body, "expected_current_revision_id")},
-          {"/api/v1/facts/#{Ecto.UUID.generate()}/confirm", body},
-          {path, %{body | "revision_id" => Ecto.UUID.generate()}},
-          {path, %{body | "expected_current_revision_id" => Ecto.UUID.generate()}}
-        ] do
-      assert %{"error" => "unauthorized"} =
-               post(fact_proof(delivery, token), request_path, params) |> json_response(401)
+    assert %{"type" => "error"} = click(socket, "wrong-message", confirm)
+
+    for other <- ["not-a-uuid", Ecto.UUID.generate()] do
+      assert %{"type" => "error"} =
+               click(socket, message_id, %{confirm | "delivery_id" => other})
     end
 
-    assert %{"error" => "unauthorized"} =
-             get(fact_proof(delivery, token), path) |> json_response(401)
+    assert %{type: "error"} =
+             KnowledgeApproval.handle(Ecto.UUID.generate(), %{
+               "message_id" => message_id,
+               "value" => confirm
+             })
 
-    assert %{"error" => "unauthorized"} =
-             post(put_req_header(build_conn(), "x-rinto-fact-card-token", token), path, body)
-             |> json_response(401)
+    attempt = Repo.get_by!(Attempt, delivery_id: delivery)
 
-    assert %{"error" => "unauthorized"} =
-             post(
-               valid_proof(delivery),
-               "/api/v1/facts/#{id}/reject",
-               Map.take(body, ["revision_id"])
-             )
-             |> json_response(401)
+    wrong_message =
+      Repo.update!(Ecto.Changeset.change(attempt, detail: %{"message_id" => "unconfirmed"}))
 
-    assert %{"type" => "error"} = click(port, "wrong-message", confirm)
-
-    assert %{"type" => "error"} =
-             click(port, message(delivery), %{confirm | "delivery_id" => Ecto.UUID.generate()})
-
-    {:ok, target} = FactCardAction.candidate(receipt)
-    now = System.system_time(:second)
-    expired = FactCardAction.issue(@secret, delivery, "confirm", target, now - 86_400)
-
-    assert {:ok, :fact_confirm, _} =
-             FactCardAction.authorize(@secret, delivery, path, target, expired, now - 1)
-
-    assert %{"type" => "warning", "content" => "卡片授权已过期，请查看修订状态。"} =
-             click(port, message(delivery), %{confirm | "token" => expired})
+    assert %{"type" => "error"} = click(socket, message_id, confirm)
+    Repo.update!(Ecto.Changeset.change(wrong_message, detail: attempt.detail))
 
     assert %{current_revision_id: nil, pending_revision_id: ^revision} = Repo.get!(Fact, id)
     assert Repo.aggregate(Receipt, :count) == 1
 
-    conn = post(fact_proof(delivery, token), path, body)
-    assert %{"status" => "confirmed"} = json_response(conn, 200)
-    refute inspect(conn) =~ token
+    # Historical card values can name arbitrary resources and carry a token
+    # older than the old 24h limit; only the recorded target is ever used.
+    legacy =
+      Map.merge(confirm, %{
+        "token" => "1." <> String.duplicate("0", 64),
+        "fact_id" => Ecto.UUID.generate(),
+        "revision_id" => Ecto.UUID.generate(),
+        "base_revision_id" => Ecto.UUID.generate()
+      })
+
+    assert %{"type" => "success"} = click(socket, message_id, legacy)
+    assert %{current_revision_id: ^revision, pending_revision_id: nil} = Repo.get!(Fact, id)
+    assert Repo.aggregate(Receipt, :count) == 2
   end
 
-  test "competing card callbacks produce a single decision" do
-    port = start_loopback_endpoint()
+  test "legacy callbacks still require an enabled, current target for the same binding",
+       context do
+    socket = start_listener(context)
+    register(:habit)
+    drain()
+    assert_receive {:card, delivery, card}
+    target = Repo.get!(Target, context.target_id)
+    button = action(card)
+    message = message(delivery)
+
+    for invalid <- [enabled: false, current: false, binding_version: 0] do
+      changed = Repo.update!(Ecto.Changeset.change(target, [invalid]))
+      assert %{"type" => "error"} = click(socket, message, button)
+      key = elem(invalid, 0)
+      Repo.update!(Ecto.Changeset.change(changed, [{key, Map.fetch!(target, key)}]))
+    end
+
+    assert Repo.aggregate(Receipt, :count) == 1
+    assert %{"type" => "success"} = click(socket, message, button)
+  end
+
+  test "Fact HTTP actions reject the removed headers without an ActorToken" do
+    id = register(:fact)
+    revision = get_created(:fact).payload["revision_id"]
+
+    auth = fn ->
+      valid_proof(Ecto.UUID.generate())
+      |> put_req_header("x-rinto-fact-card-token", "legacy-token")
+    end
+
+    base = "/api/v1/facts/#{id}"
+
+    for {action, params} <- [
+          {"confirm", %{revision_id: revision, expected_current_revision_id: nil}},
+          {"reject", %{revision_id: revision}},
+          {"explorations", %{revision_id: revision, request_id: "http", question: "Why?"}}
+        ] do
+      assert %{"error" => "unauthorized"} =
+               post(auth.(), base <> "/" <> action, params) |> json_response(401)
+    end
+
+    assert %{"error" => "unauthorized"} =
+             get(auth.(), base <> "/revisions/#{revision}/approval") |> json_response(401)
+
+    assert Repo.aggregate(Receipt, :count) == 1
+  end
+
+  test "competing card callbacks produce a single decision", context do
+    port = start_listener(context)
     id = register(:fact)
     drain()
     assert_receive {:card, delivery, card}
     [confirm, reject, _] = fact_buttons(card)
 
-    feedback =
-      [confirm, reject]
-      |> Task.async_stream(&click(port, message(delivery), &1))
-      |> Enum.map(fn {:ok, toast} -> toast["type"] end)
-      |> Enum.sort()
+    for button <- [confirm, reject],
+        do: ApprovalSidecar.send_click(port, message(delivery), button)
+
+    feedback = Enum.sort(for _ <- 1..2, do: ApprovalSidecar.read(port)["toast"]["type"])
 
     assert feedback == ["success", "warning"]
     assert [%{action: decision}, %{action: "created"}] = Change.list(:fact, id)
@@ -513,21 +547,22 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert Repo.aggregate(Receipt, :count) == 2
   end
 
-  test "an explicitly older card cannot confirm newer content" do
+  test "an explicitly older card cannot confirm newer content", context do
+    socket = start_listener(context)
     id = register(:habit)
     assert %{success: 2} = drain()
-    assert_receive {:card, old, _}
+    assert_receive {:card, old, old_card}
 
     assert {:ok, %{content_seq: 2}} =
              call(All, "habit_update", %{"id" => id, "body" => "new", "expected_content_seq" => 1})
 
     path = "/api/v1/habits/#{id}/confirm"
 
-    assert %{"error" => "knowledge_content_conflict"} =
-             post(valid_proof(old), path, %{expected_content_seq: 1}) |> json_response(409)
+    older = action(old_card)
+    assert %{"type" => "warning"} = click(socket, message(old), older)
 
-    assert %{"error" => "unauthorized"} =
-             post(valid_proof(old), path, %{expected_content_seq: 2}) |> json_response(401)
+    assert %{"type" => "error"} =
+             click(socket, message(old), put_in(older, ["params", "expected_content_seq"], 2))
 
     assert %{success: 2} = drain()
     assert_receive {:card, current, card}
@@ -537,8 +572,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              post(authenticate(build_conn()), path, %{expected_content_seq: 2})
              |> json_response(200)
 
-    assert %{"status" => "already_confirmed"} =
-             post(valid_proof(current), path, %{expected_content_seq: 2}) |> json_response(200)
+    assert %{"type" => "info"} = click(socket, message(current), action(card))
   end
 
   test "an aborted write and a disabled rule cannot produce cards", %{current_actor: agent} do
@@ -643,7 +677,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     |> Enum.map(fn [label, content] -> {label, content} end)
   end
 
-  defp fact_buttons(%{"header" => header, "body" => %{"elements" => elements}} = card) do
+  defp fact_buttons(%{"header" => header, "body" => %{"elements" => elements}}) do
     assert [%{"text" => %{"content" => "待审批"}}] = header["text_tag_list"]
 
     assert {[%{}, %{"text" => %{"text_size" => "heading-2"}} | _],
@@ -675,7 +709,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              } = button
 
       refute Map.has_key?(button, "url")
-      refute inspect(notice_targets(card)) =~ value["token"]
+      assert Map.keys(value) |> Enum.sort() == ~w(action delivery_id kind)
+      assert value["kind"] == "fact_card_action"
       value
     end
   end
@@ -749,16 +784,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     key = :crypto.mac(:hmac, :sha256, @secret, "pmo:feishu:knowledge-approval:v1")
     mac = :crypto.mac(:hmac, :sha256, key, Jason.encode!([delivery, message_id, timestamp]))
     proof(delivery, message_id, timestamp, Base.encode16(mac, case: :lower))
-  end
-
-  defp fact_proof(delivery, token) do
-    timestamp = timestamp()
-    message = message(delivery)
-    key = :crypto.mac(:hmac, :sha256, @secret, "pmo:feishu:fact-card-callback:v1")
-    mac = :crypto.mac(:hmac, :sha256, key, Jason.encode!([delivery, message, timestamp, token]))
-
-    proof(delivery, message, timestamp, Base.encode16(mac, case: :lower))
-    |> put_req_header("x-rinto-fact-card-token", token)
   end
 
   defp proof(delivery, message, timestamp, mac) do

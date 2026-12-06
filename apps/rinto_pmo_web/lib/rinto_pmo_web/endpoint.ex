@@ -55,7 +55,6 @@ defmodule RintoPMOWeb.Endpoint do
 
   plug Plug.RequestId
   plug RintoPMOWeb.Plugs.CredentialIngress
-  plug RintoPMOWeb.Plugs.KnowledgeApprovalCaller, :fact_card_ingress
   plug :instrument_request
 
   plug RintoPMOWeb.Plugs.NotifyRequest

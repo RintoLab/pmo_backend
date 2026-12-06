@@ -15,7 +15,7 @@ defmodule RintoPMO.EventBus.BotChannel do
     with {:ok, bot} <- ready_binding(target_id),
          {:ok, token} <- Tokens.get(bot.id),
          {:ok, bot} <- ready_binding(target_id),
-         {:ok, card} <- KnowledgeCard.render(event, delivery_id, bot) do
+         {:ok, card} <- KnowledgeCard.render(event, delivery_id) do
       case Feishu.send_card(bot, delivery_id, card, token) do
         {:token_invalid, _detail} -> refresh(bot, token)
         {result, _detail} -> outcome(result)

@@ -45,13 +45,8 @@ defmodule RintoPMOWeb.Router do
     delete "/:id", MCPTokenController, :delete
   end
 
-  pipeline :knowledge_approval do
-    plug :accepts, ["json"]
-    plug RintoPMOWeb.Plugs.KnowledgeApprovalCaller
-  end
-
   scope "/api/v1", RintoPMOWeb.V1 do
-    pipe_through :knowledge_approval
+    pipe_through :api
 
     post "/habits/:id/confirm", KnowledgeController, :habit_confirm
     get "/facts/:id/revisions/:revision_id/approval", KnowledgeController, :fact_approval
@@ -59,10 +54,6 @@ defmodule RintoPMOWeb.Router do
     post "/facts/:id/reject", KnowledgeController, :fact_reject
     post "/facts/:id/explorations", KnowledgeController, :fact_request_exploration
     post "/skills/:id/confirm", KnowledgeController, :skill_confirm
-  end
-
-  scope "/api/v1", RintoPMOWeb.V1 do
-    pipe_through :api
 
     # Who the token says you are. This is the whole of "log in": there is no
     # session to establish, so a client resolves its identity once and keeps it.

@@ -2,89 +2,90 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { once } = require("node:events");
-const http = require("node:http");
-const { randomUUID } = require("node:crypto");
-const { dispatcher } = require("../apps/rinto_pmo/priv/notify/approval-listener.cjs");
+const { PassThrough } = require("node:stream");
+const readline = require("node:readline");
+const { bridge } = require("../apps/rinto_pmo/priv/notify/knowledge-approval.cjs");
+const { listen } = require("../apps/rinto_pmo/priv/notify/approval-listener.cjs");
 
-async function fixture(t) {
-  const requests = [];
-  let reply = { status: 200, body: { status: "confirmed" } };
-  const server = http.createServer(async (req, res) => {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    requests.push({ path: req.url, body: JSON.parse(Buffer.concat(chunks)), headers: req.headers });
-    if (reply.waitForTimeout) return;
-    res.writeHead(reply.status, reply.headers || {});
-    res.end(JSON.stringify(reply.body));
-  }).listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const app_id = "fake-app";
-  const port = server.address().port;
-  const sdk = dispatcher({ app_id, secret: "isolated-secret", port });
-  const click = (value, { message = "om_original", app = app_id, tag = "button", event_type = "card.action.trigger" } = {}) =>
-    // Model the authenticated SDK WS transport, not a public JSON callback.
-    sdk.invoke({ schema: "2.0", header: { app_id: app, event_type }, event: {
-      context: { open_message_id: message }, action: { tag, value },
-    } }, { needCheck: false });
-  return { click, requests, respond(value) { reply = value; } };
-}
+const config = { app_id: "fake-app", secret: "isolated-secret", brand: "lark" };
+const value = { kind: "fact_card_action", action: "explorations", delivery_id: "delivery" };
+const payload = (value, form_value) => ({
+  app_id: config.app_id,
+  context: { open_message_id: "om_original" },
+  action: { tag: "button", value, form_value },
+});
+const toast = (content, type = "success") => ({ type, content });
 
-const habit = () => ({ kind: "knowledge_confirm", operation: "habit_confirm", delivery_id: randomUUID(),
-  params: { id: randomUUID(), expected_content_seq: 7 } });
+test("stdin configures the pinned SDK dispatcher and correlates JSON-line replies", async t => {
+  const input = new PassThrough();
+  const lines = readline.createInterface({ input, terminal: false });
+  t.after(() => lines.close());
 
-test("pinned SDK dispatches only card buttons for this bot, original message and legal target", async t => {
-  const { click, requests } = await fixture(t);
-  const value = habit();
-  for (const [v, opts] of [
-    [value, { app: "other-app" }], [value, { tag: "select_static" }],
-    [{ ...value, message_id: "claimed" }, { message: "" }],
-    [{ ...value, operation: "other_action" }], [{ ...value, kind: "other_kind" }],
-    [{ ...value, delivery_id: "invalid" }], [{ ...value, params: { ...value.params, id: "other" } }],
-    [{ ...value, params: { id: value.params.id, expected_content_seq: 0 } }],
-    [{ ...value, params: { ...value.params, extra: true } }],
-    [{ ...value, operation: "fact_confirm", params: { id: value.params.id, revision_id: randomUUID() } }],
-  ]) assert.equal((await click(v, opts)).toast.type, "error");
-  await click(value, { event_type: "im.message.receive_v1" });
-  assert.equal(requests.length, 0);
+  const output = [];
+  let sdk;
+  listen(lines, line => output.push(line), (parsed, dispatcher) => {
+    assert.deepEqual(parsed, config);
+    sdk = dispatcher;
+  });
+  input.write(JSON.stringify(config) + "\n");
+  assert.ok(sdk);
+  const click = ({ app_id, ...event }, event_type = "card.action.trigger") => sdk.invoke({
+    schema: "2.0", header: { app_id, event_type }, event,
+  }, { needCheck: false });
 
-  const id = value.params.id;
-  for (const [operation, route, body] of [
-    ["habit_confirm", "habits", { expected_content_seq: 7 }],
-    ["skill_confirm", "skills", { expected_content_seq: 8 }],
-    ["fact_confirm", "facts", { revision_id: randomUUID(), expected_current_revision_id: null }],
-    ["fact_confirm", "facts", { revision_id: randomUUID(), expected_current_revision_id: randomUUID() }],
-  ]) {
-    const before = requests.length;
-    const result = await click({ ...value, operation, message_id: "ignore-this", params: { id, ...body } });
-    assert.equal(result.toast.type, "success");
-    assert.equal(requests.length, before + 1);
-    const request = requests.at(-1);
-    assert.equal(request.path, `/api/v1/${route}/${id}/confirm`);
-    assert.deepEqual(request.body, body);
-    assert.equal(request.headers["x-rinto-approval-message"], "om_original");
-    assert.equal(request.headers["x-rinto-approval-delivery"], value.delivery_id);
-    assert.match(request.headers["x-rinto-approval-signature"], /^[0-9a-f]{64}$/);
-    assert.equal(request.headers.authorization, undefined);
+  const fact = payload({ ...value, message_id: "self-reported", token: "historical" },
+    { question: "Where?\nWhy?" });
+  for (const event of [
+    { ...fact, app_id: "other-app" },
+    { ...fact, action: { ...fact.action, tag: "select_static" } },
+    { ...fact, context: {} },
+  ]) assert.equal((await click(event)).toast.type, "error");
+  await click(fact, "im.message.receive_v1");
+  assert.equal(output.length, 0);
+
+  const oldCard = payload({ kind: "knowledge_confirm", operation: "habit_confirm",
+    delivery_id: "habit-delivery", params: { id: "habit", expected_content_seq: 7 } });
+  const first = click(fact);
+  const second = click(oldCard);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(output.length, 2);
+  for (const line of output) {
+    assert.equal(line.split("\n").length, 2);
+    assert.doesNotMatch(line, /isolated-secret/);
   }
+  const [a, b] = output.map(JSON.parse);
+  assert.notEqual(a.id, b.id);
+  assert.deepEqual(a, {
+    id: a.id, message_id: "om_original", value: fact.action.value, form_value: fact.action.form_value,
+  });
+  assert.deepEqual(b, {
+    id: b.id, message_id: "om_original", value: oldCard.action.value, form_value: null,
+  });
+
+  input.write("not-json\n");
+  input.write(JSON.stringify({ id: "not-pending", toast: toast("do not use") }) + "\n");
+  input.write(JSON.stringify({ id: b.id, toast: toast("second", "info") }) + "\n");
+  input.write(JSON.stringify({ id: a.id, toast: toast("first") }) + "\n");
+  assert.deepEqual(await first, { toast: toast("first") });
+  assert.deepEqual(await second, { toast: toast("second", "info") });
 });
 
-test("REST failures, stale versions and unrecognised results never imply approval or echo details", async t => {
-  const { click, requests, respond } = await fixture(t);
-  const value = habit();
-  for (const [status, bodyStatus, type] of [[409, null, "warning"], [403, null, "error"],
-    [200, "already_confirmed", "info"], [200, "other", "warning"], [503, null, "warning"], [307, null, "warning"]]) {
-    respond({ status, body: { status: bodyStatus, message: "private-detail" }, headers: { location: "/unexpected" } });
-    const before = requests.length;
-    const result = await click(value);
-    assert.equal(requests.length, before + 1); // no follow, retry or lookup of a newer version
-    assert.equal(result.toast.type, type);
-    assert.doesNotMatch(JSON.stringify(result), /private-detail|isolated-secret/);
-  }
-  respond({ waitForTimeout: true });
-  const before = requests.length;
-  const { toast } = await click(value);
-  assert.equal(requests.length, before + 1);
-  assert.match(toast.content, /未取得确认结果/);
+test("a missing reply is ambiguous, is not retried, and late replies cannot settle another click", async () => {
+  const output = [];
+  const sidecar = bridge(config.app_id, line => output.push(JSON.parse(line)), 25);
+  const result = await sidecar.handle(payload(value));
+  assert.equal(result.toast.type, "warning");
+  assert.match(result.toast.content, /未取得确认结果/);
+  assert.equal(output.length, 1);
+
+  const next = sidecar.handle(payload(value));
+  sidecar.reply(JSON.stringify({ id: output[0].id, toast: toast("too late") }));
+  sidecar.reply(JSON.stringify({ id: output[1].id, toast: toast("fresh") }));
+  assert.deepEqual(await next, { toast: toast("fresh") });
+});
+
+test("oversized callbacks never write protocol fragments", () => {
+  const sidecar = bridge(config.app_id, () => assert.fail("unexpected write"));
+  assert.equal(sidecar.handle(payload(value, { question: "x".repeat(65536) })).toast.type, "error");
 });

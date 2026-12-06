@@ -18,8 +18,7 @@ defmodule RintoPMO.Release do
   service when it fails.
   """
 
-  alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Bot, CredentialMigration}
+  alias RintoPMO.Notify.CredentialMigration
   alias RintoPMO.PromptShortcuts.Presets
 
   @app :rinto_pmo
@@ -126,46 +125,6 @@ defmodule RintoPMO.Release do
 
       {:error, reason} ->
         raise "Feishu credential conversion aborted: #{reason}"
-    end
-  end
-
-  @doc """
-  Runs a foreground card-click consumer for one ready bot, next to its PMO
-  endpoint. Only the bot UUID goes on the command line; see KNOWLEDGE_LIBRARY.md.
-  """
-  @spec listen_for_knowledge_approvals(String.t()) :: no_return()
-  def listen_for_knowledge_approvals(bot_id) do
-    load_app()
-
-    {:ok, config, _apps} =
-      Ecto.Migrator.with_repo(RintoPMO.Repo, fn _repo ->
-        with {:ok, %{state: "ready", challenge_id: nil} = bot} <- Notify.bot(bot_id),
-             {:ok, secret} <- Bot.credential(bot) do
-          %{app_id: bot.app_id, brand: bot.brand, secret: secret}
-        else
-          _ -> raise "Approval listener requires a ready, bound bot"
-        end
-      end)
-
-    script = Application.app_dir(:rinto_pmo, "priv/notify/approval-listener.cjs")
-    node = System.find_executable("node") || raise "Approval listener requires Node.js"
-
-    port =
-      Port.open({:spawn_executable, node}, [:binary, :exit_status, {:line, 128}, args: [script]])
-
-    http_port = System.get_env("PORT", "4000") |> String.to_integer()
-    Port.command(port, Jason.encode!(Map.put(config, :port, http_port)) <> "\n")
-    await_approval_listener(port)
-  end
-
-  defp await_approval_listener(port) do
-    receive do
-      {^port, {:data, {:eol, "ready"}}} ->
-        IO.puts("Feishu approval listener ready")
-        await_approval_listener(port)
-
-      {^port, {:exit_status, _}} ->
-        raise "Feishu approval listener disconnected"
     end
   end
 

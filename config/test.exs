@@ -19,6 +19,7 @@ config :rinto_pmo, RintoPMO.Repo,
 config :rinto_pmo, RintoPMO.Actors, token: "test-actor-token"
 config :rinto_pmo, :reference_origin, URI.parse("https://pmo.example.test:8443")
 config :rinto_pmo, RintoPMO.MulticaChat.AgentSync, false
+config :rinto_pmo, RintoPMO.Notify.ApprovalListeners, false
 
 config :rinto_pmo, :ai, token: "test-ai-token"
 config :rinto_pmo, :ai_req_options, plug: {Req.Test, RintoPMO.AI}, retry: false
