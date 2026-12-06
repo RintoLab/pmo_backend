@@ -144,14 +144,22 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     [one, two] = Enum.sort_by([one, two], & &1.id)
     a = rule(ctx, "A", "/ok", scope: :project, project_id: one.project_id)
     b = rule(ctx, "B", "/ok", scope: :project, project_id: two.project_id)
-    first = propose(one, :title, "New title one")
     second = propose(two, :title, "New title two")
-    {:ok, _} = Documents.stage_proposal(one, first.id, true)
+    alias RintoPMO.Documents.WorkingCopies
 
-    assert {:ok, _} = Documents.formalize_document(one)
+    assert {:ok, formal} = Documents.formalize_document(one)
+
+    assert {:ok, _} =
+             WorkingCopies.save(formal, ctx.current_actor, %{
+               "base_revision_id" => one.latest_revision.id,
+               "version" => 0,
+               "title" => "New title one"
+             })
+
+    assert {:ok, %{proposals: [%{"id" => first_id}]}} = WorkingCopies.review(formal)
     assert Repo.aggregate(Delivery, :count) == 0
 
-    first_entry = {one, publish_attrs(ctx, one, [first.id])}
+    first_entry = {one, Map.put(publish_attrs(ctx, one, [first_id]), :working_changes, true)}
     second_attrs = publish_attrs(ctx, two, [second.id])
     second_stale = {two, %{second_attrs | base_revision_id: UUIDv7.generate()}}
 
@@ -174,7 +182,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
     assert {id_a, id_b} == {a.id, b.id}
 
-    current = Documents.get_document!(one.id)
+    current = Documents.get_document!(two.id)
     same = propose(current, :title, "Written directly")
 
     assert {:ok, revision} =
@@ -186,7 +194,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     current = %{current | latest_revision: revision}
 
     assert {:ok, %{result: :already_applied, accepted: []}} =
-             Documents.commit_proposals(one, publish_attrs(ctx, current, [same.id]))
+             Documents.commit_proposals(two, publish_attrs(ctx, current, [same.id]))
 
     assert Repo.aggregate(Delivery, :count) == 2
     assert %{success: 0} = Oban.drain_queue(queue: :publish_webhooks)

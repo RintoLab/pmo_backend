@@ -3895,7 +3895,8 @@ paths:
     post:
       tags: [Documents]
       operationId: createDocumentRevision
-      summary: Create a revision by applying block operations
+      summary: Publish a draft revision by applying block operations
+      description: Draft only. Requires the exact base read by the caller. Formal documents use working copies.
       requestBody:
         $ref: "#/components/requestBodies/DocumentRevisionCreate"
       responses:
@@ -3908,7 +3909,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The base revision is stale
+          description: The base revision is stale, a working copy is required, or the document is read-only.
           content:
             application/json:
               schema:
@@ -3936,6 +3937,164 @@ paths:
                 $ref: "#/components/schemas/DocumentRevisionResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+  /documents/{document_id}/working-copy:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+    get:
+      tags: [Documents]
+      operationId: getDocumentWorkingCopy
+      summary: Read the caller's formal working copy
+      responses:
+        "200":
+          description: Complete body and version. An unsaved copy has null ID and version 0.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingCopyResponse"
+        "409":
+          description: The requested base, working version, state or proposal is no longer current.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+    put:
+      tags: [Documents]
+      operationId: saveDocumentWorkingCopy
+      summary: Save edits to the caller's formal working copy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkingCopyInput"
+      responses:
+        "200":
+          description: Saved body without a published revision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingCopyResponse"
+        "409":
+          description: The requested base, working version, state or proposal is no longer current.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /documents/{document_id}/working-changes:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+    get:
+      tags: [Proposals]
+      operationId: listDocumentWorkingChanges
+      summary: Calculate current net changes and conflicts
+      responses:
+        "200":
+          description: Review against a single published base
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WorkingChange"
+                  meta:
+                    type: object
+                    required: [current_revision_id]
+                    properties:
+                      current_revision_id: {type: string, format: uuid}
+        "409":
+          description: The requested base, working version, state or proposal is no longer current.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /documents/{document_id}/working-changes/{proposal_id}:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - name: proposal_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Proposals]
+      operationId: getDocumentWorkingChange
+      summary: Read a provisional diff or its durable snapshot
+      responses:
+        "200":
+          description: The original diff and any publication or capture metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingChangeResponse"
+        "409":
+          description: The requested base, working version, state or proposal is no longer current.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /documents/{document_id}/working-changes/{proposal_id}/pin:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - name: proposal_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Proposals]
+      operationId: pinDocumentWorkingChange
+      summary: Persist the original diff and return its canonical citation URI
+      responses:
+        "200":
+          description: Pinned individual diff with URI. Retrying does not change it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingChangeResponse"
+        "409":
+          description: The requested base, working version, state or proposal is no longer current.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  /documents/{document_id}/working-changes/commit:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+    post:
+      tags: [Proposals]
+      operationId: publishDocumentWorkingChanges
+      summary: Owner-only publication of exactly the selected changes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommitInput"
+      responses:
+        "201":
+          description: Published revision. Unselected work is rebased onto this revision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicationResponse"
+        "403":
+          description: Only the installation owner may publish a formal working change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "409":
+          description: The requested base, working version, state or proposal is no longer current.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
   /documents/{document_id}/annotations:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -3979,7 +4138,8 @@ paths:
     post:
       tags: [Annotations]
       operationId: createAnnotation
-      summary: Create an annotation
+      summary: Create an annotation on a revision or individual diff
+      description: Use revision_id for whole-body or block discussions, or proposal_id to pin and discuss one diff. Omit both only for legacy clients.
       requestBody:
         $ref: "#/components/requestBodies/AnnotationCreate"
       responses:
@@ -3991,6 +4151,12 @@ paths:
                 $ref: "#/components/schemas/AnnotationResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The unpinned proposal ID expired; refresh the review.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "422":
           $ref: "#/components/responses/ValidationError"
   /documents/{document_id}/annotations/{id}:
@@ -4198,7 +4364,7 @@ paths:
     post:
       tags: [Proposals]
       operationId: commitDocument
-      summary: Publish the named proposals as a revision
+      summary: Publish legacy proposals on a draft document
       description: >
         One call, three things, one transaction: the revision is written, the
         annotations named in `confirm_annotation_ids` are confirmed against it,
@@ -4390,18 +4556,20 @@ paths:
     get:
       tags: [Proposals]
       operationId: getProposal
-      summary: Get one proposal, with what it still means
+      summary: Read a legacy proposal or individually pinned working change
       description: >
-        Readable whatever became of it. A proposal that was accepted, rejected
-        or superseded still opens, still holds the text it was written with, and
-        is still what every message citing its id points at.
+        Existing legacy proposal links remain readable. New pinned links use
+        the same path and retain the original single change. For refresh
+        errors on unpinned IDs use the working-changes endpoint.
       responses:
         "200":
-          description: Proposal
+          description: Legacy proposal or working change
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BlockProposalResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/BlockProposalResponse"
+                  - $ref: "#/components/schemas/WorkingChangeResponse"
         "404":
           $ref: "#/components/responses/NotFound"
     patch:
@@ -10022,6 +10190,98 @@ components:
               description: The shape of `POST /documents/{document_id}/tasks/sync`.
           additionalProperties: false
       additionalProperties: false
+    WorkingCopyInput:
+      type: object
+      required: [base_revision_id, version]
+      properties:
+        base_revision_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 0}
+        title: {type: string, minLength: 1}
+        block_ops:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentBlockOperation"
+        resolve_pending_ids:
+          type: array
+          description: Pending items the caller has explicitly handled.
+          items: {type: string, format: uuid}
+    WorkingCopyResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, document_id, base_revision_id, actor_id, version, title, blocks, pending]
+          properties:
+            id: {type: string, format: uuid, nullable: true}
+            document_id: {type: string, format: uuid}
+            base_revision_id: {type: string, format: uuid}
+            actor_id: {type: string, format: uuid}
+            version: {type: integer, minimum: 0}
+            title: {type: string}
+            blocks:
+              type: array
+              items:
+                type: object
+                required: [block_id, actor_id, content]
+                properties:
+                  block_id: {type: string, format: uuid}
+                  actor_id: {type: string, format: uuid}
+                  content: {type: string}
+            pending:
+              type: array
+              items:
+                type: object
+                required: [id, base_revision_id, reason, operation, block_id, before, after]
+                properties:
+                  id: {type: string, format: uuid}
+                  base_revision_id: {type: string, format: uuid}
+                  reason: {type: string}
+                  operation: {type: string}
+                  block_id: {type: string, format: uuid, nullable: true}
+                  before: {type: string, nullable: true}
+                  after: {type: string, nullable: true}
+    WorkingChangeResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/WorkingChange"
+    WorkingChange:
+      type: object
+      required: [id, document_id, base_revision_id, actor_id, operation, block_id, before, after, computed_at, captured_at, published_revision_id]
+      properties:
+        id: {type: string, format: uuid}
+        document_id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        operation: {type: string, enum: [title, update, delete, insert, move]}
+        block_id: {type: string, format: uuid, nullable: true}
+        before: {type: string, nullable: true}
+        after: {type: string, nullable: true}
+        before_after_block_id: {type: string, format: uuid, nullable: true}
+        after_block_id: {type: string, format: uuid, nullable: true}
+        anchors:
+          type: array
+          items: {type: string, format: uuid, nullable: true}
+        gap_ordinal: {type: integer, minimum: 0}
+        computed_at: {type: string, format: date-time}
+        captured_at: {type: string, format: date-time, nullable: true}
+        published_revision_id: {type: string, format: uuid, nullable: true}
+        conflicting_proposal_ids:
+          type: array
+          items: {type: string, format: uuid}
+        uri:
+          type: string
+          description: Durable citation URI, returned by pin.
+    AnnotationSelection:
+      type: object
+      nullable: true
+      required: [start, end]
+      description: Nonempty half-open range of UTF-8 bytes in the named block or diff side.
+      properties:
+        start: {type: integer, minimum: 0}
+        end: {type: integer, minimum: 1}
     AnnotationSummary:
       type: object
       required:
@@ -10032,6 +10292,10 @@ components:
           block_id,
           block_text,
           selected_text,
+          revision_id,
+          proposal_id,
+          side,
+          selection,
           content,
           confirmed_at,
           confirmed_by_revision_id,
@@ -10059,7 +10323,12 @@ components:
         selected_text:
           type: string
           nullable: true
-          description: Selected text snapshot without positional offsets.
+          description: Selected text snapshot. For versioned discussions it is captured from the selection range.
+        revision_id: {type: string, format: uuid, nullable: true}
+        proposal_id: {type: string, format: uuid, nullable: true}
+        side: {type: string, enum: [before, after], nullable: true}
+        selection:
+          $ref: "#/components/schemas/AnnotationSelection"
         content:
           type: string
           description: Opening opinion for the annotation thread.
@@ -10114,6 +10383,11 @@ components:
       type: object
       required: [content]
       properties:
+        revision_id: {type: string, format: uuid, nullable: true}
+        proposal_id: {type: string, format: uuid, nullable: true}
+        side: {type: string, enum: [before, after], nullable: true}
+        selection:
+          $ref: "#/components/schemas/AnnotationSelection"
         actor_id:
           type: string
           format: uuid
@@ -10124,12 +10398,10 @@ components:
           format: uuid
           nullable: true
           description: >
-            The block this note is about. Resolved against the document as it
-            stands: a block that is not there -- gone since the caller read it,
-            or never there at all -- leaves the note **unanchored** rather than
-            refusing it, because the text still says what it is about. The
-            response carries where it actually landed, which is the only way a
-            caller learns its id was wrong.
+            The block this note is about. With revision_id it must be in
+            that exact revision. With proposal_id the block is inferred
+            from the snapshot. Legacy clients that omit both targets still
+            degrade unknown block IDs to unanchored notes.
 
 
             Omit it for a note about the document as a whole. That is an
@@ -10138,11 +10410,9 @@ components:
           type: string
           nullable: true
           description: >
-            The block's text as it read when the note was written. Filled in
-            from the block when omitted, and never overwritten when supplied: a
-            client that captured it as somebody highlighted a phrase holds the
-            snapshot that matches its `selected_text`, and replacing it would
-            leave the two describing different revisions.
+            Legacy client-supplied snapshot. For a named revision or proposal
+            the server reads the block text and selected text from the
+            immutable target instead.
         selected_text:
           type: string
           nullable: true
@@ -10934,6 +11204,11 @@ components:
       - image_too_large
       - unsupported_image
       - stale_document
+      - working_copy_conflict
+      - working_copy_required
+      - proposal_expired
+      - document_read_only
+      - human_publication_required
       - stale_review_document
       - review_archived
       - task_already_claimed

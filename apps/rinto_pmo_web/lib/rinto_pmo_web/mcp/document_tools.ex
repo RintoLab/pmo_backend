@@ -15,9 +15,11 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.Scope
+  alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.References
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Caller
+  alias RintoPMOWeb.MCP.DocumentEditTools
   alias RintoPMOWeb.MCP.Params
   alias RintoPMOWeb.MCP.Reply
   alias RintoPMOWeb.MCP.Schema
@@ -217,7 +219,19 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             %{
               "document_id" => @document_id,
               "body" => Schema.string("The note"),
-              "block_id" => Schema.uuid("The block to pin it to")
+              "revision_id" => Schema.uuid("Published revision you read; omit for a proposal"),
+              "block_id" => Schema.uuid("Optional block in the named revision"),
+              "proposal_id" =>
+                Schema.uuid("Individual diff to pin and discuss, instead of revision_id"),
+              "side" => Schema.enum("Optional side of a diff", ~w(before after)),
+              "selection" =>
+                Schema.object(
+                  %{
+                    "start" => Schema.integer("Inclusive UTF-8 byte offset", minimum: 0),
+                    "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1)
+                  },
+                  ~w(start end)
+                )
             },
             ["document_id", "body"]
           )
@@ -244,7 +258,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         input_schema: Schema.object(%{"document_id" => @document_id}, ["document_id"]),
         annotations: Tool.read_only()
       )
-    ]
+    ] ++ DocumentEditTools.tools()
   end
 
   @doc false
@@ -368,10 +382,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   @doc false
   def doc_proposal(%{"document_id" => id, "proposal_id" => proposal_id}, _ctx) do
     Reply.run(fn ->
-      with {:ok, proposal_id} <- cast_uuid(proposal_id, "proposal_id"),
-           {:ok, detail} <- review_proposal(id, proposal_id) do
-        %{"data" => data} = Reply.as_json(BlockProposalJSON.show(%{detail: detail}))
-        {:ok, data}
+      with {:ok, proposal_id} <- cast_uuid(proposal_id, "proposal_id") do
+        review_proposal(id, proposal_id)
       end
     end)
   end
@@ -381,8 +393,15 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
     with {:ok, review} <- documents().review_proposals(document, %{id: proposal_id}) do
       case review.proposals do
-        [detail] -> {:ok, detail}
-        [] -> Reply.error(:not_found, %{proposal_id: ["does not exist on this document"]})
+        [detail] ->
+          %{"data" => data} = Reply.as_json(BlockProposalJSON.show(%{detail: detail}))
+          {:ok, data}
+
+        [] when document.status == :draft ->
+          {:error, :not_found, %{proposal_id: proposal_id}}
+
+        [] ->
+          WorkingCopies.show(document, proposal_id)
       end
     end
   end
@@ -447,7 +466,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
     attrs =
       attribution
-      |> Map.merge(Map.take(args, ["block_id"]))
+      |> Map.merge(Map.take(args, ~w(block_id revision_id proposal_id side selection)))
       |> Map.put("content", args["body"])
 
     annotations_module().create_annotation(document, attrs)

@@ -26,6 +26,7 @@ defmodule RintoPMO.Application do
           {Phoenix.PubSub, name: RintoPMO.PubSub},
           RintoPMO.MulticaChat.Realtime,
           RintoPMO.Documents.Session.Supervisor,
+          RintoPMO.Documents.ChangeCache,
           # The dependency edges, held in memory so the cycle check never queries.
           # After the Repo, because it loads from it on start.
           RintoPMO.Tasks.DependencyGraph

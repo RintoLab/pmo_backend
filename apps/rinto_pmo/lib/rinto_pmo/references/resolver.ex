@@ -345,22 +345,25 @@ defmodule RintoPMO.References.Resolver do
   end
 
   defp load("proposal", ids) do
-    BlockProposal
-    |> join(:inner, [proposal], revision in subquery(Revisions.latest()),
-      on: revision.document_id == proposal.document_id
-    )
-    |> where([proposal], proposal.id in ^ids)
-    |> select([proposal, revision], {proposal, revision.title})
+    legacy = load_legacy_proposals(ids)
+
+    RintoPMO.Documents.ChangeSnapshot
+    |> join(:inner, [snapshot], revision in assoc(snapshot, :base_revision))
+    |> where([snapshot], snapshot.id in ^ids)
+    |> select([snapshot, revision], {snapshot, revision.title})
     |> Repo.all()
-    |> Map.new(fn {proposal, document_title} ->
-      {proposal.id,
-       projection(%{
-         title: document_title,
-         subtitle: to_string(proposal.status),
-         excerpt: excerpt(proposal.content),
-         document_id: proposal.document_id,
-         document_title: document_title
-       })}
+    |> Enum.reduce(legacy, fn {snapshot, title}, targets ->
+      Map.put(
+        targets,
+        snapshot.id,
+        projection(%{
+          title: title,
+          subtitle: if(snapshot.published_revision_id, do: "accepted", else: "snapshot"),
+          excerpt: excerpt(snapshot.change["after"] || snapshot.change["before"]),
+          document_id: snapshot.document_id,
+          document_title: title
+        })
+      )
     end)
   end
 
@@ -402,6 +405,26 @@ defmodule RintoPMO.References.Resolver do
     |> Map.new(fn attachment ->
       {AttachmentKey.from_record(attachment),
        projection(%{title: attachment.filename, subtitle: attachment.mime_type})}
+    end)
+  end
+
+  defp load_legacy_proposals(ids) do
+    BlockProposal
+    |> join(:inner, [proposal], revision in subquery(Revisions.latest()),
+      on: revision.document_id == proposal.document_id
+    )
+    |> where([proposal], proposal.id in ^ids)
+    |> select([proposal, revision], {proposal, revision.title})
+    |> Repo.all()
+    |> Map.new(fn {proposal, document_title} ->
+      {proposal.id,
+       projection(%{
+         title: document_title,
+         subtitle: to_string(proposal.status),
+         excerpt: excerpt(proposal.content),
+         document_id: proposal.document_id,
+         document_title: document_title
+       })}
     end)
   end
 

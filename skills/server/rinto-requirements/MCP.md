@@ -28,7 +28,7 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 从 `requirement_show` 的 documents 中取 ID，再用 `doc_show` 读完整正文。`doc_list` 传 `requirement_id`、可选 `kind` 筛选。父子需求文档不会自动合并，所需约束要显式读取。同类型允许多篇，按范围选择而非只取第一篇。
 
-`doc_create` 传 `requirement_id`、`kind`、`title`、`body`；项目由需求推导，不另传项目。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档走 `doc_propose` 和人工审阅；详细规则读 `guide` 的 rinto-document-authoring，不用需求描述编辑绕过审阅。
+`doc_create` 传 `requirement_id`、`kind`、`title`、`body`；项目由需求推导，不另传项目。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档按状态走 `doc_publish_draft` 或 `doc_save_working_copy`；详细规则读 `guide` 的 rinto-document-authoring，不用需求描述编辑绕过审阅。
 
 ## 状态、估值与整项交验
 

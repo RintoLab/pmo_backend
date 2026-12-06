@@ -31,6 +31,7 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.ProposalPlan
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
+  alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.EventBus
   alias RintoPMO.Links
   alias RintoPMO.PublishWebhooks
@@ -365,16 +366,43 @@ defmodule RintoPMO.Documents do
 
   defp insert_new_revision(%Document{} = document, attrs) do
     Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR UPDATE")
-        |> repo.one!()
+      {current, parent} = locked_head(repo, document, "FOR UPDATE")
 
-      parent = latest_revision!(repo, locked_document, preload_blocks?: true)
-      insert_revision(repo, locked_document, parent, attrs)
+      with :ok <- require_draft(current),
+           :ok <- check_base(parent, attrs) do
+        insert_revision(repo, current, parent, attrs)
+      end
     end)
   end
+
+  @doc false
+  def locked_head(repo, document, mode) do
+    query = from d in Document, where: d.id == ^document.id
+
+    locked =
+      case mode do
+        "FOR SHARE" -> lock(query, "FOR SHARE")
+        "FOR UPDATE" -> lock(query, "FOR UPDATE")
+      end
+
+    current = repo.one!(locked)
+    {current, latest_revision!(repo, current, preload_blocks?: true)}
+  end
+
+  @doc false
+  def check_base(parent, attrs) do
+    case UUIDv7.cast(attr(attrs, :base_revision_id, nil)) do
+      {:ok, id} -> ensure_current(parent, id)
+      :error -> {:error, {:base_revision_required, %{}}}
+    end
+  end
+
+  defp require_draft(%Document{archived_at: nil, status: :draft}), do: :ok
+
+  defp require_draft(%Document{archived_at: nil, status: :formal}),
+    do: {:error, {:working_copy_required, %{}}}
+
+  defp require_draft(%Document{}), do: {:error, {:document_read_only, %{}}}
 
   @doc """
   Lists a document's proposals, newest first.
@@ -509,7 +537,8 @@ defmodule RintoPMO.Documents do
         |> lock("FOR UPDATE")
         |> repo.one!()
 
-      with {:ok, author_id} <- proposal_author(attrs),
+      with :ok <- require_draft(locked_document),
+           {:ok, author_id} <- proposal_author(attrs),
            {:ok, base} <- fetch_base_revision(repo, locked_document, attrs),
            :ok <-
              Guard.bind_and_check(
@@ -1591,7 +1620,72 @@ defmodule RintoPMO.Documents do
 
   # Publishing
 
-  defp commit_within(repo, %Document{} = document, attrs) do
+  defp commit_within(repo, document, attrs) do
+    if attr(attrs, :working_changes, false) do
+      commit_working_changes(repo, document, attrs)
+    else
+      commit_legacy(repo, document, attrs)
+    end
+  end
+
+  defp commit_working_changes(repo, document, attrs) do
+    {current, parent} = locked_head(repo, document, "FOR UPDATE")
+
+    with :ok <- require_owner(repo, attr(attrs, :actor_id, nil)),
+         :ok <- WorkingCopies.require_formal(current),
+         :ok <- check_base(parent, attrs),
+         {:ok, ids} <- selected_ids(attrs),
+         {:ok, plan} <- WorkingCopies.plan(repo, current, parent, ids) do
+      publish_working_changes(repo, current, parent, attrs, plan)
+    end
+  end
+
+  defp require_owner(repo, actor_id) do
+    case repo.get_by(RintoPMO.Actors.Actor, source: :human, enabled: true) do
+      %{id: ^actor_id} -> :ok
+      _ -> {:error, {:human_publication_required, %{}}}
+    end
+  end
+
+  defp publish_working_changes(repo, document, parent, attrs, {selected, body}) do
+    selected_ids = Enum.map(selected, & &1.id)
+
+    revision =
+      %DocumentRevision{
+        id: next_revision_id(parent),
+        document_id: document.id,
+        parent_id: parent.id
+      }
+      |> DocumentRevision.next_changeset(parent, %{
+        base_revision_id: parent.id,
+        title: body["title"],
+        change_summary: Web.normalize(attr(attrs, :change_summary, nil))
+      })
+
+    entries =
+      Enum.map(body["blocks"], fn block ->
+        %{block_id: block["block_id"], actor_id: block["actor_id"], content: block["content"]}
+      end)
+
+    with {:ok, revision} <- bind_and_insert_revision(repo, parent, revision, entries, attrs),
+         :ok <- WorkingCopies.finish_publication(repo, document, parent, revision, selected),
+         :ok <- confirm_annotations(document, revision, attrs),
+         :ok <- PublishWebhooks.enqueue_publication(repo, document, revision, selected_ids),
+         :ok <- record_publication(document, revision, "published") do
+      {:ok,
+       %{
+         result: :published,
+         revision: revision,
+         current_revision_id: revision.id,
+         document_id: document.id,
+         accepted: selected_ids,
+         superseded: [],
+         already_applied: []
+       }}
+    end
+  end
+
+  defp commit_legacy(repo, %Document{} = document, attrs) do
     locked_document =
       Document
       |> where([candidate], candidate.id == ^document.id)
@@ -1601,7 +1695,8 @@ defmodule RintoPMO.Documents do
     parent = latest_revision!(repo, locked_document, preload_blocks?: true)
     current = ProposalPlan.snapshot(parent)
 
-    with :ok <- ensure_current(parent, attr(attrs, :base_revision_id, nil)),
+    with :ok <- require_draft(locked_document),
+         :ok <- ensure_current(parent, attr(attrs, :base_revision_id, nil)),
          {:ok, ids} <- selected_ids(attrs),
          {:ok, selected} <- fetch_selected(repo, locked_document, ids),
          :ok <- ensure_all_live(selected),

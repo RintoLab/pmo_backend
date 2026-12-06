@@ -17,7 +17,7 @@ defmodule RintoPMOWeb.FallbackControllerTest do
 
     assert json_response(conn, 409) == %{
              "error" => "stale_document",
-             "message" => "The document has changed since the provided base revision.",
+             "message" => "Read the current revision and rebase your changes before retrying.",
              "details" => %{
                "base_version" => 2,
                "current_version" => 3,

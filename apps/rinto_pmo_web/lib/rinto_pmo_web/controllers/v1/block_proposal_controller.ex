@@ -19,6 +19,7 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
 
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.ProposalFilter
@@ -38,8 +39,11 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
     with {:ok, id} <- cast_id(id, "id"),
          {:ok, review} <- documents_context().review_proposals(document, %{id: id}) do
       case review.proposals do
-        [detail] -> render(conn, :show, detail: detail)
-        [] -> {:error, :not_found}
+        [detail] ->
+          render(conn, :show, detail: detail)
+
+        [] ->
+          render_snapshot(conn, document, id)
       end
     end
   end
@@ -199,6 +203,13 @@ defmodule RintoPMOWeb.V1.BlockProposalController do
     document = get_document!(document_id)
 
     render(conn, :contentions, contentions: documents_context().contentions(document))
+  end
+
+  defp render_snapshot(conn, document, id) do
+    case WorkingCopies.show(document, id) do
+      {:ok, snapshot} -> json(conn, %{data: snapshot})
+      {:error, :proposal_expired, _} -> {:error, :not_found}
+    end
   end
 
   defp cast_id(value, key) do

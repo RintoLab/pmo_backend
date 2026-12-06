@@ -18,6 +18,10 @@ defmodule RintoPMOWeb.V1.AnnotationJSON do
       block_id: annotation.block_id,
       block_text: annotation.block_text,
       selected_text: annotation.selected_text,
+      revision_id: annotation.revision_id,
+      proposal_id: annotation.change_snapshot_id,
+      side: annotation.side,
+      selection: annotation.selection,
       content: annotation.content,
       # Null is "nobody has said this is over". There is no third value and no
       # derived one: what a person has not got to yet is not something the

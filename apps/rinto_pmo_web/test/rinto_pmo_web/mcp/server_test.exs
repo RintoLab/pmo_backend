@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(names) == 120
+      assert length(names) == 127
 
       assert Enum.filter(names, &String.starts_with?(&1, ["attachment-", "attachment_"])) ==
                ~w(attachment-get_download_url attachment-prepare_upload)
@@ -93,7 +93,9 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert guide =~ "# 在 MCP 中写文档"
       assert guide =~ "`doc_create`"
       refute guide =~ "`topic_create`"
-      assert guide =~ "你写，人审"
+      assert guide =~ "`doc_publish_draft`"
+      assert guide =~ "`doc_save_working_copy`"
+      assert guide =~ "只有安装所有者可明确选择改动并发版"
       refute guide =~ "rinto-pmo "
     end
 

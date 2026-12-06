@@ -87,7 +87,12 @@ defmodule RintoPMOWeb.ErrorJSON do
     unsupported_image: {415, "The file is not an image format that can be sent to a model."},
     task_sync_conflict:
       {409, "Task synchronization conflicts with existing work. No tasks were changed."},
-    stale_document: {409, "The document has changed since the provided base revision."},
+    stale_document: {409, "Read the current revision and rebase your changes before retrying."},
+    working_copy_conflict: {409, "Read your current working copy before saving again."},
+    working_copy_required: {409, "Edit your working copy and publish only selected changes."},
+    proposal_expired: {409, "This proposal has changed or expired. Refresh the review."},
+    document_read_only: {409, "This document cannot be edited in its current state."},
+    human_publication_required: {403, "Only the installation owner can publish formal changes."},
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},

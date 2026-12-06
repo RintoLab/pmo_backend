@@ -55,8 +55,17 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {415, "The file is not an image format that can be sent to a model.",
        %{supported: ["image/png", "image/jpeg"]}},
     stale_document:
-      {409, "The document has changed since the provided base revision.",
+      {409, "Read the current revision and rebase your changes before retrying.",
        %{base_version: 2, current_version: 3, diff: []}},
+    working_copy_conflict:
+      {409, "Read your current working copy before saving again.", %{current_version: 2}},
+    working_copy_required:
+      {409, "Edit your working copy and publish only selected changes.", %{}},
+    proposal_expired:
+      {409, "This proposal has changed or expired. Refresh the review.", %{proposal_id: "old-id"}},
+    document_read_only: {409, "This document cannot be edited in its current state.", %{}},
+    human_publication_required:
+      {403, "Only the installation owner can publish formal changes.", %{}},
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again.", %{}},
     review_archived: {409, "The workset is archived. Restore it before making changes.", %{}},

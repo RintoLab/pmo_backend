@@ -43,6 +43,10 @@ defmodule RintoPMO.Annotations.Annotation do
     field :block_id, UUIDv7
     field :block_text, :string
     field :selected_text, :string
+    field :side, :string
+    field :selection, :map
+    belongs_to :revision, DocumentRevision
+    belongs_to :change_snapshot, RintoPMO.Documents.ChangeSnapshot
     field :content, :string
     field :confirmed_at, :utc_datetime_usec
 
@@ -80,8 +84,13 @@ defmodule RintoPMO.Annotations.Annotation do
 
   @doc false
   def update_changeset(%__MODULE__{} = annotation, attrs) do
+    fields =
+      if annotation.revision_id || annotation.change_snapshot_id,
+        do: [:content],
+        else: [:content, :block_id, :block_text, :selected_text]
+
     annotation
-    |> cast(attrs, [:content, :block_id, :block_text, :selected_text])
+    |> cast(attrs, fields)
     |> validate_content()
     |> Embeddings.invalidate([:content])
   end

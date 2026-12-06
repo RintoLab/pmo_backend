@@ -25,7 +25,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     review_document_list review_document_show review_document_create review_document_update
     review_document_revisions review_document_revision
     task_list task_show task_stats
-    doc_list doc_show doc_backlinks doc_annotations doc_annotation
+    doc_list doc_show doc_backlinks doc_annotations doc_annotation doc_revisions doc_revision
     reference_resolve reference_read
     search schedule
     habit_register habit_list habit_show habit_skill_read habit_archive habit_update habit_confirm habit_search
@@ -45,6 +45,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
                ~w(
                  doc_create doc_classify doc_propose doc_proposals doc_proposal
                  doc_contentions doc_annotate doc_annotation_reply
+                 doc_publish_draft doc_working_copy doc_save_working_copy doc_working_changes doc_pin_proposal
                  requirement_create requirement_update job_show
                  task_create task_update task_sync
                )
@@ -53,6 +54,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
         ~w(
           doc_create doc_classify doc_propose doc_proposals doc_proposal
           doc_contentions doc_annotate doc_annotation_reply
+          doc_publish_draft doc_working_copy doc_save_working_copy doc_working_changes doc_pin_proposal
           requirement_create requirement_update requirement_transition job_show
           requirement_set_estimate
           history calibration

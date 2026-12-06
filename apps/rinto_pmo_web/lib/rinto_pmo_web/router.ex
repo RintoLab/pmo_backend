@@ -247,8 +247,13 @@ defmodule RintoPMOWeb.Router do
         only: [:index, :show, :create],
         param: "revision_id"
 
-      # An agent writes through proposals, never straight to a revision: a
-      # revision is what a person agreed to.
+      get "/working-copy", WorkingCopyController, :show
+      put "/working-copy", WorkingCopyController, :save
+      get "/working-changes", WorkingCopyController, :review
+      post "/working-changes/commit", WorkingCopyController, :publish
+      get "/working-changes/:proposal_id", WorkingCopyController, :change
+      post "/working-changes/:proposal_id/pin", WorkingCopyController, :pin
+
       resources "/proposals", BlockProposalController, only: [:index, :show, :create, :update]
 
       # Four verbs, and deliberately not one. Ticking a box is not a decision,
