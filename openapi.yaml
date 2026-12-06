@@ -2578,7 +2578,8 @@ paths:
         Defaults to unarchived roots, newest first, with direct unarchived child
         counts and a project summary on every row, including archived projects.
         Lists omit document summaries. A parent_id selects direct children
-        without requiring the caller to supply the parent's project.
+        without requiring the caller to supply the parent's project. Filters
+        combine before pagination and do not change child counts.
       parameters:
         - name: sort
           in: query
@@ -2596,6 +2597,13 @@ paths:
                 format: uuid
               - type: string
                 enum: [none, all]
+        - $ref: "#/components/parameters/RequirementFilterName"
+        - $ref: "#/components/parameters/RequirementFilterPriority"
+        - $ref: "#/components/parameters/RequirementFilterStatus"
+        - $ref: "#/components/parameters/RequirementFilterLabels"
+        - $ref: "#/components/parameters/RequirementFilterLabelMatch"
+        - $ref: "#/components/parameters/RequirementFilterLimit"
+        - $ref: "#/components/parameters/RequirementFilterOffset"
       responses:
         "200":
           description: Requirement list
@@ -2606,7 +2614,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "400":
-          description: Invalid parent filter or sort
+          description: Invalid filter, sort or pagination
           content:
             application/json:
               schema:
@@ -2650,6 +2658,68 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /requirements/label-candidates:
+    get:
+      tags: [Requirements]
+      operationId: listRequirementLabelCandidates
+      summary: List selectable K/V pairs across projects
+      description: >-
+        Includes only pairs bound to an unarchived requirement in the requested
+        parent scope, independent of list filters and pagination. One item per
+        pair in key/value order. Read-only.
+      parameters:
+        - $ref: "#/components/parameters/RequirementCandidateParent"
+      responses:
+        "200": {$ref: "#/components/responses/RequirementLabelList"}
+        "400": {$ref: "#/components/responses/InvalidRequirementLabelRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /requirements/{id}/labels:
+    parameters:
+      - $ref: "#/components/parameters/RequirementLabelRequirementId"
+    get:
+      tags: [Requirements]
+      operationId: listRequirementLabels
+      summary: List K/V pairs directly bound to a requirement
+      responses:
+        "200": {$ref: "#/components/responses/RequirementLabelList"}
+        "400": {$ref: "#/components/responses/InvalidRequirementLabelRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /requirements/{id}/labels/{label_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequirementLabelRequirementId"
+      - {name: label_id, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      tags: [Requirements]
+      operationId: bindRequirementLabel
+      summary: Bind an existing K/V pair to an editable requirement
+      description: Idempotent; does not create labels. Do not use for list filtering.
+      responses:
+        "200":
+          description: The bound pair
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/KnowledgeLabel"}
+        "400": {$ref: "#/components/responses/InvalidRequirementLabelRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+    delete:
+      tags: [Requirements]
+      operationId: unbindRequirementLabel
+      summary: Remove a label binding from an editable requirement
+      description: Idempotent even when the binding does not exist. Does not delete the catalogue label.
+      responses:
+        "204": {description: Binding absent}
+        "400": {$ref: "#/components/responses/InvalidRequirementLabelRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
   /requirements/{id}/transitions:
     parameters:
       - name: id
@@ -2935,7 +3005,10 @@ paths:
       tags: [Requirements]
       operationId: listRequirements
       summary: List unarchived requirements in a project
-      description: Newest first by default; supports updated and priority sorting. Defaults to roots only. Archived projects remain readable.
+      description: >-
+        Newest first by default; supports updated and priority sorting.
+        Defaults to roots only. Archived projects remain readable. Filters
+        combine before pagination and do not change child counts.
       parameters:
         - name: sort
           in: query
@@ -2953,9 +3026,16 @@ paths:
                 format: uuid
               - type: string
                 enum: [none, all]
+        - $ref: "#/components/parameters/RequirementFilterName"
+        - $ref: "#/components/parameters/RequirementFilterPriority"
+        - $ref: "#/components/parameters/RequirementFilterStatus"
+        - $ref: "#/components/parameters/RequirementFilterLabels"
+        - $ref: "#/components/parameters/RequirementFilterLabelMatch"
+        - $ref: "#/components/parameters/RequirementFilterLimit"
+        - $ref: "#/components/parameters/RequirementFilterOffset"
       responses:
         "400":
-          description: Invalid parent filter or sort
+          description: Invalid filter, sort or pagination
           content:
             application/json:
               schema:
@@ -2998,6 +3078,23 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /projects/{slug}/requirements/label-candidates:
+    get:
+      tags: [Requirements]
+      operationId: listProjectRequirementLabelCandidates
+      summary: List selectable K/V pairs in the given project
+      description: >-
+        Includes only pairs bound to an unarchived requirement in the requested
+        parent scope, independent of list filters and pagination. One item per
+        pair in key/value order. Read-only.
+      parameters:
+        - $ref: "#/components/parameters/ProjectSlug"
+        - $ref: "#/components/parameters/RequirementCandidateParent"
+      responses:
+        "200": {$ref: "#/components/responses/RequirementLabelList"}
+        "400": {$ref: "#/components/responses/InvalidRequirementLabelRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /projects/{slug}/requirements/{id}:
     parameters:
       - $ref: "#/components/parameters/ProjectSlug"
@@ -5936,6 +6033,63 @@ components:
       schema:
         type: string
         format: uuid
+    RequirementFilterName:
+      name: name
+      in: query
+      description: Case-insensitive literal substring of the requirement title, ANDed with other filters. Blank means no name filter.
+      schema: {type: string, maxLength: 255}
+    RequirementFilterPriority:
+      name: priority
+      in: query
+      description: Exact priority, ANDed with other filters (1 is highest).
+      schema: {type: integer, minimum: 1, maximum: 5}
+    RequirementFilterStatus:
+      name: status
+      in: query
+      description: Exact lifecycle status, ANDed with other filters.
+      schema: {$ref: "#/components/schemas/RequirementStatus"}
+    RequirementFilterLabels:
+      name: label_ids
+      in: query
+      description: >-
+        Comma-separated IDs from label-candidates. Each UUID identifies one
+        complete K/V pair. Duplicate IDs have no effect; an unknown ID is
+        a non-matching pair. Omit when no label is selected.
+      style: form
+      explode: false
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 50
+        items: {type: string, format: uuid}
+    RequirementFilterLabelMatch:
+      name: label_match
+      in: query
+      description: Whether a requirement must have any or all selected labels. Has no effect when label_ids is omitted.
+      schema: {type: string, enum: [any, all], default: any}
+    RequirementFilterLimit:
+      name: limit
+      in: query
+      description: Page size after filtering and stable ordering. Omit to retain unpaginated behavior.
+      schema: {type: integer, minimum: 1, maximum: 100}
+    RequirementFilterOffset:
+      name: offset
+      in: query
+      description: Number of matching rows to skip. Requires limit.
+      schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}
+    RequirementCandidateParent:
+      name: parent_id
+      in: query
+      description: Omit or use all for every level; use none for roots or a requirement UUID for direct children.
+      schema:
+        oneOf:
+          - {type: string, format: uuid}
+          - {type: string, enum: [none, all], default: all}
+    RequirementLabelRequirementId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     ProjectSlug:
       name: slug
       in: path
@@ -6093,6 +6247,20 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/APIError"
+    RequirementLabelList:
+      description: K/V pairs in key/value order
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: {type: array, items: {$ref: "#/components/schemas/KnowledgeLabel"}}
+    InvalidRequirementLabelRequest:
+      description: Malformed UUID or parent scope
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/APIError"}
     Unauthorized:
       description: >
         Three codes, because they are three different people's problems.

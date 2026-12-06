@@ -5,9 +5,19 @@ defmodule RintoPMO.Requirements do
   use RintoPMO, :context
 
   alias RintoPMO.Documents.Document
+  alias RintoPMO.Knowledge.{Label, Labels}
   alias RintoPMO.Projects.Project
   alias RintoPMO.References.{Guard, Web}
-  alias RintoPMO.Requirements.{Estimates, Lifecycle, MulticaIssue, Requirement, Tree, Workload}
+
+  alias RintoPMO.Requirements.{
+    Estimates,
+    Lifecycle,
+    MulticaIssue,
+    Requirement,
+    RequirementLabel,
+    Tree,
+    Workload
+  }
 
   # Match Multica's workspace slug syntax; only one literal URL path segment.
   @workspace_slug_pattern ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
@@ -19,15 +29,86 @@ defmodule RintoPMO.Requirements do
         ) ::
           [Requirement.t()]
   def list_requirements(project, parent_id \\ nil, sort \\ :created) do
-    Requirement
-    |> project_scope(project)
-    |> where([requirement], is_nil(requirement.archived_at))
-    |> parent_scope(parent_id)
+    search_requirements(project, %{parent_id: parent_id, sort: sort})
+  end
+
+  @doc "Lists only matching requirements, applying pagination after all filters and sorting."
+  @spec search_requirements(Project.t() | :all, map()) :: [Requirement.t()]
+  def search_requirements(project, %{parent_id: parent_id, sort: sort} = filters) do
+    project
+    |> list_scope(parent_id)
+    |> filter_requirements(filters)
     |> sort_requirements(sort)
+    |> paginate_requirements(filters)
     |> with_child_counts()
     |> with_stages()
+    |> preload_list_project(project)
     |> Repo.all()
     |> Workload.load()
+  end
+
+  @doc "Lists catalogue K/V pairs bound to unarchived requirements in the requested list scope."
+  @spec list_label_candidates(Project.t() | :all, UUIDv7.t() | nil | :all) :: [Labels.label()]
+  def list_label_candidates(project, parent_id) do
+    scope = list_scope(project, parent_id) |> select([r], r.id)
+
+    Repo.all(
+      from label in Label,
+        as: :label,
+        where:
+          exists(
+            from binding in RequirementLabel,
+              where:
+                binding.label_id == parent_as(:label).id and
+                  binding.requirement_id in subquery(scope)
+          ),
+        order_by: [label.name, label.value, label.id]
+    )
+    |> Enum.map(&Label.view/1)
+  end
+
+  @spec list_labels(Ecto.UUID.t()) :: {:ok, [Labels.label()]} | {:error, :not_found}
+  def list_labels(requirement_id), do: Labels.list_for(:requirement, requirement_id)
+
+  @spec bind_label(Ecto.UUID.t(), Ecto.UUID.t()) ::
+          {:ok, Labels.label()} | {:error, :not_found | Ecto.Changeset.t()}
+  def bind_label(requirement_id, label_id) do
+    change_label_binding(requirement_id, fn ->
+      Labels.bind(:requirement, requirement_id, {:id, label_id})
+    end)
+  end
+
+  @spec unbind_label(Ecto.UUID.t(), Ecto.UUID.t()) ::
+          {:ok, %{unbound: boolean()}} | {:error, :not_found | Ecto.Changeset.t()}
+  def unbind_label(requirement_id, label_id) do
+    change_label_binding(requirement_id, fn ->
+      Labels.unbind(:requirement, requirement_id, label_id)
+    end)
+  end
+
+  defp change_label_binding(requirement_id, change) do
+    Repo.transact(fn ->
+      with %Requirement{} = requirement <- Repo.get(Requirement, requirement_id),
+           :ok <- lock_editable_requirement(requirement) do
+        change.()
+      else
+        nil -> {:error, :not_found}
+        {:error, _} = error -> error
+      end
+    end)
+  end
+
+  defp lock_editable_requirement(requirement) do
+    project = Lifecycle.lock_project(requirement.project_id)
+    current = lock_requirement!(requirement)
+
+    changeset =
+      current
+      |> Ecto.Changeset.change()
+      |> validate_project(project)
+      |> validate_editable(current)
+
+    if changeset.valid?, do: :ok, else: {:error, changeset}
   end
 
   @spec get_requirement!(Project.t(), UUIDv7.t()) :: Requirement.t()
@@ -216,6 +297,52 @@ defmodule RintoPMO.Requirements do
       else: {:error, :bad_request, %{workspace_slug: ["is invalid"]}}
   end
 
+  defp list_scope(project, parent_id) do
+    Requirement
+    |> project_scope(project)
+    |> where([requirement], is_nil(requirement.archived_at))
+    |> parent_scope(parent_id)
+  end
+
+  defp filter_requirements(query, filters) do
+    query
+    |> match_name(filters[:name])
+    |> match_field(:priority, filters[:priority])
+    |> match_field(:status, filters[:status])
+    |> match_labels(filters[:label_ids], filters[:label_match])
+  end
+
+  defp match_name(query, nil), do: query
+
+  defp match_name(query, name) do
+    where(query, [r], fragment("strpos(lower(?), lower(?)) > 0", r.title, ^name))
+  end
+
+  defp match_field(query, _field, nil), do: query
+  defp match_field(query, field, value), do: where(query, [r], field(r, ^field) == ^value)
+
+  defp match_labels(query, ids, _mode) when ids in [nil, []], do: query
+
+  defp match_labels(query, ids, mode) do
+    matching =
+      from binding in RequirementLabel,
+        where: binding.label_id in ^ids,
+        group_by: binding.requirement_id,
+        select: binding.requirement_id
+
+    matching =
+      if mode == :all,
+        do: having(matching, [b], count(b.label_id) == ^length(ids)),
+        else: matching
+
+    where(query, [r], r.id in subquery(matching))
+  end
+
+  defp paginate_requirements(query, %{limit: limit, offset: offset}) when is_integer(limit),
+    do: query |> limit(^limit) |> offset(^offset)
+
+  defp paginate_requirements(query, _filters), do: query
+
   defp sort_requirements(query, :created),
     do: order_by(query, [r], desc: r.inserted_at, desc: r.id)
 
@@ -225,7 +352,10 @@ defmodule RintoPMO.Requirements do
   defp sort_requirements(query, :priority),
     do: order_by(query, [r], asc: r.priority, desc: r.inserted_at, desc: r.id)
 
-  defp project_scope(query, :all), do: preload(query, :project)
+  defp preload_list_project(query, :all), do: preload(query, :project)
+  defp preload_list_project(query, %Project{}), do: query
+
+  defp project_scope(query, :all), do: query
 
   defp project_scope(query, %Project{id: project_id}),
     do: where(query, [requirement], requirement.project_id == ^project_id)
