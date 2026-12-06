@@ -33,7 +33,8 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(names) == 127
+      assert length(Enum.filter(names, &String.starts_with?(&1, "document-"))) == 14
+      refute Enum.any?(names, &String.starts_with?(&1, "doc_"))
 
       assert Enum.filter(names, &String.starts_with?(&1, ["attachment-", "attachment_"])) ==
                ~w(attachment-get_download_url attachment-prepare_upload)
@@ -63,8 +64,8 @@ defmodule RintoPMOWeb.MCP.ServerTest do
     end
 
     test "retains the toolset classifications" do
-      assert "doc_propose" in Toolsets.names(:architect)
-      refute "doc_propose" in Toolsets.names(:dev)
+      assert "document-update_content" in Toolsets.names(:architect)
+      refute "document-update_content" in Toolsets.names(:dev)
 
       for toolset <- Toolsets.toolsets() do
         assert "actor_list" in Toolsets.names(toolset)
@@ -82,7 +83,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert guide =~ "`actor_list`"
       refute guide =~ "description: "
       refute guide =~ "rinto-pmo "
-      refute guide =~ "`doc_propose`"
+      refute guide =~ "`document-update_content`"
       refute guide =~ "`job_show`"
     end
 
@@ -91,10 +92,10 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                call(All, "guide", %{"name" => "rinto-document-authoring"})
 
       assert guide =~ "# 在 MCP 中写文档"
-      assert guide =~ "`doc_create`"
+      assert guide =~ "`document-create`"
       refute guide =~ "`topic_create`"
-      assert guide =~ "`doc_publish_draft`"
-      assert guide =~ "`doc_save_working_copy`"
+      assert guide =~ "`document-update_content`"
+      assert guide =~ "`document-get_content`"
       assert guide =~ "只有安装所有者可明确选择改动并发版"
       refute guide =~ "rinto-pmo "
     end
@@ -239,28 +240,20 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert [_challenge] = get_resp_header(conn, "www-authenticate")
     end
 
-    test "an obsolete header does not change proposal validation", %{conn: conn} do
-      conversation_id = UUIDv7.generate()
-
+    test "an obsolete header does not bypass content validation", %{conn: conn} do
       conn =
         conn
-        |> put_req_header("x-rinto-conversation-id", conversation_id)
+        |> put_req_header("x-rinto-conversation-id", UUIDv7.generate())
         |> mcp_request("/mcp", "tools/call", %{
-          "name" => "doc_propose",
+          "name" => "document-update_content",
           "arguments" => %{
             "document_id" => UUIDv7.generate(),
             "base_revision_id" => UUIDv7.generate(),
-            "title" => "New",
-            "body" => "x"
+            "body" => "Not a content update field"
           }
         })
 
-      # Past the topic check, which is what the header is for, and stopped at
-      # the input check: a request with no topic would have stopped first.
-      assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]}} =
-               json_response(conn, 200)
-
-      assert text =~ "nothing to propose"
+      assert %{"error" => %{"code" => -32_602}} = json_response(conn, 200)
     end
   end
 

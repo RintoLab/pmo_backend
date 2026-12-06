@@ -61,11 +61,11 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
     assert Enum.map(rev.blocks, & &1.actor_id) == [c.al.id, c.owner.id, c.bo.id]
     doc = Documents.get_document!(c.formal.id)
     assert {doc.status, doc.kind, doc.requirement_id} == {:formal, :spec, c.requirement.id}
-    assert {:ok, rebased_al} = WorkingCopies.read(doc, c.al)
+    assert {:ok, rebased_al} = read(doc, c.al)
     assert rebased_al["id"] != newer["id"]
     assert rebased_al["base_revision_id"] == rev.id
     assert contents(rebased_al) == ["30 days", "Al second", "Bo third"]
-    assert {:ok, rebased_bo} = WorkingCopies.read(doc, c.bo)
+    assert {:ok, rebased_bo} = read(doc, c.bo)
     assert contents(rebased_bo) == ["90 days", "## Second", "Bo third"]
     assert {:ok, remaining} = review(c)
     assert length(remaining) == 2
@@ -85,7 +85,7 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
     assert Enum.map(changes, & &1["conflicting_proposal_ids"]) == [[], []]
     assert {:ok, _} = publish(c, c.owner, [hd(changes)["id"]])
     assert {:ok, []} = review(c)
-    assert {:ok, %{"id" => nil, "version" => 0}} = WorkingCopies.read(c.formal, c.bo)
+    assert {:ok, %{"id" => nil, "version" => 0}} = read(c.formal, c.bo)
   end
 
   test "unlocatable changes survive as pending and require explicit handling", c do
@@ -94,7 +94,7 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
     assert {:ok, _} = save(c, c.bo, 0, [%{"op" => "delete", "block_id" => first.block_id}])
     assert {:ok, rows} = review(c)
     assert {:ok, %{revision: next}} = publish(c, c.owner, [proposal(rows, c.bo, first)["id"]])
-    assert {:ok, copy} = WorkingCopies.read(c.formal, c.al)
+    assert {:ok, copy} = read(c.formal, c.al)
 
     assert [%{"after" => "Unpublished", "id" => pending_id, "base_revision_id" => old_id}] =
              copy["pending"]
@@ -103,9 +103,10 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
     assert contents(copy) == ["## Second", "## Third"]
 
     assert {:ok, handled} =
-             WorkingCopies.save(c.formal, c.al, %{
+             edit(c.formal, c.al, %{
                "base_revision_id" => next.id,
-               "version" => copy["version"],
+               "working_copy_version" => copy["version"],
+               "block_ops" => [],
                "resolve_pending_ids" => [pending_id]
              })
 
@@ -236,9 +237,77 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
              third.block_id
            ]
 
-    assert {:ok, copy} = WorkingCopies.read(c.formal, c.al)
+    assert {:ok, copy} = read(c.formal, c.al)
     assert contents(copy) == ["New A", "New B", "## Second", "七 days", "## Third"]
     assert copy["pending"] == []
+  end
+
+  test "text citations in document bodies, annotations and replies pin in the write transaction",
+       c do
+    [first, second, third] = c.base.blocks
+
+    assert {:ok, _} =
+             save(c, c.al, 0, [
+               rewrite(first, "One"),
+               rewrite(second, "Two"),
+               rewrite(third, "Three")
+             ])
+
+    assert {:ok, rows} = review(c)
+    [a, b, d] = Enum.map([first, second, third], &proposal(rows, c.al, &1)["id"])
+    escaped = "rinto://proposal/ffffffff-ffff-7fff-bfff-ffffffffffff"
+    cite = fn id -> "[choice](rinto://proposal/#{id})" end
+    note = %{revision_id: c.base.id, actor_id: c.bo.id, content: cite.(a)}
+
+    assert {:error, :proposal_expired, _} =
+             Annotations.create_annotation(c.formal, %{
+               note
+               | content: cite.(a) <> " [expired](#{escaped})"
+             })
+
+    refute Repo.get(ChangeSnapshot, a)
+    assert {:ok, %{"captured_at" => nil}} = WorkingCopies.show(c.formal, a)
+
+    assert {:ok, thread} = Annotations.create_annotation(c.formal, note)
+    assert {:ok, _} = Annotations.create_reply(thread, %{actor_id: c.al.id, content: cite.(b)})
+
+    assert {:ok, draft} =
+             Documents.create_document(%{
+               project_id: c.formal.project_id,
+               actor_id: c.owner.id,
+               title: "Citations"
+             })
+
+    assert {:ok, %{outcome: :published}} =
+             Documents.update_content(draft, c.owner, %{
+               "base_revision_id" => draft.latest_revision.id,
+               "block_ops" => [
+                 %{"op" => "insert_after", "after_block_id" => nil, "content" => cite.(d)}
+               ]
+             })
+
+    assert {:ok, %{"captured_at" => %DateTime{}}} = WorkingCopies.show(c.formal, a)
+    Agent.update(ChangeCache, &Map.delete(&1, c.formal.id))
+
+    for {id, expected} <- [{a, "One"}, {b, "Two"}, {d, "Three"}] do
+      assert {:ok, %{"id" => ^id, "after" => ^expected, "captured_at" => %DateTime{}}} =
+               WorkingCopies.show(c.formal, id)
+    end
+  end
+
+  defp read(document, actor) do
+    with {:ok, %{working_copies: [copy]}} <-
+           Documents.read_content(document, actor, %{
+             "working_copy" => true,
+             "actor_id" => "me"
+           }),
+         do: {:ok, copy}
+  end
+
+  defp edit(document, actor, attrs) do
+    with {:ok, %{outcome: :working_copy_saved, working_copy: copy}} <-
+           Documents.update_content(document, actor, attrs),
+         do: {:ok, copy}
   end
 
   defp review(c) do
@@ -248,9 +317,9 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
   defp contents(copy), do: Enum.map(copy["blocks"], & &1["content"])
 
   defp save(c, actor, version, ops) do
-    WorkingCopies.save(c.formal, actor, %{
+    edit(c.formal, actor, %{
       "base_revision_id" => c.base.id,
-      "version" => version,
+      "working_copy_version" => version,
       "block_ops" => ops
     })
   end
@@ -263,7 +332,6 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
 
   defp publish(c, actor, ids) do
     Documents.commit_proposals(c.formal, %{
-      working_changes: true,
       actor_id: actor.id,
       base_revision_id: c.base.id,
       proposal_ids: ids

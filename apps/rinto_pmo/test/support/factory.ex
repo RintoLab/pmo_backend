@@ -7,7 +7,7 @@ defmodule RintoPMO.Factory do
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
   alias RintoPMO.Attachments.Attachment
-  alias RintoPMO.Documents.BlockProposal
+  alias RintoPMO.Documents.ChangeSnapshot
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
@@ -112,19 +112,20 @@ defmodule RintoPMO.Factory do
     }
   end
 
-  def block_proposal_factory do
-    revision = build(:document_revision)
+  def change_snapshot_factory do
+    base = build(:document_revision)
 
-    %BlockProposal{
-      document: revision.document,
-      base_revision: revision,
+    %ChangeSnapshot{
+      document: base.document,
+      base_revision: base,
       actor: build(:actor),
-      scope: :block,
-      operation: :update,
-      block_id: UUIDv7.generate(),
-      content: sequence(:block_proposal_content, &"Proposed text #{&1}"),
-      staged: false,
-      status: :live
+      computed_at: DateTime.utc_now(),
+      change: %{
+        "operation" => "update",
+        "block_id" => UUIDv7.generate(),
+        "before" => "Before",
+        "after" => sequence(:proposal_text, &"Proposed text #{&1}")
+      }
     }
   end
 

@@ -6,6 +6,7 @@ defmodule RintoPMO.MulticaChat.ImageSend do
 
   alias RintoPMO.Attachments.ChatImages
   alias RintoPMO.MulticaChat.Client
+  alias RintoPMO.References.Proposals
 
   @spec send(String.t(), String.t(), String.t(), String.t()) ::
           Client.result(map())
@@ -14,10 +15,12 @@ defmodule RintoPMO.MulticaChat.ImageSend do
              | :image_not_ready
              | :image_snapshot_unavailable
              | :image_binding_unavailable}
+          | {:error, atom(), map()}
   def send(actor_id, session_id, submission_id, content)
       when is_binary(content) and content != "" do
     with :ok <- validate_id(session_id),
          :ok <- validate_id(submission_id),
+         :ok <- Proposals.before_forward(content),
          :ok <- ChatImages.bind_for_send(actor_id, content) do
       Client.send_message(session_id, content, submission_id)
     end

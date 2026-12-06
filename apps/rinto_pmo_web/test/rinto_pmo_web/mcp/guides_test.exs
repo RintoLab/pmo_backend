@@ -140,12 +140,12 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
 
     test "reference extraction does not infer tools from schema fields or snake_case values" do
       body = """
-      Call `doc_show` with `document_id`, `working: true` and `topic_id`.
+      Call `document-get_content` with `document_id`, `working: true` and `topic_id`.
       Values such as `task_not_yours`, `in_progress` and `ordinary_snake_case` are not tools.
       Explicit invocation syntax is unambiguous: `unknown_tool(document_id)`.
       """
 
-      assert referenced_tools(body) == ["doc_show"]
+      assert referenced_tools(body) == ["document-get_content"]
       assert explicit_calls(body) == ["unknown_tool"]
       refute Toolsets.known?("unknown_tool")
     end
@@ -208,7 +208,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
       assert instructions =~ "as the actor the caller's token names"
       assert instructions =~ "every tool from every toolset"
       assert instructions =~ "Your credential decides which tools you can"
-      assert instructions =~ "independent candidates until human review"
+      assert instructions =~ "formal edits save only the caller's working copy"
       assert instructions =~ "call `guide` with its name"
     end
   end
@@ -240,7 +240,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
   defp referenced_tools(body) do
     body
     |> inline_code()
-    |> Enum.flat_map(&Regex.scan(~r/\b[a-z][a-z0-9_]*\b/, &1))
+    |> Enum.flat_map(&Regex.scan(~r/\b[a-z][a-z0-9_-]*\b/, &1))
     |> List.flatten()
     |> Enum.filter(&Toolsets.known?/1)
     |> Enum.uniq()
@@ -249,7 +249,7 @@ defmodule RintoPMOWeb.MCP.GuidesTest do
   defp explicit_calls(body) do
     body
     |> inline_code()
-    |> Enum.flat_map(&Regex.scan(~r/\b([a-z][a-z0-9_]*)\s*\(/, &1, capture: :all_but_first))
+    |> Enum.flat_map(&Regex.scan(~r/\b([a-z][a-z0-9_-]*)\s*\(/, &1, capture: :all_but_first))
     |> List.flatten()
     |> Enum.uniq()
   end

@@ -9,31 +9,33 @@
 
 ## 新建文档
 
-先读取已有文档列表。`doc_list` 默认只列无需求归属的文档；查需求文档须传 `requirement_id`，跨需求查看可传 `"all"`。
+先读取已有文档列表。`document-list` 默认只列无需求归属的文档；查需求文档须传 `requirement_id`，跨需求查看可传 `"all"`。
 
-调用 `doc_create`，标题传 `title`，Markdown 正文直接传 `body`；不需要临时文件或命令行转义。先用 `dry_run: true` 检查分块，再创建。正文按 `#`、`##`、`###` 划分独立 block，更深标题留在所属块内；一节讲一件可单独评论的事。
+调用 `document-create`，标题传 `title`，Markdown 正文直接传 `body`；不需要临时文件或命令行转义。先用 `dry_run: true` 检查分块，再创建。正文按 `#`、`##`、`###` 划分独立 block，更深标题留在所属块内；一节讲一件可单独评论的事。
 
 需求文档传真实 `requirement_id` 和 `kind`（`general`、`rfc`、`spec`、`plan`、`task`），项目由需求推导。独立文档显式传 `project_id`；省略会进入默认收容项目，不等于当前讨论的项目。创建及批注署名为调用者。
 
-`doc_classify` 只调整类型或需求归属，不修改正文、不产生正文修订。不要用它绕过审阅。
+`document-classify` 只调整类型或需求归属，不修改正文、不产生正文修订。不要用它绕过审阅。
 
 ## 修改前读取依据
 
-1. `doc_annotations` 传 `confirmed: false`，再用 `doc_annotation` 读相关批注及全部追评。open 只表示未确认，不意味着已决定照做。
-2. `doc_backlinks` 检查谁引用了这篇文档。判断引用文字是否会因本次修改而失实；需要牵动其他文档时先说明影响，请用户决定范围。
-3. `doc_show` 读取正文和 `base_revision_id`。需要定位单块时传 `with_block_ids: true`。
+1. `document-list_annotations` 传 `confirmed: false`，再用 `document-get_annotation` 读相关批注及全部追评。open 只表示未确认，不意味着已决定照做。
+2. `document-list_backlinks` 检查谁引用了这篇文档。判断引用文字是否会因本次修改而失实；需要牵动其他文档时先说明影响，请用户决定范围。
+3. `document-show` 读取元信息、版本与当前工作稿摘要；`document-get_content` 默认读最新已发版正文，返回 `revision_id` 和稳定 block ID。需要在 Markdown 内看块标签时传 `with_block_ids: true`。
 
-## 修改或提案
+## 更新正文
 
-- **Draft**：用 `doc_publish_draft`，传读到的 `base_revision_id`、可选的 `title`、`block_ops` 和 `change_summary`。返回 `stale_document` 时读取 `current_revision_id`，自己重做改动，不只换 ID 重放。
-- **Formal**：先用 `doc_working_copy` 读自己的完整工作稿和 `version`，再用 `doc_save_working_copy` 以相同基版和工作稿版本保存。操作支持 `update`、`delete`、`insert_after`、`move_after`。没有持久稿时版本为 0。工作稿不会进入正式修订历史。
-- **审阅**：用 `doc_working_changes` 看实时差异和冲突 ID；`doc_proposal` 读单条，`doc_pin_proposal` 在分享引用前固定该条及其 UUID。已固定的快照不会随工作稿变化。失效的未固定 UUID 要刷新；不得替人勾选、发版或确认批注。
-- **历史**：`doc_revisions` 列出已发布版本；用 `doc_revision` 读取本版和 `parent_id` 对比。旧提案及引用保留可读。
+调用 `document-update_content`，传实际所读的 `base_revision_id`，以及 `title`、`block_ops` 之一或两者。操作是 `update`、`delete`、`insert_after`、`move_after`。未提交的部分不变。
+
+- **Draft**：返回 `outcome: published` 与新 revision。遇到 `stale_document` 时读 `current_revision_id` 并重做改动，不能换 ID 重放。
+- **Formal**：编辑前用 `document-get_content` 传 `working_copy: true, actor_id: "me"`，读取自己的工作稿及其 `version`，提交时传 `working_copy_version`；首稿版本 0。返回 `outcome: working_copy_saved`，不会改变正式正文；只有安装所有者可明确选择改动并发版。
+- **审阅**：读全部工作稿用 `working_copy: true`；按 actor 筛另传其 UUID。用 `document-list_proposals` 看净差异和冲突 ID，`document-get_proposal` 看单条。失效的临时 UUID 需要刷新。不要替所有者选中、发版或确认批注。
+- **历史**：`document-show` 返回版本索引；用 `document-get_content` 带 `revision_id` 读取本版及其父版。
 
 ## 批注与引用
 
-- `doc_annotate` 批注正文时传实际阅读的 `revision_id`，可选 `block_id` 和 UTF-8 字节选区。批注某条 diff 时改传 `proposal_id`，可选 `side: before|after` 和选区；开线程会一起固定该条提案。
-- `doc_annotation_reply` 在指定批注下回复，每次一条。回复不改正文，也不关闭批注。用户要求回复时把结论写在线程里，不只写在聊天中。
+- `document-create_annotation` 批注正文时传实际阅读的 `revision_id`，可选 `block_id` 和 UTF-8 字节选区。批注某条 diff 时改传 `proposal_id`，可选 `side: before|after` 和选区；开线程或在正文、回复、PMO 聊天中引用会自动固定该条提案。仅复制到外部位置前显式调用 `document-pin_proposal`。
+- `document-reply_annotation` 在指定批注下回复，每次一条。回复不改正文，也不关闭批注。用户要求回复时把结论写在线程里，不只写在聊天中。
 - 引用使用 Markdown 链接及真实 `rinto://` 地址。`search` 返回的 `uri` 可原样复制；类型一次选一种。需求不在语义搜索类型内，使用 `requirement_list` 和 `requirement_show` 获取真实 ID。
 - 地址形状为 `rinto://document/{id}`、`rinto://block/{id}`、`rinto://task/{id}`、`rinto://requirement/{id}`；项目使用 `rinto://project/{slug}`。不编造 ID、不写嵌套路径。新建内容可能尚未入搜索索引，使用创建返回值。
 

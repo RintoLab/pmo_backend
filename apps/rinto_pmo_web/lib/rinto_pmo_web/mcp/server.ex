@@ -34,6 +34,11 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:fact-register tool:fact-propose_correction tool:fact-confirm tool:fact-reject
     tool:fact-bind_label tool:fact-unbind_label
     tool:label-list tool:label-create tool:label-cleanup
+    tool:document-list tool:document-show tool:document-create tool:document-classify
+    tool:document-get_content tool:document-update_content
+    tool:document-list_proposals tool:document-get_proposal tool:document-pin_proposal
+    tool:document-list_backlinks tool:document-list_annotations tool:document-get_annotation
+    tool:document-create_annotation tool:document-reply_annotation
   )
 
   @doc "Builds the public registry for the combined MCP endpoint."

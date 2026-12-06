@@ -14,7 +14,7 @@ defmodule RintoPMO.Documents.ChangeCache do
 
   def assign(document_id, base_id, changes) do
     Agent.get_and_update(__MODULE__, fn cache ->
-      {_tick, previous, history} = Map.get(cache, document_id, {0, %{}, []})
+      {_tick, previous, history, dirty} = Map.get(cache, document_id, {0, %{}, [], MapSet.new()})
 
       active = Enum.map(changes, &reuse_or_create(previous, document_id, base_id, &1))
 
@@ -22,12 +22,16 @@ defmodule RintoPMO.Documents.ChangeCache do
       retired = Map.drop(previous, Map.keys(active_by_change)) |> Map.values()
       history = Enum.take(retired ++ history, @extra_per_document)
 
-      cache =
-        cache
-        |> Map.put(document_id, {System.unique_integer([:monotonic]), active_by_change, history})
-        |> evict()
+      retained_ids = MapSet.new(active ++ history, & &1.id)
 
-      {active, cache}
+      entry =
+        {System.unique_integer([:monotonic]), active_by_change, history,
+         MapSet.intersection(dirty, retained_ids)}
+
+      cache = cache |> Map.put(document_id, entry) |> evict()
+
+      result = Enum.map(active, &{&1, MapSet.member?(dirty, &1.id)})
+      {result, cache}
     end)
   end
 
@@ -35,8 +39,35 @@ defmodule RintoPMO.Documents.ChangeCache do
     Agent.get(__MODULE__, fn cache -> find_change(Map.get(cache, document_id), id) end)
   end
 
-  defp find_change({_tick, active, history}, id) do
-    Enum.find(Map.values(active), &(&1.id == id)) || Enum.find(history, &(&1.id == id))
+  def fetch_any(id), do: Agent.get(__MODULE__, &find_any(&1, id))
+
+  def fetch_many(ids),
+    do:
+      Agent.get(__MODULE__, fn cache ->
+        for id <- ids, hit = find_any(cache, id), into: %{}, do: {id, hit}
+      end)
+
+  defp find_any(cache, id),
+    do: Enum.find_value(cache, fn {_doc, entry} -> find_change(entry, id) end)
+
+  # Mark before writing, not after. Callers can be inside wider transactions.
+  # A dirty hit uses the DB for metadata and falls back to its immutable
+  # cached payload if the transaction has not committed (or rolled back).
+  def mark_dirty(document_id, id) do
+    Agent.update(__MODULE__, fn cache ->
+      case Map.fetch(cache, document_id) do
+        {:ok, {tick, active, history, dirty}} ->
+          Map.put(cache, document_id, {tick, active, history, MapSet.put(dirty, id)})
+
+        :error ->
+          cache
+      end
+    end)
+  end
+
+  defp find_change({_tick, active, history, dirty}, id) do
+    snapshot = Enum.find(Map.values(active), &(&1.id == id)) || Enum.find(history, &(&1.id == id))
+    if snapshot, do: {snapshot, MapSet.member?(dirty, id)}
   end
 
   defp find_change(nil, _id), do: nil
@@ -57,7 +88,7 @@ defmodule RintoPMO.Documents.ChangeCache do
   defp evict(cache) when map_size(cache) <= @max_documents, do: cache
 
   defp evict(cache) do
-    {oldest, _} = Enum.min_by(cache, fn {_id, {tick, _, _}} -> tick end)
+    {oldest, _} = Enum.min_by(cache, fn {_id, {tick, _, _, _}} -> tick end)
     Map.delete(cache, oldest)
   end
 end

@@ -80,17 +80,14 @@ defmodule RintoPMOWeb.ErrorJSON do
     not_convertible: {422, "This input cannot identify one supported PMO resource without loss."},
     reference_read_forbidden: {403, "The credential cannot access this resource type."},
     reference_origin_not_configured: {503, "The PMO frontend HTTPS origin is not configured."},
-    # An id that names nothing, or names something in another document. A 404
-    # rather than a validation error: the request is well formed and the thing
-    # it asks for is simply not there.
-    proposal_not_found: {404, "The proposal does not belong to this document."},
     image_too_large: {413, "The image exceeds the size accepted for inline use."},
     unsupported_image: {415, "The file is not an image format that can be sent to a model."},
     task_sync_conflict:
       {409, "Task synchronization conflicts with existing work. No tasks were changed."},
     stale_document: {409, "Read the current revision and rebase your changes before retrying."},
     working_copy_conflict: {409, "Read your current working copy before saving again."},
-    working_copy_required: {409, "Edit your working copy and publish only selected changes."},
+    proposal_publication_requires_formal:
+      {409, "Only formal documents have proposals to publish."},
     proposal_expired: {409, "This proposal has changed or expired. Refresh the review."},
     document_read_only: {409, "This document cannot be edited in its current state."},
     human_publication_required: {403, "Only the installation owner can publish formal changes."},
@@ -111,16 +108,9 @@ defmodule RintoPMOWeb.ErrorJSON do
     # has an owner now, and the answer is to pick a different one.
     task_already_claimed: {409, "The task has already been claimed by someone else."},
     dependency_cycle: {409, "The task dependency would create a cycle."},
-    # A contention is a question for a person, not a failure to retry, so it is
-    # a conflict rather than a validation error.
-    unresolved_contention:
-      {409, "Something else claims this change too, and nobody has chosen between them."},
     validation_error: {422, "Request validation failed."},
-    unknown_block: {422, "The block is not part of the document's latest revision."},
     nothing_to_commit: {422, "A publish has to name the proposals it publishes."},
-    invalid_input_kind: {422, "The propose input is not a kind this endpoint accepts."},
     annotation_not_found: {422, "The annotation does not belong to this document."},
-    invalid_proposal_agent: {422, "A proposal must name an available Multica agent."},
     task_blocked: {422, "The task is blocked by unfinished dependencies."},
     review_round_open: {422, "The document already has an open review round."},
     invalid_block_op: {422, "The block operation is invalid."},
@@ -129,23 +119,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     # slug has been renamed, or the setup task was never run.
     default_project_missing:
       {422, "The default project does not exist. Run `mix rinto.actors.setup_human`."},
-    no_change_proposed: {422, "The proposed body is the document that already exists."},
-    # Already decided, one way or another. A conflict rather than a validation
-    # error: the request was well formed and would have been fine a moment ago.
-    proposal_not_live: {409, "The proposal has already been accepted, rejected or superseded."},
-    # Somebody has already chosen among these candidates and that choice still
-    # refers to what it was made about. Taking it away is `unadopt`, said out
-    # loud, rather than something an adopt does on its way past.
-    already_adopted: {409, "Another candidate for this change is already adopted."},
-    # The words this proposal was written against have changed. Not a failure to
-    # retry: the answer is to look at the new comparison and choose again.
-    needs_reconfirmation:
-      {409, "The text this proposal was written against has changed. Adopt it again to confirm."},
-    # Nothing to apply it to, or nothing left for it to do. `details.reason`
-    # says which, because "delete a block that is already gone" and "update a
-    # block that no longer exists" call for different next steps.
-    proposal_not_applicable:
-      {422, "The proposal cannot be applied to the document as it stands."},
     duplicate_proposal: {422, "A proposal is named more than once in this publish."},
     # Two selected proposals that cannot both be true. Refused rather than
     # ordered: picking one of them is the decision this system leaves to a
@@ -155,12 +128,10 @@ defmodule RintoPMOWeb.ErrorJSON do
     # destination this same publish removes.
     unresolved_dependency:
       {422, "A selected proposal depends on something this publish does not include."},
-    move_cycle: {422, "The selected moves each want to follow the other."},
     # Never inferred. A body written against a revision nobody named could be
     # anything, and stamping the latest one onto it would turn a stale rewrite
     # into a silent revert.
     base_revision_required: {422, "The revision this was written against has to be named."},
-    unknown_revision: {422, "The named revision does not belong to this document."},
     invalid_estimate: {422, "The task estimate is invalid."},
     invalid_difficulty: {422, "The task difficulty is invalid."},
     invalid_actual: {422, "The recorded actual duration is invalid."},

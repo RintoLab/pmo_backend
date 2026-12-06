@@ -353,7 +353,7 @@ defmodule RintoPMO.DocumentsTest do
       document = Documents.get_document!(document.id)
       [block] = document.latest_revision.blocks
 
-      assert {:error, :working_copy_required, %{}} =
+      assert {:error, :document_read_only, %{}} =
                Documents.create_revision(document, %{
                  base_revision_id: document.latest_revision.id,
                  block_ops: [

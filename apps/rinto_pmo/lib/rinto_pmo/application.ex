@@ -25,7 +25,6 @@ defmodule RintoPMO.Application do
           {DNSCluster, query: Application.get_env(:rinto_pmo, :dns_cluster_query) || :ignore},
           {Phoenix.PubSub, name: RintoPMO.PubSub},
           RintoPMO.MulticaChat.Realtime,
-          RintoPMO.Documents.Session.Supervisor,
           RintoPMO.Documents.ChangeCache,
           # The dependency edges, held in memory so the cycle check never queries.
           # After the Repo, because it loads from it on start.

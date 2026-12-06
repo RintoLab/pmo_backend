@@ -1,34 +1,15 @@
 defmodule RintoPMO.Documents do
-  @moduledoc """
-  The context for immutable, block-based documents.
-
-  ## Proposals
-
-  Each proposal belongs to one document and records the revision it was written
-  against. Submitting never replaces another candidate. The caller names the
-  Multica agent that wrote it (`agent_id`, an available entry of the actor
-  directory); that attribution comes with the installation token rather than a
-  verified agent identity. Review, adoption and publication remain explicit
-  human decisions.
-
-  Revisions are produced only by `commit_proposals/2`. That is the one place
-  where a new revision, the annotations it settles, and the proposals it
-  accepts all move together, and they move in a single transaction because a
-  revision that settled nothing -- or confirmations pointing at a revision that
-  was never written -- would each be worse than failing.
-  """
+  @moduledoc "Documents, immutable published revisions and status-based content updates."
 
   use RintoPMO, :context
 
   alias Ecto.Changeset
-  alias RintoPMO.Documents.BlockDiff
+  alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.BlockOps
-  alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Markdown
-  alias RintoPMO.Documents.ProposalPlan
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Documents.WorkingCopies
@@ -376,7 +357,7 @@ defmodule RintoPMO.Documents do
   end
 
   @doc false
-  def locked_head(repo, document, mode) do
+  def locked_head(repo, document, mode, preload_blocks? \\ true) do
     query = from d in Document, where: d.id == ^document.id
 
     locked =
@@ -386,7 +367,7 @@ defmodule RintoPMO.Documents do
       end
 
     current = repo.one!(locked)
-    {current, latest_revision!(repo, current, preload_blocks?: true)}
+    {current, latest_revision!(repo, current, preload_blocks?: preload_blocks?)}
   end
 
   @doc false
@@ -399,512 +380,138 @@ defmodule RintoPMO.Documents do
 
   defp require_draft(%Document{archived_at: nil, status: :draft}), do: :ok
 
-  defp require_draft(%Document{archived_at: nil, status: :formal}),
-    do: {:error, {:working_copy_required, %{}}}
-
   defp require_draft(%Document{}), do: {:error, {:document_read_only, %{}}}
 
-  @doc """
-  Lists a document's proposals, newest first.
-
-  `filter` accepts `:status` and `:block_id`.
-  """
+  @doc "Reads the head, revision index and working copy summaries together."
   @impl true
-  def list_proposals(%Document{} = document, filter) when is_map(filter) do
-    document
-    |> Ecto.assoc(:proposals)
-    |> filter_proposals(filter)
-    |> order_by([proposal], desc: proposal.id)
-    |> Repo.all()
-  end
-
-  @doc """
-  The read a review screen is made of: the proposals, and what each of them
-  still means against the document as it now stands.
-
-  One snapshot, under a shared lock, so that the comparison and the revision id
-  it was computed against cannot disagree. A client handed last week's diff
-  beside this morning's revision id would publish against the wrong thing and
-  have no way of knowing.
-
-  Nothing is written here. Reading a proposal does not adopt it, does not
-  refresh what an earlier choice was made against, and does not tidy anything
-  up -- a read that quietly confirmed a stale decision would be the one way this
-  could overwrite somebody's words without anybody choosing to.
-  """
-  @impl true
-  def review_proposals(%Document{} = document, filter) when is_map(filter) do
+  def describe(%Document{} = document) do
     Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR SHARE")
-        |> repo.one!()
-
-      revision = latest_revision!(repo, locked_document, preload_blocks?: true)
-
-      proposals =
-        locked_document
-        |> Ecto.assoc(:proposals)
-        |> filter_proposals(filter)
-        |> order_by([proposal], desc: proposal.id)
-        |> repo.all()
+      {current, parent} = locked_head(repo, document, "FOR SHARE", false)
 
       {:ok,
        %{
-         current_revision_id: revision.id,
-         proposals: describe_proposals(repo, locked_document, proposals, revision)
+         document: %{current | latest_revision: parent},
+         revisions: list_revisions(current),
+         working_copies: WorkingCopies.summaries(repo, current, parent)
        }}
     end)
-    |> unwrap_error()
   end
 
-  @doc """
-  Fetches one proposal scoped to its document.
-  """
+  @doc "Reads a published revision or one or more current working copies."
   @impl true
-  def get_proposal!(%Document{} = document, id) do
-    document
-    |> Ecto.assoc(:proposals)
-    |> where([proposal], proposal.id == ^id)
-    |> Repo.one!()
-  end
-
-  @doc """
-  Records what a topic wants one block to say.
-
-  `base_revision_id` is the revision whose text the topic actually read. It is
-  not a version to be bumped and not a rebase: it says what this proposal is a
-  change *from*, so that a later reader can tell an untouched paragraph from a
-  contested one. Naming the latest revision without having read it -- looking one
-  up at request time to fill the field in -- is the one thing that would make
-  every comparison downstream lie.
-
-  Each submission creates a separate review candidate.
-  """
-  @impl true
-  def propose_block(%Document{} = document, attrs) do
-    attrs = Web.normalize_fields(attrs, [:content, :change_summary])
-    propose(document, attrs, &block_intent/3, &block_prose/2)
-  end
-
-  @doc """
-  Records what a topic wants a document to be called.
-
-  A title cannot travel inside Markdown: a document's title is a field of the
-  revision and is never read out of the body (see
-  `RintoPMO.Documents.Markdown`), so it needs a proposal of its own. It is not
-  otherwise a special case -- two titles compete like two rewrites of a
-  paragraph, either may be adopted, and neither has to be.
-  """
-  @impl true
-  def propose_title(%Document{} = document, attrs) do
-    attrs = Web.normalize_fields(attrs, [:change_summary])
-
-    with :ok <- Guard.check(attr(attrs, :content, nil)) do
-      propose(document, attrs, &title_intent/3, fn _base, _attrs -> [] end)
+  def read_content(%Document{} = document, %Actor{} = actor, attrs) do
+    with {:ok, target} <- content_target(attrs, actor) do
+      Repo.transact(fn repo ->
+        {current, parent} = locked_head(repo, document, "FOR SHARE")
+        read_content_target(repo, current, parent, target)
+      end)
+      |> unwrap_error()
     end
   end
 
-  @doc """
-  Takes a topic's rewrite of a whole document and records it as the separate
-  changes it is made of.
+  defp content_target(%{"working_copy" => true, "revision_id" => _}, _actor),
+    do: {:error, :validation_error, %{revision_id: ["cannot be combined with working_copy"]}}
 
-  `content` is Markdown for the entire body. It is compiled against the revision
-  the topic read -- `base_revision_id` -- into updates, insertions, deletions and
-  moves, and each of those becomes a proposal of its own. Whole-document Markdown
-  is therefore an input format and nothing else: there is no row holding it, no
-  id naming it, and nothing to adopt or publish that means "all of this".
+  defp content_target(%{"working_copy" => true, "actor_id" => "me"}, actor),
+    do: {:ok, {:own_copy, actor.id}}
 
-  That is the point. A rewrite that tightens two paragraphs, adds a section and
-  drops a stale note is four things a person will have four opinions about, and
-  a single object holding all four offers them no way to say so.
-
-  Submitting a new body does not replace any pending candidate. An unchanged
-  body has no proposed changes and is refused.
-  """
-  @impl true
-  def propose_document(%Document{} = document, attrs) do
-    attrs = Web.normalize_fields(attrs, [:content, :change_summary])
-    propose(document, attrs, &document_intent/3, &document_prose/2)
-  end
-
-  defp propose(%Document{} = document, attrs, intent, bodies) do
-    Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR UPDATE")
-        |> repo.one!()
-
-      with :ok <- require_draft(locked_document),
-           {:ok, author_id} <- proposal_author(attrs),
-           {:ok, base} <- fetch_base_revision(repo, locked_document, attrs),
-           :ok <-
-             Guard.bind_and_check(
-               repo,
-               bodies.(base, attrs),
-               Guard.prose(attrs, [:change_summary])
-             ),
-           {:ok, wanted} <- intent.(base, author_id, attrs),
-           {:ok, proposals} <- insert_intents(repo, locked_document, base, attrs, wanted) do
-        {:ok, proposed_result(repo, locked_document, proposals, [])}
-      end
-    end)
-    |> unwrap_error()
-  end
-
-  defp block_prose(base, attrs) do
-    id = attr(attrs, :block_id, nil)
-
-    previous =
-      Enum.find_value(base.blocks, fn block -> if block.block_id == id, do: block.content end)
-
-    [{previous, attr(attrs, :content, nil)}]
-  end
-
-  defp document_prose(base, attrs) do
-    [{Enum.map(base.blocks, & &1.content), attr(attrs, :content, nil)}]
-  end
-
-  defp block_intent(%DocumentRevision{} = base, actor_id, attrs) do
-    block_id = attr(attrs, :block_id, nil)
-    content = attr(attrs, :content, nil)
-    said = base.blocks |> Enum.find(&(&1.block_id == block_id)) |> then(&(&1 && &1.content))
-
-    cond do
-      is_nil(block_id) or is_nil(said) ->
-        {:error, {:unknown_block, %{block_id: block_id}}}
-
-      said == content ->
-        {:error, {:no_change_proposed, %{block_id: block_id}}}
-
-      true ->
-        {:ok,
-         [
-           %{
-             scope: :block,
-             operation: :update,
-             block_id: block_id,
-             content: content,
-             actor_id: actor_id
-           }
-         ]}
+  defp content_target(%{"working_copy" => true, "actor_id" => id}, _actor) do
+    case UUIDv7.cast(id) do
+      {:ok, id} -> {:ok, {:copies, id}}
+      :error -> {:error, :validation_error, %{actor_id: ["must be a UUID or me"]}}
     end
   end
 
-  defp title_intent(%DocumentRevision{} = base, actor_id, attrs) do
-    content = attr(attrs, :content, nil)
+  defp content_target(%{"working_copy" => true}, _actor), do: {:ok, {:copies, nil}}
 
-    if base.title == content do
-      {:error, {:no_change_proposed, %{scope: :title}}}
+  defp content_target(%{"working_copy" => value}, _actor) when not is_boolean(value),
+    do: {:error, :validation_error, %{working_copy: ["must be a boolean"]}}
+
+  defp content_target(%{"actor_id" => _}, _actor),
+    do: {:error, :validation_error, %{actor_id: ["requires working_copy: true"]}}
+
+  defp content_target(%{"revision_id" => id}, _actor) do
+    case UUIDv7.cast(id) do
+      {:ok, id} -> {:ok, {:revision, id}}
+      :error -> {:error, :validation_error, %{revision_id: ["must be a UUID"]}}
+    end
+  end
+
+  defp content_target(_attrs, _actor), do: {:ok, {:revision, nil}}
+
+  defp read_content_target(repo, document, base, {:revision, id}) do
+    revision =
+      if id, do: repo.get_by(DocumentRevision, document_id: document.id, id: id), else: base
+
+    if revision do
+      {:ok,
+       %{
+         document: document,
+         current_revision_id: base.id,
+         revision: repo.preload(revision, :blocks)
+       }}
     else
-      {:ok, [%{scope: :title, operation: :update, content: content, actor_id: actor_id}]}
+      {:error, {:not_found, %{revision_id: id}}}
     end
   end
 
-  defp document_intent(%DocumentRevision{} = base, actor_id, attrs) do
-    with {:ok, contents} <- split_proposed_markdown(attrs),
-         {:ok, operations} <- compile_operations(base, contents, actor_id) do
-      {:ok, Enum.map(operations, &intent_of(&1, actor_id))}
-    end
-  end
-
-  defp intent_of(%{op: :update} = operation, actor_id) do
-    %{
-      scope: :block,
-      operation: :update,
-      block_id: operation.block_id,
-      content: operation.content,
-      actor_id: actor_id
-    }
-  end
-
-  defp intent_of(%{op: :insert_after} = operation, actor_id) do
-    %{
-      scope: :block,
-      operation: :insert,
-      block_id: operation.block_id,
-      after_block_id: operation.after_block_id,
-      content: operation.content,
-      run_id: Map.get(operation, :run_id),
-      run_ordinal: Map.get(operation, :run_ordinal),
-      actor_id: actor_id
-    }
-  end
-
-  defp intent_of(%{op: :delete} = operation, actor_id) do
-    %{scope: :block, operation: :delete, block_id: operation.block_id, actor_id: actor_id}
-  end
-
-  defp intent_of(%{op: :move_after} = operation, actor_id) do
-    %{
-      scope: :block,
-      operation: :move,
-      block_id: operation.block_id,
-      after_block_id: operation.after_block_id,
-      run_id: Map.get(operation, :run_id),
-      run_ordinal: Map.get(operation, :run_ordinal),
-      actor_id: actor_id
-    }
+  defp read_content_target(repo, document, base, target) do
+    copies = WorkingCopies.read_current(repo, document, base, target)
+    {:ok, %{document: document, current_revision_id: base.id, working_copies: copies}}
   end
 
   @doc """
-  Saves the checkbox against one proposal, and nothing else.
-
-  Ticking is not adopting and not publishing: it is a person marking what they
-  are thinking of taking, so that closing the screen does not lose it. There is
-  no sequence number and no ordering protocol -- a later save wins over an
-  earlier one, because that is what saving a checkbox means.
-
-  What it will not do is let a tick stand in for a decision nobody made. A
-  proposal cannot be ticked while something else is competing with it and
-  nothing has been adopted, and it cannot be ticked when it could not be applied
-  at all.
+  Updates the caller's content. A draft is published; a formal document
+  saves only the caller's working copy. Both paths check the committed head
+  while holding the document lock.
   """
   @impl true
-  def stage_proposal(%Document{} = document, proposal_id, staged) when is_boolean(staged) do
+  def update_content(%Document{} = document, %Actor{} = actor, attrs) do
     Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR UPDATE")
-        |> repo.one!()
+      {current, parent} = locked_head(repo, document, "FOR UPDATE")
 
-      revision = latest_revision!(repo, locked_document, preload_blocks?: true)
-
-      with {:ok, proposal} <- fetch_proposal(repo, locked_document, proposal_id, lock?: true),
-           {:ok, described} <- ensure_stageable(repo, locked_document, proposal, revision, staged),
-           {:ok, updated} <- write_stage(repo, proposal, described, staged) do
-        {:ok, describe(repo, locked_document, updated, revision)}
+      with :ok <- editable_content(current),
+           :ok <- check_base(parent, attrs),
+           :ok <- content_present(attrs) do
+        write_content(repo, current, parent, actor, attrs)
       end
     end)
     |> unwrap_error()
   end
 
-  # Already out of the pending set, and already unticked with it. Saying so again
-  # is not an error; there is nothing left to change.
-  defp write_stage(_repo, proposal, :settled, _staged), do: {:ok, proposal}
+  defp editable_content(%Document{archived_at: nil, status: status})
+       when status in [:draft, :formal], do: :ok
 
-  defp write_stage(repo, proposal, :pending, staged) do
-    proposal |> BlockProposal.staged_changeset(staged) |> repo.update()
-  end
+  defp editable_content(_document), do: {:error, {:document_read_only, %{}}}
 
-  defp ensure_stageable(_repo, _document, %BlockProposal{status: status}, _revision, false)
-       when status != :live,
-       do: {:ok, :settled}
-
-  defp ensure_stageable(
-         _repo,
-         _document,
-         %BlockProposal{status: status} = proposal,
-         _revision,
-         _staged
-       )
-       when status != :live,
-       do: {:error, {:proposal_not_live, %{proposal_id: proposal.id, status: status}}}
-
-  defp ensure_stageable(_repo, _document, %BlockProposal{}, _revision, false), do: {:ok, :pending}
-
-  defp ensure_stageable(repo, document, %BlockProposal{} = proposal, revision, true) do
-    detail = describe(repo, document, proposal, revision)
-
-    cond do
-      detail.state == :already_applied ->
-        {:error,
-         {:proposal_not_applicable, %{proposal_id: proposal.id, reason: :already_applied}}}
-
-      detail.state == :not_applicable ->
-        {:error, {:proposal_not_applicable, %{proposal_id: proposal.id, reason: detail.reason}}}
-
-      detail.state == :needs_confirmation and not detail.adopted ->
-        {:error, {:needs_reconfirmation, %{proposal_id: proposal.id, reason: detail.reason}}}
-
-      detail.conflicting_proposal_ids != [] and not detail.adopted ->
-        {:error,
-         {:unresolved_contention,
-          %{proposal_id: proposal.id, conflicting_proposal_ids: detail.conflicting_proposal_ids}}}
-
-      true ->
-        {:ok, :pending}
+  defp content_present(attrs) do
+    if Map.has_key?(attrs, "title") or Map.has_key?(attrs, "block_ops") do
+      :ok
+    else
+      {:error, {:validation_error, %{content: ["send title, block_ops or both"]}}}
     end
   end
 
-  @doc """
-  Chooses this candidate over the ones competing with it.
+  defp write_content(repo, %Document{status: :draft} = document, parent, actor, attrs) do
+    attrs =
+      attrs
+      |> Map.update("block_ops", [], &BlockOps.credit(&1, actor.id))
+      |> Web.normalize_fields([:change_summary])
 
-  Adopting settles an argument; it does not publish anything and it does not
-  tick anything. What it writes is the revision that was on screen when the
-  choice was made, which is what lets a later read tell a choice that still
-  means something from one made about words that have since changed.
-
-  The candidates it beats stay `live`. They lose their tick and they cannot be
-  ticked while this stands, but nothing about them has been decided: un-adopt
-  this one and any of them can be chosen instead. Only publishing ends them, and
-  only the ones that actually conflict with what was published.
-
-  Refused while another conflicting candidate is adopted. Switching is
-  `unadopt` then `adopt`, in that order, said out loud -- an adopt that silently
-  displaced somebody's earlier choice would be a decision nobody made.
-  """
-  @impl true
-  def adopt_proposal(%Document{} = document, proposal_id, base_revision_id, actor_id) do
-    Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR UPDATE")
-        |> repo.one!()
-
-      revision = latest_revision!(repo, locked_document, preload_blocks?: true)
-
-      with :ok <- ensure_current(revision, base_revision_id),
-           {:ok, proposal} <- fetch_proposal(repo, locked_document, proposal_id, lock?: true),
-           :ok <- ensure_live(proposal),
-           competitors = conflicting_live(repo, locked_document, proposal),
-           :ok <- ensure_unclaimed(repo, locked_document, proposal, competitors, revision),
-           {:ok, adopted} <- write_adoption(repo, proposal, revision.id),
-           :ok <- unstage_all(repo, competitors, actor_id) do
-        {:ok, describe(repo, locked_document, adopted, revision)}
-      end
-    end)
-    |> unwrap_error()
-  end
-
-  @doc """
-  Takes back a choice, leaving every candidate available again.
-
-  It clears this proposal's adoption and does no more. It does not restore
-  anything: not a rejection somebody made on purpose, not the ticks the losing
-  candidates had before, and certainly not a published revision. Publishing is
-  the point of no return, and the way back from it is a new proposal.
-
-  This proposal's own tick is left where it is. It cannot be published while the
-  argument it is in is open, which the review screen says; putting the tick back
-  by hand is a person's business.
-  """
-  @impl true
-  def unadopt_proposal(%Document{} = document, proposal_id) do
-    Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR UPDATE")
-        |> repo.one!()
-
-      revision = latest_revision!(repo, locked_document, preload_blocks?: true)
-
-      with {:ok, proposal} <- fetch_proposal(repo, locked_document, proposal_id, lock?: true),
-           :ok <- ensure_live(proposal),
-           {:ok, updated} <- write_adoption(repo, proposal, nil) do
-        {:ok, describe(repo, locked_document, updated, revision)}
-      end
-    end)
-    |> unwrap_error()
-  end
-
-  @doc """
-  Says no to a proposal.
-
-  The one way a person turns something down, and it is deliberate rather than
-  incidental: there is no withdraw, no delete and no undo beside it. A rejected
-  proposal leaves the pending set and keeps everything else -- its text, its
-  reason, and every message that ever cited it.
-
-  Not the same thing as `superseded`, which is what happens to a proposal
-  overtaken by a newer version of itself or by a competing change that published
-  first. Nobody decided those.
-  """
-  @impl true
-  def reject_proposal(%Document{} = document, proposal_id, actor_id, reason \\ nil) do
-    Repo.transact(fn repo ->
-      locked_document =
-        Document
-        |> where([candidate], candidate.id == ^document.id)
-        |> lock("FOR UPDATE")
-        |> repo.one!()
-
-      revision = latest_revision!(repo, locked_document, preload_blocks?: true)
-
-      reason = Web.normalize(reason)
-
-      with {:ok, proposal} <- fetch_proposal(repo, locked_document, proposal_id, lock?: true),
-           :ok <- ensure_live(proposal),
-           :ok <- Guard.bind_and_check(repo, [], [reason]),
-           {:ok, rejected} <-
-             decide_one(repo, proposal, :rejected, actor_id, DateTime.utc_now(), reason: reason) do
-        {:ok, describe(repo, locked_document, rejected, revision)}
-      end
-    end)
-    |> unwrap_error()
-  end
-
-  @doc """
-  Lists the pairs of live proposals that cannot both stand.
-
-  Pairs, not groups. Two rewrites of one paragraph are alternatives, and so are
-  a rewrite and a deletion of it -- but the rewrite and a move of that same
-  paragraph are not, and a group holding all three would ask somebody to give up
-  an edit in order to keep a reordering. Nothing here is transitive: what a
-  person is asked is always "this one or that one".
-  """
-  @impl true
-  def contentions(%Document{} = document) do
-    proposals = Repo |> live_proposals(document) |> Enum.sort_by(& &1.id)
-
-    for left <- proposals,
-        right <- proposals,
-        left.id < right.id,
-        reason = BlockProposal.conflict_reason(left, right) do
-      %{
-        reason: reason,
-        proposal_ids: [left.id, right.id],
-        scope: left.scope,
-        block_id: left.block_id || right.block_id
-      }
+    with {:ok, revision} <- insert_revision(repo, document, parent, attrs) do
+      {:ok, %{outcome: :published, revision: revision}}
     end
   end
 
-  @doc """
-  Turns the named proposals into a revision.
+  defp write_content(repo, %Document{status: :formal} = document, parent, actor, attrs) do
+    attrs = Map.put(attrs, "version", Map.get(attrs, "working_copy_version", 0))
 
-  Three things happen here and they happen together, in one transaction: the
-  revision is written, the annotations named as settled are confirmed against
-  it, and the proposals it applied become `accepted`. Publishing is the only
-  natural moment for an annotation to be confirmed *with a revision* -- there is
-  no other point at which somebody has both decided and changed the document --
-  so a revision written without its confirmations, or confirmations pointing at
-  a revision that failed to write, would both leave the record lying.
+    with {:ok, copy} <- WorkingCopies.save_locked(repo, document, parent, actor.id, attrs) do
+      {:ok, %{outcome: :working_copy_saved, working_copy: copy}}
+    end
+  end
 
-  ## What lands is what was asked for
-
-  `proposal_ids` is required and is the whole of the selection. Nothing is
-  inferred: not the ticks saved on the server, not an uncontested title, not a
-  proposal the selected ones happen to depend on. A person who ticked something
-  and then published something else published what they published, and a save
-  that failed on its way to the server cannot quietly change what a request
-  meant.
-
-  `base_revision_id` is the ordinary check that the document has not moved under
-  the screen. It is not a review version and not a rebase: when it is stale, the
-  answer is to re-read and look at the new comparison, not to send the same
-  selection again with a fresher id on it.
-
-  ## What it invalidates
-
-  Only what the applied proposals actually beat. A published change supersedes
-  the live proposals that directly conflict with it -- the other rewrites of
-  that paragraph, the deletion of it -- and nothing else. A proposal against a
-  different paragraph is still true and stays live; the move of a paragraph
-  whose text was just settled is still a different question. The set is worked
-  out from the document as it stood before the write, so a candidate cannot slip
-  through by the body having changed underneath.
-
-  A selection every member of which has already been applied writes no revision.
-  It says so -- `already_applied` -- rather than creating one identical to its
-  parent, marking anybody as accepted, or superseding the candidates a publish
-  that had actually happened would have beaten.
-  """
+  @doc "Publishes exactly the selected current proposals in one transaction."
   @impl true
   def commit_proposals(%Document{} = document, attrs) do
     Repo.transact(fn repo -> commit_within(repo, document, attrs) end)
@@ -1271,364 +878,12 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  # Proposals
-
-  defp filter_proposals(query, filter) do
-    Enum.reduce(filter, query, fn
-      {:id, id}, query ->
-        where(query, [proposal], proposal.id == ^id)
-
-      {:status, status}, query ->
-        where(query, [proposal], proposal.status == ^status)
-
-      {:block_id, block_id}, query ->
-        where(query, [proposal], proposal.block_id == ^block_id)
-
-      {_other, _value}, query ->
-        query
-    end)
-  end
-
-  defp live_proposals(repo, %Document{} = document) do
-    document
-    |> Ecto.assoc(:proposals)
-    |> where([proposal], proposal.status == :live)
-    |> repo.all()
-  end
-
-  defp fetch_proposal(repo, %Document{} = document, proposal_id, options) do
-    query = document |> Ecto.assoc(:proposals) |> where([proposal], proposal.id == ^proposal_id)
-    query = if Keyword.get(options, :lock?, false), do: lock(query, "FOR UPDATE"), else: query
-
-    case repo.one(query) do
-      nil -> {:error, {:proposal_not_found, %{proposal_id: proposal_id}}}
-      proposal -> {:ok, proposal}
-    end
-  end
-
-  defp ensure_live(%BlockProposal{status: :live}), do: :ok
-
-  defp ensure_live(%BlockProposal{} = proposal),
-    do: {:error, {:proposal_not_live, %{proposal_id: proposal.id, status: proposal.status}}}
-
   defp ensure_current(%DocumentRevision{id: id}, id), do: :ok
 
   defp ensure_current(%DocumentRevision{id: id}, _other),
     do: {:error, {:stale_document, %{current_revision_id: id}}}
 
-  # Conflict is a relation, so the answer for a whole set is the pairs it
-  # contains rather than a partition of it. Built once and read many times: a
-  # review screen asks this of every row it draws.
-  defp conflict_map(proposals) do
-    Map.new(proposals, fn proposal ->
-      {proposal.id,
-       for(other <- proposals, BlockProposal.conflict_reason(proposal, other), do: other.id)}
-    end)
-  end
-
-  defp conflicting_live(repo, document, %BlockProposal{} = proposal) do
-    repo
-    |> live_proposals(document)
-    |> Enum.filter(&BlockProposal.conflict_reason(proposal, &1))
-  end
-
-  # Somebody has already chosen among these candidates, and that choice still
-  # refers to what it was made about. Taking it away silently is what `unadopt`
-  # exists to make somebody do out loud.
-  defp ensure_unclaimed(repo, document, proposal, competitors, revision) do
-    snapshots = snapshots(repo, document, adoption_revision_ids(competitors))
-    current = ProposalPlan.snapshot(revision)
-
-    case Enum.find(competitors, &adoption_valid?(&1, current, revision, snapshots)) do
-      nil ->
-        :ok
-
-      claimed ->
-        {:error, {:already_adopted, %{proposal_id: proposal.id, adopted_proposal_id: claimed.id}}}
-    end
-  end
-
-  defp write_adoption(repo, %BlockProposal{} = proposal, revision_id) do
-    proposal
-    |> BlockProposal.adoption_changeset(revision_id)
-    |> repo.update()
-  end
-
-  # The candidates a choice just beat lose their tick and keep their life. They
-  # are not decided: un-adopting brings all of them back into play, and only a
-  # publish ends any of them.
-  defp unstage_all(repo, proposals, _actor_id) do
-    proposals
-    |> Enum.filter(& &1.staged)
-    |> Enum.reduce_while(:ok, fn proposal, :ok ->
-      case proposal |> BlockProposal.staged_changeset(false) |> repo.update() do
-        {:ok, _proposal} -> {:cont, :ok}
-        {:error, changeset} -> {:halt, {:error, changeset}}
-      end
-    end)
-  end
-
-  defp describe(repo, document, %BlockProposal{} = proposal, revision) do
-    [detail] = describe_proposals(repo, document, [proposal], revision)
-    detail
-  end
-
-  defp describe_proposals(repo, document, proposals, revision) do
-    current = ProposalPlan.snapshot(revision)
-    conflicts = repo |> live_proposals(document) |> conflict_map()
-
-    snapshots =
-      snapshots(
-        repo,
-        document,
-        Enum.map(proposals, & &1.base_revision_id) ++ adoption_revision_ids(proposals)
-      )
-
-    Enum.map(proposals, fn proposal ->
-      state = ProposalPlan.state(proposal, snapshots[proposal.base_revision_id], current)
-      adopted = adoption_valid?(proposal, current, revision, snapshots)
-
-      %{
-        proposal: proposal,
-        state: state_name(state),
-        reason: state_reason(state),
-        adopted: adopted,
-        # Told apart from "never adopted" because they call for different
-        # things: one is an argument nobody has settled, the other is a
-        # settlement about words that have since changed.
-        adoption_stale: not adopted and not is_nil(proposal.adopted_revision_id),
-        conflicting_proposal_ids: Map.get(conflicts, proposal.id, []),
-        current_revision_id: revision.id
-      }
-    end)
-  end
-
-  defp adoption_revision_ids(proposals) do
-    for %BlockProposal{adopted_revision_id: id} <- proposals, not is_nil(id), do: id
-  end
-
-  # An adoption is worth something only while what was on screen when it was
-  # made still says what it said. Compared at the grain of what this proposal
-  # actually argues about, so an edit three sections away does not send somebody
-  # back to a decision they already took.
-  defp adoption_valid?(%BlockProposal{adopted_revision_id: nil}, _current, _revision, _snapshots),
-    do: false
-
-  defp adoption_valid?(%BlockProposal{adopted_revision_id: id}, _current, %{id: id}, _snapshots),
-    do: true
-
-  defp adoption_valid?(%BlockProposal{} = proposal, current, _revision, snapshots) do
-    case Map.get(snapshots, proposal.adopted_revision_id) do
-      nil ->
-        false
-
-      adopted ->
-        ProposalPlan.relevance(proposal, adopted) == ProposalPlan.relevance(proposal, current)
-    end
-  end
-
-  defp snapshots(repo, %Document{} = document, revision_ids) do
-    case revision_ids |> Enum.reject(&is_nil/1) |> Enum.uniq() do
-      [] ->
-        %{}
-
-      ids ->
-        document
-        |> Ecto.assoc(:revisions)
-        |> where([revision], revision.id in ^ids)
-        |> repo.all()
-        |> repo.preload(:blocks)
-        |> Map.new(&{&1.id, ProposalPlan.snapshot(&1)})
-    end
-  end
-
-  defp state_name(:applicable), do: :applicable
-  defp state_name(:already_applied), do: :already_applied
-  defp state_name({name, _reason}), do: name
-
-  defp state_reason({_name, reason}), do: reason
-  defp state_reason(_state), do: nil
-
-  # Every proposal that belongs to the same written sequence as one of these,
-  # whatever has since become of it. A run's order is only recoverable from its
-  # members, and the members a publish leaves out are exactly the ones it has to
-  # know about.
-  defp run_siblings(repo, %Document{} = document, proposals) do
-    case for %BlockProposal{run_id: id} <- proposals, not is_nil(id), do: id do
-      [] ->
-        %{}
-
-      run_ids ->
-        document
-        |> Ecto.assoc(:proposals)
-        |> where([proposal], proposal.run_id in ^run_ids)
-        |> repo.all()
-        |> Enum.group_by(& &1.run_id)
-    end
-  end
-
-  # The revision whose text the caller actually read. Checked against this
-  # document rather than trusted, and never filled in here: a server that
-  # stamped the latest revision onto a body written against an older one would
-  # turn every stale rewrite into a silent revert.
-  defp fetch_base_revision(repo, %Document{} = document, attrs) do
-    case attr(attrs, :base_revision_id, nil) do
-      nil ->
-        {:error, {:base_revision_required, %{}}}
-
-      value ->
-        with {:ok, id} <- cast_revision_id(value) do
-          read_revision(repo, document, id, value)
-        end
-    end
-  end
-
-  defp read_revision(repo, document, id, named) do
-    document
-    |> Ecto.assoc(:revisions)
-    |> where([revision], revision.id == ^id)
-    |> repo.one()
-    |> case do
-      nil -> {:error, {:unknown_revision, %{revision_id: named}}}
-      revision -> {:ok, repo.preload(revision, :blocks)}
-    end
-  end
-
-  defp cast_revision_id(value) do
-    case UUIDv7.cast(value) do
-      {:ok, id} -> {:ok, id}
-      :error -> {:error, {:unknown_revision, %{revision_id: value}}}
-    end
-  end
-
-  # Each submitted operation stands independently until explicitly reviewed.
-  defp insert_intents(repo, document, base, attrs, intents) do
-    Enum.reduce_while(intents, {:ok, []}, fn intent, {:ok, acc} ->
-      changeset =
-        intent
-        |> Map.merge(%{
-          document_id: document.id,
-          base_revision_id: base.id,
-          change_summary: Web.normalize(attr(attrs, :change_summary, nil))
-        })
-        |> BlockProposal.changeset()
-
-      case repo.insert(changeset) do
-        {:ok, proposal} -> {:cont, {:ok, [proposal | acc]}}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
-    end)
-    |> case do
-      {:ok, proposals} -> {:ok, Enum.reverse(proposals)}
-      error -> error
-    end
-  end
-
-  defp proposed_result(repo, document, proposals, superseded) do
-    conflicts = repo |> live_proposals(document) |> conflict_map()
-
-    %{
-      proposals: proposals,
-      summary: proposal_summary(proposals),
-      superseded: superseded,
-      contended: contended_result(proposals, conflicts)
-    }
-  end
-
-  defp contended_result(proposals, conflicts) do
-    for proposal <- proposals,
-        competitors = Map.get(conflicts, proposal.id, []),
-        competitors != [] do
-      %{proposal_id: proposal.id, conflicting_proposal_ids: competitors}
-    end
-  end
-
-  defp proposal_summary(proposals) do
-    Enum.reduce(proposals, %{changed: 0, added: 0, removed: 0, moved: 0}, fn proposal, summary ->
-      case proposal.operation do
-        :update -> Map.update!(summary, :changed, &(&1 + 1))
-        :insert -> Map.update!(summary, :added, &(&1 + 1))
-        :delete -> Map.update!(summary, :removed, &(&1 + 1))
-        :move -> Map.update!(summary, :moved, &(&1 + 1))
-      end
-    end)
-  end
-
-  defp proposal_author(attrs) do
-    id = attr(attrs, :agent_id, nil)
-
-    case RintoPMO.Actors.fetch_proposal_agent(id) do
-      {:ok, agent} ->
-        {:ok, agent.id}
-
-      {:error, reason} ->
-        {:error, {reason, %{"agent_id" => ["must name an available Multica agent"]}}}
-    end
-  end
-
-  # Cut by the same rules as a new document's body, because the grain is this
-  # layer's decision and a proposal choosing its own would drift from every
-  # revision around it.
-  defp split_proposed_markdown(attrs) do
-    case attr(attrs, :content, nil) do
-      markdown when is_binary(markdown) ->
-        case Markdown.split(markdown) do
-          {:ok, contents} -> {:ok, contents}
-          {:error, reason} -> {:error, {:invalid_markdown, %{reason: inspect(reason)}}}
-        end
-
-      nil ->
-        {:error, {:invalid_markdown, %{reason: "content is required"}}}
-
-      _not_a_string ->
-        {:error, {:invalid_markdown, %{reason: "content must be a string"}}}
-    end
-  end
-
-  # Against the revision the topic read, not against the latest one. Compiling
-  # against a revision nobody looked at would attribute somebody else's
-  # paragraphs to this rewrite and then quietly revert them.
-  defp compile_operations(%DocumentRevision{} = base, contents, actor_id) do
-    case BlockDiff.compile(ordered_blocks(base), contents, actor_id) do
-      [] -> {:error, {:no_change_proposed, %{}}}
-      operations -> {:ok, operations}
-    end
-  end
-
-  defp ordered_blocks(%DocumentRevision{blocks: blocks}) when is_list(blocks) do
-    Enum.sort_by(blocks, & &1.position)
-  end
-
-  defp base_snapshots(repo, document, proposals) do
-    snapshots(repo, document, Enum.map(proposals, & &1.base_revision_id))
-  end
-
-  defp decide_each(repo, proposals, status, actor_id, decided_at, options \\ []) do
-    Enum.reduce_while(proposals, :ok, fn proposal, :ok ->
-      case decide_one(repo, proposal, status, actor_id, decided_at, options) do
-        {:ok, _proposal} -> {:cont, :ok}
-        {:error, changeset} -> {:halt, {:error, changeset}}
-      end
-    end)
-  end
-
-  defp decide_one(repo, proposal, status, actor_id, decided_at, options) do
-    proposal
-    |> BlockProposal.decision_changeset(status, actor_id, decided_at, options)
-    |> repo.update()
-  end
-
-  # Publishing
-
   defp commit_within(repo, document, attrs) do
-    if attr(attrs, :working_changes, false) do
-      commit_working_changes(repo, document, attrs)
-    else
-      commit_legacy(repo, document, attrs)
-    end
-  end
-
-  defp commit_working_changes(repo, document, attrs) do
     {current, parent} = locked_head(repo, document, "FOR UPDATE")
 
     with :ok <- require_owner(repo, attr(attrs, :actor_id, nil)),
@@ -1641,7 +896,7 @@ defmodule RintoPMO.Documents do
   end
 
   defp require_owner(repo, actor_id) do
-    case repo.get_by(RintoPMO.Actors.Actor, source: :human, enabled: true) do
+    case repo.get_by(Actor, source: :human, enabled: true) do
       %{id: ^actor_id} -> :ok
       _ -> {:error, {:human_publication_required, %{}}}
     end
@@ -1678,33 +933,8 @@ defmodule RintoPMO.Documents do
          revision: revision,
          current_revision_id: revision.id,
          document_id: document.id,
-         accepted: selected_ids,
-         superseded: [],
-         already_applied: []
+         accepted: selected_ids
        }}
-    end
-  end
-
-  defp commit_legacy(repo, %Document{} = document, attrs) do
-    locked_document =
-      Document
-      |> where([candidate], candidate.id == ^document.id)
-      |> lock("FOR UPDATE")
-      |> repo.one!()
-
-    parent = latest_revision!(repo, locked_document, preload_blocks?: true)
-    current = ProposalPlan.snapshot(parent)
-
-    with :ok <- require_draft(locked_document),
-         :ok <- ensure_current(parent, attr(attrs, :base_revision_id, nil)),
-         {:ok, ids} <- selected_ids(attrs),
-         {:ok, selected} <- fetch_selected(repo, locked_document, ids),
-         :ok <- ensure_all_live(selected),
-         :ok <- ensure_selection_compatible(selected),
-         {:ok, applying, satisfied} <-
-           partition_selection(repo, locked_document, selected, parent, current),
-         :ok <- Guard.bind_and_check(repo, [], [Web.normalize(attr(attrs, :change_summary, nil))]) do
-      publish(repo, locked_document, parent, current, attrs, applying, satisfied)
     end
   end
 
@@ -1727,237 +957,12 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  # Scoped to this document, so an id from elsewhere is missing rather than
-  # borrowed. The order asked for is kept: it is the order a person read them
-  # in, and nothing downstream depends on it being anything else.
-  defp fetch_selected(repo, document, ids) do
-    found =
-      document
-      |> Ecto.assoc(:proposals)
-      |> where([proposal], proposal.id in ^ids)
-      |> lock("FOR UPDATE")
-      |> repo.all()
-      |> Map.new(&{&1.id, &1})
-
-    case Enum.reject(ids, &Map.has_key?(found, &1)) do
-      [] -> {:ok, Enum.map(ids, &Map.fetch!(found, &1))}
-      missing -> {:error, {:proposal_not_found, %{proposal_ids: missing}}}
-    end
-  end
-
-  defp ensure_all_live(selected) do
-    case Enum.reject(selected, &(&1.status == :live)) do
-      [] ->
-        :ok
-
-      settled ->
-        {:error,
-         {:proposal_not_live,
-          %{proposal_ids: Enum.map(settled, & &1.id), statuses: Enum.map(settled, & &1.status)}}}
-    end
-  end
-
-  # Two things in one publish that cannot both be true. Refused rather than
-  # ordered: picking one of them is exactly the decision this system leaves to a
-  # person, and doing it here would do it invisibly.
-  defp ensure_selection_compatible(selected) do
-    conflicts =
-      for left <- selected,
-          right <- selected,
-          left.id < right.id,
-          reason = BlockProposal.conflict_reason(left, right) do
-        %{proposal_ids: [left.id, right.id], reason: reason}
-      end
-
-    if conflicts == [] do
-      :ok
-    else
-      {:error, {:conflicting_selection, %{conflicts: conflicts}}}
-    end
-  end
-
-  # What each selected proposal still means against the document as it stands.
-  # A publish either takes the whole selection or refuses: applying the legal
-  # half and reporting success would leave a person believing they had published
-  # something they had not.
-  defp partition_selection(repo, document, selected, parent, current) do
-    bases = base_snapshots(repo, document, selected)
-    adopted = snapshots(repo, document, adoption_revision_ids(selected))
-    snapshots = Map.merge(bases, adopted)
-
-    Enum.reduce_while(selected, {:ok, [], []}, fn proposal, {:ok, applying, satisfied} ->
-      case classify(proposal, snapshots, current, parent) do
-        :apply -> {:cont, {:ok, [proposal | applying], satisfied}}
-        :satisfied -> {:cont, {:ok, applying, [proposal | satisfied]}}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
-    end)
-    |> case do
-      {:ok, applying, satisfied} -> {:ok, Enum.reverse(applying), Enum.reverse(satisfied)}
-      error -> error
-    end
-  end
-
-  defp classify(proposal, snapshots, current, parent) do
-    case ProposalPlan.state(proposal, snapshots[proposal.base_revision_id], current) do
-      :applicable ->
-        :apply
-
-      :already_applied ->
-        :satisfied
-
-      {:needs_confirmation, reason} ->
-        if adoption_valid?(proposal, current, parent, snapshots) do
-          :apply
-        else
-          {:error, {:needs_reconfirmation, %{proposal_id: proposal.id, reason: reason}}}
-        end
-
-      {:not_applicable, reason} ->
-        {:error, {:proposal_not_applicable, %{proposal_id: proposal.id, reason: reason}}}
-    end
-  end
-
-  # Nothing left to do, and saying so rather than writing a revision identical
-  # to its parent. Nobody is accepted -- no publish applied these -- and no
-  # competing candidate is superseded, because nothing beat it. What does happen
-  # is that the ticks come off: they are waiting for something that has already
-  # happened.
-  defp publish(repo, document, parent, _current, _attrs, [], satisfied) do
-    with :ok <- clear_marks(repo, satisfied),
-         :ok <- record_publication(document, parent, "already_applied") do
-      {:ok,
-       %{
-         result: :already_applied,
-         revision: nil,
-         current_revision_id: parent.id,
-         document_id: document.id,
-         accepted: [],
-         superseded: [],
-         already_applied: Enum.map(satisfied, & &1.id)
-       }}
-    end
-  end
-
-  defp publish(repo, document, parent, current, attrs, applying, satisfied) do
-    actor_id = attr(attrs, :actor_id, nil)
-    body = Enum.filter(applying, &(&1.scope == :block))
-    # Worked out before the write, against the document the selection was
-    # judged on. Afterwards the body has moved and a candidate that lost would
-    # no longer look like one.
-    beaten = beaten_by(repo, document, applying)
-    accepted_ids = Enum.map(applying, & &1.id)
-
-    with {:ok, operations} <-
-           ProposalPlan.operations(body, current, run_siblings(repo, document, body)),
-         revision_attrs = publication_attrs(attrs, applying, operations),
-         {:ok, revision} <- insert_revision(repo, document, parent, revision_attrs),
-         :ok <- accept_all(repo, applying, actor_id, revision.id),
-         :ok <- decide_each(repo, beaten, :superseded, actor_id, DateTime.utc_now()),
-         :ok <- clear_marks(repo, satisfied),
-         :ok <- confirm_annotations(document, revision, attrs),
-         :ok <- PublishWebhooks.enqueue_publication(repo, document, revision, accepted_ids),
-         :ok <- record_publication(document, revision, "published") do
-      {:ok,
-       %{
-         result: :published,
-         revision: revision,
-         current_revision_id: revision.id,
-         document_id: document.id,
-         accepted: accepted_ids,
-         superseded: Enum.map(beaten, & &1.id),
-         already_applied: Enum.map(satisfied, & &1.id)
-       }}
-    end
-  end
-
   defp record_publication(document, revision, result) do
     EventBus.record_document("document.published", %{
       "document_id" => document.id,
       "revision_id" => revision.id,
       "result" => result
     })
-  end
-
-  # Only what the published changes actually beat: the other answers to the
-  # questions they answered. A proposal about a different paragraph is still
-  # true, and a move of a paragraph whose text was just settled is still a
-  # different question.
-  defp beaten_by(repo, document, applying) do
-    published = MapSet.new(applying, & &1.id)
-
-    repo
-    |> live_proposals(document)
-    |> Enum.reject(&MapSet.member?(published, &1.id))
-    |> Enum.filter(fn candidate ->
-      Enum.any?(applying, &BlockProposal.conflict_reason(&1, candidate))
-    end)
-  end
-
-  defp publication_attrs(attrs, applying, operations) do
-    %{
-      block_ops: operations,
-      base_revision_id: attr(attrs, :base_revision_id, nil)
-    }
-    |> maybe_put(:title, published_title(applying))
-    |> maybe_put(:change_summary, proposal_change_summary(attrs, applying))
-  end
-
-  # A title changes when a title proposal was published, and never otherwise.
-  # There is no field on the request that means "and also call it this": typing
-  # a title is writing a revision, which is a different thing a person does
-  # somewhere else.
-  defp published_title(applying) do
-    case Enum.find(applying, &(&1.scope == :title)) do
-      nil -> nil
-      proposal -> proposal.content
-    end
-  end
-
-  defp proposal_change_summary(attrs, proposals) do
-    case Web.normalize(attr(attrs, :change_summary, nil)) do
-      summary when is_binary(summary) and summary != "" ->
-        summary
-
-      _absent ->
-        case proposals
-             |> Enum.map(& &1.change_summary)
-             |> Enum.filter(&(is_binary(&1) and &1 != ""))
-             |> Enum.uniq() do
-          [summary] -> summary
-          _none_or_ambiguous -> nil
-        end
-    end
-  end
-
-  # `title` is absent rather than nil when unset, because the revision
-  # changeset reads its absence as "keep the parent's".
-  defp maybe_put(attrs, _key, nil), do: attrs
-  defp maybe_put(attrs, key, value), do: Map.put(attrs, key, value)
-
-  defp accept_all(repo, applying, actor_id, revision_id) do
-    decide_each(repo, applying, :accepted, actor_id, DateTime.utc_now(),
-      accepted_revision_id: revision_id
-    )
-  end
-
-  # A proposal that got what it wanted without this publish applying it. It is
-  # still live and still readable; what it stops being is something waiting to
-  # be taken.
-  defp clear_marks(repo, proposals) do
-    proposals
-    |> Enum.filter(&(&1.staged or not is_nil(&1.adopted_revision_id)))
-    |> Enum.reduce_while(:ok, fn proposal, :ok ->
-      changeset =
-        proposal
-        |> BlockProposal.staged_changeset(false)
-        |> Ecto.Changeset.put_change(:adopted_revision_id, nil)
-
-      case repo.update(changeset) do
-        {:ok, _proposal} -> {:cont, :ok}
-        {:error, changeset} -> {:halt, {:error, changeset}}
-      end
-    end)
   end
 
   defp confirm_annotations(document, revision, attrs) do

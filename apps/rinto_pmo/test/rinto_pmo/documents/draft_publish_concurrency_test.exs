@@ -5,7 +5,6 @@ defmodule RintoPMO.Documents.DraftPublishConcurrencyTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.{Documents, Repo}
-  alias RintoPMO.Documents.BlockOps
 
   test "two independent agent transactions on one draft base yield one revision and one stale conflict" do
     {project, agents, document} =
@@ -48,9 +47,9 @@ defmodule RintoPMO.Documents.DraftPublishConcurrencyTest do
               %{"op" => "update", "block_id" => block.block_id, "content" => actor.name}
             ]
 
-            Documents.create_revision(document, %{
-              base_revision_id: base.id,
-              block_ops: BlockOps.credit(operations, actor.id)
+            Documents.update_content(document, actor, %{
+              "base_revision_id" => base.id,
+              "block_ops" => operations
             })
           end)
         end)
@@ -60,7 +59,9 @@ defmodule RintoPMO.Documents.DraftPublishConcurrencyTest do
     Enum.each(tasks, &send(&1.pid, :publish))
     outcomes = Task.await_many(tasks)
 
-    assert [{:ok, next}] = Enum.filter(outcomes, &match?({:ok, _}, &1))
+    assert [{:ok, %{outcome: :published, revision: next}}] =
+             Enum.filter(outcomes, &match?({:ok, _}, &1))
+
     assert {:error, :stale_document, %{current_revision_id: next.id}} in outcomes
     assert next.parent_id == base.id
     assert [%{content: text, actor_id: author}] = next.blocks

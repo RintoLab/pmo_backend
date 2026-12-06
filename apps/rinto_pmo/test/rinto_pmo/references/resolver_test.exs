@@ -158,10 +158,10 @@ defmodule RintoPMO.References.ResolverTest do
       annotation = insert(:annotation, document: document, content: "这里要补一句")
 
       proposal =
-        insert(:block_proposal,
+        insert(:change_snapshot,
           document: document,
           base_revision: revision,
-          content: "补上的那句"
+          change: %{"operation" => "title", "before" => "上一句", "after" => "补上的那句"}
         )
 
       assert %{state: :ok, document_title: "上线流程", excerpt: "这里要补一句"} =

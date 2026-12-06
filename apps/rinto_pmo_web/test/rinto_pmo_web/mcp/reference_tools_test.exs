@@ -13,6 +13,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     Reviews
   }
 
+  alias RintoPMO.Documents.WorkingCopies
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
@@ -28,11 +29,15 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     annotation = insert(:annotation, document: document, content: "Exact annotation")
 
     proposal =
-      insert(:block_proposal,
+      insert(:change_snapshot,
         document: document,
         base_revision: revision,
-        block_id: block.block_id,
-        content: "Exact proposal"
+        change: %{
+          "operation" => "update",
+          "block_id" => block.block_id,
+          "before" => block.content,
+          "after" => "Exact proposal"
+        }
       )
 
     requirement = insert(:requirement, project: project, description: "Exact requirement")
@@ -134,19 +139,6 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       block_id = block.block_id
       base_revision_id = source.latest_revision.id
 
-      assert {:ok, %{proposals: [proposal]}} =
-               Documents.propose_block(source, %{
-                 base_revision_id: base_revision_id,
-                 agent_id: ctx.current_actor.id,
-                 block_id: block_id,
-                 content: submitted
-               })
-
-      assert %{"resource" => %{"content" => proposed}} =
-               call!(ctx.server, "reference_read", "rinto://proposal/#{proposal.id}").structured_content
-
-      assert_shared_targets(proposed, uri, url)
-
       assert {:ok, _} =
                Documents.create_revision(source, %{
                  base_revision_id: base_revision_id,
@@ -164,6 +156,28 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
                call!(ctx.server, "reference_read", "rinto://block/#{block_id}").structured_content
 
       assert_shared_targets(committed, uri, url)
+      assert {:ok, formal} = Documents.formalize_document(source)
+      head = Documents.get_document!(source.id).latest_revision.id
+
+      assert {:ok, %{outcome: :working_copy_saved}} =
+               Documents.update_content(formal, ctx.current_actor, %{
+                 "base_revision_id" => head,
+                 "block_ops" => [
+                   %{
+                     "op" => "update",
+                     "block_id" => block_id,
+                     "content" => submitted <> "\nNew prose"
+                   }
+                 ]
+               })
+
+      assert {:ok, %{proposals: [%{"id" => id}]}} =
+               WorkingCopies.review(formal)
+
+      assert %{"resource" => %{"after" => proposed}} =
+               call!(ctx.server, "reference_read", "rinto://proposal/#{id}").structured_content
+
+      assert_shared_targets(String.trim_trailing(proposed, "\n\nNew prose"), uri, url)
     end
   end
 
@@ -248,7 +262,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [
         "tool:reference_resolve",
         "tool:reference_read",
-        "tool:doc_show"
+        "tool:document-get_content"
       ])
 
     auth = %{"authorization" => "Bearer #{token}"}
@@ -293,8 +307,8 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
          assert %{
                   "id" => ^proposal,
                   "document_id" => ^doc,
-                  "content" => "Exact proposal",
-                  "status" => "live"
+                  "after" => "Exact proposal",
+                  "published_revision_id" => nil
                 } = data
        end},
       {"requirement", requirement, "/requirements/#{requirement}",

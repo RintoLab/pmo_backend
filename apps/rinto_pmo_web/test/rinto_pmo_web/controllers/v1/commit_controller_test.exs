@@ -84,7 +84,7 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
     expect_documents([document])
 
     expect(DocumentsMock, :commit_many, fn _entries ->
-      {:error, :unresolved_contention, %{document_id: document.id}}
+      {:error, :proposal_expired, %{document_id: document.id}}
     end)
 
     conn = post(conn, ~p"/api/v1/commits", %{"commits" => [%{"document_id" => document.id}]})
@@ -92,7 +92,7 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
     document_id = document.id
 
     assert %{
-             "error" => "unresolved_contention",
+             "error" => "proposal_expired",
              "details" => %{"document_id" => ^document_id}
            } = json_response(conn, 409)
   end
@@ -149,9 +149,7 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
       revision: %{revision | blocks: []},
       current_revision_id: revision.id,
       document_id: revision.document_id,
-      accepted: [],
-      superseded: [],
-      already_applied: []
+      accepted: []
     }
   end
 

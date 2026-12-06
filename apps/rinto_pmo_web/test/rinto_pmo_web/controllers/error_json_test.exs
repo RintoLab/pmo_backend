@@ -46,8 +46,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     reference_read_forbidden: {403, "The credential cannot access this resource type.", %{}},
     reference_origin_not_configured:
       {503, "The PMO frontend HTTPS origin is not configured.", %{}},
-    proposal_not_found:
-      {404, "The proposal does not belong to this document.", %{proposal_ids: ["proposal-1"]}},
     image_too_large:
       {413, "The image exceeds the size accepted for inline use.",
        %{byte_size: 20_000_001, limit: 20_000_000}},
@@ -59,8 +57,8 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{base_version: 2, current_version: 3, diff: []}},
     working_copy_conflict:
       {409, "Read your current working copy before saving again.", %{current_version: 2}},
-    working_copy_required:
-      {409, "Edit your working copy and publish only selected changes.", %{}},
+    proposal_publication_requires_formal:
+      {409, "Only formal documents have proposals to publish.", %{}},
     proposal_expired:
       {409, "This proposal has changed or expired. Refresh the review.", %{proposal_id: "old-id"}},
     document_read_only: {409, "This document cannot be edited in its current state.", %{}},
@@ -86,21 +84,10 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{assignee_id: "actor-1", status: "open"}},
     dependency_cycle:
       {409, "The task dependency would create a cycle.", %{cycle: ["task-1", "task-2"]}},
-    unresolved_contention:
-      {409, "Something else claims this change too, and nobody has chosen between them.",
-       %{proposal_id: "proposal-1", conflicting_proposal_ids: ["proposal-2"]}},
     validation_error: {422, "Request validation failed.", %{name: ["can't be blank"]}},
-    unknown_block:
-      {422, "The block is not part of the document's latest revision.", %{block_id: "block-1"}},
     nothing_to_commit: {422, "A publish has to name the proposals it publishes.", %{}},
-    invalid_input_kind:
-      {422, "The propose input is not a kind this endpoint accepts.",
-       %{kind: "wormhole", allowed: ["document", "block", "title"]}},
     annotation_not_found:
       {422, "The annotation does not belong to this document.", %{annotation_id: "annotation-1"}},
-    invalid_proposal_agent:
-      {422, "A proposal must name an available Multica agent.",
-       %{agent_id: ["must name an available Multica agent"]}},
     task_blocked:
       {422, "The task is blocked by unfinished dependencies.", %{blocking_tasks: ["task-1"]}},
     review_round_open:
@@ -114,19 +101,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{slug: "personal"}},
     invalid_markdown:
       {422, "The Markdown body could not be parsed.", %{markdown: ["is invalid"]}},
-    no_change_proposed: {422, "The proposed body is the document that already exists.", %{}},
-    proposal_not_live:
-      {409, "The proposal has already been accepted, rejected or superseded.",
-       %{proposal_ids: ["proposal-1"], statuses: ["accepted"]}},
-    already_adopted:
-      {409, "Another candidate for this change is already adopted.",
-       %{proposal_id: "proposal-1", adopted_proposal_id: "proposal-2"}},
-    needs_reconfirmation:
-      {409, "The text this proposal was written against has changed. Adopt it again to confirm.",
-       %{proposal_id: "proposal-1", reason: "content_diverged"}},
-    proposal_not_applicable:
-      {422, "The proposal cannot be applied to the document as it stands.",
-       %{proposal_id: "proposal-1", reason: "target_deleted"}},
     duplicate_proposal:
       {422, "A proposal is named more than once in this publish.", %{proposal_id: "proposal-1"}},
     conflicting_selection:
@@ -135,12 +109,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     unresolved_dependency:
       {422, "A selected proposal depends on something this publish does not include.",
        %{proposal_ids: ["proposal-1"]}},
-    move_cycle:
-      {422, "The selected moves each want to follow the other.",
-       %{proposal_ids: ["proposal-1", "proposal-2"]}},
     base_revision_required: {422, "The revision this was written against has to be named.", %{}},
-    unknown_revision:
-      {422, "The named revision does not belong to this document.", %{revision_id: "rev-1"}},
     invalid_estimate:
       {422, "The task estimate is invalid.", %{field: "likely", reason: "must be ordered"}},
     invalid_difficulty:

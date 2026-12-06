@@ -4,14 +4,14 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
   alias FastestMCP.Tools.Result
   alias RintoPMO.References.Web
   alias RintoPMO.{Requirements, Utils}
-  alias RintoPMOWeb.MCP.{DocumentTools, Reply, Schema, Tool, WorksetTools}
+  alias RintoPMOWeb.MCP.{DocumentEditTools, DocumentTools, Reply, Schema, Tool, WorksetTools}
   alias RintoPMOWeb.V1.{DocumentJSON, RequirementJSON}
 
   @readers %{
-    "document" => "doc_show",
-    "block" => "doc_show",
-    "annotation" => "doc_annotation",
-    "proposal" => "doc_proposal",
+    "document" => "document-get_content",
+    "block" => "document-get_content",
+    "annotation" => "document-get_annotation",
+    "proposal" => "document-get_proposal",
     "requirement" => "requirement_show",
     "draft_book" => "workset_show"
   }
@@ -82,7 +82,7 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
   end
 
   defp resource(%{type: "annotation", id: id}, target, ctx) do
-    DocumentTools.doc_annotation(
+    DocumentTools.get_annotation(
       %{"document_id" => target.document_id, "annotation_id" => id},
       ctx
     )
@@ -90,7 +90,10 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
   end
 
   defp resource(%{type: "proposal", id: id}, target, ctx) do
-    DocumentTools.doc_proposal(%{"document_id" => target.document_id, "proposal_id" => id}, ctx)
+    DocumentEditTools.get_proposal(
+      %{"document_id" => target.document_id, "proposal_id" => id},
+      ctx
+    )
     |> detail_result()
   end
 

@@ -2,7 +2,6 @@ defmodule RintoPMO.Documents.WorkingCopies do
   @moduledoc "Persistent per-actor working bodies and individually reviewable net changes."
   use RintoPMO, :context
 
-  alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents
 
   alias RintoPMO.Documents.{
@@ -16,34 +15,72 @@ defmodule RintoPMO.Documents.WorkingCopies do
 
   alias RintoPMO.References.Guard
 
-  def read(%Document{} = document, %Actor{} = actor) do
-    with_current(document, "FOR SHARE", fn repo, current, base ->
-      copy = find(repo, current, base, actor.id)
-      {:ok, view(copy)}
-    end)
+  def summaries(repo, document, base) do
+    document
+    |> copies_query(base)
+    |> select([copy], %{
+      actor_id: copy.actor_id,
+      version: copy.version,
+      pending_count: fragment("cardinality(?)", copy.pending),
+      updated_at: copy.updated_at
+    })
+    |> repo.all()
   end
 
-  def save(%Document{} = document, %Actor{} = actor, attrs) do
-    with_current(document, "FOR UPDATE", fn repo, current, base ->
-      copy = find(repo, current, base, actor.id)
+  def read_current(repo, %Document{status: status} = document, base, {:own_copy, id})
+      when status in [:draft, :formal],
+      do: [view(find(repo, document, base, id))]
 
-      with :ok <- Documents.check_base(base, attrs),
-           :ok <- check_version(copy, attrs),
-           {:ok, body, pending} <- edit(repo, copy, actor, attrs),
-           {:ok, saved} <- store(repo, copy, body, pending) do
-        {:ok, view(saved)}
-      end
-    end)
+  def read_current(repo, %Document{status: :formal} = document, base, {:copies, id}) do
+    query = copies_query(document, base)
+    query = if id, do: where(query, [copy], copy.actor_id == ^id), else: query
+
+    query |> repo.all() |> Enum.map(&view/1)
   end
 
-  def review(%Document{} = document) do
-    with_current(document, "FOR SHARE", fn repo, current, base ->
-      {_copies, changes} = calculate(repo, current, base)
+  def read_current(_repo, _document, _base, _target), do: []
 
-      proposals = Enum.map(changes, &review_item(&1, changes))
+  def save_locked(repo, current, base, actor_id, attrs) do
+    copy = find(repo, current, base, actor_id)
+
+    with :ok <- check_version(copy, attrs),
+         {:ok, body, pending} <- edit(repo, copy, actor_id, attrs),
+         {:ok, saved} <- store(repo, copy, body, pending) do
+      {:ok, view(saved)}
+    end
+  end
+
+  def filter(%{"actor_id" => id}) do
+    case UUIDv7.cast(id) do
+      {:ok, id} -> {:ok, %{actor_id: id}}
+      :error -> {:error, :validation_error, %{actor_id: ["must be a UUID"]}}
+    end
+  end
+
+  def filter(_params), do: {:ok, %{}}
+
+  def review(%Document{} = document, filter \\ %{}) do
+    Repo.transact(fn repo ->
+      {current, base} = Documents.locked_head(repo, document, "FOR SHARE")
+      changes = review_changes(repo, current, base)
+
+      proposals =
+        for change <- changes, matches?(change, filter), do: review_item(change, changes)
+
       {:ok, %{current_revision_id: base.id, proposals: proposals}}
     end)
+    |> Guard.unwrap_error()
   end
+
+  defp review_changes(repo, %Document{status: :formal, archived_at: nil} = document, base) do
+    {_copies, changes} = calculate(repo, document, base)
+    changes
+  end
+
+  defp review_changes(_repo, _document, _base), do: []
+
+  defp matches?(row, %{actor_id: id}), do: row.actor_id == id
+  defp matches?(_row, _filter), do: true
 
   defp review_item(change, changes) do
     conflicts =
@@ -77,22 +114,53 @@ defmodule RintoPMO.Documents.WorkingCopies do
     end
   end
 
+  @doc false
+  def pin_reference(repo, id), do: pin(repo, nil, id)
+
+  @doc false
+  def snapshots(ids) do
+    cached = ChangeCache.fetch_many(ids)
+    needs_db = Enum.reject(ids, &match?({_snapshot, false}, cached[&1]))
+    payloads = Map.new(cached, fn {id, {snapshot, _dirty}} -> {id, snapshot} end)
+    Map.merge(payloads, persisted_by_id(Repo, needs_db))
+  end
+
+  defp persisted_by_id(_repo, []), do: %{}
+
+  defp persisted_by_id(repo, ids) do
+    repo.all(from s in ChangeSnapshot, where: s.id in ^ids)
+    |> Map.new(&{&1.id, &1})
+  end
+
   defp lookup(repo, document, id) do
     case UUIDv7.cast(id) do
       {:ok, id} ->
-        snapshot = repo.get_by(ChangeSnapshot, document_id: document.id, id: id)
+        cached =
+          if document, do: ChangeCache.fetch(document.id, id), else: ChangeCache.fetch_any(id)
 
-        case snapshot || ChangeCache.fetch(document.id, id) do
-          nil -> error(:proposal_expired, %{proposal_id: id})
-          found -> {:ok, found}
-        end
+        filters = if document, do: [id: id, document_id: document.id], else: [id: id]
+        lookup_cached(repo, cached, filters, id)
 
       :error ->
         error(:bad_request, %{proposal_id: id})
     end
   end
 
+  defp lookup_cached(_repo, {snapshot, false}, _filters, _id), do: {:ok, snapshot}
+
+  defp lookup_cached(repo, cached, filters, id) do
+    case repo.get_by(ChangeSnapshot, filters) || cached_payload(cached) do
+      nil -> error(:proposal_expired, %{proposal_id: id})
+      snapshot -> {:ok, snapshot}
+    end
+  end
+
+  defp cached_payload({snapshot, true}), do: snapshot
+  defp cached_payload(nil), do: nil
+
   defp persist(repo, snapshot) do
+    ChangeCache.mark_dirty(snapshot.document_id, snapshot.id)
+
     with {:ok, _} <- repo.insert(snapshot, on_conflict: :nothing, conflict_target: :id) do
       {:ok, repo.get!(ChangeSnapshot, snapshot.id)}
     end
@@ -101,18 +169,10 @@ defmodule RintoPMO.Documents.WorkingCopies do
   @doc false
   def require_formal(%Document{archived_at: nil, status: :formal}), do: :ok
 
-  def require_formal(%Document{archived_at: nil, status: status}),
-    do: error(:document_not_formal, %{status: status})
+  def require_formal(%Document{archived_at: nil, status: :draft}),
+    do: error(:proposal_publication_requires_formal)
 
   def require_formal(%Document{}), do: error(:document_read_only)
-
-  defp with_current(document, lock, fun) do
-    Repo.transact(fn repo ->
-      {current, base} = Documents.locked_head(repo, document, lock)
-      with :ok <- require_formal(current), do: fun.(repo, current, base)
-    end)
-    |> Guard.unwrap_error()
-  end
 
   defp find(repo, document, base, actor_id) do
     repo.get_by(WorkingCopy,
@@ -135,9 +195,9 @@ defmodule RintoPMO.Documents.WorkingCopies do
         error(:working_copy_conflict, %{current_version: copy.version, working_copy_id: copy.id})
   end
 
-  defp edit(repo, copy, actor, attrs) do
+  defp edit(repo, copy, actor_id, attrs) do
     title = Map.get(attrs, "title", copy.body["title"])
-    operations = BlockOps.credit(Map.get(attrs, "block_ops", []), actor.id)
+    operations = BlockOps.credit(Map.get(attrs, "block_ops", []), actor_id)
 
     with :ok <- validate_title(title),
          {:ok, edited} <- apply_ops(copy.body, operations),
@@ -204,6 +264,7 @@ defmodule RintoPMO.Documents.WorkingCopies do
       "actor_id" => copy.actor_id,
       "base_revision_id" => copy.base_revision_id,
       "version" => copy.version,
+      "updated_at" => copy.updated_at,
       "pending" => copy.pending
     })
   end
@@ -217,15 +278,20 @@ defmodule RintoPMO.Documents.WorkingCopies do
         Enum.map(WorkingDiff.changes(before, copy.body), &{copy.actor_id, &1})
       end)
 
-    {copies, ChangeCache.assign(document.id, base.id, changes)}
+    entries = ChangeCache.assign(document.id, base.id, changes)
+    dirty_ids = for {candidate, true} <- entries, do: candidate.id
+    persisted = persisted_by_id(repo, dirty_ids)
+
+    {copies,
+     Enum.map(entries, fn {candidate, _} -> Map.get(persisted, candidate.id, candidate) end)}
   end
 
-  defp current_copies(repo, document, base) do
-    repo.all(
-      from c in WorkingCopy,
-        where: c.document_id == ^document.id and c.base_revision_id == ^base.id,
-        order_by: c.actor_id
-    )
+  defp current_copies(repo, document, base), do: repo.all(copies_query(document, base))
+
+  defp copies_query(document, base) do
+    from c in WorkingCopy,
+      where: c.document_id == ^document.id and c.base_revision_id == ^base.id,
+      order_by: c.actor_id
   end
 
   @doc false
@@ -345,6 +411,7 @@ defmodule RintoPMO.Documents.WorkingCopies do
     result = if snapshot.inserted_at, do: {:ok, snapshot}, else: persist(repo, snapshot)
 
     with {:ok, saved} <- result do
+      ChangeCache.mark_dirty(saved.document_id, saved.id)
       saved |> Ecto.Changeset.change(published_revision_id: revision.id) |> repo.update()
     end
   end

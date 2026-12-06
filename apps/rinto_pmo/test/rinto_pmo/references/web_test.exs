@@ -2,6 +2,7 @@ defmodule RintoPMO.References.WebTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.{Actors, Documents, Projects, PromptShortcuts}
+  alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.References.Web
 
   @origin "https://pmo.example.test:8443"
@@ -25,7 +26,7 @@ defmodule RintoPMO.References.WebTest do
     %{actor: actor, project: project, uri: uri, current: current, stable: stable}
   end
 
-  test "both web inputs normalize before preview, block operations and whole/block proposal comparisons",
+  test "both web input forms normalize before preview and draft or formal block edits",
        ctx do
     %{actor: actor, project: project, uri: uri} = ctx
     stored = "## Section\n\n[标题](#{uri} \"tooltip\")"
@@ -43,43 +44,18 @@ defmodule RintoPMO.References.WebTest do
     assert source.latest_revision.change_summary == summary
     [block] = source.latest_revision.blocks
     assert block.content == stored
-    base = %{base_revision_id: source.latest_revision.id, agent_id: insert(:multica_agent).id}
 
     for url <- [ctx.current, ctx.stable] do
       input = String.replace(stored, uri, url)
       assert {:ok, [^stored]} = Documents.preview_blocks(input)
-
-      assert {:error, :no_change_proposed, _} =
-               Documents.propose_document(source, Map.put(base, :content, input))
-
-      assert {:error, :no_change_proposed, _} =
-               Documents.propose_block(
-                 source,
-                 Map.merge(base, %{block_id: block.block_id, content: input})
-               )
     end
 
     input = "## Section\n\nRevised [标题](#{ctx.current})"
     revised = String.replace(input, ctx.current, uri)
 
-    assert {:ok, %{proposals: [%{id: proposal, content: ^revised, change_summary: ^summary}]}} =
-             Documents.propose_document(
-               source,
-               Map.merge(base, %{content: input, change_summary: "See #{ctx.current}"})
-             )
-
-    assert {:ok, %{proposal: %{decided_reason: ^summary}}} =
-             Documents.reject_proposal(source, proposal, actor.id, "See #{ctx.stable}")
-
-    assert {:ok, %{proposals: [%{content: ^revised}]}} =
-             Documents.propose_block(
-               source,
-               Map.merge(base, %{block_id: block.block_id, content: input})
-             )
-
     assert {:ok, revision} =
              Documents.create_revision(source, %{
-               "base_revision_id" => base.base_revision_id,
+               "base_revision_id" => source.latest_revision.id,
                "change_summary" => "See #{ctx.current}",
                "block_ops" => [
                  %{
@@ -93,6 +69,22 @@ defmodule RintoPMO.References.WebTest do
 
     assert [%{content: ^revised}] = revision.blocks
     assert revision.change_summary == summary
+
+    assert {:ok, formal} = Documents.formalize_document(source)
+
+    assert {:ok, %{outcome: :working_copy_saved}} =
+             Documents.update_content(formal, actor, %{
+               "base_revision_id" => revision.id,
+               "block_ops" => [
+                 %{
+                   "op" => "update",
+                   "block_id" => block.block_id,
+                   "content" => String.replace(revised, uri, ctx.stable)
+                 }
+               ]
+             })
+
+    assert {:ok, %{proposals: []}} = WorkingCopies.review(formal)
   end
 
   test "normalization changes the link destination only, not code, titles or external markdown",
