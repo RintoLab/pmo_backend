@@ -12,6 +12,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     Deliver,
     Delivery,
     KnowledgeApproval,
+    KnowledgeCard,
     ProcessEvent,
     Receipt,
     Routing,
@@ -192,6 +193,55 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     confirm(Facts, item)
     drain()
     assert %{reason: "no_original_card"} = Repo.get!(ApprovalDecision, item.revision_id)
+    refute_received {:post, _, _, _}
+    refute_received {:patch, _, _}
+  end
+
+  test "a reserved legacy Habit send retries with its original kind" do
+    route([target("T").id], ["habit.created"])
+    item = register(Habits)
+    route_receipt(receipt("habit.created"))
+    delivery = Repo.one!(Delivery)
+    job = Repo.get!(Oban.Job, delivery.job_id)
+
+    stub(fn conn, "POST", _ -> limited(conn) end)
+    assert {:error, {:approval_post_retry, 120}} = Deliver.perform(%{job | attempt: 1})
+    assert_receive {:post, "T", uuid, _}
+    card = Repo.get_by!(ApprovalCard, revision_id: item.revision_id)
+    Repo.update!(Ecto.Changeset.change(card, kind: "habit_confirm"))
+
+    stub(&respond/3)
+    assert :ok = Deliver.perform(%{job | attempt: 2})
+    assert_receive {:post, "T", ^uuid, old_card}
+    assert old_card["schema"] == nil
+
+    assert [%{"actions" => [%{"value" => %{"kind" => "knowledge_confirm"}}]}] =
+             Enum.filter(old_card["elements"], &(&1["tag"] == "action"))
+  end
+
+  test "Habit decision stays committed when its original card PATCH is rejected", %{conn: conn} do
+    route([target("T").id], ["habit.created"])
+    item = register(Habits)
+    drain()
+    assert_receive {:post, "T", uuid, _}
+    original = message(uuid)
+
+    assert %{"status" => "rejected"} =
+             conn
+             |> post("/api/v1/habits/#{item.id}/revisions/#{item.revision_id}/reject", %{})
+             |> json_response(200)
+
+    stub(fn conn, "PATCH", _ -> Req.Test.json(conn, %{code: 230_011}) end)
+    drain()
+    assert_receive {:patch, ^original, terminal}
+    assert Jason.encode!(terminal) =~ "Version A"
+
+    assert %{kind: "habit_review", state: "failed", reason: "feishu_rejected"} =
+             Repo.get_by!(ApprovalCard, delivery_id: uuid)
+
+    assert %{outcome: "succeeded", attempts: 1} = Repo.get!(Delivery, uuid)
+    assert {:ok, %{status: "rejected", reviewable: false}} = Habits.approval(item)
+    assert [%{action: "rejected"}, %{action: "created"}] = Change.list(:habit, item.id)
     refute_received {:post, _, _, _}
     refute_received {:patch, _, _}
   end
@@ -398,17 +448,19 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     route([good.id, missing.id], ["habit.created"])
     item = register(Habits)
     drain()
-    assert_receive {:post, "good", old_delivery, old_card}
+    assert_receive {:post, "good", old_delivery, _card}
     assert_receive {:post, "missing", missing_delivery, _}
     Repo.delete_all(ApprovalCard)
     candidate = receipt("habit.created")
     legacy_payload = Map.take(candidate.payload, ~w(resource_id change content_seq))
     legacy_payload = Map.put(legacy_payload, "confirmation", %{"expected_content_seq" => 1})
-    Repo.update!(Ecto.Changeset.change(candidate, payload: legacy_payload))
+    legacy_receipt = Repo.update!(Ecto.Changeset.change(candidate, payload: legacy_payload))
+
+    assert {:ok, %{elements: [_, %{actions: [%{value: value}]}]}} =
+             KnowledgeCard.render(legacy_receipt, old_delivery)
 
     attempt = Repo.get_by!(Attempt, delivery_id: missing_delivery)
     Repo.update!(Ecto.Changeset.change(attempt, detail: %{"http_status" => 200}))
-    [_, %{"actions" => [%{"value" => value}]}] = old_card["elements"]
     original = message(old_delivery)
 
     assert %{type: "error"} =
@@ -430,7 +482,10 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     drain()
     assert_receive {:patch, ^original, body}
     assert Jason.encode!(body) =~ item.revision_id
-    assert [%{legacy: true, state: "succeeded", message_id: ^original}] = Repo.all(ApprovalCard)
+
+    assert [%{legacy: true, kind: "habit_confirm", state: "succeeded", message_id: ^original}] =
+             Repo.all(ApprovalCard)
+
     refute_received {:patch, _, _}
     refute_received {:post, _, _, _}
   end

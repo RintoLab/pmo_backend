@@ -2,11 +2,12 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
   @moduledoc false
 
   alias RintoPMO.EventBus.FactCardAction
-  alias RintoPMO.Knowledge.Facts
+  alias RintoPMO.Knowledge.{Facts, Labels}
 
   # Cap each excerpt so all three still fit alongside the card's controls,
   # even when JSON must escape characters in the original text.
   @preview_bytes 1_200
+  @label_text_bytes 2_000
   @types RintoPMO.EventBus.knowledge_types()
   @candidate_events %{
     {"habit.created", "created"} => :habit_confirm,
@@ -33,7 +34,7 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
 
     case fact_review_elements(event) do
       {:ok, snapshot} ->
-        {:ok, render_approval(:fact, snapshot, {:pending, event, delivery})}
+        {:ok, render_approval(:fact, snapshot, {:pending, event, delivery, "fact_review"})}
 
       :notice when is_binary(revision) ->
         elements =
@@ -75,53 +76,104 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
 
   def render(_event, _delivery), do: {:error, :unknown_type}
 
-  def render_approval(:fact, revision, {:pending, event, delivery}) do
-    review = fact_preview(revision) ++ [%{tag: "hr"} | fact_actions(delivery)]
+  def render_approval(:fact, revision, {:pending, event, delivery, "fact_review"}) do
+    review =
+      fact_preview(revision) ++
+        labels(:fact, revision.fact_id) ++ [%{tag: "hr"} | review_actions(:fact, delivery)]
+
     footer = review_footer(revision.fact_id, revision.revision_id, event.payload)
+    v2_card(review_header(event.payload["change"]), review ++ [%{tag: "hr"}, footer])
+  end
+
+  def render_approval(:habit, revision, {:pending, _event, delivery, "habit_review"}) do
+    elements =
+      habit_preview(revision) ++
+        labels(:habit, revision.habit_id) ++ review_actions(:habit, delivery)
+
+    v2_card(pending_header("习惯"), elements)
+  end
+
+  def render_approval(:habit, revision, {:pending, event, delivery, "habit_confirm"}) do
+    {:ok, card} = render(event, delivery)
 
     %{
-      schema: "2.0",
-      config: %{update_multi: true},
-      header: review_header(event.payload["change"]),
-      body: %{elements: review ++ [%{tag: "hr"}, footer]}
+      card
+      | header: %{card.header | title: text("习惯 · 待审批")},
+        elements: habit_preview(revision) ++ labels(:habit, revision.habit_id) ++ card.elements
     }
+    |> Map.put(:config, %{update_multi: true})
   end
 
-  def render_approval(:habit, _revision, {:pending, event, delivery}) do
-    {:ok, card} = render(event, delivery)
-    Map.put(card, :config, %{update_multi: true})
+  def render_approval(:fact, revision, {:terminal, decision, "fact_review"}) do
+    elements =
+      [text_block("事件所指修订：#{revision.revision_id}", "notation")] ++
+        preview("所审正文", revision.statement, "heading-2") ++
+        labels(:fact, revision.fact_id) ++ fact_link(revision.fact_id, revision.revision_id, :v2)
+
+    v2_card(terminal_header("事实", decision), elements)
   end
 
-  def render_approval(type, revision, {:terminal, decision}) do
-    status = if decision == "confirmed", do: "已通过", else: "已拒绝"
-    header = %{title: text("#{type_label(type)} · #{status}"), template: "blue"}
+  def render_approval(:habit, revision, {:terminal, decision, kind})
+      when kind in ["habit_review", "habit_confirm"] do
+    elements = habit_preview(revision) ++ labels(:habit, revision.habit_id)
+    header = terminal_header("习惯", decision)
 
-    case type do
-      :fact ->
-        elements =
-          [text_block("事件所指修订：#{revision.revision_id}", "notation")] ++
-            fact_link(revision.fact_id, revision.revision_id, :v2)
-
-        %{
-          schema: "2.0",
-          config: %{update_multi: true},
-          header: header,
-          body: %{elements: elements}
-        }
-
-      :habit ->
-        body = "习惯 #{revision.habit_id} · 修订 #{revision.revision_id} · 版本 #{revision.content_seq}"
-
-        %{
-          config: %{update_multi: true},
-          header: header,
-          elements: [%{tag: "div", text: text(body)}]
-        }
+    if kind == "habit_review" do
+      v2_card(header, elements)
+    else
+      %{config: %{update_multi: true}, header: header, elements: elements}
     end
   end
 
-  defp type_label(:fact), do: "事实"
-  defp type_label(:habit), do: "习惯"
+  defp v2_card(header, elements) do
+    %{schema: "2.0", config: %{update_multi: true}, header: header, body: %{elements: elements}}
+  end
+
+  defp terminal_header(type, decision) do
+    status = if decision == "confirmed", do: "已通过", else: "已拒绝"
+    %{title: text("#{type} · #{status}"), template: "blue"}
+  end
+
+  defp habit_preview(revision) do
+    [
+      text_block("代次 #{revision.content_seq} · 修订 #{revision.revision_id}", "notation")
+      | preview("偏好规则", revision.statement, "heading-2") ++
+          preview("适用范围", revision.applies_to || "未指定", "normal")
+    ]
+  end
+
+  defp labels(type, id) do
+    # A revision snapshot proves the resource exists. Do not send a misleading
+    # empty section on a storage error; let the delivery worker retry.
+    {:ok, bindings} = Labels.list_for(type, id)
+
+    case bindings do
+      [] ->
+        []
+
+      bindings ->
+        {lines, omitted} = label_lines(bindings)
+        lines = if omitted > 0, do: lines ++ ["另 #{omitted} 项"], else: lines
+        [text_block("标签", "notation"), text_block(Enum.join(lines, "\n"), "normal")]
+    end
+  end
+
+  defp label_lines(bindings) do
+    {lines, _remaining, count} =
+      Enum.reduce_while(bindings, {[], @label_text_bytes, 0}, fn label, {lines, bytes, count} ->
+        line = "#{label.name}：#{label.value}"
+        # Allow for escaping as JSON and for the separator between items.
+        cost = byte_size(Jason.encode!(line))
+
+        if cost <= bytes do
+          {:cont, {[line | lines], bytes - cost, count + 1}}
+        else
+          {:halt, {lines, bytes, count}}
+        end
+      end)
+
+    {Enum.reverse(lines), length(bindings) - count}
+  end
 
   defp fact_review_elements(event) do
     with {:ok, target} <- FactCardAction.candidate(event),
@@ -134,8 +186,10 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
   end
 
   defp review_header(change) do
-    title = if change == "created", do: "新事实", else: "事实纠错"
+    pending_header(if change == "created", do: "新事实", else: "事实纠错")
+  end
 
+  defp pending_header(title) do
     %{
       title: text(title),
       template: "blue",
@@ -174,9 +228,9 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     [text_block(label, "notation"), text_block(excerpt, size)]
   end
 
-  defp fact_actions(delivery) do
+  defp review_actions(type, delivery) do
     button = fn action, label, style ->
-      value = %{kind: "fact_card_action", action: action, delivery_id: delivery}
+      value = %{kind: "#{type}_card_action", action: action, delivery_id: delivery}
 
       %{
         tag: "button",
@@ -198,7 +252,7 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     # JSON 2.0 allows a collapsible panel inside a form, not a form inside a panel.
     form = %{
       tag: "form",
-      name: "fact_exploration",
+      name: "#{type}_exploration",
       elements: [collapsed("探索 · 提出问题，不影响审批", [question, submit])]
     }
 

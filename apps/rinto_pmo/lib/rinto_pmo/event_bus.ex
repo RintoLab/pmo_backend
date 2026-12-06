@@ -32,7 +32,7 @@ defmodule RintoPMO.EventBus do
 
   # Knowledge writes already own the outer transaction; the receipt and job
   # are an outbox for that commit, not a second best-effort submission.
-  @knowledge_types ~w(habit.created habit.updated fact.created fact.updated fact.exploration_requested skill.created skill.updated skill.source_review_needed)
+  @knowledge_types ~w(habit.created habit.updated habit.exploration_requested fact.created fact.updated fact.exploration_requested skill.created skill.updated skill.source_review_needed)
 
   @resource_exploration_types ~w(fact.resource_exploration_requested habit.resource_exploration_requested)
 

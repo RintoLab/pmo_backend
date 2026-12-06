@@ -12,4 +12,14 @@ PMO 的 Fact/Habit 修订是权威状态。待审通知使用审批身份（类�
 
 ## 卡片渲染入口
 
-`EventBus.KnowledgeCard.render_approval/3` 接收类型、指定修订的读取快照，以及 `{:pending, event, delivery_id}` 或 `{:terminal, decision}`。后续布局可以在这里调整；不要用资源的当前修订替换输入快照，不要在回调或渲染层自行发送或更新消息。
+`EventBus.KnowledgeCard.render_approval/3` 接收类型、指定修订的读取快照，以及 `{:pending, event, delivery_id, kind}` 或 `{:terminal, decision, kind}`。重试按已预留的 `kind` 渲染。不要用资源的当前修订替换输入快照，也不要在回调或渲染层自行发卡或更新消息。
+
+## RINTO-168：Habit 三动作、同卡多题及标签
+
+- 新 Habit 卡的关联 `kind` 为 `habit_review`。它使用 `habit_card_action`、`delivery_id` 和 `action: confirm | reject | explorations`，问题只从 `form_value.question` 读。成功投递、当前 bot 绑定、原消息关联及候选回执共同锁定修订；审计为 `feishu_card_single_owner`，channel subject 是消息 ID。旧 `habit_confirm` 单按钮卡仍走 `knowledge_confirm`、原代次和 `feishu_bot` 审计。新卡不能降级到旧回调。
+- 两种待审卡允许接连提交不同问题，不改变修订状态，也不为探索成功 PATCH 原消息。同一投递、相同问题原文重放认原请求，已成功的 Fact 旧首问也不补发事件。终结、归档或被取代后，不受理新问题。探索受理不表示执行者已接单。
+- 待审和终态显示该资源渲染时实际绑定的标签（键、值、按 name/value/id 排序），无绑定不显示；超过预算保留完整项并标剩余数量。正文、范围和代次仍来自被审修订；换标不会主动更新消息。
+
+`pmo / habit.exploration_requested` 是普通可订阅通知，不是审批候选或决定。payload 含 `resource_id`、`habit_id`、`change=exploration_requested`、`revision_id`、`base_revision_id`、`current_revision_id`、`pending_revision_id`、`content_seq`、`exploration_request_id` 及 `question` 原文。修订指针是事件发生时的快照，可为合法的 null；不含审批令牌、规则正文或执行 Actor。问题只走获授权的结构化路由，飞书通知和回调提示不展示问题。请求、审计、回执和入队同事务；没有独立任务表、回填接口或生产订阅。Fact 的专用回填与 `{fact,habit}.resource_exploration_requested` 网页资源级探索均保持原契约。
+
+切换时先协调回调处理节点升级：不要让 Fact 旧键和新键处理器同时受理同一投递，也不要在仍有仅识别旧 Habit 回调的节点时发送新卡。无需迁移旧请求或历史卡片。
