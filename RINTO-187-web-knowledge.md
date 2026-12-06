@@ -69,7 +69,7 @@
 - 草拟默认指导时让 Actor 经 PMO MCP 读取最新提案及已确认内容。从历史页打开也不要附上当前所看修订，只有用户明确填写的文字才原样传递。取消不发请求。
 - 每次确认生成一个请求 ID（非空，最多 128 UTF-8 字节）；超时按相同参数和 ID 重试。指导必填且最多 8192 UTF-8 字节，验证不改变原文。不接受修订 UUID、指针或正文等额外字段。
 - `200 {"receipt_id":"…","status":"submitted"}` 仅表示通知已持久化并排队。相同资源、请求 ID、Actor、指导重放返回同一回执，不再发事件；同键更换 Actor 或指导返回 `409 request_id_conflict`。归档拒绝新请求；Actor 无效为 `422 ineligible_exploration_actor`，其他输入校验为 `422 validation_error`。
-- 事件由现有通知规则向 webhook 路由，未配置外部接收方不代表已经送达。Fact 的类型为 `fact.resource_exploration_requested`，Habit 为 `habit.resource_exploration_requested`。
+- Fact 事件为 `fact.resource_exploration_requested`，Habit 事件为 `habit.resource_exploration_requested`。现有通知规则可将事件发往 webhook 和/或飞书。webhook 获得下方结构化信封；飞书只发送含资源类型及 ID 的「探索请求已提交」卡片，不展示指导、Actor 或审批按钮，也不承担派发。未配置接收方不会自动发送。
 
 ```json
 {
@@ -84,4 +84,4 @@
 }
 ```
 
-这两个事件仅供 webhook 订阅，与旧 `fact.exploration_requested` / `POST /facts/:id/explorations` 分离，不创建 RINTO-155 探索记录、回传接口或任务状态。Agent 如需写入，用自己的 MCP 凭据和普通知识写入命令；本请求本身不改变任何修订。
+这两个事件与旧 `fact.exploration_requested` / `POST /facts/:id/explorations` 分离，不创建 RINTO-155 探索记录、回传接口或任务状态。Agent 如需写入，用自己的 MCP 凭据和普通知识写入命令；本请求本身不改变任何修订。

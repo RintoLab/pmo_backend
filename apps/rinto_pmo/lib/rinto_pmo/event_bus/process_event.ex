@@ -3,16 +3,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
   use Oban.Worker, queue: :default, max_attempts: 5
   import Ecto.Query
 
-  alias RintoPMO.EventBus.{
-    Deliver,
-    Delivery,
-    Instance,
-    NotificationRule,
-    Receipt,
-    Routing,
-    Rule,
-    Target
-  }
+  alias RintoPMO.EventBus.{Deliver, Delivery, Instance, NotificationRule, Receipt, Rule, Target}
 
   alias RintoPMO.{Notify, Repo}
 
@@ -75,9 +66,8 @@ defmodule RintoPMO.EventBus.ProcessEvent do
     )
   end
 
-  defp matching_channel(type) do
-    if Routing.webhook_only?(type), do: dynamic([_, t], t.channel == "webhook"), else: true
-  end
+  defp matching_channel("requirement.status_changed"), do: dynamic([_, t], t.channel == "webhook")
+  defp matching_channel(_), do: true
 
   defp matching_ingress(nil), do: dynamic([r], is_nil(r.inbound_webhook_id))
 
