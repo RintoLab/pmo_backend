@@ -13,19 +13,14 @@ defmodule RintoPMOWeb.V1.RequirementController do
     end
   end
 
-  def overview(conn, params) do
-    with {:ok, %{sort: sort, parent_id: parent_id}} <-
-           RequirementFilter.parse(:all, params) do
-      render(conn, :index, requirements: Requirements.list_requirements(:all, parent_id, sort))
-    end
-  end
+  def overview(conn, params), do: list(conn, :all, params)
 
-  def index(conn, %{"project_slug" => slug} = params) do
-    project = Projects.get_project_by_slug!(slug)
+  def index(conn, %{"project_slug" => slug} = params),
+    do: list(conn, Projects.get_project_by_slug!(slug), params)
 
-    with {:ok, %{sort: sort, parent_id: parent_id}} <-
-           RequirementFilter.parse(project, params) do
-      render(conn, :index, requirements: Requirements.list_requirements(project, parent_id, sort))
+  defp list(conn, project, params) do
+    with {:ok, filters} <- RequirementFilter.parse_list(project, params) do
+      render(conn, :index, requirements: Requirements.search_requirements(project, filters))
     end
   end
 
@@ -37,6 +32,13 @@ defmodule RintoPMOWeb.V1.RequirementController do
   def show_by_id(conn, %{"id" => value}) do
     with {:ok, id} <- requirement_id(value) do
       render_requirement(conn, Requirements.get_requirement_detail!(id))
+    end
+  end
+
+  def document_references(conn, %{"id" => value}) do
+    with {:ok, id} <- requirement_id(value),
+         {:ok, references} <- Requirements.list_document_references(id) do
+      json(conn, %{data: references})
     end
   end
 

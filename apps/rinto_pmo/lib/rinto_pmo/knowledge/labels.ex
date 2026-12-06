@@ -13,7 +13,9 @@ defmodule RintoPMO.Knowledge.Labels do
     SkillLabel
   }
 
-  @type target :: :fact | :habit | :skill
+  alias RintoPMO.Requirements.{Requirement, RequirementLabel}
+
+  @type target :: :fact | :habit | :skill | :requirement
 
   @type label :: %{id: String.t(), name: String.t(), value: String.t()}
   @type selector :: {:id, String.t()} | {:pair, String.t(), String.t()}
@@ -160,7 +162,9 @@ defmodule RintoPMO.Knowledge.Labels do
   def binding_schema(:fact), do: {FactLabel, :fact_id}
   def binding_schema(:habit), do: {HabitLabel, :habit_id}
   def binding_schema(:skill), do: {SkillLabel, :skill_id}
+  def binding_schema(:requirement), do: {RequirementLabel, :requirement_id}
 
+  defp resource_query(:requirement, id), do: from(r in Requirement, where: r.id == ^id)
   defp resource_query(:skill, id), do: from(s in Skill, where: s.id == ^id)
   defp resource_query(type, id), do: from(r in Fact.of_type(type), where: r.id == ^id)
 
@@ -196,7 +200,8 @@ defmodule RintoPMO.Knowledge.Labels do
       where:
         not exists(from b in HabitLabel, where: b.label_id == parent_as(:label).id) and
           not exists(from b in SkillLabel, where: b.label_id == parent_as(:label).id) and
-          not exists(from b in FactLabel, where: b.label_id == parent_as(:label).id)
+          not exists(from b in FactLabel, where: b.label_id == parent_as(:label).id) and
+          not exists(from b in RequirementLabel, where: b.label_id == parent_as(:label).id)
   end
 
   defp by_name_value(query), do: order_by(query, [l], [l.name, l.value, l.id])

@@ -177,7 +177,12 @@ defmodule RintoPMOWeb.Router do
     delete "/calendar/days/:day/leave", CalendarController, :delete_leave
 
     get "/requirements", RequirementController, :overview
+    get "/requirements/label-candidates", RequirementLabelController, :candidates
     post "/requirements", RequirementController, :create_unscoped
+    get "/requirements/:id/labels", RequirementLabelController, :index
+    get "/requirements/:id/document-references", RequirementController, :document_references
+    put "/requirements/:id/labels/:label_id", RequirementLabelController, :bind
+    delete "/requirements/:id/labels/:label_id", RequirementLabelController, :unbind
     post "/requirements/:id/schedule", RequirementController, :schedule
     post "/requirements/:id/transitions", RequirementTrackingController, :transition
     get "/requirements/:id/status-log", RequirementTrackingController, :status_log
@@ -190,6 +195,8 @@ defmodule RintoPMOWeb.Router do
     resources "/projects", ProjectController,
       only: [:index, :show, :create, :update, :delete],
       param: "slug" do
+      get "/requirements/label-candidates", RequirementLabelController, :project_candidates
+
       resources "/requirements", RequirementController,
         only: [:index, :show, :create, :update, :delete]
 
@@ -212,8 +219,8 @@ defmodule RintoPMOWeb.Router do
 
     # The other direction: everything whose text points at one thing. Keyed by
     # the canonical URI, so what a body cites and what is asked here are the
-    # same string. There is deliberately no outbound counterpart -- a client
-    # holds the body and can read its own references off it.
+    # same string. The requirement reading view has a separate, scoped
+    # projection of outbound document targets from its committed bodies.
     get "/backlinks", BacklinkController, :index
 
     # Several documents committed together, in one transaction. Flat because it

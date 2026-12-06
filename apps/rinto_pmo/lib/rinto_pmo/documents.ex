@@ -3,6 +3,8 @@ defmodule RintoPMO.Documents do
 
   use RintoPMO, :context
 
+  require Logger
+
   alias Ecto.Changeset
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.BlockOps
@@ -16,11 +18,14 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.EventBus
   alias RintoPMO.Links
   alias RintoPMO.PublishWebhooks
+  alias RintoPMO.References
   alias RintoPMO.References.{Guard, Web}
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Utils
 
   @behaviour RintoPMO.Documents.Behaviour
+
+  @type reference_summary :: %{id: UUIDv7.t(), title: String.t(), kind: atom()}
 
   @doc """
   Lists non-archived documents with their latest revision.
@@ -36,19 +41,75 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def list_documents(filter) when is_map(filter) do
-    Document
-    |> from(as: :document)
-    |> where([document], is_nil(document.archived_at))
+    listed_documents()
     |> filter_documents(filter)
-    |> join(:inner, [document: document], revision in subquery(Revisions.latest()),
-      on: revision.document_id == document.id
-    )
     |> order_by([document, revision], desc: document.pin, desc: revision.id)
     |> select([document, revision], {document, revision})
     |> Repo.all()
     |> Enum.map(fn {document, revision} ->
       %{document | latest_revision: revision}
     end)
+  end
+
+  @doc """
+  Returns the other listed documents directly cited in the latest committed
+  bodies of documents belonging to this requirement. This is a read-only
+  projection, not a document association or a generic outbound link API.
+  """
+  @spec list_requirement_references(Requirement.t()) ::
+          {:ok, [reference_summary()]} | {:error, :internal_server_error}
+  def list_requirement_references(%Requirement{id: id}) do
+    with {:ok, targets} <- requirement_reference_ids(id) do
+      {:ok, load_reference_summaries(id, MapSet.to_list(targets))}
+    end
+  end
+
+  defp requirement_reference_ids(requirement_id) do
+    listed_documents()
+    |> where([document: document], document.requirement_id == ^requirement_id)
+    |> join(:inner, [revision: revision], block in DocumentBlock,
+      on: block.revision_id == revision.id
+    )
+    |> select([..., block], {block.id, block.content})
+    |> Repo.all()
+    |> Enum.reduce_while({:ok, MapSet.new()}, &collect_document_ids/2)
+  end
+
+  defp collect_document_ids({snapshot_id, content}, {:ok, ids}) do
+    case References.extract(content) do
+      {:ok, links} ->
+        new_ids = for %{reference: %{type: "document", key: id}} <- links, do: id
+        {:cont, {:ok, Enum.into(new_ids, ids)}}
+
+      {:error, _reason} ->
+        Logger.error(
+          "Cannot read requirement references: invalid Markdown in block #{snapshot_id}"
+        )
+
+        {:halt, {:error, :internal_server_error}}
+    end
+  end
+
+  defp load_reference_summaries(_requirement_id, []), do: []
+
+  defp load_reference_summaries(requirement_id, ids) do
+    listed_documents()
+    |> where(
+      [document: d],
+      d.id in ^ids and (is_nil(d.requirement_id) or d.requirement_id != ^requirement_id)
+    )
+    |> order_by([document: d, revision: r], [r.title, d.id])
+    |> select([document: d, revision: r], %{id: d.id, title: r.title, kind: d.kind})
+    |> Repo.all()
+  end
+
+  defp listed_documents do
+    from document in Document,
+      as: :document,
+      where: is_nil(document.archived_at),
+      join: revision in subquery(Revisions.latest()),
+      as: :revision,
+      on: revision.document_id == document.id
   end
 
   @doc """
