@@ -21,7 +21,7 @@
 
 ## Feishu 服务端回调适配
 
-通知规则可选三类各自 `.created/.updated`。只有产生新候选的事件含按钮；确认、标签、归档和来源复核均只发信息卡。卡片 `action.value` 形如：
+通知规则可选三类各自 `.created/.updated`。只有产生新候选的事件含审批按钮；Fact/Habit 的决定更新对应原卡，见 `RINTO-167-feishu-approval.md`（亦含 RINTO-168 三动作和探索事件契约）。以下是旧 Habit 单按钮卡的 `action.value`：
 
     {"kind":"knowledge_confirm","operation":"habit_confirm","delivery_id":"<delivery UUID>","params":{"id":"<habit UUID>","expected_content_seq":7}}
 

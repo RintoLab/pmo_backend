@@ -19,6 +19,12 @@ defmodule RintoPMO.Knowledge.Habits do
   def reject(attrs, audit), do: RevisionWrites.reject(:habit, attrs, audit)
   def archive(attrs, audit), do: RevisionWrites.archive(:habit, attrs, audit)
 
+  @doc false
+  @spec request_exploration(map(), map()) ::
+          {:ok, map()} | {:error, term()} | {:error, :validation_error, map()}
+  def request_exploration(attrs, audit),
+    do: RevisionWrites.request_exploration(:habit, attrs, audit)
+
   def list_labels(id), do: Labels.list_for(:habit, id)
   def bind_label(id, selector, audit), do: Labels.bind(:habit, id, selector, audit)
   def unbind_label(id, label_id, audit), do: Labels.unbind(:habit, id, label_id, audit)

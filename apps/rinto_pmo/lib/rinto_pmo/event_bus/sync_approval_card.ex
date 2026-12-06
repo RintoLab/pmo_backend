@@ -56,7 +56,7 @@ defmodule RintoPMO.EventBus.SyncApprovalCard do
 
     case FactReads.approval(type, %{id: card.resource_id, revision_id: card.revision_id}) do
       {:ok, %{status: ^decision} = revision} ->
-        rendered = KnowledgeCard.render_approval(type, revision, {:terminal, decision})
+        rendered = KnowledgeCard.render_approval(type, revision, {:terminal, decision, card.kind})
         BotChannel.patch_approval(card, rendered)
 
       _ ->

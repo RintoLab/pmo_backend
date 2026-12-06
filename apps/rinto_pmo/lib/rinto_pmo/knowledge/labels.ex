@@ -199,5 +199,5 @@ defmodule RintoPMO.Knowledge.Labels do
           not exists(from b in FactLabel, where: b.label_id == parent_as(:label).id)
   end
 
-  defp by_name_value(query), do: order_by(query, [l], [l.name, l.value])
+  defp by_name_value(query), do: order_by(query, [l], [l.name, l.value, l.id])
 end

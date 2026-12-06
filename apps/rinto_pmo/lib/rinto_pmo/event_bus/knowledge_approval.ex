@@ -9,6 +9,8 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
   alias RintoPMO.Actors
 
   alias RintoPMO.EventBus.{
+    ApprovalCard,
+    ApprovalRevision,
     Attempt,
     Delivery,
     FactCardAction,
@@ -18,23 +20,24 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     Target
   }
 
-  alias RintoPMO.Knowledge.{Facts, HabitManagement, Input, Skills}
+  alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits, Input, RevisionWrites, Skills}
   alias RintoPMO.Notify.Bot
 
   @fact_fields [id: :id, revision_id: :id, expected_current_revision_id: {:nullable, :id}]
   @sequence_fields [id: :id, expected_content_seq: {:integer, 1..9_007_199_254_740_991}]
-  @fact_actions %{
-    "confirm" => :fact_confirm,
-    "reject" => :fact_reject,
-    "explorations" => :fact_explore
+  @modes %{
+    "knowledge_confirm" => :legacy,
+    "fact_card_action" => :fact,
+    "habit_card_action" => :habit
   }
+  @actions %{"confirm" => :confirm, "reject" => :reject, "explorations" => :explore}
 
   def handle(bot_id, %{"message_id" => message, "value" => value} = callback)
       when is_binary(message) and byte_size(message) in 1..256 do
     with true <- Regex.match?(~r/\A[\x21-\x7e]+\z/, message),
          {:ok, mode, delivery} <- scope(value),
-         %{} = event <- Repo.one(delivered_card(bot_id, delivery, message, mode)) do
-      run(mode, event, value, callback["form_value"], {bot_id, delivery, message})
+         %{} = original <- Repo.one(delivered_card(bot_id, delivery, message, mode)) do
+      run(mode, original, value, callback["form_value"], {bot_id, delivery, message})
     else
       _invalid -> toast(:error, "无法核验此卡片操作，请查看修订状态。")
     end
@@ -44,15 +47,14 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
 
   defp scope(%{"kind" => kind, "delivery_id" => delivery}) when byte_size(delivery) == 36 do
     with {:ok, id} <- Ecto.UUID.cast(delivery),
-         {:ok, mode} <-
-           Map.fetch(%{"knowledge_confirm" => :legacy, "fact_card_action" => :fact}, kind) do
+         {:ok, mode} <- Map.fetch(@modes, kind) do
       {:ok, mode, id}
     end
   end
 
   defp scope(_value), do: :error
 
-  defp run(:legacy, event, value, _form, {bot_id, _delivery, _message}) do
+  defp run(:legacy, %{event: event}, value, _form, {bot_id, _delivery, _message}) do
     with {:ok, operation, params} <- KnowledgeCard.action(event),
          true <- Atom.to_string(operation) == value["operation"] and params === value["params"],
          {:ok, attrs} <- parse_target(params, fields(operation)) do
@@ -63,15 +65,30 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     end
   end
 
-  defp run(:fact, event, value, form, {_bot_id, delivery, message}) do
-    with {:ok, operation} <- Map.fetch(@fact_actions, value["action"]),
-         {:ok, params} <- FactCardAction.candidate(event),
-         {:ok, attrs} <- parse_target(params, @fact_fields),
+  defp run(type, original, value, form, {_bot_id, delivery, message}) do
+    with {:ok, operation} <- Map.fetch(@actions, value["action"]),
+         {:ok, attrs} <- review_target(type, original),
          {:ok, owner} <- Actors.get_unique_human() do
       audit = %{actor_id: owner.id, channel: "feishu_card_single_owner", channel_subject: message}
-      result(operation, execute_fact(operation, attrs, audit, delivery, form))
+      result(operation, execute_review(type, operation, attrs, audit, delivery, form))
     else
-      _invalid -> result(:fact, :unauthorized)
+      _invalid -> result(type, :unauthorized)
+    end
+  end
+
+  defp review_target(:fact, %{event: event}) do
+    with {:ok, params} <- FactCardAction.candidate(event), do: parse_target(params, @fact_fields)
+  end
+
+  defp review_target(:habit, %{event: event, card: card}) do
+    with {:ok, id, revision} <- ApprovalRevision.candidate(event, :habit),
+         true <- card.resource_id == id and card.revision_id == revision.revision_id do
+      {:ok,
+       %{
+         id: id,
+         revision_id: revision.revision_id,
+         expected_current_revision_id: revision.base_revision_id
+       }}
     end
   end
 
@@ -89,23 +106,31 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     Input.parse(attrs, fields)
   end
 
-  defp execute_fact(:fact_explore, attrs, audit, delivery, form) do
+  defp execute_review(type, :explore, attrs, audit, delivery, form) do
     question = if is_map(form), do: form["question"]
 
     with {:ok, input} <- Input.parse(%{question: question}, question: {:nonblank, 8_192}) do
-      attrs
-      |> Map.take([:id, :revision_id])
-      |> Map.merge(input)
-      |> Map.put(:request_id, "feishu-card:" <> delivery)
-      |> Facts.request_exploration(audit)
+      legacy_key = "feishu-card:" <> delivery
+      digest = :sha256 |> :crypto.hash(question) |> Base.encode16(case: :lower)
+
+      request =
+        attrs
+        |> Map.take([:id, :revision_id])
+        |> Map.merge(input)
+        |> Map.put(:request_id, legacy_key <> ":" <> digest)
+
+      RevisionWrites.request_card_exploration(type, request, audit, legacy_key)
     end
   end
 
-  defp execute_fact(:fact_reject, attrs, audit, _delivery, _form),
-    do: Facts.reject(Map.take(attrs, [:id, :revision_id]), audit)
+  defp execute_review(type, operation, attrs, audit, _delivery, _form) do
+    context = if type == :fact, do: Facts, else: Habits
 
-  defp execute_fact(:fact_confirm, attrs, audit, _delivery, _form),
-    do: Facts.confirm(attrs, audit)
+    case operation do
+      :confirm -> context.confirm(attrs, audit)
+      :reject -> context.reject(Map.take(attrs, [:id, :revision_id]), audit)
+    end
+  end
 
   defp execute(:fact_confirm, attrs, audit), do: Facts.confirm(attrs, audit)
   defp execute(:habit_confirm, attrs, audit), do: HabitManagement.confirm(attrs, audit)
@@ -116,21 +141,21 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
   defp result(:legacy, {:ok, %{status: "already_confirmed"}}),
     do: toast(:info, "此版本此前已确认，无需重复操作。")
 
-  defp result(:fact_confirm, {:ok, %{status: "confirmed"}}), do: toast(:success, "已审批通过此修订。")
+  defp result(:confirm, {:ok, %{status: "confirmed"}}), do: toast(:success, "已审批通过此修订。")
 
-  defp result(:fact_confirm, {:ok, %{status: "already_confirmed"}}),
+  defp result(:confirm, {:ok, %{status: "already_confirmed"}}),
     do: toast(:info, "此修订此前已通过，无需重复操作。")
 
-  defp result(:fact_reject, {:ok, %{status: "rejected"}}), do: toast(:success, "此修订已拒绝。")
+  defp result(:reject, {:ok, %{status: "rejected"}}), do: toast(:success, "此修订已拒绝。")
 
-  defp result(:fact_explore, {:ok, %{"exploration_request_id" => _id}}),
-    do: toast(:success, "已发起探索；仍可继续审批。")
+  defp result(:explore, {:ok, {:created, %{"exploration_request_id" => _id}}}),
+    do: toast(:success, "已提交探索问题，仍可审批。")
 
-  defp result(:fact_explore, {:error, :validation_error, _}),
+  defp result(:explore, {:ok, {:replayed, %{"exploration_request_id" => _id}}}),
+    do: toast(:info, "这个问题已提交。")
+
+  defp result(:explore, {:error, :validation_error, _}),
     do: toast(:error, "请填写非空调查问题（最多 8192 字节）。")
-
-  defp result(_operation, {:error, :request_id_conflict}),
-    do: toast(:warning, "此卡已发起探索，请查看修订状态。")
 
   defp result(:legacy, {:error, {code, _}})
        when code in [
@@ -140,11 +165,13 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
             ],
        do: toast(:warning, "此版本无法确认，请刷新知识库后重新核对。")
 
-  defp result(_operation, {:error, {:fact_revision_conflict, _}}),
-    do: toast(:warning, "此修订已不可操作，请查看修订状态。")
+  defp result(_operation, {:error, {code, _}})
+       when code in [:fact_revision_conflict, :habit_revision_conflict],
+       do: toast(:warning, "此修订已不可操作，请查看修订状态。")
 
-  defp result(_operation, {:error, code}) when code in [:not_found, :fact_archived],
-    do: toast(:warning, "此修订已不可操作，请查看修订状态。")
+  defp result(_operation, {:error, code})
+       when code in [:not_found, :fact_archived, :habit_archived],
+       do: toast(:warning, "此修订已不可操作，请查看修订状态。")
 
   defp result(_operation, :unauthorized), do: toast(:error, "无法核验此卡片操作，请查看修订状态。")
 
@@ -164,20 +191,43 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
         on: i.id == d.instance_id,
         join: receipt in Receipt,
         on: receipt.id == i.receipt_id,
+        left_join: card in ApprovalCard,
+        on: card.delivery_id == d.id,
         where: target.channel == "feishu" and bot.id == ^bot_id,
         where: bot.state == "ready" and is_nil(bot.deleted_at) and receipt.source == "pmo",
-        select: map(receipt, [:type, :payload])
+        select: %{event: map(receipt, [:type, :payload]), card: card}
 
-    # Legacy confirmation cards also bind to the current recipient binding.
-    if mode == :legacy do
-      where(
-        query,
-        [_d, _attempt, target, bot],
-        target.enabled and target.current and bot.binding_version == target.binding_version
-      )
-    else
-      query
-    end
+    verify_binding(query, mode, message)
+  end
+
+  # Fact's existing callback contract doesn't require an association or a
+  # current binding. Keep that compatibility separate from Habit.
+  defp verify_binding(query, :fact, _message), do: query
+
+  defp verify_binding(query, :legacy, _message) do
+    where(
+      current_binding(query),
+      [..., card],
+      is_nil(card.id) or card.kind in ["habit_confirm", "fact_review"]
+    )
+  end
+
+  defp verify_binding(query, :habit, message) do
+    where(
+      current_binding(query),
+      [_d, _attempt, target, bot, ..., card],
+      card.kind == "habit_review" and card.resource_type == "habit" and
+        card.message_id == ^message and card.target_id == target.id and
+        card.bot_id == bot.id and card.binding_version == target.binding_version
+    )
+  end
+
+  defp current_binding(query) do
+    where(
+      query,
+      [_d, _attempt, target, bot],
+      target.enabled and target.current and bot.binding_version == target.binding_version
+    )
   end
 
   defp delivered_message(delivery, message) do

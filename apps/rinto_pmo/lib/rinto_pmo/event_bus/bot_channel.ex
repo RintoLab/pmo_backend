@@ -59,7 +59,11 @@ defmodule RintoPMO.EventBus.BotChannel do
          true <-
            revision.revision_id == card.revision_id and ApprovalRevision.reviewable?(revision) do
       rendered =
-        KnowledgeCard.render_approval(type, revision, {:pending, event, card.delivery_id})
+        KnowledgeCard.render_approval(
+          type,
+          revision,
+          {:pending, event, card.delivery_id, card.kind}
+        )
 
       result = Feishu.send_card(bot, card.delivery_id, rendered, token)
       result |> card_result(bot, token) |> approval_send_result()

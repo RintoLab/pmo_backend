@@ -385,36 +385,64 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     end
   end
 
-  def request_exploration(attrs, audit) do
+  def request_exploration(attrs, audit), do: request_exploration(:fact, attrs, audit)
+
+  def request_exploration(type, attrs, audit) do
+    with {:ok, {_outcome, result}} <- explore_revision(type, attrs, audit, nil),
+         do: {:ok, result}
+  end
+
+  @doc false
+  def request_card_exploration(type, attrs, audit, legacy_key),
+    do: explore_revision(type, attrs, audit, legacy_key)
+
+  defp explore_revision(type, attrs, audit, legacy_key) do
     fields = @review_target ++ [request_id: @request_id, question: {:nonblank, 8_192}]
 
     with {:ok, attrs} <- Input.parse(attrs, fields) do
-      request_target(
-        attrs.id,
-        attrs.revision_id,
-        "fact_exploration_request",
-        attrs.request_id,
-        attrs,
-        fn fact, revision ->
-          request_exploration(fact, revision, attrs.question, audit)
-        end
-      )
+      transact_target(type, attrs.id, attrs.revision_id, fn fact, revision ->
+        request_question(fact, revision, attrs, audit, legacy_key)
+      end)
     end
   end
 
-  defp request_exploration(fact, revision, question, audit) do
+  defp request_question(fact, revision, attrs, audit, legacy_key) do
+    operation = "#{fact.type}_exploration_request"
+
+    case legacy_exploration(fact.type, operation, attrs, legacy_key) do
+      {:ok, result} ->
+        {:ok, {:replayed, result}}
+
+      :miss ->
+        Request.run_with_status(operation, fact.id, attrs.request_id, attrs, fn ->
+          record_exploration(fact, revision, attrs.question, audit)
+        end)
+    end
+  end
+
+  defp legacy_exploration(:fact, operation, attrs, key) when is_binary(key),
+    do: Request.fetch_success(operation, attrs.id, key, %{attrs | request_id: key})
+
+  defp legacy_exploration(_type, _operation, _attrs, _key), do: :miss
+
+  defp record_exploration(fact, revision, question, audit) do
     with :ok <- reviewable(fact, revision, revision.base_revision_id) do
-      exploration = Repo.insert!(%FactExploration{fact_id: fact.id, revision_id: revision.id})
+      request_id = exploration_id(fact, revision)
 
       version =
         version(fact, revision)
-        |> Map.merge(%{"exploration_request_id" => exploration.id, "question" => question})
+        |> Map.merge(%{"exploration_request_id" => request_id, "question" => question})
 
-      with :ok <- Change.record(:fact, fact.id, "exploration_requested", version, audit) do
+      with :ok <- Change.record(fact.type, fact.id, "exploration_requested", version, audit) do
         {:ok, version}
       end
     end
   end
+
+  defp exploration_id(%{type: :fact} = fact, revision),
+    do: Repo.insert!(%FactExploration{fact_id: fact.id, revision_id: revision.id}).id
+
+  defp exploration_id(%{type: :habit}, _revision), do: Ecto.UUID.generate()
 
   @doc "Trusted adapter entry point. A late result is returned to the adapter as a conflict, with no write."
   def complete_exploration(attrs, audit) do

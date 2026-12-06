@@ -77,7 +77,8 @@ defmodule RintoPMO.EventBus.ApprovalRevision do
         p = event.payload
 
         id == revision.habit_id and seq == revision.content_seq and
-          consistent_sequences?(p, seq) and habit_snapshot_matches?(p, revision)
+          consistent_sequences?(p, seq) and
+          agrees_when_present?(p, "habit_id", id) and habit_snapshot_matches?(p, revision)
 
       _ ->
         false
@@ -90,7 +91,8 @@ defmodule RintoPMO.EventBus.ApprovalRevision do
     if Map.has_key?(payload, "revision_id") or Map.has_key?(confirmation, "revision_id") do
       payload["revision_id"] == revision.revision_id and
         payload["pending_revision_id"] == revision.revision_id and
-        payload["current_revision_id"] == revision.base_revision_id and
+        Map.fetch(payload, "current_revision_id") == {:ok, revision.base_revision_id} and
+        agrees_when_present?(payload, "base_revision_id", revision.base_revision_id) and
         confirmation["revision_id"] == revision.revision_id and
         Map.fetch(confirmation, "expected_current_revision_id") ==
           {:ok, revision.base_revision_id}
@@ -100,7 +102,13 @@ defmodule RintoPMO.EventBus.ApprovalRevision do
   end
 
   def kind(:fact), do: "fact_review"
-  def kind(:habit), do: "habit_confirm"
+  def kind(:habit), do: "habit_review"
+
+  def legacy_kind(:fact), do: kind(:fact)
+  def legacy_kind(:habit), do: "habit_confirm"
+
+  defp agrees_when_present?(map, key, value),
+    do: not Map.has_key?(map, key) or map[key] == value
 
   def reviewable?(revision),
     do: revision.reviewable and revision.base_revision_id == revision.current_revision_id

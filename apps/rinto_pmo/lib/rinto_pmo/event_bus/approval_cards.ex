@@ -49,7 +49,17 @@ defmodule RintoPMO.EventBus.ApprovalCards do
         if Repo.exists?(query) or legacy_cards(type, id, revision, target.id) != [] do
           {:skip, "approval_card_already_reserved"}
         else
-          {:ok, Repo.insert!(association(delivery.id, target, type, id, revision.revision_id))}
+          {:ok,
+           Repo.insert!(
+             association(
+               delivery.id,
+               target,
+               type,
+               id,
+               revision.revision_id,
+               ApprovalRevision.kind(type)
+             )
+           )}
         end
     end
   end
@@ -130,7 +140,16 @@ defmodule RintoPMO.EventBus.ApprovalCards do
     for {receipt, delivery, target, message} <- Repo.all(legacy_query(id, revision, target_id)),
         valid_message?(message),
         ApprovalRevision.matches?(receipt, type, revision) do
-      card = association(delivery, target, type, id, revision.revision_id)
+      card =
+        association(
+          delivery,
+          target,
+          type,
+          id,
+          revision.revision_id,
+          ApprovalRevision.legacy_kind(type)
+        )
+
       %ApprovalCard{card | legacy: true, message_id: message, state: "delivered"}
     end
   end
@@ -174,7 +193,7 @@ defmodule RintoPMO.EventBus.ApprovalCards do
   defp limit_legacy_query(query, nil), do: query
   defp limit_legacy_query(query, id), do: where(query, [_r, _i, d], d.target_id == ^id)
 
-  defp association(delivery, target, type, id, revision) do
+  defp association(delivery, target, type, id, revision, kind) do
     %ApprovalCard{
       resource_type: Atom.to_string(type),
       resource_id: id,
@@ -183,7 +202,7 @@ defmodule RintoPMO.EventBus.ApprovalCards do
       delivery_id: delivery,
       bot_id: target.bot_id,
       binding_version: target.binding_version,
-      kind: ApprovalRevision.kind(type)
+      kind: kind
     }
   end
 

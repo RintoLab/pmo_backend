@@ -17,7 +17,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     Targets
   }
 
-  alias RintoPMO.Knowledge.{Change, Fact, Facts, Habits}
+  alias RintoPMO.Knowledge.{Change, Fact, FactExploration, Facts, Habits, Labels}
   alias RintoPMO.Notify.Bot
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -129,7 +129,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
       assert %{success: 2} = drain()
       result = assert_confirmation(kind, delivery, receipt)
-      refute Jason.encode!(result) =~ "sensitive body"
+      assert_terminal_preview(kind, result)
       refute Jason.encode!(result) =~ "sensitive evidence"
 
       for card <- [candidate, result] do
@@ -376,64 +376,384 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert notice_targets(card) == %{"fact" => id, "review" => revision}
   end
 
-  test "exploration submits the isolated form once and does not gate approval", context do
-    port = start_listener(context)
-    id = register(:fact)
-    revision = get_created(:fact).payload["revision_id"]
-    drain()
-    assert_receive {:card, delivery, card}
-    [confirm, _, explore] = fact_buttons(card)
-    message = message(delivery)
+  for {kind, domain} <- [fact: Facts, habit: Habits] do
+    @exploration_type kind
+    @exploration_domain domain
 
-    for question <- ["  ", String.duplicate("证", 2731), nil] do
-      assert %{"type" => "error", "content" => "请填写非空调查问题（最多 8192 字节）。"} =
-               click(port, message, explore, %{"question" => question})
+    test "#{kind} form accepts distinct questions, deduplicates replays and leaves approval available",
+         %{human_actor: owner} = context do
+      port = start_listener(context)
+      kind = @exploration_type
+      domain = @exploration_domain
+      event_type = "#{kind}.exploration_requested"
+      assert %{type: event_type, source: "pmo"} in Routing.events()
+      id = register(kind)
+      revision = get_created(kind).payload["revision_id"]
+      drain()
+      assert_receive {:card, delivery, card}
+      [confirm, _, explore] = review_buttons(kind, card)
+      original = message(delivery)
+      assert {:ok, pending} = domain.approval(%{id: id, revision_id: revision})
 
-      refute Repo.get_by(Receipt, type: "fact.exploration_requested")
+      for invalid <- [%{}, %{"question" => "  "}, %{"question" => String.duplicate("证", 2731)}] do
+        assert %{"type" => "error", "content" => "请填写非空调查问题（最多 8192 字节）。"} =
+                 click(port, original, explore, invalid)
+
+        refute Repo.get_by(Receipt, type: event_type)
+      end
+
+      question = "依据是什么？\n请保留原文。  "
+      form = %{"question" => question}
+
+      assert_first_question(kind, port, explore, form, {id, revision, delivery, owner.id})
+
+      first = Repo.get_by!(Receipt, type: event_type)
+
+      for _ <- 1..2 do
+        assert %{"type" => "info", "content" => "这个问题已提交。"} =
+                 click(port, original, explore, form)
+      end
+
+      second_question = String.duplicate("证", 2730) <> "??"
+      assert byte_size(second_question) == 8192
+
+      assert %{"type" => "success"} =
+               click(port, original, explore, %{"question" => second_question})
+
+      [second] = Enum.filter(Repo.all(Receipt), &(&1.type == event_type and &1.id != first.id))
+
+      for {receipt, expected_question} <- [{first, question}, {second, second_question}] do
+        assert %Receipt{
+                 source: "pmo",
+                 job_id: job,
+                 payload:
+                   %{
+                     "resource_id" => ^id,
+                     "revision_id" => ^revision,
+                     "base_revision_id" => nil,
+                     "current_revision_id" => nil,
+                     "pending_revision_id" => ^revision,
+                     "change" => "exploration_requested",
+                     "exploration_request_id" => request,
+                     "question" => ^expected_question
+                   } = payload
+               } = receipt
+
+        assert {:ok, _} = Ecto.UUID.cast(request)
+        assert Repo.get!(Oban.Job, job)
+        refute Map.has_key?(payload, "confirmation")
+        refute Map.has_key?(payload, "statement")
+        refute Map.has_key?(payload, "target_actor_id")
+
+        assert_exploration_type(kind, id, payload)
+      end
+
+      assert first.payload["exploration_request_id"] != second.payload["exploration_request_id"]
+      assert Repo.aggregate(FactExploration, :count) == fact_request_count(kind)
+
+      assert [_, _] =
+               Enum.filter(Change.list(kind, id), fn change ->
+                 change.action == "exploration_requested" and change.operator_id == owner.id and
+                   change.channel == "feishu_card_single_owner" and
+                   change.channel_subject == original
+               end)
+
+      assert {:ok, ^pending} = domain.approval(%{id: id, revision_id: revision})
+
+      assert [{:ok, _}, {:ok, _}] =
+               Enum.map([first, second], fn receipt ->
+                 EventBus.lookup({"pmo", receipt.event_id})
+               end)
+
+      assert {:ok, _} =
+               Routing.create(%{
+                 "name" => "Exploration rule",
+                 "target_ids" => [context.target_id],
+                 "events" => [event_type],
+                 "enabled" => true
+               })
+
+      drain()
+
+      for _ <- 1..2 do
+        assert_receive {:card, _, notice}
+        refute action(notice)
+        refute Jason.encode!(notice) =~ "发起探索"
+      end
+
+      refute_received {:patch, _, _}
+      refute_received {:card, _, _}
+      refute Repo.exists?(ApprovalDecision)
+
+      assert %{"type" => "success"} = click(port, original, confirm)
+      assert %{"type" => "info"} = click(port, original, explore, form)
+
+      assert %{"type" => "warning"} =
+               click(port, original, explore, %{"question" => "Cannot submit after approval"})
+
+      assert Repo.aggregate(Receipt, :count) == 4
+      assert %{current_revision_id: ^revision, pending_revision_id: nil} = Repo.get!(Fact, id)
     end
+  end
 
-    question = String.duplicate("证", 2730) <> "??"
-    assert byte_size(question) == 8192
-    form = %{"question" => question}
+  test "card exploration and web resource exploration reach only their own subscriptions",
+       %{current_actor: agent} = context do
+    socket = start_listener(context)
+
+    types =
+      ~w(fact.exploration_requested habit.exploration_requested habit.resource_exploration_requested)
+
+    subscribe_isolated_webhooks(types)
+    fact = register(:fact)
+    habit = register(:habit)
+    drain()
 
     for _ <- 1..2 do
-      assert %{"type" => "success", "content" => "已发起探索；仍可继续审批。"} =
-               click(port, message, explore, form)
+      assert_receive {:card, delivery, card}
+
+      %{resource_type: type, resource_id: id, revision_id: revision} =
+        Repo.get_by!(ApprovalCard, delivery_id: delivery)
+
+      kind = if type == "habit", do: :habit, else: :fact
+      [_, _, explore] = review_buttons(kind, card)
+
+      assert %{"type" => "success"} =
+               click(socket, message(delivery), explore, %{"question" => "Why?"})
+
+      assert %{id: ^id, pending_revision_id: ^revision} = Repo.get!(Fact, id)
     end
 
-    assert %{"type" => "warning", "content" => "此卡已发起探索，请查看修订状态。"} =
-             click(port, message, explore, %{"question" => "Another question?"})
-
-    assert %Receipt{
-             job_id: job,
-             payload: %{
-               "resource_id" => ^id,
-               "revision_id" => ^revision,
-               "exploration_request_id" => request,
-               "question" => ^question
-             }
-           } = Repo.get_by!(Receipt, type: "fact.exploration_requested")
-
-    assert {:ok, _} = Ecto.UUID.cast(request)
-    assert Repo.get!(Oban.Job, job)
-
-    assert {:ok, _rule} =
-             Routing.create(%{
-               "name" => "Exploration rule",
-               "target_ids" => [context.target_id],
-               "events" => ["fact.exploration_requested"],
-               "enabled" => true
+    assert %{"status" => "submitted"} =
+             build_conn()
+             |> authenticate()
+             |> post("/api/v1/habits/#{habit}/exploration-requests", %{
+               request_id: "web",
+               target_actor_id: agent.id,
+               guidance: "Follow up off-card"
              })
+             |> json_response(200)
 
     drain()
-    assert_receive {:card, _, notice}
-    refute action(notice)
+    expected = Enum.zip(types, [fact, habit, habit])
+
+    for {type, resource} <- expected do
+      assert_receive {:routed, ^type,
+                      %{
+                        "type" => ^type,
+                        "source" => "pmo",
+                        "payload" => %{"resource_id" => ^resource}
+                      }}
+    end
+
+    refute_received {:routed, _, _}
+    refute_received {:card, _, _}
     refute_received {:patch, _, _}
-    assert %{current_revision_id: nil, pending_revision_id: ^revision} = Repo.get!(Fact, id)
-    assert %{"type" => "success"} = click(port, message, confirm)
-    assert %{"type" => "success"} = click(port, message, explore, form)
+    refute Repo.exists?(ApprovalDecision)
+    assert Repo.aggregate(FactExploration, :count) == 1
+  end
+
+  test "both pending and terminal cards project only live bindings, with a frozen revision",
+       %{current_actor: agent, human_actor: owner} = context do
+    socket = start_listener(context)
+    author = %{actor_id: agent.id, channel: "mcp"}
+    audit = %{actor_id: owner.id, channel: "http_api"}
+    {f, fr} = register_revision(:fact, Facts, "Fact A", author)
+    {h, hr} = register_revision(:habit, Habits, "Habit A", author)
+    {other, _} = register_revision(:habit, Habits, "Unrelated A", author)
+
+    bind(:fact, f, "项目", "甲")
+    bind(:fact, f, "环境", "测试")
+    bind(:habit, h, "项目", "乙")
+    old_label = bind(:habit, h, "环境", "生产")
+    bind(:habit, h, "环境", "预发")
+    bind(:habit, other, "不相关", "不得出现")
+    assert {:ok, _} = Labels.create("目录", "未绑定")
+    drain()
+
+    expected = %{
+      f => {fr, :fact, ["环境：测试", "项目：甲"], "Fact A"},
+      h => {hr, :habit, ["环境：生产", "环境：预发", "项目：乙"], "Habit A"}
+    }
+
+    originals =
+      for _ <- 1..3, into: %{} do
+        assert_receive {:card, delivery, card}
+        association = Repo.get_by!(ApprovalCard, delivery_id: delivery)
+
+        if entry = expected[association.resource_id] do
+          {revision, type, lines, content} = entry
+          assert label_lines(card) == lines
+          assert Jason.encode!(card) =~ revision
+          assert Jason.encode!(card) =~ content
+          if type == :habit, do: assert(Jason.encode!(card) =~ "未指定")
+          {association.resource_id, {message(delivery), review_buttons(type, card)}}
+        else
+          assert label_lines(card) == ["不相关：不得出现"]
+          {other, nil}
+        end
+      end
+
+    {fact_msg, [confirm_fact, _, _]} = originals[f]
+    {habit_msg, [confirm_habit, _, _]} = originals[h]
+    assert {:ok, %{unbound: true}} = Labels.unbind(:habit, h, old_label)
+    bind(:habit, h, "环境", "开发")
+    assert %{"type" => "success"} = click(socket, habit_msg, confirm_habit)
+    assert %{"type" => "success"} = click(socket, fact_msg, confirm_fact)
+    assert %{pending_revision_id: nil, current_revision_id: ^hr} = Repo.get!(Fact, h)
+    drain()
+    assert_receive {:patch, ^fact_msg, fact_terminal}
+    assert_receive {:patch, ^habit_msg, habit_terminal}
+    assert label_lines(fact_terminal) == ["环境：测试", "项目：甲"]
+    assert label_lines(habit_terminal) == ["环境：开发", "环境：预发", "项目：乙"]
+    assert_terminal(fact_terminal, fr, "已通过")
+    assert_terminal(habit_terminal, hr, "已通过")
+    assert Jason.encode!(habit_terminal) =~ "Habit A"
+
+    for {type, id, base, domain} <- [{:habit, h, hr, Habits}, {:fact, f, fr, Facts}] do
+      assert {:ok, labels} = Labels.list_for(type, id)
+      for label <- labels, do: assert({:ok, %{unbound: true}} = Labels.unbind(type, id, label.id))
+
+      statement = "Rejected #{type} B"
+      attrs = %{id: id, base_revision_id: base, request_id: "B", statement: statement}
+      attrs = if type == :habit, do: Map.put(attrs, :applies_to, "仅支持团队"), else: attrs
+      assert {:ok, %{"revision_id" => rejected}} = domain.propose(attrs, audit)
+      drain()
+      assert_receive {:card, delivery, pending}
+      new = message(delivery)
+      refute new in [habit_msg, fact_msg]
+      assert label_lines(pending) == nil
+      [_, reject, _] = review_buttons(type, pending)
+
+      if type == :habit do
+        assert %{"type" => "success"} = click(socket, new, reject)
+        assert %{"type" => "success"} = click(socket, new, reject)
+      else
+        assert {:ok, %{status: "rejected"}} =
+                 domain.reject(%{id: id, revision_id: rejected}, audit)
+      end
+
+      assert %{pending_revision_id: nil, current_revision_id: ^base} = Repo.get!(Fact, id)
+      drain()
+      assert_receive {:patch, ^new, terminal}
+      assert_terminal(terminal, rejected, "已拒绝")
+      assert label_lines(terminal) == nil
+      assert Jason.encode!(terminal) =~ statement
+      refute Jason.encode!(terminal) =~ if(type == :habit, do: "Habit A", else: "Fact A")
+      if type == :habit, do: assert(Jason.encode!(terminal) =~ "仅支持团队")
+      refute_received {:patch, _, _}
+      refute_received {:card, _, _}
+    end
+  end
+
+  test "oversized label lists omit complete items rather than truncating values", %{
+    current_actor: agent
+  } do
+    {id, _} = register_revision(:habit, Habits, "Habit A", %{actor_id: agent.id, channel: "mcp"})
+    complete = String.duplicate("值", 90)
+    for i <- 1..10, do: bind(:habit, id, "k#{String.pad_leading(to_string(i), 2, "0")}", complete)
+    drain()
+    assert_receive {:card, _, card}
+    assert {lines, ["另 3 项"]} = Enum.split(label_lines(card), 7)
+    assert lines == for(i <- 1..7, do: "k0#{i}：#{complete}")
+  end
+
+  test "Habit callbacks reject cross-kind and stale revisions without touching the replacement",
+       %{bot: bot, human_actor: owner} = context do
+    socket = start_listener(context)
+    h = register(:habit)
+    f = register(:fact)
+    first = get_created(:habit)
+    drain()
+
+    deliveries =
+      for _ <- 1..2, into: %{} do
+        assert_receive {:card, delivery, card}
+        {Repo.get_by!(ApprovalCard, delivery_id: delivery).resource_id, {delivery, card}}
+      end
+
+    {delivery, card} = deliveries[h]
+    {fact_delivery, fact} = deliveries[f]
+    [confirm, reject, explore] = review_buttons(:habit, card)
+    [fact_confirm, _, _] = fact_buttons(fact)
+    original = message(delivery)
+    association = Repo.get_by!(ApprovalCard, delivery_id: delivery)
+    assert association.kind == "habit_review"
+
+    assert {:ok, :habit_confirm, params} = KnowledgeCard.action(first)
+
+    downgrade = %{
+      "kind" => "knowledge_confirm",
+      "delivery_id" => delivery,
+      "operation" => "habit_confirm",
+      "params" => params
+    }
+
+    for {msg, value} <- [
+          {original, downgrade},
+          {"wrong-message", confirm},
+          {original, Map.put(confirm, "action", "archive")},
+          {original, %{fact_confirm | "delivery_id" => delivery}},
+          {message(fact_delivery), %{confirm | "delivery_id" => fact_delivery}}
+        ] do
+      assert %{"type" => "error"} = click(socket, msg, value)
+    end
+
+    assert %{type: "error"} =
+             KnowledgeApproval.handle(Ecto.UUID.generate(), %{
+               "message_id" => original,
+               "value" => confirm
+             })
+
+    for attrs <- [
+          kind: "habit_confirm",
+          revision_id: get_created(:fact).payload["revision_id"],
+          bot_id: Ecto.UUID.generate(),
+          message_id: "forged"
+        ] do
+      changed = Repo.update!(Ecto.Changeset.change(association, [attrs]))
+
+      assert %{type: "error"} =
+               KnowledgeApproval.handle(bot.id, %{"message_id" => original, "value" => confirm})
+
+      key = elem(attrs, 0)
+      Repo.update!(Ecto.Changeset.change(changed, [{key, Map.fetch!(association, key)}]))
+    end
+
+    audit = %{actor_id: owner.id, channel: "http_api"}
+
+    assert {:ok, %{content_seq: 2}} =
+             call(All, "habit_update", %{
+               "id" => h,
+               "body" => "Replacement B",
+               "expected_content_seq" => 1
+             })
+
+    b = Repo.get_by!(Receipt, type: "habit.updated").payload["revision_id"]
+
+    for action <- [confirm, reject, explore],
+        do:
+          assert(
+            %{"type" => "warning"} = click(socket, original, action, %{"question" => "old?"})
+          )
+
+    assert %{pending_revision_id: ^b, current_revision_id: nil} = Repo.get!(Fact, h)
     assert Repo.aggregate(Receipt, :count) == 3
-    assert %{current_revision_id: ^revision, pending_revision_id: nil} = Repo.get!(Fact, id)
+
+    drain()
+    assert_receive {:card, b_delivery, b_card}
+    [b_confirm, b_reject, b_explore] = review_buttons(:habit, b_card)
+    assert {:ok, _} = Habits.archive(%{ids: [h]}, audit)
+
+    for action <- [b_confirm, b_reject, b_explore],
+        do:
+          assert(
+            %{"type" => "warning"} =
+              click(socket, message(b_delivery), action, %{"question" => "archived?"})
+          )
+
+    assert Repo.aggregate(Receipt, :count) == 4
+    refute Repo.exists?(ApprovalDecision)
+    refute Repo.exists?(FactExploration)
   end
 
   test "Fact callback is scoped to a successful original delivery and ignores obsolete claims",
@@ -492,7 +812,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     drain()
     assert_receive {:card, delivery, card}
     target = Repo.get!(Target, context.target_id)
-    button = action(card)
+    button = confirmation_button(:habit, card, get_created(:habit), delivery)
     message = message(delivery)
 
     for invalid <- [enabled: false, current: false, binding_version: 0] do
@@ -561,7 +881,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     path = "/api/v1/habits/#{id}/confirm"
 
-    older = action(old_card)
+    older = confirmation_button(:habit, old_card, get_created(:habit), old)
     assert %{"type" => "warning"} = click(socket, message(old), older)
 
     assert %{"type" => "error"} =
@@ -569,13 +889,13 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     assert %{success: 2} = drain()
     assert_receive {:card, current, card}
-    assert action(card)["params"]["expected_content_seq"] == 2
+    [confirm, _, _] = review_buttons(:habit, card)
 
     assert %{"status" => "confirmed"} =
              post(authenticate(build_conn()), path, %{expected_content_seq: 2})
              |> json_response(200)
 
-    assert %{"type" => "info"} = click(socket, message(current), action(card))
+    assert %{"type" => "info"} = click(socket, message(current), confirm)
   end
 
   test "an aborted write and a disabled rule cannot produce cards", %{current_actor: agent} do
@@ -625,8 +945,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              Repo.get_by!(Attempt, delivery_id: delivery)
 
     if kind == :fact do
-      assert [_, %{"behaviors" => [%{"type" => "open_url", "default_url" => url}]}] =
-               result["body"]["elements"]
+      assert %{"behaviors" => [%{"type" => "open_url", "default_url" => url}]} =
+               List.last(result["body"]["elements"])
 
       assert URI.decode_query(URI.parse(url).query) == %{
                "fact" => receipt.payload["resource_id"],
@@ -636,6 +956,88 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     result
   end
+
+  defp subscribe_isolated_webhooks(types) do
+    parent = self()
+
+    plug = fn conn, _ ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      [target] = conn.path_info
+      send(parent, {:routed, target, Jason.decode!(body)})
+      Plug.Conn.send_resp(conn, 204, "")
+    end
+
+    listener =
+      start_supervised!({Bandit, ip: {127, 0, 0, 1}, port: 0, startup_log: false, plug: plug})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(listener)
+
+    for type <- types do
+      assert {:ok, %{id: target}} =
+               Targets.register(%{
+                 "channel" => "webhook",
+                 "name" => type,
+                 "destination_url" => "http://127.0.0.1:#{port}/#{type}"
+               })
+
+      assert {:ok, _} =
+               Routing.create(%{
+                 "name" => type,
+                 "enabled" => true,
+                 "target_ids" => [target],
+                 "events" => [type]
+               })
+    end
+  end
+
+  defp assert_first_question(:fact, port, explore, form, {id, revision, delivery, owner}) do
+    # The old Fact callback reserved its first question under the unhashed key.
+    original = message(delivery)
+
+    assert {:ok, %{"exploration_request_id" => request}} =
+             Facts.request_exploration(
+               %{
+                 id: id,
+                 revision_id: revision,
+                 request_id: "feishu-card:" <> delivery,
+                 question: form["question"]
+               },
+               %{actor_id: owner, channel: "feishu_card_single_owner", channel_subject: original}
+             )
+
+    assert %Receipt{payload: %{"exploration_request_id" => ^request}} =
+             Repo.get_by!(Receipt, type: "fact.exploration_requested")
+
+    assert %{"type" => "info", "content" => "这个问题已提交。"} =
+             click(port, original, explore, form)
+  end
+
+  defp assert_first_question(:habit, port, explore, form, {_id, _revision, delivery, _owner}) do
+    assert %{"type" => "success", "content" => "已提交探索问题，仍可审批。"} =
+             click(port, message(delivery), explore, form)
+  end
+
+  defp assert_exploration_type(:fact, id, payload), do: assert(%{"fact_id" => ^id} = payload)
+
+  defp assert_exploration_type(:habit, id, payload) do
+    assert %{"habit_id" => ^id, "content_seq" => 1, "exploration_request_id" => request} = payload
+    refute Map.has_key?(payload, "fact_id")
+
+    assert {:error, :not_found} =
+             Facts.complete_exploration(
+               %{exploration_request_id: request, evidence: "x"},
+               %{channel: "adapter"}
+             )
+  end
+
+  defp fact_request_count(:fact), do: 2
+  defp fact_request_count(:habit), do: 0
+
+  defp assert_terminal_preview(:skill, result),
+    do: refute(Jason.encode!(result) =~ "sensitive body")
+
+  defp assert_terminal_preview(_kind, result),
+    do: assert(Jason.encode!(result) =~ "sensitive body")
 
   defp assert_terminal(result, revision, label) do
     wire = Jason.encode!(result)
@@ -689,6 +1091,30 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert %{success: 0} = drain()
     refute_received {:card, _, _}
     refute_received {:patch, _, _}
+  end
+
+  defp label_lines(%{"body" => %{"elements" => elements}}) do
+    elements
+    |> Enum.drop_while(&(get_in(&1, ["text", "content"]) != "标签"))
+    |> case do
+      [_, %{"text" => %{"tag" => "plain_text", "content" => labels}} | _] ->
+        String.split(labels, "\n")
+
+      [] ->
+        nil
+    end
+  end
+
+  defp bind(type, id, name, value) do
+    assert {:ok, %{id: label}} = Labels.bind(type, id, {:pair, name, value})
+    label
+  end
+
+  defp register_revision(type, domain, statement, audit) do
+    input = %{statement: statement, request_id: statement}
+    input = if type == :fact, do: Map.put(input, :subject, "Topic"), else: input
+    assert {:ok, result} = domain.register(input, audit)
+    {result["#{type}_id"], result["pending_revision_id"]}
   end
 
   defp register(:habit) do
@@ -753,7 +1179,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   defp get_created(kind), do: Repo.get_by!(Receipt, type: "#{kind}.created")
 
   defp action(card) do
-    Enum.find_value(card["elements"], fn element ->
+    Enum.find_value(card["elements"] || [], fn element ->
       get_in(element, ["actions", Access.at(0), "value"])
     end)
   end
@@ -763,7 +1189,12 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              preview_before_buttons(card)
   end
 
-  defp assert_candidate_preview(_kind, card) do
+  defp assert_candidate_preview(:habit, card) do
+    assert Jason.encode!(card) =~ "未指定"
+    assert Jason.encode!(card) =~ "sensitive body"
+  end
+
+  defp assert_candidate_preview(:skill, card) do
     refute String.contains?(Jason.encode!(card), ["sensitive body", "sensitive evidence"])
   end
 
@@ -775,12 +1206,21 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     |> Enum.map(fn [label, content] -> {label, content} end)
   end
 
-  defp fact_buttons(%{"header" => header, "body" => %{"elements" => elements}}) do
+  defp fact_buttons(card), do: review_buttons(:fact, card)
+
+  defp review_buttons(type, %{"header" => header, "body" => %{"elements" => elements}}) do
     assert [%{"text" => %{"content" => "待审批"}}] = header["text_tag_list"]
 
-    assert {[%{}, %{"text" => %{"text_size" => "heading-2"}} | _],
-            [%{"tag" => "hr"}, decisions, form, %{"tag" => "hr"}, _footer]} =
-             Enum.split_while(elements, &(&1["tag"] == "div"))
+    {[_ | _], controls} = Enum.split_while(elements, &(&1["tag"] == "div"))
+
+    {decisions, form} =
+      case {type, controls} do
+        {:fact, [%{"tag" => "hr"}, decisions, form, %{"tag" => "hr"}, _footer]} ->
+          {decisions, form}
+
+        {:habit, [decisions, form]} ->
+          {decisions, form}
+      end
 
     assert %{
              "tag" => "column_set",
@@ -789,7 +1229,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     assert %{"type" => "primary_filled", "text" => %{"content" => "审批通过"}} = confirm
     assert %{"type" => "default", "text" => %{"content" => "审批拒绝"}} = reject
-    assert %{"tag" => "form", "name" => "fact_exploration", "elements" => [panel]} = form
+    name = "#{type}_exploration"
+    assert %{"tag" => "form", "name" => ^name, "elements" => [panel]} = form
 
     assert %{
              "tag" => "collapsible_panel",
@@ -808,7 +1249,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
       refute Map.has_key?(button, "url")
       assert Map.keys(value) |> Enum.sort() == ~w(action delivery_id kind)
-      assert value["kind"] == "fact_card_action"
+      assert value["kind"] == "#{type}_card_action"
       value
     end
   end
@@ -871,7 +1312,15 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     }
   end
 
-  defp confirmation_button(_kind, card, _receipt, _delivery), do: action(card)
+  defp confirmation_button(:habit, card, receipt, delivery) do
+    assert [_, _, _] = review_buttons(:habit, card)
+    association = Repo.get_by!(ApprovalCard, delivery_id: delivery)
+    Repo.update!(Ecto.Changeset.change(association, kind: "habit_confirm"))
+    assert {:ok, historic} = KnowledgeCard.render(receipt, delivery)
+    historic |> Jason.encode!() |> Jason.decode!() |> action()
+  end
+
+  defp confirmation_button(:skill, card, _receipt, _delivery), do: action(card)
 
   defp message(delivery), do: "msg-" <> delivery
   defp timestamp, do: System.system_time(:second) |> Integer.to_string()
