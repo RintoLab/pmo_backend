@@ -2,7 +2,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
   alias FastestMCP.Transport.Serializer
-  alias RintoPMO.Knowledge.{FactIndex, Facts, HabitManagement, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{FactIndex, Facts, HabitManagement, Habits, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.ResourceExploration
   alias RintoPMOWeb.MCP.Schema
 
   @fact_text {:nonblank, 8_192}
@@ -100,8 +101,15 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     ]
   end
 
-  def fields(:fact_confirm), do: @revision ++ [expected_current_revision_id: {:nullable, :id}]
-  def fields(operation) when operation in [:fact_approval, :fact_reject], do: @revision
+  def fields(operation) when operation in [:fact_confirm, :habit_confirm_revision],
+    do: @revision ++ [expected_current_revision_id: {:nullable, :id}]
+
+  def fields(operation)
+      when operation in [:fact_approval, :fact_reject, :habit_approval, :habit_reject_revision],
+      do: @revision
+
+  def fields(operation) when operation in [:fact_explore_resource, :habit_explore_resource],
+    do: ResourceExploration.fields()
 
   def fields(:fact_request_exploration),
     do: @revision ++ [request_id: @request_id, question: @fact_text]
@@ -220,6 +228,16 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp execute(:habit_confirm, attrs, audit, _transport),
     do: HabitManagement.confirm(attrs, audit)
+
+  defp execute(:habit_approval, attrs, _audit, :http), do: HabitManagement.approval(attrs)
+  defp execute(:habit_confirm_revision, attrs, audit, :http), do: Habits.confirm(attrs, audit)
+  defp execute(:habit_reject_revision, attrs, audit, :http), do: Habits.reject(attrs, audit)
+
+  defp execute(:fact_explore_resource, attrs, _audit, :http),
+    do: ResourceExploration.request(:fact, attrs)
+
+  defp execute(:habit_explore_resource, attrs, _audit, :http),
+    do: ResourceExploration.request(:habit, attrs)
 
   defp execute(:label_list, %{k: nil, v: v}, _audit, _transport) when not is_nil(v),
     do: Input.invalid(:k, "is required with v")

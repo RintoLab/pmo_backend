@@ -24,10 +24,17 @@ defmodule RintoPMO.EventBus.Routing do
              },
              Map.new(
                Enum.map(Gitea.event_types(), &{&1, "external/gitea"}) ++
-                 Enum.map(RintoPMO.EventBus.knowledge_types(), &{&1, "pmo"})
+                 Enum.map(
+                   RintoPMO.EventBus.knowledge_types() ++
+                     RintoPMO.EventBus.resource_exploration_types(),
+                   &{&1, "pmo"}
+                 )
              )
            )
+  @webhook_only ["requirement.status_changed" | RintoPMO.EventBus.resource_exploration_types()]
+
   def events, do: Enum.map(@sources, fn {type, source} -> %{source: source, type: type} end)
+  def webhook_only?(type), do: type in @webhook_only
 
   def rules do
     rows = Repo.all(from r in NotificationRule, order_by: r.id, preload: [:selections])
@@ -166,7 +173,7 @@ defmodule RintoPMO.EventBus.Routing do
   end
 
   defp valid_channels?(inputs, ids) do
-    not Enum.any?(inputs, &match?({_, "requirement.status_changed"}, &1)) or
+    not Enum.any?(inputs, fn {_, type} -> webhook_only?(type) end) or
       not Repo.exists?(
         from t in RintoPMO.EventBus.Target, where: t.id in ^ids and t.channel != "webhook"
       )

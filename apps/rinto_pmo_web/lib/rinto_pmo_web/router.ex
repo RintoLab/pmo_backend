@@ -49,10 +49,19 @@ defmodule RintoPMOWeb.Router do
     pipe_through :api
 
     post "/habits/:id/confirm", KnowledgeController, :habit_confirm
+    get "/habits/:id/revisions/:revision_id/approval", KnowledgeController, :habit_approval
+
+    post "/habits/:id/revisions/:revision_id/confirm",
+         KnowledgeController,
+         :habit_confirm_revision
+
+    post "/habits/:id/revisions/:revision_id/reject", KnowledgeController, :habit_reject_revision
+    post "/habits/:id/exploration-requests", KnowledgeController, :habit_explore_resource
     get "/facts/:id/revisions/:revision_id/approval", KnowledgeController, :fact_approval
     post "/facts/:id/confirm", KnowledgeController, :fact_confirm
     post "/facts/:id/reject", KnowledgeController, :fact_reject
     post "/facts/:id/explorations", KnowledgeController, :fact_request_exploration
+    post "/facts/:id/exploration-requests", KnowledgeController, :fact_explore_resource
     post "/skills/:id/confirm", KnowledgeController, :skill_confirm
 
     # Who the token says you are. This is the whole of "log in": there is no
