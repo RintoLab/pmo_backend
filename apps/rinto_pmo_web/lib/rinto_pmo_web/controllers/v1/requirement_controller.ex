@@ -35,6 +35,13 @@ defmodule RintoPMOWeb.V1.RequirementController do
     end
   end
 
+  def document_references(conn, %{"id" => value}) do
+    with {:ok, id} <- requirement_id(value),
+         {:ok, references} <- Requirements.list_document_references(id) do
+      json(conn, %{data: references})
+    end
+  end
+
   def create_unscoped(conn, _params) do
     attrs = conn.body_params
 

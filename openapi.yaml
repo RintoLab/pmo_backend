@@ -2674,6 +2674,59 @@ paths:
         "400": {$ref: "#/components/responses/InvalidRequirementLabelRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+  /requirements/{id}/document-references:
+    get:
+      tags: [Requirements]
+      operationId: listRequirementDocumentReferences
+      summary: List documents directly cited by a requirement's documents
+      description: >-
+        Reads the blocks in the latest committed revisions of the requirement's
+        directly owned, unarchived documents (including draft documents).
+        Only document links count: block links do not become document links.
+        Ignores historical revisions, uncommitted working copies, requirement
+        descriptions, child requirements, backlinks and transitive targets.
+        Excludes targets already owned by this requirement, missing targets and
+        archived targets. Returns one summary per target ID, ordered by title
+        then ID; opening a target uses the normal document read API and does
+        not change ownership. The endpoint uses the same REST authentication
+        as document reads, with no per-document ACL in the single-user model.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Referenced document summaries (empty data array if there are none)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, kind]
+                      additionalProperties: false
+                      properties:
+                        id: {type: string, format: uuid}
+                        title: {type: string}
+                        kind: {$ref: "#/components/schemas/DocumentKind"}
+        "400":
+          description: Malformed requirement ID
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500":
+          description: The stored sources could not be read or parsed
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
   /requirements/{id}/labels:
     parameters:
       - $ref: "#/components/parameters/RequirementLabelRequirementId"
@@ -3360,8 +3413,9 @@ paths:
         string.
 
 
-        There is deliberately no outbound counterpart. A client holds the body
-        and can read its own references off it; only the reverse needs an index.
+        For the distinct requirement reading view, use
+        `GET /requirements/{id}/document-references` to list direct document
+        targets across that requirement's current document bodies.
 
 
         Backlinks are a query result, never written back into the target's text.

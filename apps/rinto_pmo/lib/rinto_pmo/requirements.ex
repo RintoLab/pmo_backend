@@ -4,6 +4,7 @@ defmodule RintoPMO.Requirements do
   """
   use RintoPMO, :context
 
+  alias RintoPMO.Documents
   alias RintoPMO.Documents.Document
   alias RintoPMO.Knowledge.{Label, Labels}
   alias RintoPMO.Projects.Project
@@ -139,6 +140,16 @@ defmodule RintoPMO.Requirements do
     |> with_stages()
     |> Repo.get!(id)
     |> Workload.load()
+  end
+
+  @doc "Returns direct outbound document references for the requirement's current reading view."
+  @spec list_document_references(UUIDv7.t()) ::
+          {:ok, [Documents.reference_summary()]} | {:error, :not_found | :internal_server_error}
+  def list_document_references(id) do
+    case Repo.get(Requirement, id) do
+      nil -> {:error, :not_found}
+      requirement -> Documents.list_requirement_references(requirement)
+    end
   end
 
   @doc "Returns the issue references directly registered against the given requirement."

@@ -29,4 +29,23 @@ and use the existing REST bearer. Do not use production to prepare these fixture
 
 The exact REST contract is in `openapi.yaml`. The executable fixtures and
 assertions are in `apps/rinto_pmo_web/test/rinto_pmo_web/controllers/v1/requirement_label_controller_test.exs`.
-This change does not add an outbound document-reference API.
+## Direct document references
+
+Call `GET /requirements/<id>/document-references` separately from requirement
+details. The result is `{"data":[{"id":"…","title":"…","kind":"spec"}]}`, sorted
+by title and ID. Open a returned ID using the normal `GET /documents/<id>`
+route; do not create a requirement/document binding when opening a reference.
+
+To prepare a fixture, create two target documents V and W with `POST /documents`
+(V may be owned by another requirement or belong to another project). Create
+two source documents directly owned by the fixture requirement, each with
+`markdown: "[target](rinto://document/<V-ID>)"`. Add a link to W only in V's
+body. The endpoint returns V exactly once and never expands it to W. Remove
+the V links in successive committed source revisions: it remains after the
+first removal and is absent after the last. An uncommitted working copy does
+not change the list. Use the same REST bearer as document reads; omit it to
+check the 401 response. The single-user model has no per-document deny case;
+archived or dangling targets are omitted by the list's rules, not authorization.
+
+Executable fixtures:
+`apps/rinto_pmo_web/test/rinto_pmo_web/controllers/v1/requirement_document_references_test.exs`.
