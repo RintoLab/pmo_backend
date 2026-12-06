@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
   alias RintoPMO.{Documents, Notify, Repo, Requirements}
   alias RintoPMO.EventBus.{Deliver, Delivery, ProcessEvent, Receipt, Rule, Target}
+  alias RintoPMO.Knowledge.{Facts, Habits}
   alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
 
   @base "/api/v1/notifications"
@@ -1183,6 +1184,73 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert String.ends_with?(header, " " <> label)
     assert Enum.any?(rows, &match?(%{"tag" => "markdown", "content" => "仓库：" <> _}, &1))
     assert Enum.any?(rows, &match?(%{"tag" => "markdown", "content" => "运行：" <> _}, &1))
+  end
+
+  test "resource exploration can notify Feishu without changing the webhook event", %{conn: conn} do
+    configure_bots()
+    stub_feishu()
+
+    bot_target = register(%{channel: "feishu", bot_id: bot("exploration-bot").id})
+
+    hook_target =
+      register(%{channel: "webhook", name: "Exploration", destination_url: receiver()})
+
+    events = ~w(fact.resource_exploration_requested habit.resource_exploration_requested)
+    rule([bot_target, hook_target], events)
+
+    actor = insert(:multica_agent)
+    audit = %{actor_id: actor.id, channel: "mcp"}
+
+    for {kind, label, domain} <- [{"fact", "事实", Facts}, {"habit", "习惯", Habits}] do
+      {:ok, record} =
+        domain.register(
+          %{subject: "Private subject", statement: "Private text", request_id: "registration"},
+          audit
+        )
+
+      id = Map.fetch!(record, "#{kind}_id")
+      path = "/api/v1/#{kind}s/#{id}/exploration-requests"
+      guidance = "仅供执行者的指导。"
+      attrs = %{target_actor_id: actor.id, guidance: guidance, request_id: "submit"}
+
+      assert %{"receipt_id" => receipt_id, "status" => "submitted"} =
+               conn |> post(path, attrs) |> json_response(200)
+
+      assert %{"receipt_id" => ^receipt_id} = conn |> post(path, attrs) |> json_response(200)
+
+      payload = %{"resource_id" => id, "target_actor_id" => actor.id, "guidance" => guidance}
+      type = "#{kind}.resource_exploration_requested"
+      outcomes = %{hook_target => "succeeded", bot_target => "succeeded"}
+      assert_exploration_notices(receipt_id, type, payload, "#{label} · #{id}", outcomes)
+    end
+  end
+
+  defp assert_exploration_notices(receipt_id, type, payload, text, outcomes) do
+    receipt = Repo.get!(Receipt, receipt_id)
+    assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, receipt.job_id))
+
+    for %{"delivery_id" => id} <- status(receipt_id)["deliveries"] do
+      delivery = Repo.get!(Delivery, id)
+      job = Repo.get!(Oban.Job, delivery.job_id)
+      assert :ok = Deliver.perform(%{job | attempt: 1})
+    end
+
+    assert_receive {:hook, envelope, _}
+
+    assert envelope == %{
+             "event_id" => receipt.event_id,
+             "source" => "pmo",
+             "type" => type,
+             "payload" => payload
+           }
+
+    assert_receive {:card, "exploration-bot", _, card}
+    assert card_text(card, "探索请求已提交") == text
+    refute_received {:card, _, _, _}
+    refute_received {:hook, _, _}
+
+    assert Map.new(status(receipt_id)["deliveries"], &{&1["target_id"], &1["state"]}) == outcomes
+    assert Repo.aggregate(from(r in Receipt, where: r.type == ^type), :count) == 1
   end
 
   test "requirement webhook retries the same committed event and hierarchy snapshot", %{

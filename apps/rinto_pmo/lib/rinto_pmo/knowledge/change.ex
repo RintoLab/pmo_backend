@@ -3,17 +3,11 @@ defmodule RintoPMO.Knowledge.Change do
 
   use RintoPMO, :context
 
-  alias RintoPMO.Actors.Actor
-  alias RintoPMO.EventBus
+  alias RintoPMO.{Actors, EventBus}
 
   @doc "Validates the authenticated creation identity within the write transaction."
   def creator(%{channel: "mcp", actor_id: id}) when is_binary(id) do
-    if Repo.one(
-         from a in Actor,
-           where: a.id == ^id and a.source == :multica and a.enabled and is_nil(a.archived_at),
-           select: a.id,
-           lock: "FOR SHARE"
-       ) do
+    if Actors.lock_active_multica_agent?(id) do
       {:ok, id}
     else
       {:error, :knowledge_agent_required}

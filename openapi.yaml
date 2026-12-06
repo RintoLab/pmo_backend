@@ -698,6 +698,88 @@ paths:
           description: "Stale version, a version no longer awaiting review, or an archived habit."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /habits/{id}/revisions/{revision_id}/approval:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: "readHabitRevisionApproval"
+      summary: "Read and classify one Habit revision against live pointers"
+      security: [{ActorToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/KnowledgeRecordId'}
+        - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: "Exact revision and its live classification."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionApproval"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /habits/{id}/revisions/{revision_id}/confirm:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "confirmHabitRevision"
+      summary: "Confirm only the target pending revision with the expected current pointer"
+      security: [{ActorToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/KnowledgeRecordId'}
+        - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionConfirmInput"}}}
+      responses:
+        "200":
+          description: "Decision applied or replayed without changing its original attribution."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionConfirmation"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Archived habit, or revision conflict with live current_revision_id, pending_revision_id, revision_id and classification."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /habits/{id}/revisions/{revision_id}/reject:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "rejectHabitRevision"
+      summary: "Reject only the target pending revision; preserve the current pointer"
+      security: [{ActorToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/KnowledgeRecordId'}
+        - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: "Decision applied or replayed without changing its original attribution."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionDecision"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Archived habit, or revision conflict with live current_revision_id, pending_revision_id, revision_id and classification."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /habits/{id}/exploration-requests:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "requestHabitResourceExploration"
+      summary: "Submit a notification to explore a habit resource, not a particular revision"
+      security: [{ActorToken: []}]
+      parameters: [{$ref: '#/components/parameters/KnowledgeRecordId'}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeResourceExplorationInput"}}}
+      responses:
+        "200":
+          description: "Submitted to the notification system; does not imply delivery or execution."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeResourceExplorationReceipt"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Archived record, or the request ID was already used on this resource with a different Actor or guidance."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422":
+          description: "Invalid input or ineligible Multica Actor."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "503":
+          description: "The notification could not be recorded."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
   /skills/{id}/confirm:
     post:
       tags: ["Knowledge Library"]
@@ -781,6 +863,31 @@ paths:
           description: "Revision no longer reviewable, or fact archived."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
+  /facts/{id}/exploration-requests:
+    post:
+      tags: ["Knowledge Library"]
+      operationId: "requestFactResourceExploration"
+      summary: "Submit a notification to explore a fact resource, not a particular revision"
+      security: [{ActorToken: []}]
+      parameters: [{$ref: '#/components/parameters/KnowledgeRecordId'}]
+      requestBody:
+        required: true
+        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeResourceExplorationInput"}}}
+      responses:
+        "200":
+          description: "Submitted to the notification system; does not imply delivery or execution."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeResourceExplorationReceipt"}}}
+        "401": {"$ref": "#/components/responses/Unauthorized"}
+        "404": {"$ref": "#/components/responses/NotFound"}
+        "409":
+          description: "Archived record, or the request ID was already used on this resource with a different Actor or guidance."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "422":
+          description: "Invalid input or ineligible Multica Actor."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+        "503":
+          description: "The notification could not be recorded."
+          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
   /facts/{id}/explorations:
     post:
       tags: ["Knowledge Library"]
@@ -6751,7 +6858,7 @@ components:
     BusEventType:
       oneOf:
         - {$ref: '#/components/schemas/BusGiteaEventType'}
-        - {type: string, enum: [conversation.stage_completed, document.created, document.published, requirement.status_changed]}
+        - {type: string, enum: [conversation.stage_completed, document.created, document.published, requirement.status_changed, fact.resource_exploration_requested, habit.resource_exploration_requested]}
     BusInboundWebhook:
       type: object
       required: [id, name, path, url, supported_events]
@@ -6846,14 +6953,46 @@ components:
         uncertain: {type: boolean}
         next_attempt_at: {type: string, format: date-time, nullable: true}
         attempt_log: {type: array, items: {$ref: '#/components/schemas/BusAttempt'}}
+    BusApprovalSyncCard:
+      type: object
+      required: [target_id, version_id, delivery_id, message_id, state, attempts, uncertain, reason, next_attempt_at]
+      properties:
+        target_id: {type: string, format: uuid, description: 'Logical ID of the original Feishu target.'}
+        version_id: {type: string, format: uuid, description: 'Original target version.'}
+        delivery_id: {type: string, format: uuid, description: 'Delivery that originally sent the approval card.'}
+        message_id: {type: string}
+        state: {type: string, enum: [pending, retrying, succeeded, failed, unconfirmed, stopped]}
+        attempts: {type: integer, minimum: 0}
+        uncertain: {type: boolean}
+        reason: {type: string, nullable: true}
+        next_attempt_at: {type: string, format: date-time, nullable: true}
+    BusApprovalSync:
+      type: object
+      nullable: true
+      description: 'Feishu original-card sync for this decision receipt, or null if it has no recorded decision.'
+      required: [revision_id, decision, reason, cards]
+      properties:
+        revision_id: {type: string, format: uuid}
+        decision: {type: string, enum: [confirmed, rejected]}
+        reason: {type: string, nullable: true, example: no_original_card}
+        cards: {type: array, items: {$ref: '#/components/schemas/BusApprovalSyncCard'}}
     BusReport:
       type: object
-      required: [receipt_id, accepted_at, processing, deliveries]
+      required: [receipt_id, accepted_at, processing, deliveries, approval_sync]
       properties:
         receipt_id: {type: string, format: uuid}
         accepted_at: {type: string, format: date-time}
-        processing: {type: object, required: [state, reason, next_attempt_at], properties: {state: {type: string}, reason: {type: string, nullable: true}, next_attempt_at: {type: string, format: date-time, nullable: true}}}
+        processing:
+          type: object
+          required: [state, reason, next_attempt_at]
+          properties:
+            state:
+              type: string
+              description: 'After routing: matched if there are ordinary deliveries; approval_sync if only an original-card sync was queued; otherwise no_match.'
+            reason: {type: string, nullable: true}
+            next_attempt_at: {type: string, format: date-time, nullable: true}
         deliveries: {type: array, items: {$ref: '#/components/schemas/BusDelivery'}}
+        approval_sync: {$ref: '#/components/schemas/BusApprovalSync'}
     NotificationStatus:
       type: string
       enum: [queued, sending, retry_wait, sent, failed, unknown]
@@ -7056,6 +7195,7 @@ components:
     KnowledgeHabitDetail:
       allOf:
         - $ref: "#/components/schemas/KnowledgeHabit"
+        - $ref: '#/components/schemas/KnowledgeRevisionPointers'
         - type: object
           properties:
             skills: {type: array, items: {$ref: '#/components/schemas/KnowledgeSkill'}}
@@ -7081,12 +7221,83 @@ components:
         proposed_via: {$ref: '#/components/schemas/KnowledgeAudit'}
         reviewed_at: {type: string, format: date-time, nullable: true}
         reviewed_by: {type: string, format: uuid, nullable: true}
+        snapshot_backfilled: {type: boolean}
         confirmed: {type: boolean}
         confirmed_at: {type: string, format: date-time, nullable: true}
         confirmed_by: {type: string, format: uuid, nullable: true}
         status: {type: string, enum: [confirmed, pending, rejected]}
         classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
-      required: [revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, proposed_at, proposed_via, reviewed_at, reviewed_by, confirmed, confirmed_at, confirmed_by, status, classification]
+      required: [revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, proposed_at, proposed_via, reviewed_at, reviewed_by, snapshot_backfilled, confirmed, confirmed_at, confirmed_by, status, classification]
+    KnowledgeRevisionPointers:
+      type: object
+      properties:
+        current_revision_id: {type: string, format: uuid, nullable: true}
+        pending_revision_id: {type: string, format: uuid, nullable: true}
+      required: [current_revision_id, pending_revision_id]
+    KnowledgeHabitRevisionApproval:
+      allOf:
+        - $ref: '#/components/schemas/KnowledgeRevisionPointers'
+        - type: object
+          properties:
+            habit_id: {type: string, format: uuid}
+            revision_id: {type: string, format: uuid}
+            base_revision_id: {type: string, format: uuid, nullable: true}
+            content_seq: {type: integer, minimum: 1}
+            body: {type: string}
+            subject: {type: string}
+            applies_to: {type: string, nullable: true}
+            evidence: {type: string, nullable: true}
+            status: {type: string, enum: [pending, confirmed, rejected]}
+            classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+            reviewable: {type: boolean}
+            proposed_at: {type: string, format: date-time}
+            proposed_via: {$ref: '#/components/schemas/KnowledgeAudit'}
+            proposed_by: {type: string, format: uuid, nullable: true}
+            reviewed_at: {type: string, format: date-time, nullable: true}
+            reviewed_by: {type: string, format: uuid, nullable: true}
+            archived_at: {type: string, format: date-time, nullable: true}
+            snapshot_backfilled: {type: boolean}
+          required: [habit_id, revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, status, classification, reviewable, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
+    KnowledgeHabitRevisionConfirmInput:
+      type: object
+      properties:
+        expected_current_revision_id: {type: string, format: uuid, nullable: true}
+      required: [expected_current_revision_id]
+      additionalProperties: false
+    KnowledgeHabitRevisionDecision:
+      allOf:
+        - $ref: '#/components/schemas/KnowledgeRevisionPointers'
+        - type: object
+          properties:
+            habit_id: {type: string, format: uuid}
+            revision_id: {type: string, format: uuid}
+            content_seq: {type: integer, minimum: 1}
+            reviewed_at: {type: string, format: date-time}
+            reviewed_by: {type: string, format: uuid, nullable: true}
+            status: {type: string, enum: [confirmed, already_confirmed, rejected]}
+          required: [habit_id, revision_id, content_seq, reviewed_at, reviewed_by, status]
+    KnowledgeHabitRevisionConfirmation:
+      allOf:
+        - $ref: '#/components/schemas/KnowledgeHabitRevisionDecision'
+        - type: object
+          properties:
+            confirmed_at: {type: string, format: date-time}
+            confirmed_by: {type: string, format: uuid, nullable: true}
+          required: [confirmed_at, confirmed_by]
+    KnowledgeResourceExplorationInput:
+      type: object
+      properties:
+        request_id: {type: string, minLength: 1, maxLength: 128, description: "Nonblank idempotency key scoped to this resource, at most 128 UTF-8 bytes."}
+        target_actor_id: {type: string, format: uuid, description: "Enabled, unarchived Actor from the Multica directory."}
+        guidance: {type: string, minLength: 1, maxLength: 8192, description: "Nonblank message, passed verbatim, at most 8192 UTF-8 bytes."}
+      required: [request_id, target_actor_id, guidance]
+      additionalProperties: false
+    KnowledgeResourceExplorationReceipt:
+      type: object
+      properties:
+        receipt_id: {type: string, format: uuid}
+        status: {type: string, enum: [submitted]}
+      required: [receipt_id, status]
     KnowledgeSkill:
       type: "object"
       properties:

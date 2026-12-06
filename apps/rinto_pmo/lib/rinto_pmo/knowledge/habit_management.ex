@@ -8,6 +8,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     FactReads,
     FactRevision,
     HabitLabel,
+    Habits,
     RevisionWrites,
     SemanticRead,
     Skill,
@@ -28,6 +29,12 @@ defmodule RintoPMO.Knowledge.HabitManagement do
        result
        |> Map.take([:content_seq, :confirmed_at, :confirmed_by, :status, :archived])
        |> Map.merge(%{id: id, confirmed: true})}
+    end
+  end
+
+  def approval(attrs) do
+    with {:ok, %{statement: body} = result} <- Habits.approval(attrs) do
+      {:ok, result |> Map.delete(:statement) |> Map.put(:body, body)}
     end
   end
 
@@ -77,6 +84,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
 
     {:ok,
      list_view({habit, selected}, :preferred)
+     |> Map.merge(Map.take(habit, [:current_revision_id, :pending_revision_id]))
      |> Map.put(:revisions, history)
      |> Map.put(:skills, skills(habit.id))}
   end
@@ -148,7 +156,8 @@ defmodule RintoPMO.Knowledge.HabitManagement do
         :proposed_at,
         :proposed_via,
         :reviewed_at,
-        :reviewed_by
+        :reviewed_by,
+        :snapshot_backfilled
       ])
     )
     |> Map.merge(FactReads.revision_state(habit, revision))

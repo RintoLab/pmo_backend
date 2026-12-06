@@ -2,7 +2,19 @@ defmodule RintoPMO.EventBus.Deliver do
   @moduledoc "Executes just one target, using the scheduling budget of its original job."
   use Oban.Worker, queue: :default, max_attempts: 5
   import Ecto.Query
-  alias RintoPMO.EventBus.{Attempt, Delivery, GiteaDelivery, Instance, Receipt, Target}
+
+  alias RintoPMO.EventBus.{
+    ApprovalCards,
+    ApprovalRevision,
+    Attempt,
+    BotChannel,
+    Delivery,
+    GiteaDelivery,
+    Instance,
+    Receipt,
+    Target
+  }
+
   alias RintoPMO.Repo
 
   @impl true
@@ -17,9 +29,8 @@ defmodule RintoPMO.EventBus.Deliver do
       {:ok, {:snooze, _seconds} = reply} ->
         reply
 
-      {:ok, {delivery, adapter, envelope, uncertain}} ->
-        result = adapter.send_event(delivery.target_id, id, envelope)
-        finish(delivery, job, result, uncertain)
+      {:ok, {delivery, work}} ->
+        finish(delivery, job, work, send_work(delivery, work))
 
       {:error, reason} ->
         {:error, reason}
@@ -37,6 +48,15 @@ defmodule RintoPMO.EventBus.Deliver do
     # Snoozes count as Oban executions but must not inflate the network backoff.
     max(wait, super(%{job | attempt: number, max_attempts: 5}))
   end
+
+  def backoff(
+        %Oban.Job{
+          unsaved_error: %{
+            reason: %Oban.PerformError{reason: {:error, {:approval_post_retry, wait}}}
+          }
+        } = job
+      ),
+      do: max(wait, super(job))
 
   def backoff(job), do: super(job)
 
@@ -82,9 +102,8 @@ defmodule RintoPMO.EventBus.Deliver do
     target = Repo.get!(Target, d.target_id)
 
     with true <- target.enabled and target.channel == d.channel,
-         {:ok, adapter} <- Map.fetch(channels, d.channel) do
-      envelope = Map.take(receipt, [:source, :event_id, :type, :payload])
-
+         {:ok, adapter} <- Map.fetch(channels, d.channel),
+         {:ok, work} <- work(d, target, adapter, receipt) do
       log_attempt(d, attempt, "sending", nil)
       # Commit before I/O. A crash before recording the reply is not evidence of refusal.
       Repo.update!(
@@ -96,36 +115,68 @@ defmodule RintoPMO.EventBus.Deliver do
         )
       )
 
-      {:ok, {d, adapter, envelope, d.uncertain}}
+      {:ok, {d, work}}
     else
-      false -> stop(d, attempt, "target_revoked")
-      :error -> stop(d, attempt, "channel_unconfigured")
+      {:skip, reason} ->
+        stop(d, attempt, reason, if(d.uncertain, do: "unconfirmed", else: "succeeded"))
+
+      false ->
+        stop(d, attempt, "target_revoked", terminal(d.uncertain))
+
+      :error ->
+        stop(d, attempt, "channel_unconfigured", terminal(d.uncertain))
     end
   end
 
-  defp stop(d, attempt, reason) do
-    log_attempt(d, attempt, terminal(d.uncertain), reason)
+  defp work(%Delivery{channel: "feishu"} = d, target, adapter, receipt) do
+    case ApprovalRevision.classify(receipt) do
+      :decision ->
+        {:skip, "approval_result_not_a_send"}
 
-    Repo.update!(
-      Ecto.Changeset.change(d, attempts: attempt, outcome: terminal(d.uncertain), reason: reason)
-    )
+      # A recovered execution cannot prove what the previous POST did. Do not
+      # rely on the provider's time-limited UUID dedupe to retry blindly.
+      {:candidate, _} when d.uncertain ->
+        {:skip, "approval_post_result_unknown"}
 
+      {:candidate, type} ->
+        with {:ok, card} <- ApprovalCards.claim(d, target, receipt, type),
+             do: {:ok, {:approval, card, receipt, type}}
+
+      :ordinary ->
+        work_for_channel(adapter, receipt)
+    end
+  end
+
+  defp work(_d, _target, adapter, receipt), do: work_for_channel(adapter, receipt)
+
+  defp work_for_channel(adapter, receipt),
+    do: {:ok, {:channel, adapter, Map.take(receipt, [:source, :event_id, :type, :payload])}}
+
+  defp send_work(_d, {:approval, card, receipt, type}),
+    do: BotChannel.send_approval(card, receipt, type)
+
+  defp send_work(d, {:channel, adapter, envelope}),
+    do: adapter.send_event(d.target_id, d.id, envelope)
+
+  defp stop(d, attempt, reason, state) do
+    log_attempt(d, attempt, state, reason)
+    Repo.update!(Ecto.Changeset.change(d, attempts: attempt, outcome: state, reason: reason))
     {:ok, :skip}
   end
 
-  defp finish(d, job, result, previously_uncertain) do
-    {result, detail} = observation(result)
-    {attrs, reply} = outcome(result, job, previously_uncertain)
+  defp finish(d, job, work, result) do
+    {attrs, reply, detail} = result_attrs(work, result, job, d.uncertain)
     number = d.attempt_offset + job.attempt
     # Fence the result by both the job and global attempt number.
     {:ok, _} =
       Repo.transact(fn ->
-        Repo.update_all(
-          from(row in Delivery,
-            where: row.id == ^d.id and row.job_id == ^job.id and row.attempts == ^number
-          ),
-          set: attrs
-        )
+        {updated, _} =
+          Repo.update_all(
+            from(row in Delivery,
+              where: row.id == ^d.id and row.job_id == ^job.id and row.attempts == ^number
+            ),
+            set: attrs
+          )
 
         Repo.update_all(from(a in Attempt, where: a.delivery_id == ^d.id and a.number == ^number),
           set: [
@@ -136,11 +187,48 @@ defmodule RintoPMO.EventBus.Deliver do
           ]
         )
 
+        if updated == 1 do
+          record_approval_receipt(work, result)
+        end
+
         {:ok, :recorded}
       end)
 
     reply
   end
+
+  defp record_approval_receipt({:approval, card, _, _}, {:sent, detail}),
+    do: ApprovalCards.record_sent(card, Map.fetch!(detail, "message_id"))
+
+  defp record_approval_receipt(_, _), do: :ok
+
+  defp result_attrs({:approval, _, _, _}, result, job, _prior),
+    do: approval_outcome(result, job)
+
+  defp result_attrs(_, result, job, prior) do
+    {result, detail} = observation(result)
+    {attrs, reply} = outcome(result, job, prior)
+    {attrs, reply, detail}
+  end
+
+  defp approval_outcome({:sent, detail}, _),
+    do: {[outcome: "succeeded", uncertain: false, reason: nil], :ok, detail}
+
+  defp approval_outcome({:retry, reason, wait}, job) do
+    state = if job.attempt >= job.max_attempts, do: "failed", else: "retry"
+
+    {[outcome: state, uncertain: false, reason: reason], {:error, {:approval_post_retry, wait}},
+     nil}
+  end
+
+  defp approval_outcome({:unknown, reason}, _),
+    do: {[outcome: "unconfirmed", uncertain: true, reason: reason], :ok, nil}
+
+  defp approval_outcome({:rejected, reason}, _),
+    do: {[outcome: "failed", uncertain: false, reason: reason], :ok, nil}
+
+  defp approval_outcome({:skipped, reason}, _),
+    do: {[outcome: "succeeded", uncertain: false, reason: reason], :ok, nil}
 
   defp observation({:observed, result, detail}), do: {result, detail}
   defp observation(result), do: {result, nil}

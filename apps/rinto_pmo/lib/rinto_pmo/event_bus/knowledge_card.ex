@@ -31,14 +31,9 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     revision = payload["revision_id"] || get_in(payload, ["confirmation", "revision_id"])
     summary = [%{tag: "div", text: text("事实 #{id} · #{change}")}]
 
-    case fact_review_elements(event, delivery) do
-      {:ok, review} ->
-        {:ok,
-         %{
-           schema: "2.0",
-           header: review_header(change),
-           body: %{elements: review ++ [%{tag: "hr"}, review_footer(id, revision, payload)]}
-         }}
+    case fact_review_elements(event) do
+      {:ok, snapshot} ->
+        {:ok, render_approval(:fact, snapshot, {:pending, event, delivery})}
 
       :notice when is_binary(revision) ->
         elements =
@@ -80,11 +75,59 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
 
   def render(_event, _delivery), do: {:error, :unknown_type}
 
-  defp fact_review_elements(event, delivery) do
+  def render_approval(:fact, revision, {:pending, event, delivery}) do
+    review = fact_preview(revision) ++ [%{tag: "hr"} | fact_actions(delivery)]
+    footer = review_footer(revision.fact_id, revision.revision_id, event.payload)
+
+    %{
+      schema: "2.0",
+      config: %{update_multi: true},
+      header: review_header(event.payload["change"]),
+      body: %{elements: review ++ [%{tag: "hr"}, footer]}
+    }
+  end
+
+  def render_approval(:habit, _revision, {:pending, event, delivery}) do
+    {:ok, card} = render(event, delivery)
+    Map.put(card, :config, %{update_multi: true})
+  end
+
+  def render_approval(type, revision, {:terminal, decision}) do
+    status = if decision == "confirmed", do: "已通过", else: "已拒绝"
+    header = %{title: text("#{type_label(type)} · #{status}"), template: "blue"}
+
+    case type do
+      :fact ->
+        elements =
+          [text_block("事件所指修订：#{revision.revision_id}", "notation")] ++
+            fact_link(revision.fact_id, revision.revision_id, :v2)
+
+        %{
+          schema: "2.0",
+          config: %{update_multi: true},
+          header: header,
+          body: %{elements: elements}
+        }
+
+      :habit ->
+        body = "习惯 #{revision.habit_id} · 修订 #{revision.revision_id} · 版本 #{revision.content_seq}"
+
+        %{
+          config: %{update_multi: true},
+          header: header,
+          elements: [%{tag: "div", text: text(body)}]
+        }
+    end
+  end
+
+  defp type_label(:fact), do: "事实"
+  defp type_label(:habit), do: "习惯"
+
+  defp fact_review_elements(event) do
     with {:ok, target} <- FactCardAction.candidate(event),
          {:ok, %{reviewable: true} = revision} <-
            Facts.approval(%{id: target["id"], revision_id: target["revision_id"]}) do
-      {:ok, fact_preview(revision) ++ [%{tag: "hr"} | fact_actions(delivery)]}
+      {:ok, revision}
     else
       _unavailable -> :notice
     end

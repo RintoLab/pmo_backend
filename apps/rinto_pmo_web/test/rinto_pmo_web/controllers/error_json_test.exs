@@ -201,6 +201,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     fact_revision_conflict:
       {409, "The fact no longer has the expected current revision.",
        %{current_revision_id: "rev-2"}},
+    ineligible_exploration_actor: {422, "Select an active Multica agent for exploration.", %{}},
     fact_archived: {409, "The fact has been archived.", %{}},
     habit_archived: {409, "The habit has been archived.", %{}},
     habit_revision_conflict: {409, "The habit no longer has the expected current revision.", %{}},
