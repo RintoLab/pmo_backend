@@ -25,7 +25,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     review_document_list review_document_show review_document_create review_document_update
     review_document_revisions review_document_revision
     task_list task_show task_stats
-    doc_list doc_show doc_backlinks doc_annotations doc_annotation
+    document-list document-show document-list_backlinks document-list_annotations document-get_annotation document-get_content
     reference_resolve reference_read
     search schedule
     habit_register habit_list habit_show habit_skill_read habit_archive habit_update habit_confirm habit_search
@@ -43,16 +43,16 @@ defmodule RintoPMOWeb.MCP.Toolsets do
 
   @architect @common ++
                ~w(
-                 doc_create doc_classify doc_propose doc_proposals doc_proposal
-                 doc_contentions doc_annotate doc_annotation_reply
+                 document-create document-classify document-list_proposals document-get_proposal
+                 document-create_annotation document-reply_annotation document-update_content document-pin_proposal
                  requirement_create requirement_update job_show
                  task_create task_update task_sync
                )
 
   @pm @common ++
         ~w(
-          doc_create doc_classify doc_propose doc_proposals doc_proposal
-          doc_contentions doc_annotate doc_annotation_reply
+          document-create document-classify document-list_proposals document-get_proposal
+          document-create_annotation document-reply_annotation document-update_content document-pin_proposal
           requirement_create requirement_update requirement_transition job_show
           requirement_set_estimate
           history calibration
@@ -62,7 +62,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
 
   @dev @common ++
          ~w(
-           doc_annotate doc_annotation_reply
+           document-create_annotation document-reply_annotation
            requirement_update
            task_claim task_release task_start task_complete task_cancel task_reopen
          )

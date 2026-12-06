@@ -84,19 +84,6 @@ defmodule RintoPMO.Actors do
   @impl true
   def get_actor!(id), do: Repo.get!(directory(), id)
 
-  @doc "Resolves an explicitly named, available Multica agent for a new proposal."
-  @spec fetch_proposal_agent(term()) :: {:ok, Actor.t()} | {:error, :invalid_proposal_agent}
-  def fetch_proposal_agent(id) when is_binary(id) and byte_size(id) == 36 do
-    with {:ok, uuid} <- Ecto.UUID.cast(id),
-         %Actor{} = agent <- Repo.get_by(Actor, id: uuid, source: :multica, enabled: true) do
-      {:ok, agent}
-    else
-      _invalid -> {:error, :invalid_proposal_agent}
-    end
-  end
-
-  def fetch_proposal_agent(_invalid), do: {:error, :invalid_proposal_agent}
-
   @doc false
   def lock_active_multica_agent?(id) do
     Repo.one(

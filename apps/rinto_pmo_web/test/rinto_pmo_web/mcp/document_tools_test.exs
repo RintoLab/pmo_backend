@@ -10,7 +10,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
 
   @server All
 
-  describe "doc_list" do
+  describe "document-list" do
     test "lists the document's own summary, passed through the shared filters" do
       revision = insert(:document_revision, title: "Rollout")
       document = %{revision.document | latest_revision: revision}
@@ -22,7 +22,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       end)
 
       assert {:ok, %{documents: [row]}} =
-               call(@server, "doc_list", %{
+               call(@server, "document-list", %{
                  "project_id" => project_id,
                  "status" => "formal",
                  "requirement_id" => "none"
@@ -35,41 +35,12 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
     end
 
     test "an id that is not one is refused like the REST API refuses it" do
-      assert refusal!(call(@server, "doc_list", %{"project_id" => "nope"})) ==
+      assert refusal!(call(@server, "document-list", %{"project_id" => "nope"})) ==
                "server returned 400 (bad_request): The request is invalid.\n  project_id: is invalid"
     end
   end
 
-  describe "doc_show" do
-    setup do
-      document = insert(:document)
-      revision = insert(:document_revision, document: document, title: "Rollout")
-
-      blocks = [
-        insert(:document_block, revision: revision, position: 0, content: "## One\n\nFirst"),
-        insert(:document_block, revision: revision, position: 1, content: "## Two\n\nSecond")
-      ]
-
-      %{document: %{document | latest_revision: %{revision | blocks: blocks}}, blocks: blocks}
-    end
-
-    test "prints the committed text with what a proposal needs to name", %{
-      document: document,
-      blocks: [first, _second]
-    } do
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      assert {:ok, text} =
-               call(@server, "doc_show", %{"document_id" => document.id, "with_block_ids" => true})
-
-      assert text =~ ~r/\A# Rollout\n\n/
-      assert text =~ "<!-- project_id: #{document.project_id} -->"
-      assert text =~ "<!-- base_revision_id: #{document.latest_revision.id} -->"
-      assert text =~ "[#{first.block_id}]\n## One\n\nFirst\n\n["
-    end
-  end
-
-  describe "doc_create" do
+  describe "document-create" do
     test "creates a draft from a body and a separate title, credited to the caller", %{
       current_actor: actor
     } do
@@ -87,7 +58,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       end)
 
       assert {:ok, message} =
-               call(@server, "doc_create", %{
+               call(@server, "document-create", %{
                  "title" => "Rollout",
                  "body" => "# Rollout\n\nFirst",
                  "kind" => "spec"
@@ -102,7 +73,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       end)
 
       assert {:ok, text} =
-               call(@server, "doc_create", %{
+               call(@server, "document-create", %{
                  "title" => "Rollout",
                  "body" => "# One\n\nfirst",
                  "dry_run" => true
@@ -114,12 +85,12 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
     end
 
     test "rejects a blank document body" do
-      assert refusal!(call(@server, "doc_create", %{"title" => "Rollout", "body" => "  "})) =~
+      assert refusal!(call(@server, "document-create", %{"title" => "Rollout", "body" => "  "})) =~
                "body has no content to write"
     end
   end
 
-  describe "doc_classify" do
+  describe "document-classify" do
     test "changes purpose and ownership without touching the text" do
       document = insert(:document)
 
@@ -131,7 +102,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       end)
 
       assert {:ok, message} =
-               call(@server, "doc_classify", %{
+               call(@server, "document-classify", %{
                  "document_id" => document.id,
                  "kind" => "rfc",
                  "requirement_id" => "none"
@@ -141,221 +112,13 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
     end
 
     test "needs something to classify" do
-      assert refusal!(call(@server, "doc_classify", %{"document_id" => UUIDv7.generate()})) =~
+      assert refusal!(call(@server, "document-classify", %{"document_id" => UUIDv7.generate()})) =~
                "pass kind or requirement_id"
     end
   end
 
-  describe "doc_propose" do
-    test "uses the credential agent when the legacy parameter is omitted", %{current_actor: agent} do
-      document = insert(:document)
-      proposal = insert(:block_proposal, document: document)
-      agent_id = agent.id
-      expect(DocumentsMock, :get_document!, fn _ -> document end)
-
-      expect(DocumentsMock, :propose_title, fn ^document, attrs ->
-        assert is_nil(attrs["conversation_id"])
-        assert attrs["content"] == "Independent title"
-        assert attrs["agent_id"] == agent_id
-
-        {:ok,
-         %{
-           proposals: [proposal],
-           summary: %{changed: 1, added: 0, removed: 0, moved: 0},
-           superseded: [],
-           contended: []
-         }}
-      end)
-
-      assert {:ok, report} =
-               call(@server, "doc_propose", %{
-                 "document_id" => document.id,
-                 "base_revision_id" => UUIDv7.generate(),
-                 "title" => "Independent title"
-               })
-
-      assert report =~ proposal.id
-    end
-
-    test "needs exactly one of the three inputs" do
-      args = %{
-        "document_id" => UUIDv7.generate(),
-        "base_revision_id" => UUIDv7.generate(),
-        "agent_id" => UUIDv7.generate(),
-        "title" => "New",
-        "body" => "x"
-      }
-
-      assert refusal!(call(@server, "doc_propose", args, caller(UUIDv7.generate()))) =~
-               "nothing to propose"
-    end
-
-    test "accepts a matching legacy agent id and reports the proposed block", %{
-      current_actor: agent
-    } do
-      document = insert(:document)
-      proposal = insert(:block_proposal, document: document, content: "## Two, tighter")
-      conversation_id = UUIDv7.generate()
-      base_revision_id = UUIDv7.generate()
-      agent_id = agent.id
-
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :propose_block, fn ^document, attrs ->
-        assert attrs == %{
-                 "change_summary" => "Tighten",
-                 "agent_id" => agent_id,
-                 "content" => "## Two, tighter",
-                 "base_revision_id" => base_revision_id,
-                 "block_id" => proposal.block_id
-               }
-
-        {:ok,
-         %{
-           proposals: [proposal],
-           summary: %{changed: 1, added: 0, removed: 0, moved: 0},
-           superseded: [],
-           contended: []
-         }}
-      end)
-
-      assert {:ok, report} =
-               call(
-                 @server,
-                 "doc_propose",
-                 %{
-                   "document_id" => document.id,
-                   "base_revision_id" => base_revision_id,
-                   "block_id" => proposal.block_id,
-                   "body" => "## Two, tighter",
-                   "agent_id" => agent_id,
-                   "change_summary" => "Tighten"
-                 },
-                 caller(conversation_id)
-               )
-
-      assert report =~ ~r/^proposed \w+ update #{proposal.id}, awaiting review$/m
-      assert report =~ "  1 changed, 0 added, 0 removed, 0 moved"
-    end
-  end
-
-  describe "doc_proposals" do
-    test "lists a document's proposals as summaries, not their text" do
-      document = insert(:document)
-      proposal = insert(:block_proposal, document: document, content: "Tighter")
-      revision_id = UUIDv7.generate()
-
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :review_proposals, fn ^document, filter ->
-        assert filter == %{}
-
-        {:ok,
-         %{
-           proposals: [
-             %{
-               proposal: proposal,
-               state: :applicable,
-               reason: nil,
-               adopted: false,
-               adoption_stale: false,
-               conflicting_proposal_ids: [],
-               current_revision_id: revision_id
-             }
-           ],
-           current_revision_id: revision_id
-         }}
-      end)
-
-      assert {:ok, %{proposals: [row], current_revision_id: ^revision_id}} =
-               call(@server, "doc_proposals", %{"document_id" => document.id})
-
-      assert row["id"] == proposal.id
-      assert row["state"] == "applicable"
-      refute Map.has_key?(row, "content")
-    end
-  end
-
-  describe "doc_proposal" do
-    test "shows one proposal with the text it wants" do
-      document = insert(:document)
-      proposal = insert(:block_proposal, document: document, content: "Tighter")
-      revision_id = UUIDv7.generate()
-
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :review_proposals, fn ^document, filter ->
-        assert filter == %{id: proposal.id}
-
-        {:ok,
-         %{
-           proposals: [
-             %{
-               proposal: proposal,
-               state: :applicable,
-               reason: nil,
-               adopted: false,
-               adoption_stale: false,
-               conflicting_proposal_ids: [],
-               current_revision_id: revision_id
-             }
-           ],
-           current_revision_id: revision_id
-         }}
-      end)
-
-      assert {:ok, shown} =
-               call(@server, "doc_proposal", %{
-                 "document_id" => document.id,
-                 "proposal_id" => proposal.id
-               })
-
-      assert shown["id"] == proposal.id
-      assert shown["content"] == "Tighter"
-      assert shown["state"] == "applicable"
-    end
-
-    test "a proposal that is not there is a 404" do
-      document = insert(:document)
-
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :review_proposals, fn ^document, _filter ->
-        {:ok, %{proposals: [], current_revision_id: UUIDv7.generate()}}
-      end)
-
-      assert refusal!(
-               call(@server, "doc_proposal", %{
-                 "document_id" => document.id,
-                 "proposal_id" => UUIDv7.generate()
-               })
-             ) =~ "server returned 404 (not_found)"
-    end
-  end
-
-  describe "doc_contentions" do
-    test "lists the pairs that cannot both stand" do
-      document = insert(:document)
-      ids = [UUIDv7.generate(), UUIDv7.generate()]
-      block_id = UUIDv7.generate()
-
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :contentions, fn ^document ->
-        [%{reason: :compete, proposal_ids: ids, scope: :block, block_id: block_id}]
-      end)
-
-      assert {:ok, %{contentions: [contention]}} =
-               call(@server, "doc_contentions", %{"document_id" => document.id})
-
-      assert contention["proposal_ids"] == ids
-      assert contention["reason"] == "compete"
-      assert contention["block_id"] == block_id
-    end
-  end
-
   describe "annotations" do
-    test "doc_annotations lists the notes still open on a block" do
+    test "document-list_annotations lists the notes still open on a block" do
       document = insert(:document)
       annotation = insert(:annotation, document: document)
       block_id = UUIDv7.generate()
@@ -368,7 +131,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       end)
 
       assert {:ok, %{annotations: [row]}} =
-               call(@server, "doc_annotations", %{
+               call(@server, "document-list_annotations", %{
                  "document_id" => document.id,
                  "block_id" => block_id,
                  "confirmed" => false
@@ -378,7 +141,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert row["content"] == annotation.content
     end
 
-    test "doc_annotation reads one thread in full" do
+    test "document-get_annotation reads one thread in full" do
       document = insert(:document)
       annotation = %{insert(:annotation, document: document) | replies: []}
 
@@ -390,7 +153,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       end)
 
       assert {:ok, shown} =
-               call(@server, "doc_annotation", %{
+               call(@server, "document-get_annotation", %{
                  "document_id" => document.id,
                  "annotation_id" => annotation.id
                })
@@ -399,7 +162,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert shown["replies"] == []
     end
 
-    test "doc_annotate says where the note landed", %{current_actor: actor} do
+    test "document-create_annotation says where the note landed", %{current_actor: actor} do
       document = insert(:document)
       annotation = %{insert(:annotation, document: document) | block_id: nil}
       actor_id = actor.id
@@ -414,7 +177,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       end)
 
       assert {:ok, message} =
-               call(@server, "doc_annotate", %{
+               call(@server, "document-create_annotation", %{
                  "document_id" => document.id,
                  "body" => "This is wrong."
                })
@@ -422,7 +185,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert message == "#{annotation.id}  about the document as a whole"
     end
 
-    test "doc_annotate reports a block that is no longer there" do
+    test "document-create_annotation reports a block that is no longer there" do
       document = insert(:document)
       annotation = %{insert(:annotation, document: document) | block_id: nil}
       block_id = UUIDv7.generate()
@@ -431,7 +194,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       expect(AnnotationsMock, :create_annotation, fn ^document, _attrs -> {:ok, annotation} end)
 
       assert {:ok, message} =
-               call(@server, "doc_annotate", %{
+               call(@server, "document-create_annotation", %{
                  "document_id" => document.id,
                  "body" => "This is wrong.",
                  "block_id" => block_id
@@ -440,7 +203,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert message =~ "unanchored -- the block you named is not in this document"
     end
 
-    test "doc_annotation_reply writes one reply and says which note carries it" do
+    test "document-reply_annotation writes one reply and says which note carries it" do
       document = insert(:document)
       annotation = insert(:annotation, document: document)
       reply = insert(:annotation_reply, annotation: annotation)
@@ -459,7 +222,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert {:ok, message} =
                call(
                  @server,
-                 "doc_annotation_reply",
+                 "document-reply_annotation",
                  %{
                    "document_id" => document.id,
                    "annotation_id" => annotation.id,
@@ -472,7 +235,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
     end
   end
 
-  describe "doc_backlinks" do
+  describe "document-list_backlinks" do
     test "groups what cites the document" do
       document = insert(:document)
       id = document.id
@@ -498,7 +261,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
         ]
       end)
 
-      assert {:ok, answer} = call(@server, "doc_backlinks", %{"document_id" => id})
+      assert {:ok, answer} = call(@server, "document-list_backlinks", %{"document_id" => id})
       assert answer["total"] == 1
       assert [%{"source_type" => "task", "count" => 1, "entries" => [entry]}] = answer["groups"]
       assert entry["label"] == "rollout plan"

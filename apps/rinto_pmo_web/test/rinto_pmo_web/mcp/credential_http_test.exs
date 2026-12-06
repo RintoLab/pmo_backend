@@ -19,7 +19,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
-  alias RintoPMO.Documents.{BlockProposal, DocumentRevision}
+  alias RintoPMO.Documents.{DocumentRevision, WorkingCopy}
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Requirements.StatusEntry
   alias RintoPMO.Reviews.Review
@@ -40,7 +40,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                      @download,
                      @prepare | ~w(fact-list fact-show fact-list_candidates fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
-                           fact-unbind_label label-list label-create label-cleanup)
+                           fact-unbind_label label-list label-create label-cleanup
+                           document-list document-show document-create document-classify
+                           document-get_content document-update_content document-list_proposals
+                           document-get_proposal document-pin_proposal document-list_backlinks
+                           document-list_annotations document-get_annotation document-create_annotation
+                           document-reply_annotation)
                    ])
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
@@ -104,7 +109,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert [] = value(call(base, token, "label-list"))
   end
 
-  test "only Fact v2, label catalogue and the two attachment tools are published",
+  test "only the approved Fact, label, attachment and document tools are published",
        %{base: base} do
     assert %{tools: tools, prompts: [], resources: [], resource_templates: [], providers: []} =
              All.server([])
@@ -1153,13 +1158,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   end
 
   @tag :fixture
-  test "a tool grant does not bypass task ownership or allow proposal impersonation or publication",
+  test "a tool grant does not bypass task ownership",
        %{base: base} do
     holder = insert(:multica_agent)
     other = insert(:multica_agent)
     task = insert(:task, assignee_id: holder.id)
-    revision = insert(:document_revision)
-    keys = ["tool:task_start", "tool:doc_propose"]
+    keys = ["tool:task_start"]
     {_, holder_token} = seed_grant(holder, keys)
     {_, other_token} = seed_grant(other, keys)
 
@@ -1173,33 +1177,72 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Repo.get!(Task, task.id).status == :open
     assert value(call(base, holder_token, "task_start", args))["status"] == "in_progress"
     assert Repo.get!(Task, task.id).status == :in_progress
+  end
 
-    args = %{
-      "document_id" => revision.document_id,
-      "base_revision_id" => revision.id,
-      "title" => "Proposed only"
-    }
+  test "public MCP exposes only explicit document grants and dispatches draft/formal updates",
+       ctx do
+    holder = insert(:multica_agent)
+    reader = insert(:multica_agent)
+    revision = insert(:document_revision)
+    id = revision.document_id
+    base = ctx.base
 
-    assert %{body: %{"result" => %{"isError" => true}}} =
-             call(base, other_token, "doc_propose", Map.put(args, "agent_id", holder.id))
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    keys = ["tool:document-get_content", "tool:document-show", "tool:document-update_content"]
+    assert {:ok, _, token} = MCPCredentials.issue(ctx.current_actor, holder.id, keys)
+    {_, read_token} = seed_grant(reader, ["tool:document-get_content", "tool:doc_propose"])
 
-    assert Repo.aggregate(BlockProposal, :count) == 0
+    assert names(mcp(base, token, "tools/list")) ==
+             ~w(document-get_content document-show document-update_content)
 
-    expect(RintoPMO.DocumentsMock, :get_document!, &Documents.get_document!/1)
-    expect(RintoPMO.DocumentsMock, :propose_title, &Documents.propose_title/2)
+    assert names(mcp(base, read_token, "tools/list")) == ["document-get_content"]
 
-    assert %{body: %{"result" => %{"content" => [%{"text" => report}]}}} =
-             call(base, holder_token, "doc_propose", args)
+    args = %{"document_id" => id, "base_revision_id" => revision.id, "title" => "Draft revision"}
+    unavailable = rejection(call(base, read_token, "unregistered_tool"))
+    assert rejection(call(base, read_token, "document-update_content", args)) == unavailable
+    assert rejection(call(base, read_token, "doc_propose", args)) == unavailable
 
-    assert report =~ "awaiting review"
-    assert %BlockProposal{actor_id: actor_id, status: :live} = Repo.one!(BlockProposal)
-    assert actor_id == holder.id
+    assert %{"outcome" => "published", "revision" => %{"id" => head, "title" => "Draft revision"}} =
+             value(call(base, token, "document-update_content", args))
 
-    assert rejection(call(base, holder_token, "doc_publish")) ==
-             rejection(call(base, holder_token, "unregistered_tool"))
+    assert %{"revision_id" => ^head, "title" => "Draft revision"} =
+             value(call(base, read_token, "document-get_content", %{"document_id" => id}))
 
-    assert Repo.get!(DocumentRevision, revision.id).is_latest
-    assert Repo.aggregate(DocumentRevision, :count) == 1
+    assert {:ok, _} = Documents.formalize_document(Documents.get_document!(id))
+    edit = %{args | "base_revision_id" => head, "title" => "Candidate"}
+
+    assert %{body: %{"error" => %{"code" => -32_602}}} =
+             call(base, token, "document-update_content", Map.put(edit, "actor_id", reader.id))
+
+    assert Repo.aggregate(WorkingCopy, :count) == 0
+
+    assert %{
+             "outcome" => "working_copy_saved",
+             "working_copy" => %{"version" => 1, "actor_id" => author}
+           } =
+             value(call(base, token, "document-update_content", edit))
+
+    assert author == holder.id
+
+    assert %{"working_copies" => [%{"title" => "Candidate", "actor_id" => ^author}]} =
+             value(
+               call(base, read_token, "document-get_content", %{
+                 "document_id" => id,
+                 "working_copy" => true
+               })
+             )
+
+    assert %{"title" => "Draft revision", "working_copies" => [%{"actor_id" => ^author}]} =
+             value(call(base, token, "document-show", %{"document_id" => id}))
+
+    assert Repo.get!(DocumentRevision, head).is_latest
+    assert Repo.aggregate(DocumentRevision, :count) == 2
+
+    assert rejection(call(base, token, "document-commit", args)) ==
+             rejection(call(base, token, "unregistered_tool"))
+
+    assert %{status: 401} =
+             web(base, :post, "/api/v1/documents/#{id}/commit", %{proposal_ids: []}, token)
   end
 
   @tag :fixture
@@ -1209,15 +1252,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   } do
     agent = insert(:multica_agent)
     revision = insert(:document_revision)
-    {agent_id, agent_token} = seed_grant(agent, ["tool:doc_annotation_reply"])
-    {human_id, human_token} = seed_grant(human, ["tool:doc_annotate"])
+    {agent_id, agent_token} = seed_grant(agent, ["tool:document-reply_annotation"])
+    {human_id, human_token} = seed_grant(human, ["tool:document-create_annotation"])
 
-    assert names(mcp(base, human_token, "tools/list")) == ["doc_annotate"]
-    assert names(mcp(base, agent_token, "tools/list")) == ["doc_annotation_reply"]
+    assert names(mcp(base, human_token, "tools/list")) == ["document-create_annotation"]
+    assert names(mcp(base, agent_token, "tools/list")) == ["document-reply_annotation"]
 
     note = %{"document_id" => revision.document_id, "body" => "Human note"}
     unavailable = rejection(call(base, human_token, "unregistered_tool"))
-    assert rejection(call(base, agent_token, "doc_annotate", note)) == unavailable
+    assert rejection(call(base, agent_token, "document-create_annotation", note)) == unavailable
     assert Repo.aggregate(Annotation, :count) == 0
 
     expect(RintoPMO.DocumentsMock, :get_document!, 2, &Documents.get_document!/1)
@@ -1226,17 +1269,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     expect(RintoPMO.AnnotationsMock, :create_reply, &Annotations.create_reply/2)
 
     assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => annotation_report}]}}} =
-             call(base, human_token, "doc_annotate", note)
+             call(base, human_token, "document-create_annotation", note)
 
     annotation = Repo.one!(Annotation)
     assert annotation_report =~ annotation.id
     assert annotation.actor_id == human.id
     reply = %{note | "body" => "Agent reply"} |> Map.put("annotation_id", annotation.id)
-    assert rejection(call(base, human_token, "doc_annotation_reply", reply)) == unavailable
+    assert rejection(call(base, human_token, "document-reply_annotation", reply)) == unavailable
     assert Repo.aggregate(AnnotationReply, :count) == 0
 
     assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => reply_report}]}}} =
-             call(base, agent_token, "doc_annotation_reply", reply)
+             call(base, agent_token, "document-reply_annotation", reply)
 
     persisted_reply = Repo.one!(AnnotationReply)
     assert reply_report =~ persisted_reply.id
@@ -1265,34 +1308,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{status: 204} = web(base, :delete, @management <> "/" <> human_id)
     assert %{status: 401} = mcp(base, human_token, "tools/list")
-    assert names(mcp(base, agent_token, "tools/list")) == ["doc_annotation_reply"]
+    assert names(mcp(base, agent_token, "tools/list")) == ["document-reply_annotation"]
     assert %{body: %{"tokens" => listed}} = web(base, :get, @management)
 
     assert Map.new(listed, &{&1["id"], &1["status"]}) == %{
              agent_id => "active",
              human_id => "revoked"
            }
-  end
-
-  @tag :fixture
-  test "a human grant does not override the existing agent-only proposal rule", %{
-    base: base,
-    current_actor: human
-  } do
-    revision = insert(:document_revision)
-    {_, human_token} = seed_grant(human, ["tool:doc_propose"])
-    expect(RintoPMO.DocumentsMock, :get_document!, &Documents.get_document!/1)
-    expect(RintoPMO.DocumentsMock, :propose_title, &Documents.propose_title/2)
-
-    assert %{body: %{"result" => %{"isError" => true, "content" => [%{"text" => message}]}}} =
-             call(base, human_token, "doc_propose", %{
-               "document_id" => revision.document_id,
-               "base_revision_id" => revision.id,
-               "title" => "Not allowed"
-             })
-
-    assert message =~ "422 (invalid_proposal_agent)"
-    assert Repo.aggregate(BlockProposal, :count) == 0
   end
 
   test "disabling the human actor makes it unavailable for new and existing MCP credentials", %{

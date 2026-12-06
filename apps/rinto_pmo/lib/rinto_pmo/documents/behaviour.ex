@@ -1,7 +1,7 @@
 defmodule RintoPMO.Documents.Behaviour do
   @moduledoc false
 
-  alias RintoPMO.Documents.BlockProposal
+  alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentRevision
 
@@ -15,76 +15,12 @@ defmodule RintoPMO.Documents.Behaviour do
           optional(:status) => Document.status()
         }
 
-  @type proposal_filter :: %{
-          optional(:id) => UUIDv7.t(),
-          optional(:status) => BlockProposal.status(),
-          optional(:block_id) => UUIDv7.t()
-        }
-
-  @typedoc """
-  The rows written by one proposal request, what they add up to, any prior rows
-  they replaced, and every argument the request walked into.
-  """
-  @type proposed :: %{
-          proposals: [BlockProposal.t()],
-          summary: %{
-            changed: non_neg_integer(),
-            added: non_neg_integer(),
-            removed: non_neg_integer(),
-            moved: non_neg_integer()
-          },
-          superseded: [UUIDv7.t()],
-          contended: [%{proposal_id: UUIDv7.t(), conflicting_proposal_ids: [UUIDv7.t()]}]
-        }
-
-  @typedoc """
-  One pair of live proposals that cannot both stand, and what they are arguing
-  about. A pair rather than a group: conflict is a relation, and nothing about
-  it is transitive.
-  """
-  @type contention :: %{
-          reason: atom(),
-          proposal_ids: [UUIDv7.t()],
-          scope: BlockProposal.scope(),
-          block_id: UUIDv7.t() | nil
-        }
-
-  @typedoc """
-  One proposal as a review screen needs it: the row, what it still means against
-  the document as it now stands, whether the choice that picked it still holds,
-  and what it is competing with.
-  """
-  @type proposal_detail :: %{
-          proposal: BlockProposal.t(),
-          state: :applicable | :already_applied | :needs_confirmation | :not_applicable,
-          reason: atom() | nil,
-          adopted: boolean(),
-          adoption_stale: boolean(),
-          conflicting_proposal_ids: [UUIDv7.t()],
-          current_revision_id: UUIDv7.t()
-        }
-
-  @typedoc """
-  A consistent read of a document's proposals: the comparison and the revision
-  it was computed against, from one snapshot.
-  """
-  @type proposal_review :: %{
-          current_revision_id: UUIDv7.t(),
-          proposals: [proposal_detail()]
-        }
-
-  @typedoc """
-  What one publish did. `revision` is `nil` when every selected proposal had
-  already been applied, which writes nothing and says so.
-  """
   @type publication :: %{
-          result: :published | :already_applied,
-          revision: DocumentRevision.t() | nil,
+          result: :published,
+          revision: DocumentRevision.t(),
           current_revision_id: UUIDv7.t(),
           document_id: UUIDv7.t(),
-          accepted: [UUIDv7.t()],
-          superseded: [UUIDv7.t()],
-          already_applied: [UUIDv7.t()]
+          accepted: [UUIDv7.t()]
         }
 
   @callback list_documents(filter()) :: [Document.t()]
@@ -110,39 +46,11 @@ defmodule RintoPMO.Documents.Behaviour do
               | {:error, Ecto.Changeset.t()}
               | {:error, atom(), map()}
 
-  @callback list_proposals(Document.t(), proposal_filter()) :: [BlockProposal.t()]
-  @callback review_proposals(Document.t(), proposal_filter()) ::
-              {:ok, proposal_review()} | {:error, atom(), map()}
-  @callback get_proposal!(Document.t(), UUIDv7.t()) :: BlockProposal.t()
-  @callback propose_block(Document.t(), map()) ::
-              {:ok, proposed()}
-              | {:error, Ecto.Changeset.t()}
-              | {:error, atom(), map()}
-  @callback propose_title(Document.t(), map()) ::
-              {:ok, proposed()}
-              | {:error, Ecto.Changeset.t()}
-              | {:error, atom(), map()}
-  @callback propose_document(Document.t(), map()) ::
-              {:ok, proposed()}
-              | {:error, Ecto.Changeset.t()}
-              | {:error, atom(), map()}
-  @callback stage_proposal(Document.t(), UUIDv7.t(), boolean()) ::
-              {:ok, proposal_detail()}
-              | {:error, Ecto.Changeset.t()}
-              | {:error, atom(), map()}
-  @callback adopt_proposal(Document.t(), UUIDv7.t(), UUIDv7.t(), UUIDv7.t()) ::
-              {:ok, proposal_detail()}
-              | {:error, Ecto.Changeset.t()}
-              | {:error, atom(), map()}
-  @callback unadopt_proposal(Document.t(), UUIDv7.t()) ::
-              {:ok, proposal_detail()}
-              | {:error, Ecto.Changeset.t()}
-              | {:error, atom(), map()}
-  @callback reject_proposal(Document.t(), UUIDv7.t(), UUIDv7.t(), String.t() | nil) ::
-              {:ok, proposal_detail()}
-              | {:error, Ecto.Changeset.t()}
-              | {:error, atom(), map()}
-  @callback contentions(Document.t()) :: [contention()]
+  @callback describe(Document.t()) :: {:ok, map()}
+  @callback read_content(Document.t(), Actor.t(), map()) :: {:ok, map()} | {:error, atom(), map()}
+  @callback update_content(Document.t(), Actor.t(), map()) ::
+              {:ok, map()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
+
   @callback commit_proposals(Document.t(), map()) ::
               {:ok, publication()}
               | {:error, Ecto.Changeset.t()}

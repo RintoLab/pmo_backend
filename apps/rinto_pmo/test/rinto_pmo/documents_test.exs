@@ -337,9 +337,7 @@ defmodule RintoPMO.DocumentsTest do
       assert "an applied document cannot go back to formal" in errors_on(changeset).status
     end
 
-    # Adoption is about standing, so it survives everything the content does.
-    # Nothing in the write path can put a document back to `:draft`.
-    test "a new revision does not return an adopted document to draft" do
+    test "an adopted document rejects direct revision writes" do
       project = insert(:project)
       actor = insert(:actor)
 
@@ -355,7 +353,7 @@ defmodule RintoPMO.DocumentsTest do
       document = Documents.get_document!(document.id)
       [block] = document.latest_revision.blocks
 
-      assert {:ok, _revision} =
+      assert {:error, :document_read_only, %{}} =
                Documents.create_revision(document, %{
                  base_revision_id: document.latest_revision.id,
                  block_ops: [

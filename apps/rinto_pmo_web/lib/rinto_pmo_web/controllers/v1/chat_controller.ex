@@ -73,6 +73,8 @@ defmodule RintoPMOWeb.V1.ChatController do
   defp respond(conn, result, code \\ 200)
   defp respond(conn, {:ok, value}, code), do: conn |> put_status(code) |> json(%{data: value})
 
+  defp respond(_conn, {:error, code, details}, _status), do: {:error, code, details}
+
   defp respond(conn, {:error, reason}, _code) do
     code = ErrorJSON.chat_code(reason)
     status = ErrorJSON.status!(code)

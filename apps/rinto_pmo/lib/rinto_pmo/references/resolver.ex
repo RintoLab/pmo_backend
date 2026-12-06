@@ -60,10 +60,11 @@ defmodule RintoPMO.References.Resolver do
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Attachments.Attachment
   alias RintoPMO.Attachments.Key, as: AttachmentKey
-  alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
+  alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Revisions
+  alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.Projects.Project
   alias RintoPMO.References
   alias RintoPMO.References.Reference
@@ -345,23 +346,27 @@ defmodule RintoPMO.References.Resolver do
   end
 
   defp load("proposal", ids) do
-    BlockProposal
-    |> join(:inner, [proposal], revision in subquery(Revisions.latest()),
-      on: revision.document_id == proposal.document_id
-    )
-    |> where([proposal], proposal.id in ^ids)
-    |> select([proposal, revision], {proposal, revision.title})
-    |> Repo.all()
-    |> Map.new(fn {proposal, document_title} ->
-      {proposal.id,
+    snapshots = WorkingCopies.snapshots(ids)
+    base_ids = Enum.map(snapshots, fn {_id, snapshot} -> snapshot.base_revision_id end)
+
+    titles =
+      Repo.all(
+        from revision in DocumentRevision,
+          where: revision.id in ^base_ids,
+          select: {revision.id, revision.title}
+      )
+      |> Map.new()
+
+    for {id, snapshot} <- snapshots, title = titles[snapshot.base_revision_id], into: %{} do
+      {id,
        projection(%{
-         title: document_title,
-         subtitle: to_string(proposal.status),
-         excerpt: excerpt(proposal.content),
-         document_id: proposal.document_id,
-         document_title: document_title
+         title: title,
+         subtitle: proposal_label(snapshot),
+         excerpt: excerpt(snapshot.change["after"] || snapshot.change["before"]),
+         document_id: snapshot.document_id,
+         document_title: title
        })}
-    end)
+    end
   end
 
   defp load("requirement", ids) do
@@ -404,6 +409,10 @@ defmodule RintoPMO.References.Resolver do
        projection(%{title: attachment.filename, subtitle: attachment.mime_type})}
     end)
   end
+
+  defp proposal_label(%{published_revision_id: id}) when not is_nil(id), do: "published"
+  defp proposal_label(%{inserted_at: nil}), do: "provisional"
+  defp proposal_label(_snapshot), do: "snapshot"
 
   # Projecting
 

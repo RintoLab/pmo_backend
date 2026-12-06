@@ -257,7 +257,10 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> json_response(201)
 
     assert {:ok, report} =
-             call(All, "doc_annotate", %{"document_id" => t.doc.id, "body" => t.current_body})
+             call(All, "document-create_annotation", %{
+               "document_id" => t.doc.id,
+               "body" => t.current_body
+             })
 
     [other | _] = String.split(report)
 
@@ -265,7 +268,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              t.web |> get(annotations <> "/#{other}") |> json_response(200)
 
     assert {:ok, report} =
-             call(All, "doc_annotation_reply", %{
+             call(All, "document-reply_annotation", %{
                "document_id" => t.doc.id,
                "annotation_id" => id,
                "body" => t.current_body

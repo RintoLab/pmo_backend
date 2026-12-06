@@ -36,10 +36,10 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
   ## What is here, and what is not yet
 
-  Several presets write. "拆成任务" creates a document, which `doc_create`
+  Several presets write. "拆成任务" creates a document, which `document-create`
   has always been able to do, and its prompt names the tool because
   the shape of what it files is the whole point of the preset. "提案冲突处理" ends in a
-  proposal of its own, and names `doc_propose` because the shape it
+  proposal of its own, and names `document-update_content` because the shape it
   has to produce -- one more candidate, on the block the cited ones are arguing
   over -- is the preset. It writes only after the person has settled which way
   to go, which is the second half of the same prompt.
@@ -51,8 +51,8 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   "解决冲突" and "解决所有冲突" produce that extra candidate without the pause:
   the model picks a merge from the document as a whole and proposes it. One is
   offered against the cited proposals; the other is offered against the document,
-  and has to find every remaining argument first -- `doc_contentions` for the
-  pairs, `doc_proposal` for each candidate’s proposed wording. A shortcut
+  and has to find every remaining argument first -- `document-list_proposals` for
+  conflicts, `document-get_proposal` for each candidate’s proposed wording. A shortcut
   is one `resource_type`, so they are two rows rather than one that belongs to
   both. The rest answer in prose.
 
@@ -63,7 +63,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   for the answers to be written in is an ordinary sentence, and a button is
   worth having only for the thing you would not otherwise think to ask for.
 
-  `doc_annotation_reply` is still there and is still how it happens.
+  `document-reply_annotation` is still there and is still how it happens.
   What went away is the click, not the capability -- which is the general
   shape: reserve a preset for the prompt somebody would not write from scratch.
 
@@ -132,7 +132,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
       生成或修订 spec，先明确用户场景、范围、可测试要求和验收标准。
       可标明独立场景的交付批次，保留完整目标和剩余范围；不省略后续 plan / task。
-      只完成本阶段。已有同范围文档用 doc_propose 修订，新文档通过 doc_create 关联 requirement_id。
+      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -146,7 +146,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
       检查现有 spec 的关键歧义，按技能集中提出阻断问题和推荐答案，已有决定不重复询问。
       合并本轮回答后局部提案，按影响范围复查；共享规则变化或基线不明时扩大检查。
-      只完成本阶段。已有同范围文档用 doc_propose 修订，新文档通过 doc_create 关联 requirement_id。
+      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -161,7 +161,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       基于已采纳 spec 和相关 Repo 的现状，生成或修订 plan，明确分仓库改动和共享契约。
       详细设计前定位直接相关需求的共享接口、实体和状态，引用唯一规则来源，冲突集中提出。
       按可独立验收和部署的场景安排交付，保留必要依赖、兼容性及发布顺序，不扫描无关需求。
-      只完成本阶段。已有同范围文档用 doc_propose 修订，新文档通过 doc_create 关联 requirement_id。
+      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -176,7 +176,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       基于已采纳 spec / plan，生成或修订 kind=task 清单，提供稳定编号和每项的 Repo。
       每批覆盖完整用户路径和必要依赖，明确剩余范围及最终验收；未决范围不编成可执行任务。
       部分交付不等于整个需求完成；检查聚焦影响实现和验收的问题，不因措辞或格式阻断。
-      只完成本阶段。已有同范围文档用 doc_propose 修订，新文档通过 doc_create 关联 requirement_id。
+      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -206,7 +206,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
       读取本需求已采纳的 task 文档，按 task_sync 的输入 schema 提交结构化任务。
       按文档中明确的执行条目同步，不把剩余范围或待决问题转换成任务，不把本批同步当作整个需求完成。
-      只完成本阶段。已有同范围文档用 doc_propose 修订，新文档通过 doc_create 关联 requirement_id。
+      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -235,7 +235,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       prompt: """
       将我引用的 task 文档同步为系统任务。
 
-      先执行 `doc_show(document_id)`，完整读取已提交的正文及当前 revision id。
+      先执行 `document-get_content(document_id)`，完整读取已提交的正文及当前 revision id。
       文档必须是 kind=task、status=formal，并属于一个开放的叶子需求。
       如果仍是 draft，请提示我先在网页采纳文档；不要代替我采纳。
       如果类型、归属或条目编号不明确，先说明缺少的信息，不要猜测。
@@ -270,7 +270,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       prompt: """
       请用 `guide` 读取 rinto-spec-workflow 指南，根据我引用的文档执行「拆分任务」阶段。
 
-      用 `doc_show(document_id)` 完整读取源文档，取得 requirement_id；
+      用 `document-show(document_id)` 获取 requirement_id，再用 `document-get_content(document_id)` 阅读正文；
       用 `requirement_show(id)` 读取需求描述、相关 spec / plan 文档和子需求信息。
       若未关联需求，或仍有子需求，说明需要先确定叶子需求，不要创建无归属的任务文档。
       用 `project_show(slug)` 读取实际登记的 Repo。
@@ -278,7 +278,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       按可独立运行、验收和部署的场景组织任务，保留必要依赖、剩余范围及最终整体验收安排。
       未决范围不编成可执行任务，部分场景交付不能标记整个需求完成。
       使用技能规定的稳定编号、单一 Repo 归属和可定位依据，不新增业务规则或技术方案。
-      已有同范围 task 文档用 doc_propose 局部修订并保留编号；首次创建先用 doc_create（dry_run: true）检查。
+      已有同范围 task 文档用 document-update_content 局部修订并保留编号；首次创建先用 document-create（dry_run: true）检查。
 
       这一步只生成供我审阅的文档，不创建系统任务。
       报告文档 ID；我采纳后可用「同步任务」将条目转成系统任务。
@@ -342,7 +342,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       -- those are labels for reading, **not ids**. Before annotating a
       document, get its real ids:
 
-          doc_show(document_id, with_block_ids: true)
+          document-get_content(document_id, with_block_ids: true)
 
       Never invent one. A block id that is not in the document leaves the note \
       unanchored -- the tool result says so, and a note that lost \
@@ -352,7 +352,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       One call per finding, on the document that should change:
 
-          doc_annotate(document_id, block_id, body: <finding text>)
+          document-create_annotation(document_id, revision_id, block_id, body: <finding text>)
 
       Omit `block_id` only when the finding is about the document as a whole.
 
@@ -383,11 +383,11 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       ## 先找出所有冲突
 
-          doc_contentions(document_id)
+          document-list_proposals(document_id)
 
       没有冲突就说没有，不要为了交差硬提。
 
-      列出的是成对的提案 id，以及它们在争哪一段（block 或 title）。一对一对地融会
+      用每条的 conflicting_proposal_ids 判断争用，再按 block 或 title 归组。一对一对地融会
       把同一段提两次，会产生重复候选 —— **先按 block（或 title）收成组，一组
       只提一条。**
 
@@ -395,32 +395,34 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       引用里的文档是已发布的正文，不包含待审候选的文字。对组里每一条：
 
-          doc_proposal(document_id, proposal_id)
+          document-get_proposal(document_id, proposal_id)
 
       读它要改成什么样、落在哪、跟谁冲突。提示词里的 `[block:b1]` 是给人读的标签，
-      **不是 id**；请使用 `doc_contentions` 和 `doc_proposal` 返回的真实 block id。
+      **不是 id**；请使用 `document-list_proposals` 和 `document-get_proposal` 返回的真实 block id。
 
       一条基于已经过时的正文写的提案，可能在解决一个不存在的问题 —— 以文档现在的
       正文为准，不要把旧稿当现状。
 
       ## 每组提一条新的
 
-      提的是**独立的一条新提案**，不是去改某条现有的。我在评审界面从原文那几条和
-      你这条里选一条 adopt。
+      融合结果保存到你自己的正式文档工作稿，不修改其他 actor 的提案，也不发布。
 
       取正文和 `base_revision_id`：
 
-          doc_show(document_id, with_block_ids: true)
+          document-get_content(document_id, with_block_ids: true)
 
-      `base_revision_id` 原样传给下一步，不要另外查一个"最新的"顶上。
+      把实际读到的 `revision_id` 用作 `base_revision_id`，不要另外查一个“最新的”顶上。
 
-      把融合后的那一段放在 body 中，只写这一段，不是整篇：
+      用 `document-get_content(document_id, working_copy: true, actor_id: "me")` 读自己的稿，核对与已读基版一致。
+      只更新所讨论的块，传该稿的 version 为 working_copy_version：
 
-          doc_propose(document_id, base_revision_id, block_id, body: <修改后的段落>, change_summary: "融合该段 N 条冲突提案")
+          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
 
-      争的是标题而不是某一段时，用 `title`，不要传 `block_id` 或 `body`。
+      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时先用 document-pin_proposal。
 
-      **一个 block 只提一条。** 再提一次会产生独立候选，不会撤回上一条。
+      争的是标题而不是某一段时，用 `title`，不要传 `block_ops`。
+
+      **一个 block 只保留你的净差异。** 再保存只更新你的工作稿。
 
       写正文时：
 
@@ -428,7 +430,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
         更能说得通的那条：术语对得上、别处还按得通、没有把已经过时的正文当现状。
       - 不要为了显得公平而给每条都留一点痕迹。融合版要能独立读通，不是几条的拼贴。
       - 只动这一组在争的那一段。别的 block、别人的提案都不是这次的事。
-      - **不要 adopt，也不要试图撤下别人的提案。** 选哪一条是我的动作。
+      - **不要选中发布，也不要试图撤下别人的提案。** 选哪一条是我的动作。
       - 用文档本身的语言写。
 
       全部提完，按组说清楚新提案的 id、它融了哪几条、你在哪里做了取舍。不要把正文
@@ -472,24 +474,17 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       先读回文档，一次拿到真的 block id 和 `base_revision_id`：
 
-          doc_show(document_id, with_block_ids: true)
+          document-get_content(document_id, with_block_ids: true)
 
-      `doc_show` 给的是已发布的正文；提案应用前要由人审阅。提示词里的 `[block:b3]`
+      `document-get_content` 给的是已发布的正文；正式稿的提案发布前要由人审阅。提示词里的 `[block:b3]`
       是给人读的标签，**不是 id**。
 
-      **默认传整篇：**
+      先确认文档是 formal；对 draft 只报告建议，不将请求提案擅自转为直接发版。
+      用 document-get_content(document_id, working_copy: true, actor_id: "me") 读自己的工作稿，核对基版与 `version`。
 
-          doc_propose(document_id, base_revision_id, body: <修改后的全文>, change_summary: "按 N 条批注修改")
+          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
 
-      服务端自己算差异，把这一轮拆成一条条独立的提案 —— 改一段是一条，加一段是一
-      条，删一段是一条。这正是这里要的：我可以只接受其中两条。而且加一节、删一节、
-      拆一节、调顺序，只有整篇输入表达得出来。
-
-      改动确实只落在一段、而且你已经知道是哪一段，才用：
-
-          doc_propose(document_id, base_revision_id, block_id, body: <修改后的段落>)
-
-      再次提交前先检查现有候选，避免重复提案。
+      需要增删或移动块时使用相应操作。用 document-list_proposals 核对净差异，不发布正文。
 
       ## 存疑的那些：问，不要提
 
@@ -507,7 +502,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
         然后说这条提案对应那条批注。
       - 只做我引用的这几条。文档上还挂着别的批注不是这次的事，不要顺手一起做掉。
       - 一条批注指着哪一段就改哪一段，不要借机把整篇重写一遍。
-      - **不要 adopt。** 提案是候选，选哪条是我的动作。
+      - **不要选中发布。** 提案是候选，选哪条是我的动作。
       - 用文档本身的语言写正文。
 
       ## 回话
@@ -575,24 +570,24 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       ## 第二步：我确认之后，提一条新的
 
-      我说了「就按这个」或者告诉你调整哪里之后，你再动手 —— 提的是**独立的一条新
-      提案**，不是去改某条现有的。四条冲突提案进去，出来的是第五条，我在评审界面
-      从这五条里选一条 adopt。
+      我说了「就按这个」或指出如何调整之后，再保存到你自己的正式文档工作稿。不要修改或替别人选提案。
 
       取正文和真的 block id：
 
-          doc_show(document_id, with_block_ids: true)
+          document-get_content(document_id, with_block_ids: true)
 
-      两样东西都在这一次输出里：每一段真实的 block id，以及 `base_revision_id: ...`
-      那一行。提示词里的 `[block:b1]` 是给人读的标签，**不是 id**，编一个出来不会
-      报错，只会把提案挂到别处去。`base_revision_id` 原样传给下一步，不要另外查一
-      个"最新的"顶上 —— 服务端靠它判断你这一版是从哪份正文改起的。
+      两样东西都在这一次输出里：每一段真实的 block id，以及 `revision_id`。
+      更新时把所读的 `revision_id` 作为 `base_revision_id`，不要另外查一个“最新的”顶上。
+      提示词里的 `[block:b1]` 是给人读的标签，不是真实 id。
 
-      把融合后的那一段作为 body，只写这一段，不是整篇：
+      用 `document-get_content(document_id, working_copy: true, actor_id: "me")` 读自己的稿，核对与已读基版一致。
+      只更新所讨论的块，传该稿的 version 为 working_copy_version：
 
-          doc_propose(document_id, base_revision_id, block_id, body: <修改后的段落>, change_summary: "按讨论融合 N 条提案")
+          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
 
-      **一个 block 只提一条。** 再提一次会产生独立候选，不会撤回上一条。
+      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时先用 document-pin_proposal。
+
+      **一个 block 只保留你的净差异。** 再保存只更新你的工作稿。
 
       写正文时：
 
@@ -600,7 +595,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
         选一条。不要写一句把两边都装进去、于是什么都没说的话。
       - 不要为了显得公平而给每条都留一点痕迹。融合版要能独立读通，不是四条的拼贴。
       - 只动这一段。别的 block、文档标题、别人的提案都不是这次的事。
-      - **不要 adopt，也不要试图撤下别人的提案。** 选哪一条是我的动作。
+      - **不要选中发布，也不要试图撤下别人的提案。** 选哪一条是我的动作。
       - 用文档本身的语言写。
 
       提完说清楚新提案的 id、它落在哪一段，以及相对我确认的方向你在哪里做了取舍。
@@ -646,26 +641,26 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       ## 直接提一条新的
 
-      提的是**独立的一条新提案**，不是去改某条现有的。四条冲突提案进去，出来的
-      是第五条，我在评审界面从这五条里选一条 adopt。
+      融合结果保存到你自己的正式文档工作稿，不发布正文。
 
       取正文和真的 block id：
 
-          doc_show(document_id, with_block_ids: true)
+          document-get_content(document_id, with_block_ids: true)
 
-      两样东西都在这一次输出里：每一段真实的 block id，以及 `base_revision_id: ...`
-      那一行。提示词里的 `[block:b1]` 是给人读的标签，**不是 id**，编一个出来不会
-      报错，只会把提案挂到别处去。`base_revision_id` 原样传给下一步，不要另外查一
-      个"最新的"顶上 —— 服务端靠它判断你这一版是从哪份正文改起的。
+      两样东西都在这一次输出里：每一段真实的 block id，以及 `revision_id`。
+      更新时把所读的 `revision_id` 作为 `base_revision_id`，不要另外查一个“最新的”顶上。
+      提示词里的 `[block:b1]` 是给人读的标签，不是真实 id。
 
-      把融合后的那一段作为 body，只写这一段，不是整篇：
+      用 `document-get_content(document_id, working_copy: true, actor_id: "me")` 读自己的稿，核对与已读基版一致。
+      只更新所讨论的块，传该稿的 version 为 working_copy_version：
 
-          doc_propose(document_id, base_revision_id, block_id, body: <修改后的段落>, change_summary: "融合 N 条冲突提案")
+          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
 
-      争的是标题而不是某一段时，用 `title`，不要传 `block_id` 或 `body`。
+      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时先用 document-pin_proposal。
 
-      **一个 block 只提一条。** 再提一次会产生独立候选，不会撤回上一条。几个 block 各有各的争用，
-      每组各提一条。
+      争的是标题而不是某一段时，用 `title`，不要传 `block_ops`。
+
+      **一个 block 只保留你的净差异。** 再保存只更新你的工作稿。
 
       写正文时：
 
@@ -673,7 +668,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
         更能说得通的那条：术语对得上、别处还按得通、没有把已经过时的正文当现状。
       - 不要为了显得公平而给每条都留一点痕迹。融合版要能独立读通，不是几条的拼贴。
       - 只动这一组在争的那一处。别的 block、别人的提案都不是这次的事。
-      - **不要 adopt，也不要试图撤下别人的提案。** 选哪一条是我的动作。
+      - **不要选中发布，也不要试图撤下别人的提案。** 选哪一条是我的动作。
       - 用文档本身的语言写。
 
       提完说清楚新提案的 id、它落在哪一段，以及你在哪里做了取舍。不要把正文贴回

@@ -2,12 +2,29 @@ defmodule RintoPMO.Documents.BlockOps do
   @moduledoc false
 
   alias RintoPMO.Documents.DocumentBlock
+  alias RintoPMO.References.Web
 
   @type entry :: %{
           block_id: UUIDv7.t(),
           actor_id: UUIDv7.t(),
           content: String.t()
         }
+
+  @doc false
+  def credit(operations, actor_id) when is_list(operations) do
+    Enum.map(operations, fn
+      op when is_map(op) ->
+        op
+        |> Map.drop([:actor_id, "actor_id"])
+        |> Map.put(:actor_id, actor_id)
+        |> Web.normalize_fields([:content])
+
+      other ->
+        other
+    end)
+  end
+
+  def credit(other, _actor_id), do: other
 
   @spec apply([DocumentBlock.t()], list()) ::
           {:ok, [entry()]} | {:error, :invalid_block_op, map()}

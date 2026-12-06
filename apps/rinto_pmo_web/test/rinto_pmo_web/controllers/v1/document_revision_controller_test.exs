@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     assert block_id == block.block_id
   end
 
-  test "POST revisions creates a new snapshot", %{conn: conn} do
+  test "PUT content creates a new snapshot", %{conn: conn} do
     document = expect_document()
     parent = document.latest_revision
     revision = insert_revision_after(parent, document: document, title: parent.title)
@@ -44,20 +44,21 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
       "block_ops" => []
     }
 
-    expect(DocumentsMock, :create_revision, fn ^document, ^params -> {:ok, revision} end)
+    expect(DocumentsMock, :update_content, fn ^document, _actor, ^params ->
+      {:ok, %{outcome: :published, revision: revision}}
+    end)
 
-    conn = post(conn, ~p"/api/v1/documents/#{document.id}/revisions", params)
+    conn = put(conn, ~p"/api/v1/documents/#{document.id}/content", params)
 
     assert %{"id" => id, "parent_id" => parent_id, "blocks" => []} =
-             json_response(conn, 201)["data"]
+             json_response(conn, 201)["data"]["revision"]
 
     assert id == revision.id
     assert parent_id == parent.id
   end
 
-  # Writing a revision is how a person changes a document, so every block it
-  # touches is theirs -- whatever each operation said.
-  test "POST revisions credits every operation to the caller", %{
+  # The controller passes token identity separately from editing parameters.
+  test "PUT content passes the authenticated actor separately", %{
     conn: conn,
     current_actor: current_actor
   } do
@@ -65,15 +66,14 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     parent = document.latest_revision
     revision = %{insert_revision_after(parent, document: document) | blocks: []}
     impostor = insert(:actor)
-    actor_id = current_actor.id
 
-    expect(DocumentsMock, :create_revision, fn ^document, attrs ->
-      assert Enum.all?(attrs["block_ops"], &(&1["actor_id"] == actor_id))
-      {:ok, revision}
+    expect(DocumentsMock, :update_content, fn ^document, ^current_actor, attrs ->
+      assert hd(attrs["block_ops"])["actor_id"] == impostor.id
+      {:ok, %{outcome: :published, revision: revision}}
     end)
 
     conn =
-      post(conn, ~p"/api/v1/documents/#{document.id}/revisions", %{
+      put(conn, ~p"/api/v1/documents/#{document.id}/content", %{
         "base_revision_id" => parent.id,
         "block_ops" => [
           %{
@@ -86,21 +86,21 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
         ]
       })
 
-    assert json_response(conn, 201)["data"]["id"] == revision.id
+    assert json_response(conn, 201)["data"]["revision"]["id"] == revision.id
   end
 
   # A `block_ops` that is not a list is the context's error to name; rewriting
   # it here would turn one bad shape into a different bad shape.
-  test "POST revisions leaves a malformed block_ops for the context to refuse", %{conn: conn} do
+  test "PUT content leaves a malformed block_ops for the context to refuse", %{conn: conn} do
     document = expect_document()
 
-    expect(DocumentsMock, :create_revision, fn ^document, attrs ->
+    expect(DocumentsMock, :update_content, fn ^document, _actor, attrs ->
       assert attrs["block_ops"] == "not a list"
       {:error, :invalid_block_op, %{index: nil}}
     end)
 
     conn =
-      post(conn, ~p"/api/v1/documents/#{document.id}/revisions", %{
+      put(conn, ~p"/api/v1/documents/#{document.id}/content", %{
         "base_revision_id" => document.latest_revision.id,
         "block_ops" => "not a list"
       })
@@ -108,16 +108,16 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     assert %{"error" => "invalid_block_op"} = json_response(conn, 422)
   end
 
-  test "POST revisions renders stale document conflicts", %{conn: conn} do
+  test "PUT content renders stale document conflicts", %{conn: conn} do
     document = expect_document()
     current_revision_id = document.latest_revision.id
     params = %{"base_revision_id" => UUIDv7.generate(), "block_ops" => []}
 
-    expect(DocumentsMock, :create_revision, fn ^document, ^params ->
+    expect(DocumentsMock, :update_content, fn ^document, _actor, ^params ->
       {:error, :stale_document, %{current_revision_id: current_revision_id}}
     end)
 
-    conn = post(conn, ~p"/api/v1/documents/#{document.id}/revisions", params)
+    conn = put(conn, ~p"/api/v1/documents/#{document.id}/content", params)
 
     assert %{
              "error" => "stale_document",
@@ -131,8 +131,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
   } do
     document = expect_document()
     annotation = insert(:annotation, document: document)
-    taken = insert(:block_proposal, document: document)
-    beaten = insert(:block_proposal, document: document, block_id: taken.block_id)
+    taken_id = UUIDv7.generate()
 
     revision =
       insert_revision_after(document.latest_revision,
@@ -141,12 +140,10 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
       )
 
     revision_id = revision.id
-    taken_id = taken.id
-    beaten_id = beaten.id
 
     params = %{
       "base_revision_id" => document.latest_revision.id,
-      "proposal_ids" => [taken.id],
+      "proposal_ids" => [taken_id],
       "confirm_annotation_ids" => [annotation.id],
       "change_summary" => "Tightened §3"
     }
@@ -162,9 +159,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
          revision: %{revision | blocks: []},
          current_revision_id: revision.id,
          document_id: document.id,
-         accepted: [taken.id],
-         superseded: [beaten.id],
-         already_applied: []
+         accepted: [taken_id]
        }}
     end)
 
@@ -181,41 +176,6 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     # redraw a review screen with.
     assert response["meta"]["result"] == "published"
     assert response["meta"]["accepted_proposal_ids"] == [taken_id]
-    assert response["meta"]["superseded_proposal_ids"] == [beaten_id]
-  end
-
-  # Nothing to do is not an empty revision. It writes nothing, says so, and
-  # marks nobody as accepted -- no publish applied these.
-  test "POST commit answers 200 with no revision when everything is already true", %{conn: conn} do
-    document = expect_document()
-    proposal = insert(:block_proposal, document: document)
-    proposal_id = proposal.id
-    revision_id = document.latest_revision.id
-
-    expect(DocumentsMock, :commit_proposals, fn ^document, _attrs ->
-      {:ok,
-       %{
-         result: :already_applied,
-         revision: nil,
-         current_revision_id: revision_id,
-         document_id: document.id,
-         accepted: [],
-         superseded: [],
-         already_applied: [proposal.id]
-       }}
-    end)
-
-    conn =
-      post(conn, ~p"/api/v1/documents/#{document.id}/commit", %{
-        "base_revision_id" => revision_id,
-        "proposal_ids" => [proposal.id]
-      })
-
-    response = json_response(conn, 200)
-
-    assert response["data"] == nil
-    assert response["meta"]["result"] == "already_applied"
-    assert response["meta"]["already_applied_proposal_ids"] == [proposal_id]
   end
 
   test "POST commit refuses two proposals that claim the same thing", %{conn: conn} do

@@ -32,6 +32,7 @@ defmodule RintoPMO.Annotations do
 
   use RintoPMO, :context
 
+  alias RintoPMO.Annotations.Anchor
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
   alias RintoPMO.Documents.Document
@@ -125,14 +126,38 @@ defmodule RintoPMO.Annotations do
   def create_annotation(%Document{} = document, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    Guard.save([content_of(attrs)], fn repo ->
-      attrs = anchor(attrs, document, attr(attrs, :block_id, nil))
+    Repo.transact(fn repo ->
+      target_attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
 
-      %Annotation{document_id: document.id}
-      |> Annotation.changeset(attrs)
-      |> repo.insert()
-      |> index(repo)
+      with {:ok, target} <- Anchor.resolve(repo, document, target_attrs),
+           :ok <- Guard.bind_and_check(repo, [content_of(attrs)]) do
+        {annotation, attrs} = anchored_annotation(document, attrs, target)
+
+        annotation
+        |> Annotation.changeset(attrs)
+        |> repo.insert()
+        |> index(repo)
+      end
     end)
+    |> Guard.unwrap_error()
+  end
+
+  defp anchored_annotation(document, attrs, :legacy) do
+    {%Annotation{document_id: document.id}, anchor(attrs, document, attr(attrs, :block_id, nil))}
+  end
+
+  defp anchored_annotation(document, attrs, target) do
+    attrs =
+      attrs
+      |> drop_attr(:block_id)
+      |> drop_attr(:block_text)
+      |> drop_attr(:selected_text)
+      |> put_attr(:block_id, target.block_id)
+      |> put_attr(:block_text, target.block_text)
+      |> put_attr(:selected_text, target.selected_text)
+
+    annotation = struct!(%Annotation{document_id: document.id}, target)
+    {annotation, attrs}
   end
 
   @doc """

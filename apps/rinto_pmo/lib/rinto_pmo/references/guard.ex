@@ -24,7 +24,7 @@ defmodule RintoPMO.References.Guard do
   """
 
   alias RintoPMO.Attachments
-  alias RintoPMO.References.Resolver
+  alias RintoPMO.References.{Proposals, Resolver}
   alias RintoPMO.Repo
 
   @doc """
@@ -43,7 +43,8 @@ defmodule RintoPMO.References.Guard do
 
   @doc false
   def bind_and_check(repo, checked, extra \\ []) do
-    with :ok <- Attachments.bind_references(repo, checked ++ extra),
+    with :ok <- Proposals.bind(repo, Enum.map(checked ++ extra, &current_body/1)),
+         :ok <- Attachments.bind_references(repo, checked ++ extra),
          :ok <- check_all(Enum.map(checked, &current_body/1), ["attachment"]) do
       :ok
     else

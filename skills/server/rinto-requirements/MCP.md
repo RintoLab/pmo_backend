@@ -26,9 +26,9 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 ## 文档归属
 
-从 `requirement_show` 的 documents 中取 ID，再用 `doc_show` 读完整正文。`doc_list` 传 `requirement_id`、可选 `kind` 筛选。父子需求文档不会自动合并，所需约束要显式读取。同类型允许多篇，按范围选择而非只取第一篇。
+从 `requirement_show` 的 documents 中取 ID，再用 `document-get_content` 读完整正文。`document-list` 传 `requirement_id`、可选 `kind` 筛选。父子需求文档不会自动合并，所需约束要显式读取。同类型允许多篇，按范围选择而非只取第一篇。
 
-`doc_create` 传 `requirement_id`、`kind`、`title`、`body`；项目由需求推导，不另传项目。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档走 `doc_propose` 和人工审阅；详细规则读 `guide` 的 rinto-document-authoring，不用需求描述编辑绕过审阅。
+`document-create` 传 `requirement_id`、`kind`、`title`、`body`；项目由需求推导，不另传项目。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档用 `document-update_content`，服务端按状态决定直发还是存稿；详细规则读 `guide` 的 rinto-document-authoring，不用需求描述编辑绕过审阅。
 
 ## 状态、估值与整项交验
 
@@ -47,7 +47,7 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 ### 从已采纳 task 文档同步任务
 
-用 `doc_show` 读完整正文及 `base_revision_id`。文档必须已采纳、未归档、kind=task，归属开放叶子需求。草稿先让用户在网页采纳；同步不能替代采纳。
+用 `document-get_content` 读完整正文及 `base_revision_id`。文档必须已采纳、未归档、kind=task，归属开放叶子需求。草稿先让用户在网页采纳；同步不能替代采纳。
 
 检查需求现有任务和所有 task 文档，编号在同一需求内跨文档、跨批次唯一，不能每批重从 T001 开始。用 `task_list` 按项目或文档取候选，再核对需求归属。
 

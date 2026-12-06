@@ -253,21 +253,14 @@ defmodule RintoPMOWeb.Router do
 
     resources "/documents", DocumentController, only: [:index, :show, :create, :delete] do
       resources "/revisions", DocumentRevisionController,
-        only: [:index, :show, :create],
+        only: [:index, :show],
         param: "revision_id"
 
-      # An agent writes through proposals, never straight to a revision: a
-      # revision is what a person agreed to.
-      resources "/proposals", BlockProposalController, only: [:index, :show, :create, :update]
-
-      # Four verbs, and deliberately not one. Ticking a box is not a decision,
-      # choosing between two versions is not publishing, and saying no is
-      # something a person means rather than something that happens to a
-      # proposal on its way past. `PATCH /proposals/:id` is the checkbox.
-      post "/proposals/:id/adopt", BlockProposalController, :adopt
-      post "/proposals/:id/unadopt", BlockProposalController, :unadopt
-      post "/proposals/:id/reject", BlockProposalController, :reject
-      get "/contentions", BlockProposalController, :contentions
+      get "/content", DocumentContentController, :show
+      put "/content", DocumentContentController, :update
+      get "/proposals", ProposalController, :index
+      get "/proposals/:proposal_id", ProposalController, :show
+      post "/proposals/:proposal_id/pin", ProposalController, :pin
 
       # Where a revision, the annotations it settles, and the proposals it
       # accepts all move together.

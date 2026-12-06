@@ -334,14 +334,6 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert {:ok, doc} = create_document(actor, project, markdown)
     Repo.delete!(old)
 
-    assert {:ok, _proposal} =
-             Documents.propose_block(doc, %{
-               agent_id: insert(:multica_agent).id,
-               base_revision_id: doc.latest_revision.id,
-               block_id: hd(doc.latest_revision.blocks).block_id,
-               content: "fixed typo\n\n" <> markdown
-             })
-
     assert {:ok, retained} = revise(doc, doc.latest_revision, actor, "fixed typo\n\n" <> markdown)
     assert {:ok, removed} = revise(doc, retained, actor, "removed the old link")
 

@@ -5,6 +5,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
   import ExUnit.CaptureLog
 
   alias RintoPMO.{Documents, Notify, Repo, Requirements}
+  alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.EventBus.{Deliver, Delivery, ProcessEvent, Receipt, Rule, Target}
   alias RintoPMO.Knowledge.{Facts, Habits}
   alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
@@ -883,7 +884,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert length(history(rid)) == 2
   end
 
-  test "empty draft, first version with text and both publication outcomes", %{
+  test "document creation and selected formal publication produce events", %{
     current_actor: actor
   } do
     stub_with(RintoPMO.ActorsMock, RintoPMO.Actors)
@@ -916,58 +917,29 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     refute_received {:hook, _, _}
     base = doc.latest_revision.id
+    assert {:ok, formal} = Documents.formalize_document(doc)
 
-    {:ok, %{proposals: [first]}} =
-      Documents.propose_title(doc, %{
-        base_revision_id: base,
-        content: "Published",
-        agent_id: insert(:multica_agent).id
-      })
+    assert {:ok, %{outcome: :working_copy_saved}} =
+             Documents.update_content(formal, insert(:multica_agent), %{
+               "base_revision_id" => base,
+               "title" => "Published"
+             })
 
-    block = hd(doc.latest_revision.blocks).block_id
+    assert {:ok, %{proposals: [%{"id" => id}]}} = WorkingCopies.review(formal)
 
-    {:ok, %{proposals: [same]}} =
-      Documents.propose_block(doc, %{
-        agent_id: insert(:multica_agent).id,
-        base_revision_id: base,
-        block_id: block,
-        content: "## Agreed"
-      })
-
-    {:ok, direct} =
-      Documents.create_revision(doc, %{
-        base_revision_id: base,
-        block_ops: [%{op: :update, block_id: block, actor_id: actor.id, content: "## Agreed"}]
-      })
-
-    commit = fn base, proposal ->
-      Documents.commit_proposals(doc, %{
-        base_revision_id: base,
-        actor_id: actor.id,
-        proposal_ids: [proposal]
-      })
-    end
-
-    {:ok, %{result: :published, current_revision_id: revision}} = commit.(direct.id, first.id)
-
-    {:ok, %{result: :already_applied}} = commit.(revision, same.id)
+    attrs = %{base_revision_id: base, actor_id: actor.id, proposal_ids: [id]}
+    assert {:ok, %{current_revision_id: revision}} = Documents.commit_proposals(formal, attrs)
+    assert {:error, :stale_document, _} = Documents.commit_proposals(formal, attrs)
     drain()
 
-    ids =
-      for result <- ["published", "already_applied"] do
-        assert_receive {:hook,
-                        %{
-                          "type" => "document.published",
-                          "event_id" => id,
-                          "payload" => %{"revision_id" => ^revision, "result" => ^result}
-                        }, _}
+    assert_receive {:hook,
+                    %{
+                      "type" => "document.published",
+                      "payload" => %{"revision_id" => ^revision, "result" => "published"}
+                    }, _}
 
-        assert_receive {:card, "A", _, card}
-        assert card_text(card, "文档发布操作完成") == "#{doc.id} · #{result}"
-        id
-      end
-
-    assert length(Enum.uniq(ids)) == 2
+    assert_receive {:card, "A", _, card}
+    assert card_text(card, "文档发布操作完成") == "#{doc.id} · published"
     refute_received {:hook, _, _}
   end
 

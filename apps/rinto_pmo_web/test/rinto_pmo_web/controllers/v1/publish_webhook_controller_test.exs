@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.{Actors, Annotations, Documents, PublishWebhooks, Repo}
+  alias RintoPMO.Documents.{ChangeSnapshot, WorkingCopies}
   alias RintoPMO.PublishWebhooks.{Attempt, Delivery, Worker}
 
   setup do
@@ -36,38 +37,18 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
     document = document(ctx, project)
     title = propose(document, :title, "Approved title")
-    [first, second, third] = document.latest_revision.blocks
+    [first, second, _third] = document.latest_revision.blocks
     taken = propose(document, first.block_id, "## Approved")
-    left = propose(document, second.block_id, "## Still live")
-    satisfied = propose(document, third.block_id, "## Written Directly")
-    {:ok, _} = Documents.stage_proposal(document, left.id, true)
-
-    {:ok, revision} =
-      Documents.create_revision(document, %{
-        base_revision_id: document.latest_revision.id,
-        block_ops: [
-          %{
-            op: :update,
-            block_id: third.block_id,
-            actor_id: ctx.current_actor.id,
-            content: "## Written Directly"
-          }
-        ]
-      })
-
-    document = %{document | latest_revision: revision}
+    left = propose(document, second.block_id, "## Unselected")
     assert Repo.aggregate(Delivery, :count) == 0
 
     ids = [title.id, taken.id]
 
     assert {:ok, publication} =
-             Documents.commit_proposals(
-               document,
-               publish_attrs(ctx, document, ids ++ [satisfied.id])
-             )
+             Documents.commit_proposals(document, publish_attrs(ctx, document, ids))
 
     assert publication.accepted == ids
-    assert publication.already_applied == [satisfied.id]
+    refute Repo.get(ChangeSnapshot, left.id)
     assert %{success: 2} = Oban.drain_queue(queue: :publish_webhooks)
 
     assert_receive {:webhook, "/ok", headers_a, body, _}
@@ -146,9 +127,6 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     b = rule(ctx, "B", "/ok", scope: :project, project_id: two.project_id)
     first = propose(one, :title, "New title one")
     second = propose(two, :title, "New title two")
-    {:ok, _} = Documents.stage_proposal(one, first.id, true)
-
-    assert {:ok, _} = Documents.formalize_document(one)
     assert Repo.aggregate(Delivery, :count) == 0
 
     first_entry = {one, publish_attrs(ctx, one, [first.id])}
@@ -174,19 +152,8 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
     assert {id_a, id_b} == {a.id, b.id}
 
-    current = Documents.get_document!(one.id)
-    same = propose(current, :title, "Written directly")
-
-    assert {:ok, revision} =
-             Documents.create_revision(current, %{
-               title: "Written directly",
-               base_revision_id: current.latest_revision.id
-             })
-
-    current = %{current | latest_revision: revision}
-
-    assert {:ok, %{result: :already_applied, accepted: []}} =
-             Documents.commit_proposals(one, publish_attrs(ctx, current, [same.id]))
+    assert {:error, :stale_document, _} =
+             Documents.commit_proposals(one, publish_attrs(ctx, one, [first.id]))
 
     assert Repo.aggregate(Delivery, :count) == 2
     assert %{success: 0} = Oban.drain_queue(queue: :publish_webhooks)
@@ -473,7 +440,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     assert {:ok, %{status: :succeeded}} = PublishWebhooks.get_delivery(recent.id)
     assert {:ok, _} = PublishWebhooks.get_rule(rule.id)
     assert Documents.get_document!(document.id).id == document.id
-    assert Repo.get!(Documents.BlockProposal, title.id).status == :accepted
+    assert Repo.get!(ChangeSnapshot, title.id).published_revision_id == finished.event_id
   end
 
   test "delivery refuses private addresses and redirects", ctx do
@@ -549,23 +516,31 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
         markdown: "## Original One\n\n## Original Two\n\n## Original Three"
       })
 
-    document
+    {:ok, formal} = Documents.formalize_document(document)
+    Documents.get_document!(formal.id)
   end
 
   defp propose(document, target, content) do
-    attrs = %{
-      agent_id: insert(:multica_agent).id,
-      content: content,
-      base_revision_id: document.latest_revision.id
-    }
+    actor = insert(:multica_agent)
 
-    {:ok, %{proposals: [proposal]}} =
+    edit =
       case target do
-        :title -> Documents.propose_title(document, attrs)
-        block_id -> Documents.propose_block(document, Map.put(attrs, :block_id, block_id))
+        :title ->
+          %{"title" => content}
+
+        block ->
+          %{"block_ops" => [%{"op" => "update", "block_id" => block, "content" => content}]}
       end
 
-    proposal
+    attrs = Map.put(edit, "base_revision_id", document.latest_revision.id)
+
+    assert {:ok, %{outcome: :working_copy_saved}} =
+             Documents.update_content(document, actor, attrs)
+
+    assert {:ok, %{proposals: [%{"id" => id}]}} =
+             WorkingCopies.review(document, %{actor_id: actor.id})
+
+    %{id: id}
   end
 
   defp publish_attrs(ctx, document, ids) do

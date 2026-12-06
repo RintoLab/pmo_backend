@@ -101,7 +101,7 @@ defmodule RintoPMOWeb.MCP.Guides do
     Use `actor_list` to discover actors before assigning tasks. Actor discovery \
     does not change the caller's identity.
 
-    Proposals belong to a document and name the base revision that was read. They are independent candidates until human review.
+    Draft edits publish against the base revision actually read; formal edits save only the caller's working copy. Only the installation owner may publish selected formal proposals.
 
     Draft books (worksets) are independent of projects and use the existing `workset_*` tools. \
     They organize temporary documents around a purpose for people and agents, starting with status `open`. At the user's \
@@ -143,8 +143,7 @@ defmodule RintoPMOWeb.MCP.Guides do
 
     Before following any of the workflows below, call `guide` with its name and \
     follow what it says. The guides carry the rules the tool descriptions do not: \
-    when to claim, how to report, why document changes are proposals that a \
-    person reviews.
+    when to claim, how to report, how authoring distinguishes draft publication from a formal working copy.
 
     This server registers every tool from every toolset. Your credential decides which tools you can \
     discover and call. If granted the `guide` tool, these are the guides it can read:

@@ -1,23 +1,12 @@
 defmodule RintoPMOWeb.MCP.DocumentTools do
-  @moduledoc """
-  Reading a document, proposing a change to it, and everything written about
-  it.
+  @moduledoc "MCP tools for document metadata, discussions and backlinks."
 
-  A document's text is answered as markdown; Markdown escaped into
-  a JSON string is harder for a model to read than the markdown itself. The
-  comment lines carry what a follow-up call needs -- above all
-  `base_revision_id`, which a proposal has to name. Everything that is data
-  rather than prose -- lists, proposals, annotations, backlinks -- is JSON.
-
-  Proposals name a base revision and are independently reviewed.
-  """
-
-  alias RintoPMO.Documents.BlockProposal
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.Scope
   alias RintoPMO.References
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Caller
+  alias RintoPMOWeb.MCP.DocumentEditTools
   alias RintoPMOWeb.MCP.Params
   alias RintoPMOWeb.MCP.Reply
   alias RintoPMOWeb.MCP.Schema
@@ -25,16 +14,13 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   alias RintoPMOWeb.V1.AnnotationFilter
   alias RintoPMOWeb.V1.AnnotationJSON
   alias RintoPMOWeb.V1.BacklinkJSON
-  alias RintoPMOWeb.V1.BlockProposalJSON
   alias RintoPMOWeb.V1.DocumentFilter
   alias RintoPMOWeb.V1.DocumentJSON
-  alias RintoPMOWeb.V1.ProposalFilter
 
   @document_id %{"type" => "string", "description" => "The document's id"}
 
   @kinds Document.kinds() |> Enum.map(&Atom.to_string/1) |> Enum.sort()
   @statuses Document.statuses() |> Enum.map(&Atom.to_string/1) |> Enum.sort()
-  @proposal_statuses BlockProposal.statuses() |> Enum.map(&Atom.to_string/1) |> Enum.sort()
 
   @doc false
   def register(server), do: Tool.register(server, tools())
@@ -42,7 +28,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   @doc false
   def tools do
     [
-      Tool.new("doc_list", &__MODULE__.doc_list/2,
+      Tool.new("document-list", &__MODULE__.list/2,
         title: "List documents",
         description:
           "Lists unarchived documents, pinned first and then newest first. Filters do not " <>
@@ -59,21 +45,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
           }),
         annotations: Tool.read_only()
       ),
-      Tool.new("doc_show", &__MODULE__.doc_show/2,
-        title: "Show a document",
-        description:
-          "Prints committed Markdown and its base_revision_id. with_block_ids labels blocks for a proposal.",
-        input_schema:
-          Schema.object(
-            %{
-              "document_id" => @document_id,
-              "with_block_ids" => Schema.boolean("Label each block with its id")
-            },
-            ["document_id"]
-          ),
-        annotations: Tool.read_only()
-      ),
-      Tool.new("doc_create", &__MODULE__.doc_create/2,
+      Tool.new("document-create", &__MODULE__.create_document/2,
         title: "Create a document",
         description:
           "Creates a draft document from Markdown. `title` and `body` are supplied " <>
@@ -95,7 +67,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             ["title", "body"]
           )
       ),
-      Tool.new("doc_classify", &__MODULE__.doc_classify/2,
+      Tool.new("document-classify", &__MODULE__.classify_document/2,
         title: "Classify a document",
         description:
           "Changes a document's purpose or owning requirement without revising its " <>
@@ -111,74 +83,12 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             ["document_id"]
           )
       ),
-      Tool.new("doc_propose", &__MODULE__.doc_propose/2,
-        title: "Propose a document change",
-        description:
-          "Puts a change up for a person to review; it changes nothing until they publish " <>
-            "it. The proposing actor must be an enabled Multica agent. " <>
-            "Pass exactly one of: `body` alone to rewrite the whole document, `body` with " <>
-            "`block_id` to change one block, or `title` to rename it. `base_revision_id` is " <>
-            "the one `doc_show` printed for the text you read. Each submission creates independent review candidates.",
-        input_schema:
-          Schema.object(
-            %{
-              "document_id" => @document_id,
-              "base_revision_id" => Schema.uuid("The revision the text was read from"),
-              "agent_id" =>
-                Schema.uuid("Optional legacy input; must match the credential's agent"),
-              "body" => Schema.string("Markdown: the whole document, or one block"),
-              "block_id" => Schema.uuid("Change only this block"),
-              "title" => Schema.string("Propose this as the document's title"),
-              "change_summary" => Schema.string("What this change does, shown to the reviewer")
-            },
-            ["document_id", "base_revision_id"]
-          )
-      ),
-      Tool.new("doc_proposals", &__MODULE__.doc_proposals/2,
-        title: "List a document's proposals",
-        description:
-          "Lists the changes standing on a document, with the state each still has against " <>
-            "the current document revision.",
-        input_schema:
-          Schema.object(
-            %{
-              "document_id" => @document_id,
-              "status" => Schema.enum("Only proposals in this state", @proposal_statuses),
-              "block_id" => Schema.uuid("Only proposals on this block")
-            },
-            ["document_id"]
-          ),
-        annotations: Tool.read_only()
-      ),
-      Tool.new("doc_proposal", &__MODULE__.doc_proposal/2,
-        title: "Show one proposal",
-        description:
-          "Shows one standing change, including the text it wants and the proposals it " <>
-            "conflicts with.",
-        input_schema:
-          Schema.object(
-            %{
-              "document_id" => @document_id,
-              "proposal_id" => Schema.uuid("The proposal's id")
-            },
-            ["document_id", "proposal_id"]
-          ),
-        annotations: Tool.read_only()
-      ),
-      Tool.new("doc_contentions", &__MODULE__.doc_contentions/2,
-        title: "Show a document's contentions",
-        description:
-          "Lists pairs of live proposals that claim the same thing and cannot both stand, " <>
-            "with the reason and the block they are about.",
-        input_schema: Schema.object(%{"document_id" => @document_id}, ["document_id"]),
-        annotations: Tool.read_only()
-      ),
-      Tool.new("doc_annotations", &__MODULE__.doc_annotations/2,
+      Tool.new("document-list_annotations", &__MODULE__.list_annotations/2,
         title: "List a document's annotations",
         description:
           "Lists the notes people left on a document, one row each. A note that is `open` " <>
             "is somebody saying this text is wrong and nobody has settled it yet. Read one " <>
-            "in full with `doc_annotation`: this list carries no replies.",
+            "in full with `document-get_annotation`: this list carries no replies.",
         input_schema:
           Schema.object(
             %{
@@ -191,7 +101,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
           ),
         annotations: Tool.read_only()
       ),
-      Tool.new("doc_annotation", &__MODULE__.doc_annotation/2,
+      Tool.new("document-get_annotation", &__MODULE__.get_annotation/2,
         title: "Show one annotation",
         description:
           "Shows one note and everything written under it. The replies are the point: what " <>
@@ -206,23 +116,34 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
           ),
         annotations: Tool.read_only()
       ),
-      Tool.new("doc_annotate", &__MODULE__.doc_annotate/2,
+      Tool.new("document-create_annotation", &__MODULE__.annotate_document/2,
         title: "Open a note on a document",
         description:
-          "Writes a note on a document, optionally pinned to a block. A `block_id` that is " <>
-            "not in the document leaves the note unanchored rather than refusing it; the " <>
-            "answer says where it landed.",
+          "Open a discussion on a published revision or on an individual proposal. " <>
+            "Use revision_id for a whole document or block; proposal_id pins one diff atomically.",
         input_schema:
           Schema.object(
             %{
               "document_id" => @document_id,
               "body" => Schema.string("The note"),
-              "block_id" => Schema.uuid("The block to pin it to")
+              "revision_id" => Schema.uuid("Published revision you read; omit for a proposal"),
+              "block_id" => Schema.uuid("Optional block in the named revision"),
+              "proposal_id" =>
+                Schema.uuid("Individual diff to pin and discuss, instead of revision_id"),
+              "side" => Schema.enum("Optional side of a diff", ~w(before after)),
+              "selection" =>
+                Schema.object(
+                  %{
+                    "start" => Schema.integer("Inclusive UTF-8 byte offset", minimum: 0),
+                    "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1)
+                  },
+                  ~w(start end)
+                )
             },
             ["document_id", "body"]
           )
       ),
-      Tool.new("doc_annotation_reply", &__MODULE__.doc_annotation_reply/2,
+      Tool.new("document-reply_annotation", &__MODULE__.reply_annotation/2,
         title: "Reply to a note",
         description: "Writes a follow-up under a note as the caller.",
         input_schema:
@@ -235,7 +156,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             ["document_id", "annotation_id", "body"]
           )
       ),
-      Tool.new("doc_backlinks", &__MODULE__.doc_backlinks/2,
+      Tool.new("document-list_backlinks", &__MODULE__.list_backlinks/2,
         title: "Show what points at a document",
         description:
           "Lists everything whose text cites this document, grouped by where the text " <>
@@ -244,11 +165,11 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         input_schema: Schema.object(%{"document_id" => @document_id}, ["document_id"]),
         annotations: Tool.read_only()
       )
-    ]
+    ] ++ DocumentEditTools.tools()
   end
 
   @doc false
-  def doc_list(args, _ctx) do
+  def list(args, _ctx) do
     Reply.run(fn ->
       with {:ok, filter} <- DocumentFilter.parse(args),
            {:ok, scope} <- Scope.parse(args) do
@@ -261,12 +182,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def doc_show(%{"document_id" => id} = args, _ctx) do
-    committed(id, Map.get(args, "with_block_ids", false))
-  end
-
-  @doc false
-  def doc_create(%{"body" => body} = args, ctx) do
+  def create_document(%{"body" => body} = args, ctx) do
     cond do
       String.trim(body) == "" ->
         Reply.input_error("body has no content to write")
@@ -293,7 +209,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def doc_classify(%{"document_id" => id} = args, _ctx) do
+  def classify_document(%{"document_id" => id} = args, _ctx) do
     attrs =
       args
       |> Map.take(["kind", "requirement_id"])
@@ -315,94 +231,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def doc_propose(%{"document_id" => id} = args, ctx) do
-    actor_id = Caller.actor(ctx).id
-
-    with {:ok, kind} <- kind(args),
-         :ok <- check_agent_id(args, actor_id) do
-      Reply.run(fn -> submit(id, kind, proposal_attrs(args, actor_id)) end)
-    end
-  end
-
-  defp check_agent_id(args, actor_id) do
-    if Map.get(args, "agent_id", actor_id) == actor_id,
-      do: :ok,
-      else: Reply.input_error("agent_id must match the credential's agent")
-  end
-
-  defp proposal_attrs(args, actor_id) do
-    %{
-      "agent_id" => actor_id,
-      "change_summary" => Map.get(args, "change_summary"),
-      "content" => Map.get(args, "title") || Map.get(args, "body"),
-      "base_revision_id" => Map.get(args, "base_revision_id"),
-      "block_id" => Map.get(args, "block_id")
-    }
-  end
-
-  @doc false
-  def doc_proposals(%{"document_id" => id} = args, _ctx) do
-    Reply.run(fn -> proposals(id, args) end)
-  end
-
-  defp proposals(id, args) do
-    with {:ok, filter} <-
-           ProposalFilter.parse(Params.stringify(Map.take(args, ["status", "block_id"]))),
-         {:ok, review} <- review(id, filter) do
-      %{"data" => rows, "meta" => meta} =
-        Reply.as_json(BlockProposalJSON.index(%{review: review}))
-
-      {:ok,
-       %{
-         proposals: Enum.map(rows, &proposal_summary/1),
-         current_revision_id: meta["current_revision_id"]
-       }}
-    end
-  end
-
-  defp review(id, filter) do
-    document = documents().get_document!(id)
-    documents().review_proposals(document, filter)
-  end
-
-  @doc false
-  def doc_proposal(%{"document_id" => id, "proposal_id" => proposal_id}, _ctx) do
-    Reply.run(fn ->
-      with {:ok, proposal_id} <- cast_uuid(proposal_id, "proposal_id"),
-           {:ok, detail} <- review_proposal(id, proposal_id) do
-        %{"data" => data} = Reply.as_json(BlockProposalJSON.show(%{detail: detail}))
-        {:ok, data}
-      end
-    end)
-  end
-
-  defp review_proposal(id, proposal_id) do
-    document = documents().get_document!(id)
-
-    with {:ok, review} <- documents().review_proposals(document, %{id: proposal_id}) do
-      case review.proposals do
-        [detail] -> {:ok, detail}
-        [] -> Reply.error(:not_found, %{proposal_id: ["does not exist on this document"]})
-      end
-    end
-  end
-
-  @doc false
-  def doc_contentions(%{"document_id" => id}, _ctx) do
-    Reply.run(fn ->
-      document = documents().get_document!(id)
-
-      %{"data" => contentions} =
-        Reply.as_json(
-          BlockProposalJSON.contentions(%{contentions: documents().contentions(document)})
-        )
-
-      {:ok, %{contentions: contentions}}
-    end)
-  end
-
-  @doc false
-  def doc_annotations(%{"document_id" => id} = args, _ctx) do
+  def list_annotations(%{"document_id" => id} = args, _ctx) do
     Reply.run(fn ->
       with {:ok, filter} <- AnnotationFilter.parse(Params.stringify(args)) do
         document = documents().get_document!(id)
@@ -417,7 +246,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def doc_annotation(%{"document_id" => id, "annotation_id" => annotation_id}, _ctx) do
+  def get_annotation(%{"document_id" => id, "annotation_id" => annotation_id}, _ctx) do
     Reply.run(fn ->
       document = documents().get_document!(id)
       annotation = annotations_module().get_annotation!(document, annotation_id)
@@ -428,7 +257,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def doc_annotate(%{"body" => body} = args, ctx) do
+  def annotate_document(%{"body" => body} = args, ctx) do
     if String.trim(body) == "" do
       Reply.input_error("body has no content to write")
     else
@@ -447,14 +276,14 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
     attrs =
       attribution
-      |> Map.merge(Map.take(args, ["block_id"]))
+      |> Map.merge(Map.take(args, ~w(block_id revision_id proposal_id side selection)))
       |> Map.put("content", args["body"])
 
     annotations_module().create_annotation(document, attrs)
   end
 
   @doc false
-  def doc_annotation_reply(%{"annotation_id" => annotation_id, "body" => body} = args, ctx) do
+  def reply_annotation(%{"annotation_id" => annotation_id, "body" => body} = args, ctx) do
     if String.trim(body) == "" do
       Reply.input_error("body has no content to write")
     else
@@ -476,7 +305,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def doc_backlinks(%{"document_id" => id}, _ctx) do
+  def list_backlinks(%{"document_id" => id}, _ctx) do
     Reply.run(fn ->
       case References.parse("rinto://document/#{id}") do
         {:ok, reference} ->
@@ -488,16 +317,6 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
           Reply.input_error("document_id is not an id: #{id}")
       end
     end)
-  end
-
-  # A list, not the text: a document's worth of candidates would bury the ids,
-  # and reading one is `doc_proposal`. The state is kept because whether a
-  # proposal still applies is what decides whether it is worth opening.
-  defp proposal_summary(proposal) do
-    Map.take(proposal, ~w(
-      id scope operation block_id status change_summary
-      state adopted conflicting_proposal_ids
-    ))
   end
 
   defp list_row(document) do
@@ -536,118 +355,12 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
     end
   end
 
-  defp submit(id, kind, attrs) do
-    with {:ok, proposed} <- propose(documents().get_document!(id), kind, attrs) do
-      {:ok, report(Reply.as_json(BlockProposalJSON.proposed(%{proposed: proposed})))}
-    end
-  end
-
-  defp committed(id, with_block_ids) do
-    Reply.run(fn ->
-      %{"data" => document} =
-        Reply.as_json(DocumentJSON.show(%{document: documents().get_document!(id)}))
-
-      revision = Map.fetch!(document, "latest_revision")
-
-      header =
-        [
-          heading(revision["title"]),
-          comment("project_id", document["project_id"]),
-          comment("kind", document["kind"]),
-          comment("requirement_id", document["requirement_id"]),
-          comment("base_revision_id", revision["id"])
-        ]
-
-      blocks =
-        Enum.map(revision["blocks"] || [], fn block ->
-          block_label(block, with_block_ids) <> (block["content"] || "")
-        end)
-
-      {:ok, render(header, blocks, [])}
-    end)
-  end
-
-  # Which of the three inputs this is. A whole-document
-  # input comes back as several proposals, because that is what a rewrite is.
-  defp kind(args) do
-    case {Map.has_key?(args, "title"), Map.has_key?(args, "body"), Map.has_key?(args, "block_id")} do
-      {true, false, false} ->
-        {:ok, :title}
-
-      {false, true, true} ->
-        {:ok, :block}
-
-      {false, true, false} ->
-        {:ok, :document}
-
-      _nothing_to_propose ->
-        Reply.input_error(
-          "nothing to propose: pass body to rewrite the document, body with block_id to " <>
-            "change one block, or title to rename it"
-        )
-    end
-  end
-
   defp maybe_clear_requirement(attrs) do
     case Map.get(attrs, "requirement_id") do
       "none" -> Map.put(attrs, "requirement_id", nil)
       _present_or_absent -> attrs
     end
   end
-
-  defp cast_uuid(value, field) do
-    case UUIDv7.cast(value) do
-      {:ok, id} -> {:ok, id}
-      :error -> {:error, :bad_request, %{field => ["is invalid"]}}
-    end
-  end
-
-  defp propose(document, :document, attrs),
-    do: documents().propose_document(document, Map.delete(attrs, "block_id"))
-
-  defp propose(document, :title, attrs),
-    do: documents().propose_title(document, Map.delete(attrs, "block_id"))
-
-  defp propose(document, :block, attrs), do: documents().propose_block(document, attrs)
-
-  # What the server made of it, one line per proposal so each can be named.
-  defp report(answer) do
-    [
-      Enum.map(answer["data"] || [], &proposal_line/1),
-      summary_lines(answer["summary"]),
-      superseded_lines(answer["superseded"] || []),
-      Enum.map(answer["contended"] || [], &contention_line/1)
-    ]
-    |> Enum.concat()
-    |> Enum.join("\n")
-  end
-
-  defp proposal_line(proposal) do
-    "proposed #{field(proposal, "scope")} #{field(proposal, "operation")} " <>
-      "#{field(proposal, "id")}, awaiting review"
-  end
-
-  defp summary_lines(nil), do: []
-
-  defp summary_lines(summary) do
-    [
-      "  #{field(summary, "changed", 0)} changed, #{field(summary, "added", 0)} added, " <>
-        "#{field(summary, "removed", 0)} removed, #{field(summary, "moved", 0)} moved"
-    ]
-  end
-
-  defp superseded_lines([]), do: []
-
-  defp superseded_lines(ids),
-    do: ["  this replaced #{length(ids)} earlier change(s) of yours: #{Enum.join(ids, ", ")}"]
-
-  defp contention_line(entry) do
-    "  #{field(entry, "proposal_id")} claims the same thing as " <>
-      "#{Enum.join(field(entry, "conflicting_proposal_ids", ["?"]), ", ")}; " <>
-      "a person chooses between them"
-  end
-
-  defp field(map, key, default \\ "?"), do: Map.get(map, key) || default
 
   defp annotate_report(annotation, anchored?) do
     case annotation.block_id do
@@ -660,23 +373,6 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
       block_id ->
         "#{annotation.id}  anchored to block #{block_id}"
     end
-  end
-
-  defp block_label(block, true), do: "[#{block["block_id"] || "(no id)"}]\n"
-  defp block_label(_block, false), do: ""
-
-  defp heading(nil), do: nil
-  defp heading(title), do: "# #{title}"
-
-  # Comment lines rather than fields: everything else here is the document's
-  # text, and a bare `project_id: ...` line would read as part of it.
-  defp comment(_field, nil), do: nil
-  defp comment(field, value), do: "<!-- #{field}: #{value} -->"
-
-  defp render(header, blocks, warnings) do
-    [Enum.reject(header, &is_nil/1), [Enum.join(blocks, "\n\n")], warnings]
-    |> Enum.concat()
-    |> Enum.join("\n\n")
   end
 
   defp documents, do: Utils.module(:documents)
