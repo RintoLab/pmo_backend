@@ -2,7 +2,19 @@ defmodule RintoPMO.EventBus.ProcessEvent do
   @moduledoc "Materializes one immutable routing decision and its ID-only delivery jobs."
   use Oban.Worker, queue: :default, max_attempts: 5
   import Ecto.Query
-  alias RintoPMO.EventBus.{Deliver, Delivery, Instance, NotificationRule, Receipt, Rule, Target}
+
+  alias RintoPMO.EventBus.{
+    ApprovalCards,
+    ApprovalRevision,
+    Deliver,
+    Delivery,
+    Instance,
+    NotificationRule,
+    Receipt,
+    Rule,
+    Target
+  }
+
   alias RintoPMO.{Notify, Repo}
 
   @impl true
@@ -28,22 +40,42 @@ defmodule RintoPMO.EventBus.ProcessEvent do
       receipt = Repo.one!(from r in Receipt, where: r.id == ^id, lock: "FOR UPDATE")
 
       unless receipt.failed or Repo.exists?(from i in Instance, where: i.receipt_id == ^id) do
-        targets = receipt |> targets() |> keep_active_bots() |> reserve_targets()
-
-        instance =
-          Repo.insert!(%Instance{
-            receipt_id: id,
-            triggered_at: DateTime.utc_now(),
-            result: if(targets == [], do: "no_match", else: "matched")
-          })
-
-        Enum.each(targets, &enqueue(instance.id, &1, insert_job))
+        materialize(receipt, insert_job)
       end
 
       {:ok, :ok}
     end)
   rescue
     _ in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :routing_unavailable}
+  end
+
+  defp materialize(receipt, insert_job) do
+    targets =
+      receipt
+      |> targets()
+      |> delivery_targets(receipt, insert_job)
+      |> keep_active_bots()
+      |> reserve_targets()
+
+    instance =
+      Repo.insert!(%Instance{
+        receipt_id: receipt.id,
+        triggered_at: DateTime.utc_now(),
+        result: if(targets == [], do: "no_match", else: "matched")
+      })
+
+    Enum.each(targets, &enqueue(instance.id, &1, insert_job))
+  end
+
+  defp delivery_targets(targets, receipt, insert_job) do
+    if ApprovalRevision.classify(receipt) == :decision do
+      {feishu, other} = Enum.split_with(targets, fn {_, t} -> t.channel == "feishu" end)
+      subscribed = feishu |> Enum.map(fn {_, t} -> t.id end) |> Enum.uniq()
+      ApprovalCards.record_decision(receipt, subscribed, insert_job)
+      other
+    else
+      targets
+    end
   end
 
   # One statement: the rules and registered targets share an MVCC snapshot.
