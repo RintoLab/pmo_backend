@@ -6785,14 +6785,46 @@ components:
         uncertain: {type: boolean}
         next_attempt_at: {type: string, format: date-time, nullable: true}
         attempt_log: {type: array, items: {$ref: '#/components/schemas/BusAttempt'}}
+    BusApprovalSyncCard:
+      type: object
+      required: [target_id, version_id, delivery_id, message_id, state, attempts, uncertain, reason, next_attempt_at]
+      properties:
+        target_id: {type: string, format: uuid, description: 'Logical ID of the original Feishu target.'}
+        version_id: {type: string, format: uuid, description: 'Original target version.'}
+        delivery_id: {type: string, format: uuid, description: 'Delivery that originally sent the approval card.'}
+        message_id: {type: string}
+        state: {type: string, enum: [pending, retrying, succeeded, failed, unconfirmed, stopped]}
+        attempts: {type: integer, minimum: 0}
+        uncertain: {type: boolean}
+        reason: {type: string, nullable: true}
+        next_attempt_at: {type: string, format: date-time, nullable: true}
+    BusApprovalSync:
+      type: object
+      nullable: true
+      description: 'Feishu original-card sync for this decision receipt, or null if it has no recorded decision.'
+      required: [revision_id, decision, reason, cards]
+      properties:
+        revision_id: {type: string, format: uuid}
+        decision: {type: string, enum: [confirmed, rejected]}
+        reason: {type: string, nullable: true, example: no_original_card}
+        cards: {type: array, items: {$ref: '#/components/schemas/BusApprovalSyncCard'}}
     BusReport:
       type: object
-      required: [receipt_id, accepted_at, processing, deliveries]
+      required: [receipt_id, accepted_at, processing, deliveries, approval_sync]
       properties:
         receipt_id: {type: string, format: uuid}
         accepted_at: {type: string, format: date-time}
-        processing: {type: object, required: [state, reason, next_attempt_at], properties: {state: {type: string}, reason: {type: string, nullable: true}, next_attempt_at: {type: string, format: date-time, nullable: true}}}
+        processing:
+          type: object
+          required: [state, reason, next_attempt_at]
+          properties:
+            state:
+              type: string
+              description: 'After routing: matched if there are ordinary deliveries; approval_sync if only an original-card sync was queued; otherwise no_match.'
+            reason: {type: string, nullable: true}
+            next_attempt_at: {type: string, format: date-time, nullable: true}
         deliveries: {type: array, items: {$ref: '#/components/schemas/BusDelivery'}}
+        approval_sync: {$ref: '#/components/schemas/BusApprovalSync'}
     NotificationStatus:
       type: string
       enum: [queued, sending, retry_wait, sent, failed, unknown]

@@ -5,6 +5,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   alias RintoPMO.{ApprovalSidecar, EventBus, Notify, Repo}
 
   alias RintoPMO.EventBus.{
+    ApprovalCard,
+    ApprovalDecision,
     Attempt,
     Delivery,
     KnowledgeApproval,
@@ -126,9 +128,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       assert bot_id == bot.id
 
       assert %{success: 2} = drain()
-      assert_receive {:card, _confirmation_delivery, result}
-      assert is_list(result["elements"])
-      refute action(result)
+      result = assert_confirmation(kind, delivery, receipt)
       refute Jason.encode!(result) =~ "sensitive body"
       refute Jason.encode!(result) =~ "sensitive evidence"
 
@@ -137,6 +137,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       end
 
       assert_candidate_preview(kind, candidate)
+      assert_next_approval(kind, id, receipt, delivery, button, socket, context.current_actor)
 
       refute String.contains?(Jason.encode!(receipt.payload), [
                "sensitive body",
@@ -145,7 +146,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     end
   end
 
-  test "a delayed Fact card points to the old target and the protected read reports the live pointers",
+  test "queued, no-longer-reviewable Fact revisions do not send; the protected read still resolves them",
        %{current_actor: actor} do
     id = register(:fact)
     audit = %{actor_id: actor.id, channel: "http"}
@@ -164,25 +165,14 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              )
 
     drain()
-    assert_receive {:card, _, _initial}
-    assert_receive {:card, _, _confirmed}
-    assert_receive {:card, _, old}
     assert_receive {:card, _, newest}
-
     assert notice_targets(newest) == %{"fact" => id, "review" => latest}
-    assert notice_targets(old) == %{"fact" => id, "review" => b}
-    wire = Jason.encode!(old)
-    assert wire =~ "事件所指修订：#{b}"
-    assert wire =~ "当时正式版：#{a}"
-    assert wire =~ "当时应审版：#{b}"
-    assert wire =~ "当时基准修订：#{a}"
-    refute wire =~ latest
-    refute wire =~ "First correction"
-    assert is_list(old["elements"])
-    refute action(old)
+    assert [_, _, _] = fact_buttons(newest)
+    refute_received {:card, _, _}
+    refute_received {:patch, _, _}
+    assert %{reason: "no_original_card"} = Repo.get!(ApprovalDecision, a)
 
-    %{"fact" => fact, "review" => target} = notice_targets(old)
-    approval = "/api/v1/facts/#{fact}/revisions/#{target}/approval"
+    approval = "/api/v1/facts/#{id}/revisions/#{b}/approval"
     assert %{"error" => "unauthorized"} = get(build_conn(), approval) |> json_response(401)
 
     assert %{
@@ -282,14 +272,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              Facts.confirm(%{id: id, revision_id: base, expected_current_revision_id: nil}, audit)
 
     drain()
-    assert_receive {:card, _, initial}
-    assert_receive {:card, _, confirmed}
-
-    for notice <- [initial, confirmed] do
-      assert is_list(notice["elements"])
-      refute action(notice)
-      refute Jason.encode!(notice) =~ base_statement
-    end
+    refute_received {:card, _, _}
+    refute_received {:patch, _, _}
 
     proposal = %{
       id: id,
@@ -344,6 +328,12 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert %{current_revision_id: ^base, pending_revision_id: nil} = Repo.get!(Fact, id)
     assert [%{action: "rejected", version: %{"revision_id" => ^b}} | _] = Change.list(:fact, id)
     assert Repo.aggregate(Receipt, :count) == 5
+    drain()
+    original = message(delivery)
+    assert_receive {:patch, ^original, result}
+    assert_terminal(result, b, "已拒绝")
+    refute_received {:patch, _, _}
+    refute_received {:card, _, _}
   end
 
   test "long Fact text is a UTF-8 prefix marked as truncated, with a full revision link", %{
@@ -372,9 +362,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              )
 
     drain()
-    assert_receive {:card, _, _initial}
-    assert_receive {:card, _, _confirmed}
     assert_receive {:card, _, card}
+    refute_received {:card, _, _}
+    refute_received {:patch, _, _}
 
     assert preview_before_buttons(card) == [
              {"待审正文", "B" <> String.duplicate("乙", 399) <> "\n（已截断）"},
@@ -426,6 +416,19 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     assert {:ok, _} = Ecto.UUID.cast(request)
     assert Repo.get!(Oban.Job, job)
+
+    assert {:ok, _rule} =
+             Routing.create(%{
+               "name" => "Exploration rule",
+               "target_ids" => [context.target_id],
+               "events" => ["fact.exploration_requested"],
+               "enabled" => true
+             })
+
+    drain()
+    assert_receive {:card, _, notice}
+    refute action(notice)
+    refute_received {:patch, _, _}
     assert %{current_revision_id: nil, pending_revision_id: ^revision} = Repo.get!(Fact, id)
     assert %{"type" => "success"} = click(port, message, confirm)
     assert %{"type" => "success"} = click(port, message, explore, form)
@@ -603,6 +606,91 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     refute_received {:card, _, _}
   end
 
+  defp assert_confirmation(:skill, _delivery, _receipt) do
+    assert_receive {:card, _, result}
+    refute action(result)
+    result
+  end
+
+  defp assert_confirmation(kind, delivery, receipt) do
+    original = message(delivery)
+    assert_receive {:patch, ^original, result}
+    assert_terminal(result, receipt.payload["revision_id"], "已通过")
+    refute_received {:card, _, _}
+
+    assert %{state: "succeeded", message_id: ^original} =
+             Repo.get_by!(ApprovalCard, delivery_id: delivery)
+
+    assert %{state: "succeeded", detail: %{"message_id" => ^original}} =
+             Repo.get_by!(Attempt, delivery_id: delivery)
+
+    if kind == :fact do
+      assert [_, %{"behaviors" => [%{"type" => "open_url", "default_url" => url}]}] =
+               result["body"]["elements"]
+
+      assert URI.decode_query(URI.parse(url).query) == %{
+               "fact" => receipt.payload["resource_id"],
+               "review" => receipt.payload["revision_id"]
+             }
+    end
+
+    result
+  end
+
+  defp assert_terminal(result, revision, label) do
+    wire = Jason.encode!(result)
+    assert wire =~ label
+    assert wire =~ revision
+
+    refute String.contains?(wire, [
+             "确认此版本",
+             "callback",
+             "fact_exploration",
+             "knowledge_confirm",
+             "待审批"
+           ])
+  end
+
+  defp assert_next_approval(:skill, _id, _receipt, _delivery, _button, _socket, _actor), do: :ok
+
+  defp assert_next_approval(kind, id, receipt, a_delivery, a_button, socket, actor) do
+    a = receipt.payload["revision_id"]
+    context = if kind == :fact, do: Facts, else: Habits
+    audit = %{actor_id: actor.id, channel: "http"}
+
+    assert {:ok, %{"revision_id" => b}} =
+             context.propose(
+               %{id: id, base_revision_id: a, statement: "Version B", request_id: "b"},
+               audit
+             )
+
+    drain()
+    assert_receive {:card, b_delivery, b_card}
+    assert b_delivery != a_delivery
+    assert b_card["config"]["update_multi"] == true
+
+    assert %{type: feedback} =
+             KnowledgeApproval.handle(
+               Repo.get_by!(ApprovalCard, delivery_id: b_delivery).bot_id,
+               %{
+                 "message_id" => message(b_delivery),
+                 "value" => a_button
+               }
+             )
+
+    assert feedback == "error"
+    assert %{"type" => status} = click(socket, message(a_delivery), a_button)
+    assert status in ["info", "warning"]
+
+    assert {:ok, %{status: "already_confirmed"}} =
+             context.confirm(%{id: id, revision_id: a, expected_current_revision_id: nil}, audit)
+
+    assert {:ok, %{reviewable: true}} = context.approval(%{id: id, revision_id: b})
+    assert %{success: 0} = drain()
+    refute_received {:card, _, _}
+    refute_received {:patch, _, _}
+  end
+
   defp register(:habit) do
     assert {:ok, %{"habit_id" => id}} =
              call(All, "habit_register", %{"body" => "sensitive body", "request_id" => "habit"})
@@ -649,6 +737,16 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert params["msg_type"] == "interactive"
     send(parent, {:card, delivery, Jason.decode!(params["content"])})
     Req.Test.json(conn, %{code: 0, data: %{message_id: message(delivery)}})
+  end
+
+  defp fake_feishu(
+         %{method: "PATCH", path_info: ["open-apis", "im", "v1", "messages", id]} = conn,
+         parent
+       ) do
+    {:ok, body, conn} = Plug.Conn.read_body(conn)
+    %{"content" => content} = Jason.decode!(body)
+    send(parent, {:patch, id, Jason.decode!(content)})
+    Req.Test.json(conn, %{code: 0})
   end
 
   defp drain, do: Oban.drain_queue(queue: :default, with_recursion: true)

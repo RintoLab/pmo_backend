@@ -2,7 +2,15 @@ defmodule RintoPMO.EventBus.BotChannel do
   @moduledoc "Sends a card to the registered bot binding, never a fallback."
   @behaviour RintoPMO.EventBus.Channel
 
-  alias RintoPMO.EventBus.{GiteaCard, GiteaLinks, KnowledgeCard, Target}
+  alias RintoPMO.EventBus.{
+    ApprovalCards,
+    ApprovalRevision,
+    GiteaCard,
+    GiteaLinks,
+    KnowledgeCard,
+    Target
+  }
+
   alias RintoPMO.Notify
   alias RintoPMO.Notify.{Feishu, Tokens}
   alias RintoPMO.Repo
@@ -44,6 +52,70 @@ defmodule RintoPMO.EventBus.BotChannel do
   end
 
   def binding_ready?(target_id), do: match?({:ok, _bot}, ready_binding(target_id))
+
+  def send_approval(card, event, type) do
+    with {:ok, bot, token} <- approval_binding(card),
+         {:ok, _id, revision} <- ApprovalRevision.candidate(event, type),
+         true <-
+           revision.revision_id == card.revision_id and ApprovalRevision.reviewable?(revision) do
+      rendered =
+        KnowledgeCard.render_approval(type, revision, {:pending, event, card.delivery_id})
+
+      result = Feishu.send_card(bot, card.delivery_id, rendered, token)
+      result |> card_result(bot, token) |> approval_send_result()
+    else
+      false -> {:skipped, "approval_not_reviewable"}
+      {:error, reason} -> {:skipped, reason}
+      {:retry, reason, wait, false} -> {:retry, reason, wait}
+      {:rejected, reason} -> {:rejected, reason}
+    end
+  end
+
+  defp approval_send_result({:ok, detail}) do
+    if ApprovalCards.valid_message?(detail["message_id"]),
+      do: {:sent, detail},
+      else: {:unknown, "invalid_message_id"}
+  end
+
+  defp approval_send_result({{:retry, reason, _wait, true}, _detail}), do: {:unknown, reason}
+  defp approval_send_result({{:retry, reason, wait, false}, _detail}), do: {:retry, reason, wait}
+  defp approval_send_result({{:rejected, reason}, _detail}), do: {:rejected, reason}
+
+  def patch_approval(card, rendered) do
+    case approval_binding(card) do
+      {:ok, bot, token} ->
+        bot
+        |> Feishu.update_card(card.message_id, rendered, token)
+        |> card_result(bot, token)
+        |> elem(0)
+
+      error ->
+        error
+    end
+  end
+
+  defp approval_binding(card) do
+    with {:ok, bot} <- original_binding(card),
+         {:ok, token} <- Tokens.get(bot.id),
+         {:ok, bot} <- original_binding(card) do
+      {:ok, bot, token}
+    else
+      :revoked -> {:rejected, "target_revoked"}
+      {:retry, reason, wait, _} -> {:retry, reason, wait, false}
+      {:failed, reason} -> {:rejected, reason}
+    end
+  end
+
+  defp original_binding(card) do
+    case ready_binding(card.target_id) do
+      {:ok, %{id: id, binding_version: version} = bot}
+      when id == card.bot_id and version == card.binding_version ->
+        {:ok, bot}
+
+      _ ->
+        :revoked
+    end
+  end
 
   def deliver_gitea(work) do
     target_id = work.delivery.target_id

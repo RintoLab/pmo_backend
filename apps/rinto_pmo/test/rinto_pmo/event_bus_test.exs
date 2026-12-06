@@ -110,7 +110,13 @@ defmodule RintoPMO.EventBusTest do
     assert :ok = ProcessEvent.perform(job)
     persist(rule, target_id: a.id)
     assert :ok = ProcessEvent.perform(job)
-    assert %{processing: %{state: "matched"}, deliveries: [%{target_id: target_id}]} = report(id)
+
+    assert %{
+             processing: %{state: "matched"},
+             deliveries: [%{target_id: target_id}],
+             approval_sync: nil
+           } = report(id)
+
     assert target_id == b.id
     assert Repo.aggregate(Oban.Job, :count) == 2
   end
@@ -122,7 +128,7 @@ defmodule RintoPMO.EventBusTest do
     assert :ok = ProcessEvent.perform(job)
     persist(rule, enabled: true)
     assert :ok = ProcessEvent.perform(job)
-    assert %{processing: %{state: "no_match"}, deliveries: []} = report(id)
+    assert %{processing: %{state: "no_match"}, deliveries: [], approval_sync: nil} = report(id)
     assert Repo.aggregate(Oban.Job, :count) == 1
   end
 
