@@ -1,6 +1,7 @@
 defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   use RintoPMOWeb.ConnCase, async: false
   import Ecto.Query
+  import ExUnit.CaptureLog
 
   alias RintoPMO.{EventBus, Notify, Repo}
 
@@ -75,6 +76,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
                Repo.get_by!(ApprovalCard, delivery_id: d2)
 
       refute Repo.get_by(Delivery, target_id: t3.id)
+      assert_mixed_report(result, item, hook, [{t1, d1}, {t2, d2}])
 
       reject(context, conn, item)
       assert %{success: 0} = drain()
@@ -94,6 +96,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     assert [%{delivery_id: ^first, state: "delivered"}] = Repo.all(ApprovalCard)
     assert {:ok, %{reviewable: true}} = Facts.approval(item)
     assert Enum.count(Repo.all(Delivery), &(&1.reason == "approval_card_already_reserved")) == 3
+
+    assert %{"processing" => %{"state" => "matched"}, "approval_sync" => nil} =
+             report(receipt_by_delivery(first))
   end
 
   test "an in-flight original catches up when the result routes before its send receipt" do
@@ -107,11 +112,32 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
         confirm(Facts, item)
         result = receipt("fact.updated")
         route_receipt(result)
-        assert %{reason: "no_original_card"} = Repo.get!(ApprovalDecision, item.revision_id)
+
+        assert %{
+                 "processing" => %{"state" => "no_match"},
+                 "deliveries" => [],
+                 "approval_sync" => %{
+                   "decision" => "confirmed",
+                   "revision_id" => revision,
+                   "reason" => "no_original_card",
+                   "cards" => []
+                 }
+               } = report(result)
+
+        assert revision == item.revision_id
         sent(conn, message(uuid))
 
-      conn, method, body ->
-        respond(conn, method, body)
+      conn, "PATCH", _body ->
+        assert %{
+                 "processing" => %{"state" => "approval_sync"},
+                 "deliveries" => [],
+                 "approval_sync" => %{
+                   "reason" => nil,
+                   "cards" => [%{"state" => "pending", "attempts" => 1}]
+                 }
+               } = report(receipt("fact.updated"))
+
+        respond(conn, "PATCH", %{})
     end)
 
     drain()
@@ -125,6 +151,20 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
 
     route_receipt(candidate)
     result = receipt("fact.updated")
+
+    assert %{
+             "processing" => %{"state" => "approval_sync"},
+             "deliveries" => [],
+             "approval_sync" => %{
+               "decision" => "confirmed",
+               "revision_id" => revision,
+               "reason" => nil,
+               "cards" => [card]
+             }
+           } = report(result)
+
+    assert revision == item.revision_id
+    assert card == card_report(t.id, t.id, delivery, "succeeded", nil)
     duplicate(result)
     %{job_id: job_id} = Repo.get!(Delivery, delivery)
     assert :ok = Deliver.perform(%{Repo.get!(Oban.Job, job_id) | attempt: 2})
@@ -154,6 +194,106 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     assert %{reason: "no_original_card"} = Repo.get!(ApprovalDecision, item.revision_id)
     refute_received {:post, _, _, _}
     refute_received {:patch, _, _}
+  end
+
+  test "receipt surfaces queued, retrying and stopped original-card sync" do
+    {_item, card, job} = pending_patch()
+    result = receipt("fact.updated")
+    logical = Repo.insert!(%Target{channel: "feishu", current: false, enabled: false}).id
+    version = card.target_id
+    Repo.update!(Ecto.Changeset.change(Repo.get!(Target, version), logical_id: logical))
+
+    assert %{
+             "processing" => %{"state" => "approval_sync"},
+             "deliveries" => [],
+             "approval_sync" => %{
+               "cards" => [
+                 %{
+                   "target_id" => ^logical,
+                   "version_id" => ^version,
+                   "state" => "pending",
+                   "attempts" => 0,
+                   "next_attempt_at" => nil
+                 }
+               ]
+             }
+           } = report(result)
+
+    stub(fn conn, "PATCH", _ -> limited(conn) end)
+    assert %{failure: 1} = drain()
+    original = card.message_id
+    assert_receive {:patch, ^original, _}
+    assert %{state: "retryable", scheduled_at: at} = Repo.get!(Oban.Job, job.id)
+
+    assert %{
+             "approval_sync" => %{
+               "cards" => [
+                 %{
+                   "state" => "retrying",
+                   "attempts" => 1,
+                   "uncertain" => false,
+                   "reason" => "feishu_rate_limited",
+                   "next_attempt_at" => next
+                 }
+               ]
+             }
+           } = report(result)
+
+    assert next == DateTime.to_iso8601(at)
+    assert :ok = Oban.cancel_job(job.id)
+
+    assert %{
+             "approval_sync" => %{
+               "cards" => [%{"state" => "stopped", "attempts" => 1, "next_attempt_at" => nil}]
+             }
+           } = report(result)
+  end
+
+  for field <- [:bot_id, :binding_version] do
+    @binding_field field
+    test "missing #{@binding_field} is diagnosed independently of revision reviewability" do
+      t = target("T")
+      route([t.id], ["fact.created"])
+      item = register(Facts)
+      submitted = receipt("fact.created")
+      route_receipt(submitted)
+      target = Repo.get!(Target, t.id)
+
+      Repo.update!(Ecto.Changeset.change(target, [{@binding_field, nil}]))
+      drain()
+      assert [%{reason: "invalid_target_binding"}] = Repo.all(Delivery)
+      assert {:ok, %{reviewable: true}} = Facts.approval(item)
+
+      Repo.update!(
+        Ecto.Changeset.change(target, [{@binding_field, Map.fetch!(target, @binding_field)}])
+      )
+
+      duplicate(submitted)
+      confirm(Facts, item)
+      drain()
+
+      assert Enum.sort(Repo.all(from(d in Delivery, select: d.reason))) ==
+               ["approval_not_reviewable", "invalid_target_binding"]
+
+      refute_received {:post, _, _, _}
+    end
+  end
+
+  test "an unresolvable decision has its own log reason, not no_original_card" do
+    item = register(Facts)
+    confirm(Facts, item)
+    decision = receipt("fact.updated")
+
+    Repo.update!(
+      Ecto.Changeset.change(decision,
+        payload: Map.put(decision.payload, "revision_id", "invalid")
+      )
+    )
+
+    log = capture_log(fn -> route_receipt(decision) end)
+    assert log =~ "reason=invalid_decision_revision"
+    refute log =~ "reason=no_original_card"
+    assert %{"processing" => %{"state" => "no_match"}, "approval_sync" => nil} = report(decision)
   end
 
   test "429 honors Retry-After and ambiguous PATCH replay keeps identical terminal content",
@@ -222,6 +362,12 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
              Repo.get!(ApprovalCard, card.id)
 
     assert_stable_decision(item, card)
+
+    assert %{
+             "approval_sync" => %{
+               "cards" => [%{"state" => "unconfirmed", "attempts" => 5, "uncertain" => true}]
+             }
+           } = report(receipt("fact.updated"))
   end
 
   for {code, reason} <- [
@@ -287,6 +433,68 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     assert [%{legacy: true, state: "succeeded", message_id: ^original}] = Repo.all(ApprovalCard)
     refute_received {:patch, _, _}
     refute_received {:post, _, _, _}
+  end
+
+  defp report(receipt) do
+    assert {:ok, internal} = EventBus.lookup({receipt.source, receipt.event_id})
+
+    http =
+      build_conn()
+      |> authenticate()
+      |> get("/api/v1/notifications/receipts/#{receipt.id}")
+      |> json_response(200)
+
+    assert http == internal |> Jason.encode!() |> Jason.decode!()
+    http
+  end
+
+  defp receipt_by_delivery(delivery_id) do
+    Repo.one!(
+      from(d in Delivery,
+        join: i in RintoPMO.EventBus.Instance,
+        on: i.id == d.instance_id,
+        join: r in Receipt,
+        on: r.id == i.receipt_id,
+        where: d.id == ^delivery_id,
+        select: r
+      )
+    )
+  end
+
+  defp assert_mixed_report(result, item, hook, [{t1, d1}, {t2, d2}]) do
+    assert %{
+             "processing" => %{"state" => "matched"},
+             "deliveries" => [%{"channel" => "webhook", "target_id" => ^hook}],
+             "approval_sync" => %{
+               "decision" => "rejected",
+               "revision_id" => revision,
+               "reason" => nil,
+               "cards" => cards
+             }
+           } = report(result)
+
+    assert revision == item.revision_id
+
+    expected = [
+      card_report(t1.id, t1.id, d1, "succeeded", nil),
+      card_report(t2.id, t2.id, d2, "failed", "target_revoked")
+    ]
+
+    assert cards == Enum.sort_by(expected, & &1["version_id"])
+  end
+
+  defp card_report(target, version, delivery, state, reason) do
+    %{
+      "target_id" => target,
+      "version_id" => version,
+      "delivery_id" => delivery,
+      "message_id" => message(delivery),
+      "state" => state,
+      "attempts" => 1,
+      "uncertain" => false,
+      "reason" => reason,
+      "next_attempt_at" => nil
+    }
   end
 
   defp pending_patch do

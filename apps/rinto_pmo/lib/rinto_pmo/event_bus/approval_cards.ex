@@ -23,13 +23,19 @@ defmodule RintoPMO.EventBus.ApprovalCards do
   def claim(delivery, target, event, type) do
     with {:ok, id, revision} <- ApprovalRevision.candidate(event, type),
          true <- ApprovalRevision.reviewable?(revision),
-         true <- is_binary(target.bot_id) and is_integer(target.binding_version) do
+         :ok <- check_binding(target) do
       reserve(delivery, target, type, id, revision)
     else
       false -> {:skip, "approval_not_reviewable"}
       {:error, reason} -> {:skip, reason}
     end
   end
+
+  defp check_binding(%Target{bot_id: id, binding_version: version})
+       when is_binary(id) and is_integer(version),
+       do: :ok
+
+  defp check_binding(_target), do: {:error, "invalid_target_binding"}
 
   defp reserve(delivery, target, type, id, revision) do
     lock(revision.revision_id)
@@ -66,9 +72,7 @@ defmodule RintoPMO.EventBus.ApprovalCards do
         log_missing_targets(receipt, revision.revision_id, subscribed_target_ids, delivered)
 
       {:error, reason} ->
-        Logger.warning(
-          "Feishu approval sync ignored receipt_id=#{receipt.id} reason=no_original_card detail=#{reason}"
-        )
+        Logger.warning("Feishu approval sync ignored receipt_id=#{receipt.id} reason=#{reason}")
     end
   end
 

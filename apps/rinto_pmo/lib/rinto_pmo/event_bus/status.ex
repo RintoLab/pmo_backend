@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus.Status do
   @moduledoc "Read-only receipt and target evidence for trusted in-process callers."
   import Ecto.Query
-  alias RintoPMO.EventBus.{Delivery, Instance, Receipt, Target}
+  alias RintoPMO.EventBus.{ApprovalCard, ApprovalDecision, Delivery, Instance, Receipt, Target}
   alias RintoPMO.Repo
 
   def lookup({source, event_id}),
@@ -24,32 +24,65 @@ defmodule RintoPMO.EventBus.Status do
           on: t.id == d.target_id,
           left_join: j in Oban.Job,
           on: j.id == d.job_id,
-          order_by: d.id,
-          select:
-            {struct(r, [:id, :accepted_at, :routing_error, :failed]),
-             struct(p, [:state, :scheduled_at]), struct(i, [:result]), d,
-             struct(j, [:state, :scheduled_at]), t.logical_id}
+          left_join: decision in ApprovalDecision,
+          on: decision.receipt_id == r.id,
+          left_join: card in ApprovalCard,
+          on: card.decision_revision_id == decision.revision_id,
+          left_join: card_target in Target,
+          on: card_target.id == card.target_id,
+          left_join: card_job in Oban.Job,
+          on: card_job.id == card.job_id,
+          order_by: [d.id, card.target_id, card.delivery_id],
+          select: {
+            struct(r, [:id, :accepted_at, :routing_error, :failed]),
+            struct(p, [:state, :scheduled_at]),
+            struct(i, [:result]),
+            decision,
+            {d, struct(j, [:state, :scheduled_at]), t.logical_id},
+            {card, struct(card_job, [:state, :scheduled_at]), card_target.logical_id}
+          }
       )
 
     case rows do
       [] ->
         {:error, :not_found}
 
-      [{r, job, instance, _, _, _} | _] ->
+      [{r, job, instance, decision, _, _} | _] ->
+        # The two collections are independent even when both have multiple rows.
+        ordinary =
+          for {_, _, _, _, {%Delivery{} = d, j, logical}, _} <- rows,
+              do: delivery(d, j, logical)
+
+        synced =
+          for {_, _, _, _, _, {%ApprovalCard{} = c, j, logical}} <- rows,
+              do: approval_card(c, j, logical)
+
         {:ok,
          %{
            receipt_id: r.id,
            accepted_at: r.accepted_at,
-           processing: processing(r, instance, job),
-           deliveries:
-             for({_, _, _, %Delivery{} = d, j, logical} <- rows, do: delivery(d, j, logical))
+           processing: processing(r, instance, job, synced),
+           deliveries: Enum.uniq_by(ordinary, & &1.delivery_id),
+           approval_sync: approval_sync(decision, synced)
          }}
     end
   end
 
-  defp processing(r, instance, job) do
+  defp approval_sync(nil, _cards), do: nil
+
+  defp approval_sync(decision, cards) do
+    %{
+      revision_id: decision.revision_id,
+      decision: decision.decision,
+      reason: decision.reason,
+      cards: Enum.uniq_by(cards, & &1.delivery_id)
+    }
+  end
+
+  defp processing(r, instance, job, synced) do
     state =
       cond do
+        match?(%Instance{result: "no_match"}, instance) and synced != [] -> "approval_sync"
         instance -> instance.result
         r.failed -> "failed"
         true -> schedule(job)
@@ -77,6 +110,34 @@ defmodule RintoPMO.EventBus.Status do
       reason: d.reason,
       next_attempt_at: if(state in ["pending", "retrying"], do: next_attempt(job))
     }
+  end
+
+  defp approval_card(c, job, logical_id) do
+    state = approval_card_state(c, job)
+
+    %{
+      delivery_id: c.delivery_id,
+      target_id: logical_id || c.target_id,
+      version_id: c.target_id,
+      message_id: c.message_id,
+      attempts: c.attempts,
+      state: state,
+      uncertain: c.uncertain or state == "unconfirmed",
+      reason: c.reason,
+      next_attempt_at: if(state in ["pending", "retrying"], do: next_attempt(job))
+    }
+  end
+
+  defp approval_card_state(%ApprovalCard{state: state}, _job)
+       when state in ["succeeded", "failed", "unconfirmed"],
+       do: state
+
+  defp approval_card_state(card, job) do
+    case schedule(job) do
+      state when state in ["pending", "retrying"] -> state
+      _inactive when card.uncertain or card.state == "patching" -> "unconfirmed"
+      _inactive -> "stopped"
+    end
   end
 
   defp delivery_state(%Delivery{outcome: outcome}, _job)
