@@ -23,7 +23,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     chat_image_binding_unavailable: {503, "The chat images could not be bound."},
     chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
-    fact_card_expired: {401, "The Feishu Fact card action has expired."},
     invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON."},
     invalid_mcp_token_update_request: {422, "Send only capability_keys as JSON."},
     invalid_capability_keys:

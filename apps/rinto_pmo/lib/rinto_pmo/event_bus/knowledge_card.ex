@@ -3,7 +3,6 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
 
   alias RintoPMO.EventBus.FactCardAction
   alias RintoPMO.Knowledge.Facts
-  alias RintoPMO.Notify.Bot
 
   # Cap each excerpt so all three still fit alongside the card's controls,
   # even when JSON must escape characters in the original text.
@@ -25,15 +24,14 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
           payload: %{"resource_id" => id, "change" => change} = payload
         } =
           event,
-        delivery,
-        bot
+        delivery
       )
       when type in @types do
     header = %{title: text(type), template: "blue"}
     revision = payload["revision_id"] || get_in(payload, ["confirmation", "revision_id"])
     summary = [%{tag: "div", text: text("事实 #{id} · #{change}")}]
 
-    case fact_review_elements(event, delivery, bot) do
+    case fact_review_elements(event, delivery) do
       {:ok, review} ->
         {:ok,
          %{
@@ -55,8 +53,7 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
 
   def render(
         %{type: type, payload: %{"resource_id" => id, "change" => change}} = event,
-        delivery,
-        _bot
+        delivery
       )
       when type in @types do
     card = %{
@@ -81,14 +78,13 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     end
   end
 
-  def render(_event, _delivery, _bot), do: {:error, :unknown_type}
+  def render(_event, _delivery), do: {:error, :unknown_type}
 
-  defp fact_review_elements(event, delivery, bot) do
+  defp fact_review_elements(event, delivery) do
     with {:ok, target} <- FactCardAction.candidate(event),
          {:ok, %{reviewable: true} = revision} <-
-           Facts.approval(%{id: target["id"], revision_id: target["revision_id"]}),
-         {:ok, secret} <- Bot.credential(bot) do
-      {:ok, fact_preview(revision) ++ [%{tag: "hr"} | fact_actions(delivery, target, secret)]}
+           Facts.approval(%{id: target["id"], revision_id: target["revision_id"]}) do
+      {:ok, fact_preview(revision) ++ [%{tag: "hr"} | fact_actions(delivery)]}
     else
       _unavailable -> :notice
     end
@@ -135,19 +131,9 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     [text_block(label, "notation"), text_block(excerpt, size)]
   end
 
-  defp fact_actions(delivery, target, secret) do
-    now = System.system_time(:second)
-
+  defp fact_actions(delivery) do
     button = fn action, label, style ->
-      value = %{
-        kind: "fact_card_action",
-        action: action,
-        delivery_id: delivery,
-        fact_id: target["id"],
-        revision_id: target["revision_id"],
-        base_revision_id: target["expected_current_revision_id"],
-        token: FactCardAction.issue(secret, delivery, action, target, now)
-      }
+      value = %{kind: "fact_card_action", action: action, delivery_id: delivery}
 
       %{
         tag: "button",

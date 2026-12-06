@@ -3,16 +3,13 @@ defmodule RintoPMOWeb.V1.KnowledgeController do
 
   alias RintoPMO.Knowledge.Input
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.Plugs.KnowledgeApprovalCaller
+  alias RintoPMOWeb.Plugs.ActorToken
 
-  # The legacy bot proof remains confirm-only. New Fact card grants are
-  # scoped separately; ordinary callers still use the ActorToken path.
   def action(conn, _opts) do
-    operation = action_name(conn)
+    audit = %{actor_id: ActorToken.current_actor!(conn).id, channel: "http_api"}
 
     with {:ok, params} <- params(conn),
-         {:ok, audit} <- KnowledgeApprovalCaller.audit(conn, operation, params),
-         {:ok, result} <- KnowledgeAPI.call(operation, params, audit, :http) do
+         {:ok, result} <- KnowledgeAPI.call(action_name(conn), params, audit, :http) do
       conn |> put_resp_header("cache-control", "no-store") |> json(result)
     end
   end

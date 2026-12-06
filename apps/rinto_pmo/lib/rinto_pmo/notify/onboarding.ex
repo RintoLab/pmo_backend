@@ -4,7 +4,17 @@ defmodule RintoPMO.Notify.Onboarding do
   import Ecto.Query
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Binding, Bot, Feishu, Payload, Registration, RegistrationWorker}
+
+  alias RintoPMO.Notify.{
+    ApprovalListeners,
+    Binding,
+    Bot,
+    Feishu,
+    Payload,
+    Registration,
+    RegistrationWorker
+  }
+
   alias RintoPMO.Repo
 
   @poll_lease 20
@@ -191,7 +201,7 @@ defmodule RintoPMO.Notify.Onboarding do
   defp start_initial_test(bot), do: enqueue_test(bot, Notify.now())
 
   def test_delivery(id, version) do
-    Repo.transact(fn ->
+    ApprovalListeners.transact_paused(id, fn ->
       with {:ok, bot} <- Notify.lock_bot(id),
            :ok <- check_test_candidate(bot, version) do
         keep_or_enqueue_test(bot)
@@ -205,7 +215,7 @@ defmodule RintoPMO.Notify.Onboarding do
   defp keep_or_enqueue_test(bot), do: enqueue_test(bot, Notify.now())
 
   def revoke_binding(id, version) do
-    Repo.transact(fn ->
+    ApprovalListeners.transact_paused(id, fn ->
       Notify.admission_lock!()
 
       with {:ok, bot} <- Notify.lock_bot(id),

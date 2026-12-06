@@ -4,7 +4,7 @@ defmodule RintoPMO.Notify.Dispatch do
   import Ecto.Query
 
   alias RintoPMO.Notify
-  alias RintoPMO.Notify.{Bot, Delivery, Feishu, Tokens}
+  alias RintoPMO.Notify.{ApprovalListeners, Bot, Delivery, Feishu, Tokens}
   alias RintoPMO.Repo
 
   @dispatch_lock 1_958_117_211
@@ -17,6 +17,7 @@ defmodule RintoPMO.Notify.Dispatch do
   def run(%Oban.Job{args: %{"id" => id}} = job) do
     case Repo.transact(fn -> claim(id, job) end) do
       {:ok, :idle} -> :ok
+      {:ok, {:finished, delivery}} -> reconcile_test(delivery)
       # Oban's queue limit is per node. Defer contention without using a retry attempt.
       {:ok, :busy} -> {:snooze, 1}
       {:ok, {delivery, bot}} -> deliver(delivery, bot, job)
@@ -63,8 +64,8 @@ defmodule RintoPMO.Notify.Dispatch do
       end
     else
       {:stop, code} ->
-        with {:ok, _terminal} <- finish(delivery, final_fields(ambiguous, code), now, ambiguous) do
-          {:ok, :idle}
+        with {:ok, terminal} <- finish(delivery, final_fields(ambiguous, code), now, ambiguous) do
+          {:ok, {:finished, terminal}}
         end
 
       {:error, _reason} = error ->
@@ -171,11 +172,18 @@ defmodule RintoPMO.Notify.Dispatch do
     last? = job.attempt >= job.max_attempts
 
     case with_lease(delivery, fn stored, now -> complete(stored, result, now, last?) end) do
-      {:ok, %{status: "retry_wait"}} -> retry_job(result)
-      {:ok, _terminal} when last? and elem(result, 0) == :retry -> retry_job(result)
-      {:ok, _terminal} -> :ok
-      :lease_lost -> :ok
-      {:error, _reason} -> {:error, :dispatch_unavailable}
+      {:ok, %{status: "retry_wait"}} ->
+        retry_job(result)
+
+      {:ok, terminal} ->
+        reconcile_test(terminal)
+        if last? and elem(result, 0) == :retry, do: retry_job(result), else: :ok
+
+      :lease_lost ->
+        :ok
+
+      {:error, _reason} ->
+        {:error, :dispatch_unavailable}
     end
   end
 
@@ -225,6 +233,10 @@ defmodule RintoPMO.Notify.Dispatch do
         ]
     )
   end
+
+  # The bot state must be committed before the listener manager reads it.
+  defp reconcile_test(%Delivery{kind: "test", bot_id: id}), do: ApprovalListeners.reconcile(id)
+  defp reconcile_test(_delivery), do: :ok
 
   defp update_test_bot(%Delivery{kind: "business"}), do: :ok
 
@@ -284,8 +296,12 @@ defmodule RintoPMO.Notify.Dispatch do
 
   defp recover_one(id, now) do
     case Repo.transact(fn -> recover_lease(id, now) end) do
-      {:ok, _result} -> {:cont, :ok}
-      {:error, _reason} -> {:halt, {:error, :dispatch_unavailable}}
+      {:ok, result} ->
+        reconcile_test(result)
+        {:cont, :ok}
+
+      {:error, _reason} ->
+        {:halt, {:error, :dispatch_unavailable}}
     end
   end
 
