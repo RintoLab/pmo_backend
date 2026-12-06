@@ -24,7 +24,11 @@ defmodule RintoPMO.EventBus.Routing do
              },
              Map.new(
                Enum.map(Gitea.event_types(), &{&1, "external/gitea"}) ++
-                 Enum.map(RintoPMO.EventBus.knowledge_types(), &{&1, "pmo"})
+                 Enum.map(
+                   RintoPMO.EventBus.knowledge_types() ++
+                     RintoPMO.EventBus.resource_exploration_types(),
+                   &{&1, "pmo"}
+                 )
              )
            )
   def events, do: Enum.map(@sources, fn {type, source} -> %{source: source, type: type} end)

@@ -97,6 +97,16 @@ defmodule RintoPMO.Actors do
 
   def fetch_proposal_agent(_invalid), do: {:error, :invalid_proposal_agent}
 
+  @doc false
+  def lock_active_multica_agent?(id) do
+    Repo.one(
+      from a in Actor,
+        where: a.id == ^id and a.source == :multica and a.enabled and is_nil(a.archived_at),
+        select: a.id,
+        lock: "FOR SHARE"
+    ) != nil
+  end
+
   defp directory, do: where(Actor, [actor], not is_nil(actor.source))
 
   @doc """

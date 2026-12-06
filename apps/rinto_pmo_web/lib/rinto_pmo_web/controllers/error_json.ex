@@ -51,6 +51,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     skill_artifact_conflict: {409, "The artifact is already registered with different sources."},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly."},
     request_id_conflict: {409, "This request ID is already used with different parameters."},
+    ineligible_exploration_actor: {422, "Select an active Multica agent for exploration."},
     requirement_version_conflict:
       {409, "Read the current requirement status sequence before retrying."},
     requirement_read_only: {409, "Archived requirements and projects are read-only."},

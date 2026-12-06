@@ -184,6 +184,22 @@ defmodule RintoPMO.EventBus.BotChannel do
   defp card(%{type: "document.published", payload: %{"document_id" => id, "result" => result}}),
     do: informational("文档发布操作完成", "#{id} · #{result}")
 
+  # Resource exploration is a notice, not a knowledge approval card. Leave
+  # the user's guidance and the selected executor on the structured route.
+  defp card(%{
+         source: "pmo",
+         type: "fact.resource_exploration_requested",
+         payload: %{"resource_id" => id}
+       }),
+       do: informational("探索请求已提交", "事实 · #{id}")
+
+  defp card(%{
+         source: "pmo",
+         type: "habit.resource_exploration_requested",
+         payload: %{"resource_id" => id}
+       }),
+       do: informational("探索请求已提交", "习惯 · #{id}")
+
   defp card(%{type: "conversation.stage_completed", payload: p}) do
     %{"type" => kind, "id" => id} = p["context"]
 

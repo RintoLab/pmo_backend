@@ -34,7 +34,20 @@ defmodule RintoPMO.EventBus do
   # are an outbox for that commit, not a second best-effort submission.
   @knowledge_types ~w(habit.created habit.updated fact.created fact.updated fact.exploration_requested skill.created skill.updated skill.source_review_needed)
 
+  @resource_exploration_types ~w(fact.resource_exploration_requested habit.resource_exploration_requested)
+
   def knowledge_types, do: @knowledge_types
+  def resource_exploration_types, do: @resource_exploration_types
+
+  def record_resource_exploration(kind, id, actor_id, guidance) when kind in [:fact, :habit] do
+    true = Repo.in_transaction?()
+
+    persist("pmo", Ecto.UUID.generate(), "#{kind}.resource_exploration_requested", %{
+      "resource_id" => id,
+      "target_actor_id" => actor_id,
+      "guidance" => guidance
+    })
+  end
 
   def record_knowledge(event_id, type, payload) when type in @knowledge_types do
     true = Repo.in_transaction?()
