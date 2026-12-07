@@ -45,11 +45,7 @@ defmodule RintoPMO.Repo.Migrations.AddSkillRevisions do
 
     # Only the effective legacy artifact can be reconstructed. Preserve its
     # sequence without inventing missing earlier bodies or a summary.
-    execute """
-    INSERT INTO skill_revisions (id, skill_id, content_seq, name, body)
-    SELECT gen_random_uuid(), id, content_seq, name, body
-      FROM skill_records WHERE approved_at IS NOT NULL
-    """
+    execute(&backfill_revisions/0)
 
     execute """
     UPDATE skill_records s SET current_revision_id = r.id
@@ -66,6 +62,30 @@ defmodule RintoPMO.Repo.Migrations.AddSkillRevisions do
       JOIN fact_revisions r ON r.fact_id = src.habit_id
         AND r.habit_content_seq = src.covered_content_seq AND r.status = 'confirmed'
     """
+  end
+
+  defp backfill_revisions do
+    repo = repo()
+    %{rows: rows} = repo.query!("SELECT id FROM skill_records WHERE approved_at IS NOT NULL")
+
+    # Use the same UUIDv7 generator as the application, including on PG17,
+    # which has no native uuidv7(). Keep the legacy bodies in the database.
+    rows
+    |> Enum.chunk_every(1_000)
+    |> Enum.each(fn batch ->
+      skill_ids = Enum.map(batch, fn [id] -> id end)
+      revision_ids = Enum.map(skill_ids, fn _ -> UUIDv7.bingenerate() end)
+
+      repo.query!(
+        """
+        INSERT INTO skill_revisions (id, skill_id, content_seq, name, body)
+        SELECT mapped.revision_id, s.id, s.content_seq, s.name, s.body
+          FROM unnest($1::uuid[], $2::uuid[]) AS mapped(skill_id, revision_id)
+          JOIN skill_records s ON s.id = mapped.skill_id
+        """,
+        [skill_ids, revision_ids]
+      )
+    end)
   end
 
   def down do

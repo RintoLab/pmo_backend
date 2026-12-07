@@ -8,6 +8,11 @@ DECLARE
   snapshot uuid;
 BEGIN
   SELECT current_revision_id INTO STRICT snapshot FROM skill_records WHERE id = approved;
+  IF snapshot IS NULL OR substring(snapshot::text from 15 for 1) <> '7'
+    OR substring(snapshot::text from 20 for 1) NOT IN ('8', '9', 'a', 'b') THEN
+    RAISE EXCEPTION 'Backfilled Skill revision ID is not UUIDv7: %', snapshot;
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM skill_revisions WHERE id = snapshot AND skill_id = approved
       AND content_seq = 4 AND name = 'Approved Skill' AND body = 'Only surviving body' AND summary IS NULL
