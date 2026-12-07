@@ -8,6 +8,10 @@ defmodule RintoPMO.Requirements.Estimates do
   @difficulties [1, 2, 3, 5, 8, 13, 21]
   @max_minutes 2_147_483_647
 
+  defguardp ordered_minutes(o, l, p)
+            when is_integer(o) and is_integer(l) and is_integer(p) and
+                   o >= 0 and o <= l and l <= p and p <= @max_minutes
+
   def difficulties, do: @difficulties
   def max_minutes, do: @max_minutes
 
@@ -31,10 +35,18 @@ defmodule RintoPMO.Requirements.Estimates do
     end
   end
 
-  defp parse(%{"optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d} = attrs)
-       when map_size(attrs) == 4 and is_integer(o) and is_integer(l) and is_integer(p) and
-              o >= 0 and o <= l and l <= p and p <= @max_minutes and d in @difficulties do
-    {:ok, %{optimistic: o, likely: l, pessimistic: p, difficulty: d}}
+  defp parse(
+         %{
+           "optimistic" => o,
+           "likely" => l,
+           "pessimistic" => p,
+           "difficulty" => d,
+           "complexity" => c
+         } = attrs
+       )
+       when map_size(attrs) == 5 and ordered_minutes(o, l, p) and d in @difficulties and
+              is_integer(c) and c in 1..5 do
+    {:ok, %{optimistic: o, likely: l, pessimistic: p, difficulty: d, complexity: c}}
   end
 
   defp parse(_), do: {:error, :invalid_requirement_estimate}
@@ -53,7 +65,8 @@ defmodule RintoPMO.Requirements.Estimates do
           estimate_optimistic: estimate.optimistic,
           estimate_likely: estimate.likely,
           estimate_pessimistic: estimate.pessimistic,
-          estimate_difficulty: estimate.difficulty
+          estimate_difficulty: estimate.difficulty,
+          estimate_complexity: estimate.complexity
         ]
       )
 
@@ -72,7 +85,8 @@ defmodule RintoPMO.Requirements.Estimates do
         estimate_optimistic: nil,
         estimate_likely: nil,
         estimate_pessimistic: nil,
-        estimate_difficulty: nil
+        estimate_difficulty: nil,
+        estimate_complexity: nil
       ]
     )
 
@@ -87,7 +101,8 @@ defmodule RintoPMO.Requirements.Estimates do
       optimistic: requirement.estimate_optimistic,
       likely: requirement.estimate_likely,
       pessimistic: requirement.estimate_pessimistic,
-      difficulty: requirement.estimate_difficulty
+      difficulty: requirement.estimate_difficulty,
+      complexity: requirement.estimate_complexity
     })
   end
 

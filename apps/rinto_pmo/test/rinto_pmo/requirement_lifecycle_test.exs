@@ -27,8 +27,17 @@ defmodule RintoPMO.RequirementLifecycleTest do
 
     step(ctx.owner, r, :executing, 15)
     step(ctx.reviewer, r, :waiting_acceptance, 75, review())
-    assert {:ok, estimate} = Estimates.replace(r.id, group(30, 60, 120, 5))
-    assert %{optimistic: 30, likely: 60, pessimistic: 120, expected: 65, difficulty: 5} = estimate
+    assert {:ok, estimate} = Estimates.replace(r.id, group(30, 60, 120, 5, 4))
+
+    assert %{
+             optimistic: 30,
+             likely: 60,
+             pessimistic: 120,
+             expected: 65,
+             difficulty: 5,
+             complexity: 4
+           } = estimate
+
     assert Repo.aggregate(Receipt, :count) == 4
 
     step(ctx.owner, r, :accepting, 1500)
@@ -70,6 +79,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
              likely: 60,
              pessimistic: 120,
              difficulty: 5,
+             complexity: 2,
              expected: 65
            }
 
@@ -185,10 +195,19 @@ defmodule RintoPMO.RequirementLifecycleTest do
        ctx do
     r = requirement(ctx, %{title: "Original"})
     assert {:ok, %{estimate: nil}} = Tracking.summary(r.id)
-    attrs = group(30, 60, 120, 5)
-    assert {:ok, estimate} = Estimates.replace(r.id, attrs)
+    attrs = group(30, 60, 120, 5, 1)
+    assert {:ok, %{complexity: 1} = estimate} = Estimates.replace(r.id, attrs)
+    assert Estimates.current(Repo.get!(Requirement, r.id)) == estimate
+
+    changed = Map.put(attrs, "likely", 70)
 
     for invalid <- [
+          Map.delete(changed, "complexity"),
+          Map.put(changed, "complexity", nil),
+          Map.put(changed, "complexity", 0),
+          Map.put(changed, "complexity", 6),
+          Map.put(changed, "complexity", "2"),
+          Map.put(changed, "complexity", 2.0),
           Map.delete(attrs, "difficulty"),
           Map.put(attrs, "likely", nil),
           Map.put(attrs, "likely", 10),
@@ -209,7 +228,32 @@ defmodule RintoPMO.RequirementLifecycleTest do
     assert [%{sequence: 1}] = Lifecycle.entries(r.id)
     refute Repo.exists?(Receipt)
 
-    assert {:ok, %{expected: 0}} = Estimates.replace(r.id, group(0, 0, 0, 1))
+    assert {:ok, %{expected: 0, complexity: 5}} =
+             Estimates.replace(r.id, group(0, 0, 0, 1, 5))
+  end
+
+  test "database rejects missing, orphaned and out-of-range stored complexity", ctx do
+    unestimated = requirement(ctx, %{title: "Unestimated"})
+    estimated = requirement(ctx, %{title: "Estimated"})
+    assert {:ok, estimate} = Estimates.replace(estimated.id, group(30, 60, 120, 5, 3))
+
+    for {r, c} <- [{unestimated, 3}, {estimated, nil}, {estimated, 6}] do
+      assert {:error,
+              %Postgrex.Error{
+                postgres: %{
+                  code: :check_violation,
+                  constraint: "requirements_estimate_complexity_check"
+                }
+              }} =
+               Repo.query(
+                 "UPDATE requirements SET estimate_complexity = $1 WHERE id = $2",
+                 [c, Ecto.UUID.dump!(r.id)],
+                 mode: :savepoint
+               )
+    end
+
+    assert Estimates.current(Repo.get!(Requirement, unestimated.id)) == nil
+    assert Estimates.current(Repo.get!(Requirement, estimated.id)) == estimate
   end
 
   test "nested rollups round after summing, count missing leaves and never complete parents",
@@ -220,7 +264,10 @@ defmodule RintoPMO.RequirementLifecycleTest do
     a = requirement(ctx, %{title: "A", parent_id: p.id})
     b = requirement(ctx, %{title: "B", parent_id: p.id})
     c = requirement(ctx, %{title: "C", parent_id: b.id})
-    assert Repo.get!(Requirement, p.id).estimate_optimistic == nil
+
+    assert %{estimate_optimistic: nil, estimate_complexity: nil} =
+             Repo.get!(Requirement, p.id)
+
     assert {:error, :requirement_not_leaf} = Estimates.replace(p.id, group(0, 0, 0, 1))
 
     assert {:ok, %{kind: :aggregate, total_leaves: 2, missing_estimates: 2, estimate: nil}} =
@@ -333,8 +380,14 @@ defmodule RintoPMO.RequirementLifecycleTest do
     r
   end
 
-  defp group(o, l, p, d),
-    do: %{"optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d}
+  defp group(o, l, p, d, c \\ 2),
+    do: %{
+      "optimistic" => o,
+      "likely" => l,
+      "pessimistic" => p,
+      "difficulty" => d,
+      "complexity" => c
+    }
 
   defp advance(actor, r, phases) do
     Enum.each(phases, fn phase ->

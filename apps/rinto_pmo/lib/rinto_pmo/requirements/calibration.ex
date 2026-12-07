@@ -38,7 +38,8 @@ defmodule RintoPMO.Requirements.Calibration do
             :estimate_optimistic,
             :estimate_likely,
             :estimate_pessimistic,
-            :estimate_difficulty
+            :estimate_difficulty,
+            :estimate_complexity
           ]),
           map(entry, [:sequence, :from_status, :to_status, :occurred_at, :leaf_at_transition])
         }
@@ -51,7 +52,7 @@ defmodule RintoPMO.Requirements.Calibration do
 
     samples
     |> summarize(filters.split_on)
-    |> Map.merge(%{filters: filters, complexity_available: false})
+    |> Map.put(:filters, filters)
   end
 
   defp for_project(query, nil), do: query
@@ -65,9 +66,7 @@ defmodule RintoPMO.Requirements.Calibration do
     %{
       completed_on: DateTime.to_date(completed_at),
       difficulty: estimate && estimate.difficulty,
-      # RINTO-137: C is not persisted by the current requirements estimate
-      # contract. Do not infer it or read it from an unrelated source.
-      complexity: nil,
+      complexity: estimate && estimate.complexity,
       expected: estimate && estimate.expected,
       actual: Timeline.completed_leaf_minutes(entries, completed_at)
     }

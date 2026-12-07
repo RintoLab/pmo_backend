@@ -533,7 +533,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           {"workset_create", %{"title" => "Not created"}},
           {"review_create", %{"title" => "Not created by alias"}},
           {"bind_requirement_issue", binding},
-          {"requirement_set_estimate", estimate_group(requirement.id, 15, 30, 60, 3)}
+          {"requirement_set_estimate", estimate_group(requirement.id, 15, 30, 60, 3, 2)}
         ] do
       assert rejection(call(base, token, name, args)) == unavailable
     end
@@ -581,13 +581,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                title: "No task"
              })
 
-    assert %{"expected" => 33} = value(call(base, first, tool, estimate_group(id, 15, 30, 60, 3)))
+    assert %{"expected" => 33, "complexity" => 1} =
+             value(call(base, first, tool, estimate_group(id, 15, 30, 60, 3, 1)))
 
-    assert %{"expected" => 65} =
-             value(call(base, second, tool, estimate_group(id, 30, 60, 120, 5)))
+    assert %{"expected" => 65, "complexity" => 4} =
+             value(call(base, second, tool, estimate_group(id, 30, 60, 120, 5, 4)))
 
     path = "/api/v1/requirements/#{id}"
-    last = estimate_group(id, 30, 60, 120, 5) |> Map.delete("id") |> Map.put("expected", 65)
+    last = estimate_group(id, 30, 60, 120, 5, 4) |> Map.delete("id") |> Map.put("expected", 65)
 
     assert %{
              status: 200,
@@ -728,8 +729,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     if tool? do
-      assert %{"overall" => %{"total" => 0}, "complexity_available" => false} =
-               value(call(base, token, @calibration))
+      assert %{"overall" => %{"total" => 0}} = value(call(base, token, @calibration))
     else
       assert rejection(call(base, token, @calibration)) ==
                rejection(call(base, token, "unregistered_tool"))
@@ -757,9 +757,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     filters = %{from: Date.to_iso8601(day), to: Date.to_iso8601(day), project_id: project.id}
 
     insert(:task, project_id: project.id, requirement_id: a, status: :done)
-    set_estimate_http(base, a, 100)
-    set_estimate_http(base, a, 20)
-    set_estimate_http(base, b, 40)
+    set_estimate_http(base, a, 100, 3, 5)
+    set_estimate_http(base, a, 20, 3, 1)
+    set_estimate_http(base, b, 40, 3, 4)
     assert {:ok, _} = Requirements.bind_label(a, api.id)
     assert {:ok, _} = Requirements.bind_label(b, api.id)
     assert {:ok, _} = Requirements.bind_label(b, ui.id)
@@ -788,17 +788,19 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     assert %{
-             "complexity_available" => false,
              "overall" => %{
                "total" => 2,
                "comparable" => 2,
-               "missing_complexity" => 2,
+               "missing_complexity" => 0,
                "expected_minutes" => 60,
                "actual_minutes" => 60.0,
                "actual_to_expected_ratio" => 1.0,
                "mean_absolute_error_minutes" => 10.0
              },
-             "difficulty_complexity" => [%{"difficulty" => 3, "complexity" => nil}],
+             "difficulty_complexity" => [
+               %{"difficulty" => 3, "complexity" => 1, "total" => 1},
+               %{"difficulty" => 3, "complexity" => 4, "total" => 1}
+             ],
              "backtest" => %{"split_on" => nil, "computable" => false}
            } = value(call(base, token, @calibration, filters))
 
@@ -858,6 +860,130 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              value(call(base, token, @calibration, filters))
   end
 
+  test "persisted REST estimates flow through leaf completion to disjoint-cohort calibration", %{
+    base: base
+  } do
+    {_id, token} = seed_grant(insert(:multica_agent), [@calibration_grant])
+    project = insert(:project)
+    early = create_requirement_http(base, %{project_slug: project.slug, title: "Fit"})
+    late = create_requirement_http(base, %{project_slug: project.slug, title: "Compare"})
+
+    unestimated =
+      create_requirement_http(base, %{project_slug: project.slug, title: "No estimate"})
+
+    assert leaf_estimate_http(base, unestimated) == nil
+
+    set_estimate_http(base, early, 35, 2, 2)
+    set_estimate_http(base, late, 75, 3, 2)
+
+    assert %{"difficulty" => 2, "complexity" => 2, "expected" => 35} =
+             leaf_estimate_http(base, early)
+
+    assert %{"difficulty" => 3, "complexity" => 2, "expected" => 75} =
+             saved = leaf_estimate_http(base, late)
+
+    rejected = estimate_group(late, 60, 60, 60, 5, 6) |> Map.delete("id")
+
+    for attrs <- [Map.delete(rejected, "complexity"), rejected] do
+      assert %{status: 422, body: %{"error" => "invalid_requirement_estimate"}} =
+               web(base, :put, "/api/v1/requirements/#{late}/estimate", attrs)
+
+      assert leaf_estimate_http(base, late) == saved
+    end
+
+    early_date = Date.add(Date.utc_today(), 2)
+    late_date = Date.add(early_date, 1)
+    early_accepting = DateTime.new!(early_date, ~T[12:00:00.000000])
+    late_accepting = DateTime.new!(late_date, ~T[12:00:00.000000])
+
+    complete_for_calibration(
+      base,
+      early,
+      DateTime.add(early_accepting, -3, :hour),
+      early_accepting,
+      {10, 25, 5}
+    )
+
+    complete_for_calibration(
+      base,
+      late,
+      DateTime.add(late_accepting, -3, :hour),
+      late_accepting,
+      {15, 45, 5}
+    )
+
+    complete_for_calibration(
+      base,
+      unestimated,
+      DateTime.add(late_accepting, -3, :hour),
+      late_accepting,
+      {10, 20, 5}
+    )
+
+    assert leaf_estimate_http(base, late) == saved
+    assert leaf_estimate_http(base, unestimated) == nil
+
+    split = Date.to_iso8601(late_date)
+
+    filters = %{
+      from: Date.to_iso8601(early_date),
+      to: split,
+      split_on: split,
+      project_id: project.id
+    }
+
+    report = value(call(base, token, @calibration, filters))
+    refute Map.has_key?(report, "complexity_available")
+
+    assert %{
+             "overall" => %{
+               "total" => 3,
+               "comparable" => 2,
+               "missing_estimate" => 1,
+               "missing_complexity" => 1
+             },
+             "difficulty_complexity" => [
+               %{"difficulty" => 2, "complexity" => 2, "total" => 1, "actual_minutes" => 40.0},
+               %{"difficulty" => 3, "complexity" => 2, "total" => 1, "actual_minutes" => 65.0},
+               %{"difficulty" => nil, "complexity" => nil, "total" => 1, "comparable" => 0}
+             ],
+             "backtest" => %{
+               "split_on" => ^split,
+               "early_samples" => 1,
+               "late_samples" => 1,
+               "computable" => true,
+               "minutes_per_point" => 10.0,
+               "product_mae_minutes" => 5.0,
+               "pert_mae_minutes" => 10.0
+             }
+           } = report
+
+    # Only the late cohort gains another 15 effective minutes on the same UTC date.
+    transition_at(base, late, 7, "executing", DateTime.add(late_accepting, 1, :hour))
+    worked = DateTime.add(late_accepting, 75, :minute)
+    transition_at(base, late, 8, "waiting_acceptance", worked)
+    transition_at(base, late, 9, "accepting", worked)
+    transition_at(base, late, 10, "completed", worked)
+
+    assert %{
+             "backtest" => %{
+               "early_samples" => 1,
+               "late_samples" => 1,
+               "minutes_per_point" => 10.0,
+               "product_mae_minutes" => 20.0,
+               "pert_mae_minutes" => 5.0
+             }
+           } =
+             value(call(base, token, @calibration, filters))
+  end
+
+  defp leaf_estimate_http(base, id) do
+    assert %{status: 200, body: %{"data" => %{"estimate" => estimate}}} =
+             web(base, :get, "/api/v1/requirements/#{id}/tracking")
+
+    estimate
+  end
+
   test "calibration rejects invalid windows and returns null metrics for an empty scope", %{
     base: base
   } do
@@ -890,7 +1016,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                "mean_absolute_error_minutes" => nil
              },
              "weeks" => [],
-             "backtest" => %{"split_on" => "2026-02-18", "computable" => false}
+             "difficulty_complexity" => [],
+             "backtest" => %{
+               "split_on" => "2026-02-18",
+               "computable" => false,
+               "early_samples" => 0,
+               "late_samples" => 0,
+               "minutes_per_point" => nil,
+               "product_mae_minutes" => nil,
+               "pert_mae_minutes" => nil
+             }
            } = value(call(base, token, @calibration, args))
   end
 
@@ -917,9 +1052,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     id
   end
 
-  defp set_estimate_http(base, id, minutes) do
-    group = estimate_group(id, minutes, minutes, minutes, 3) |> Map.delete("id")
-    assert %{status: 200} = web(base, :put, "/api/v1/requirements/#{id}/estimate", group)
+  defp set_estimate_http(base, id, minutes, difficulty \\ 3, complexity \\ 2) do
+    group =
+      estimate_group(id, minutes, minutes, minutes, difficulty, complexity) |> Map.delete("id")
+
+    saved = Map.put(group, "expected", minutes)
+
+    assert %{status: 200, body: %{"data" => ^saved}} =
+             web(base, :put, "/api/v1/requirements/#{id}/estimate", group)
   end
 
   defp advance_to_accepting(base, id, start) do
@@ -975,8 +1115,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     tracking
   end
 
-  defp estimate_group(id, o, l, p, d),
-    do: %{"id" => id, "optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d}
+  defp estimate_group(id, o, l, p, d, c),
+    do: %{
+      "id" => id,
+      "optimistic" => o,
+      "likely" => l,
+      "pessimistic" => p,
+      "difficulty" => d,
+      "complexity" => c
+    }
 
   test "legacy negotiation and credential revocation still work for a token without published grants",
        %{
