@@ -1000,7 +1000,8 @@ paths:
         as well as archived and unarchived entries. Explicit confirmation, archive and label
         filters are ANDed. Summaries prefer the current confirmed revision, then the live
         pending revision, then the latest revision. Details include all revisions and their
-        states, direct labels, and change history. No writes.
+        states, direct labels, and change history. Skill list label filters match only
+        labels directly bound to the skill, not labels on its sources. No writes.
       parameters:
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
@@ -1011,7 +1012,7 @@ paths:
         - in: query
           name: label_ids
           description: >-
-            Comma-separated label UUIDs for Fact and Habit lists only (no id).
+            Comma-separated label UUIDs for Fact, Habit, and Skill lists only (no id).
             Duplicates have no effect; an unknown UUID matches no binding.
             Omit when no labels are selected.
           style: form
@@ -1023,7 +1024,7 @@ paths:
             items: {type: string, format: uuid}
         - in: query
           name: label_match
-          description: Match any or all label_ids. Only accepted for Fact and Habit lists; has no effect without label_ids.
+          description: Match any or all label_ids. Accepted on lists only; has no effect without label_ids.
           schema: {type: string, enum: [any, all], default: any}
         - {$ref: '#/components/parameters/KnowledgeConfirmed'}
         - {$ref: '#/components/parameters/KnowledgeArchived'}

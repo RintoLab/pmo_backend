@@ -8,9 +8,9 @@ defmodule RintoPMO.Knowledge.Skills do
     Change,
     Fact,
     FactRevision,
+    Labels,
     Request,
     Skill,
-    SkillLabel,
     SkillRevision,
     SkillSource
   }
@@ -252,14 +252,16 @@ defmodule RintoPMO.Knowledge.Skills do
   defp covered?(%{fully_covered: true, content_seq: seq}, seq) when is_integer(seq), do: true
   defp covered?(_source, _seq), do: false
 
-  def list(label_id, include_pending) do
+  def list(%{} = filters, include_pending) do
     management_query()
-    |> by_label(label_id)
+    |> Labels.filter_records(:skill, filters)
     |> by_approval(include_pending)
     |> order_by([s], s.id)
     |> Repo.all()
     |> Enum.map(fn {skill, current} -> management_view(skill, current) end)
   end
+
+  def list(label_id, include_pending), do: list(%{label_id: label_id}, include_pending)
 
   def show(id, include_pending) do
     query = management_query() |> where([s], s.id == ^id) |> by_approval(include_pending)
@@ -321,13 +323,6 @@ defmodule RintoPMO.Knowledge.Skills do
               current.habit_content_seq != s.covered_content_seq
         }
     )
-  end
-
-  defp by_label(query, nil), do: query
-
-  defp by_label(query, label_id) do
-    skills = from b in SkillLabel, where: b.label_id == ^label_id, select: b.skill_id
-    where(query, [s], s.id in subquery(skills))
   end
 
   defp by_approval(query, true), do: query
