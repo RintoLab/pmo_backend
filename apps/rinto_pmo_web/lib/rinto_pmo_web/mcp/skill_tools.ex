@@ -1,0 +1,114 @@
+defmodule RintoPMOWeb.MCP.SkillTools do
+  @moduledoc false
+
+  alias RintoPMO.Knowledge.SkillRevisions
+  alias RintoPMOWeb.KnowledgeAPI
+  alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
+
+  @tools [
+    {"skill-create", :create, "Create a Skill or append a revision. Effective immediately.",
+     false},
+    {"skill-list", :list, "List one current summary per Skill, optionally filtered by labels.",
+     true},
+    {"skill-show", :show, "Read the current Skill or include its immutable history.", true},
+    {"skill-bind_label", :bind, "Bind an existing label to a Skill without creating a revision.",
+     false},
+    {"skill-unbind_label", :unbind, "Remove only the specified Skill-label binding.", false}
+  ]
+
+  @keys Map.new(
+          ~w(skill_id base_revision_id name summary body sources id include_revisions
+                    label_ids label_match label_id)a,
+          &{Atom.to_string(&1), &1}
+        )
+
+  def register(server) do
+    tools =
+      Enum.map(@tools, fn {name, operation, description, read_only?} ->
+        Tool.new(name, fn args, ctx -> call(operation, args, ctx, read_only?) end,
+          description: description,
+          input_schema: schema(operation),
+          annotations: if(read_only?, do: Tool.read_only(), else: %{readOnlyHint: false})
+        )
+      end)
+
+    Tool.register(server, tools)
+  end
+
+  defp schema(:create) do
+    source =
+      Schema.object(
+        %{
+          "source_id" => Schema.uuid("Fact or Habit entry UUID."),
+          "source_revision_id" => Schema.uuid("Exact revision UUID belonging to the entry.")
+        },
+        ~w(source_id source_revision_id)
+      )
+
+    Schema.object(
+      %{
+        "skill_id" => Schema.uuid("Omit for a new Skill. Requires base_revision_id for append."),
+        "base_revision_id" => Schema.uuid("Required with skill_id; must still be current."),
+        "name" => Schema.string("Skill name (1–512 UTF-8 bytes)."),
+        "summary" => Schema.string("Standalone summary (1–2048 UTF-8 bytes)."),
+        "body" => Schema.string("Full Skill body in Markdown."),
+        "sources" =>
+          Schema.array("Exact source references used by this revision; defaults to [].", source)
+      },
+      ~w(name summary body)
+    )
+  end
+
+  defp schema(:list) do
+    Schema.object(%{
+      "label_ids" =>
+        Schema.array("Direct label IDs; duplicates count once.", Schema.uuid("Label UUID."),
+          min_items: 1
+        ),
+      "label_match" =>
+        Schema.enum("Requires label_ids. Defaults to all; any matches at least one.", ~w(all any))
+    })
+  end
+
+  defp schema(:show) do
+    Schema.object(
+      %{
+        "id" => Schema.uuid("Stable Skill UUID."),
+        "include_revisions" =>
+          Schema.boolean(
+            "Include all saved revisions with bodies and source references, newest first."
+          )
+      },
+      ["id"]
+    )
+  end
+
+  defp schema(operation) when operation in [:bind, :unbind] do
+    Schema.object(
+      %{"id" => Schema.uuid("Stable Skill UUID."), "label_id" => Schema.uuid("Label UUID.")},
+      ~w(id label_id)
+    )
+  end
+
+  defp call(operation, args, ctx, read_only?) do
+    input = Map.new(args, fn {key, value} -> {Map.get(@keys, key, key), value} end)
+    audit = %{actor_id: Caller.actor(ctx).id, channel: "mcp"}
+
+    Reply.run(fn ->
+      result = execute(operation, input, audit)
+
+      if read_only? do
+        KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
+          protocol_version: ctx.negotiated_protocol_version
+        )
+      else
+        result
+      end
+    end)
+  end
+
+  defp execute(:create, input, audit), do: SkillRevisions.create(input, audit)
+  defp execute(:list, input, _audit), do: SkillRevisions.list(input)
+  defp execute(:show, input, _audit), do: SkillRevisions.show(input)
+  defp execute(operation, input, audit), do: SkillRevisions.label(operation, input, audit)
+end

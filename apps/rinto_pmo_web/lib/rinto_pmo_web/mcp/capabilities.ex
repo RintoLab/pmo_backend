@@ -63,7 +63,8 @@ defmodule RintoPMOWeb.MCP.Capabilities do
         |> Enum.reject(&Map.has_key?(aliases, &1.name))
         |> entries(published_aliases),
       resources: entries(server.resources, %{}),
-      resource_templates: entries(server.resource_templates, %{})
+      resource_templates: entries(server.resource_templates, %{}),
+      prompts: entries(server.prompts, %{})
     }
   end
 
@@ -116,10 +117,12 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   defp protocol_key(_component), do: nil
 
   defp kind(%Tool{}), do: "tool"
+  defp kind(%Prompt{}), do: "prompt"
   defp kind(%Resource{}), do: "resource"
   defp kind(%ResourceTemplate{}), do: "resource_template"
 
   defp display_name(%Tool{name: name}), do: name
+  defp display_name(%Prompt{name: name}), do: name
   defp display_name(%Resource{} = resource), do: resource.name || resource.uri
   defp display_name(%ResourceTemplate{} = template), do: template.name || template.uri_template
 end

@@ -35,6 +35,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     skill_label_list skill_label_bind skill_label_unbind
     fact_label_list fact_label_bind fact_label_unbind
     skill_submit skill_update skill_confirm skill_review_source skill_list skill_show
+    skill-create skill-list skill-show skill-bind_label skill-unbind_label
     fact_register fact_list fact_show fact_search fact_skill_read fact_propose_correction
     fact_confirm fact_archive fact_retry_embedding
     fact-list fact-show fact-list_candidates fact-register fact-propose_correction

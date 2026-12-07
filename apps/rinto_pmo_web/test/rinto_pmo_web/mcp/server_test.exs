@@ -149,11 +149,13 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert %{"result" => %{"prompts" => prompts}} =
                conn |> mcp_request(path, "prompts/list") |> json_response(200)
 
-      habit_id = UUIDv7.generate()
+      sources =
+        JSON.encode!([%{source_id: UUIDv7.generate(), source_revision_id: UUIDv7.generate()}])
 
-      for {name, arg, value, instruction} <- [
-            {"review_habit_candidates", "source", "RINTO-91 comment", "registered_via.source"},
-            {"prepare_skill", "habit_ids", habit_id, "未覆盖"}
+      for {name, arg, value, instruction, boundary} <- [
+            {"review_habit_candidates", "source", "RINTO-91 comment", "registered_via.source",
+             "不确认"},
+            {"prepare_skill", "sources", sources, "不能以当前版或其他版代替", "不自动保存"}
           ] do
         assert %{"arguments" => [%{"name" => ^arg, "required" => true}]} =
                  Enum.find(prompts, &(&1["name"] == name))
@@ -169,7 +171,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert %{"role" => "user", "content" => %{"type" => "text", "text" => text}} = message
         assert text =~ value
         assert text =~ instruction
-        assert text =~ "不确认"
+        assert text =~ boundary
       end
 
       assert {:ok, guide} =
@@ -201,7 +203,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       for params <- [
             params,
             %{params | "arguments" => %{}},
-            %{"name" => "prepare_skill", "arguments" => %{"habit_ids" => "not-a-uuid"}}
+            %{"name" => "prepare_skill", "arguments" => %{"sources" => "not-json"}}
           ] do
         assert %{"error" => %{"code" => -32_602}} =
                  conn |> mcp_request(path, "prompts/get", params) |> json_response(200)

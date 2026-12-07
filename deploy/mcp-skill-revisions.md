@@ -1,0 +1,21 @@
+# RINTO-147 · MCP Skill 修订
+
+依据：RINTO-147 描述修订 4、获批方案评论 `01a24ec0-2159-72cf-b56c-b9ad8865961f`。
+
+| MCP 能力 | 显式授权键 | 行为 |
+|---|---|---|
+| `skill-create` | `tool:skill-create` | 必传 `name`、`summary`、`body`，可传 `sources`（默认空数组）；成功返回稳定 `id`、本版 `revision_id` 与 `content_seq`。不传 `skill_id` 和 `base_revision_id` 新建，允许同名甚至同正文。改版必须同时传两者，旧基准返回 `skill_revision_conflict` 和当前修订 ID。 |
+| `skill-show` | `tool:skill-show` | 传稳定 `id`；默认返回当前正文、标签、来源；`include_revisions: true` 另列已保存的各版正文与各版来源，新到旧。 |
+| `skill-list` | `tool:skill-list` | 每条 Skill 只投影当前版 ID、序号、名称和摘要，不读出正文。可传非空 `label_ids`，重复 ID 按一个算；`label_match` 默认 `all`，也可选 `any`。 |
+| `skill-bind_label` / `skill-unbind_label` | `tool:skill-bind_label` / `tool:skill-unbind_label` | 传稳定 `id` 和 `label_id`。只改现有标签绑定，重复调用成功，不产生新修订。 |
+| Prompt `prepare_skill` | `prompt:prepare_skill` | `sources` 是 MCP 字符串参数，内容为非空 JSON 引用数组。只返回起草消息，不查库、不保存、不打标；无法核对指定修订须标明缺失，不用最新版代替。 |
+
+写入来源格式为 `{"source_id":"<条目 UUID>","source_revision_id":"<修订 UUID>"}`。详情从条目读取 `type`（`fact` 或 `habit`）；不会返回来源正文。来源修订必须属于该条目；错误时不保留 Skill、修订、来源或当前指针的部分更新。指针在 Skill 行锁下检查、更新。写入沿用旧创建入口的身份条件（已授权且有效的 Multica agent）。新建和改版均直接生效，不发送审批卡。名称、摘要、正文使用非空 UTF-8，分别最多 512、2048、8192 字节。
+
+Prompt 授权通过现有凭据目录/API 单独签发；没有工具或来源读取的附带权限。旧下划线工具、Skill review、Habit 工具与 Habit review Prompt 继续隐藏，不映射旧授权。其余已发布能力及授权不变。
+
+## 数据迁移
+
+`20261207043407_add_skill_revisions.exs` 只把已审批旧 Skill **仍保存的正文**复制为当前修订，保留原 ID、原代次及既有标签。旧系统没有摘要，迁移后显示 `null`；不从正文猜摘要，也不造遗失的旧版。旧 Habit 来源只有在原代次恰好对应仍可核实的已确认修订时才建立新关联；不匹配的声明原样留在旧表，不拿最新修订补齐。旧待审行和历史收据保留，不进入新 MCP 列表，也不因迁移转正。旧 Habit 覆盖是旧业务语义，版本来源引用不代表覆盖确认。旧管理读接口仍可查看旧记录并投影有效的当前正文。
+
+验证迁移时，在空的隔离数据库迁至 `20261206143648`，执行 `test_support/skill_revisions_migration.before.sql`；再迁至最新并执行 `test_support/skill_revisions_migration.after.sql`（`psql -v ON_ERROR_STOP=1`）。迁移拒绝直接降级以免丢失版本：需隐藏能力时撤回发布条目，不丢弃修订数据。无部署批准，不运行真实库迁移。

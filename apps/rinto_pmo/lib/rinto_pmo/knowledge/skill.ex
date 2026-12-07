@@ -5,6 +5,7 @@ defmodule RintoPMO.Knowledge.Skill do
   alias RintoPMO.Knowledge.Fact
 
   schema "skill_records" do
+    field :current_revision_id, UUIDv7
     field :name, :string
     field :actor_id, UUIDv7
     field :content_seq, :integer, default: 1
