@@ -2160,15 +2160,16 @@ paths:
       description: Requires the existing human REST Bearer token; no source IP allowlist is required.
       responses:
         "200":
-          description: Catalog of published capabilities; tools, resources and resource templates are currently empty arrays
+          description: Catalog of published capabilities by MCP component family
           content:
             application/json:
               schema:
                 type: object
-                required: [actors, tools, resources, resource_templates]
+                required: [actors, tools, prompts, resources, resource_templates]
                 properties:
                   actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
                   tools: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
+                  prompts: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
                   resources: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
                   resource_templates: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -2215,7 +2216,7 @@ paths:
                   type: array
                   uniqueItems: true
                   items: {type: string}
-                  description: Canonical keys from the published catalog, never an alias or wildcard. Only the empty array is accepted while publication is paused.
+                  description: Canonical keys from the published catalog, never an alias or wildcard. An empty array grants no business capabilities.
       responses:
         "201":
           description: A one-time secret; never returned by another request
@@ -6436,7 +6437,7 @@ components:
       required: [key, kind, name, description, aliases]
       properties:
         key: {type: string}
-        kind: {type: string, enum: [tool, resource, resource_template]}
+        kind: {type: string, enum: [tool, prompt, resource, resource_template]}
         name: {type: string}
         description: {type: string}
         aliases: {type: array, items: {type: string}}

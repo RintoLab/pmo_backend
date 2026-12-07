@@ -2,7 +2,7 @@
 
 ## 当前行为
 
-`/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。RINTO-132 全隐藏后，当前主分支已恢复 [Fact v2 九项工具](mcp-fact-v2.md)与 RINTO-159 的三项标签目录工具，每项需要同名的显式 grant；资源、模板、Prompt 和其他工具仍不可发现或调用。知道旧名称或 URI（包括缓存的定义）也不能执行。空目录不代表 token 失效；不要自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
+`/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。RINTO-132 全隐藏后，当前主分支已恢复 [Fact v2 九项工具](mcp-fact-v2.md)与 RINTO-159 的三项标签目录工具，每项需要同名的显式 grant；只发布本手册列出的增量，未放回的资源、模板、Prompt 和工具仍不可发现或调用。知道旧名称或 URI（包括缓存的定义）也不能执行。空目录不代表 token 失效；不要自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
 
 凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布的能力键，拒绝旧键。既有凭据及存储授权原样保留，历史范围不会自动映射到新键。
 
@@ -13,6 +13,10 @@
 ## RINTO-141 资源引用
 
 仅发布 `reference-resolve`，使用显式同名授权 `tool:reference-resolve`。旧 `reference_resolve` 不注册为别名，旧授权不映射；`reference_read` 保留实现但继续隐藏，不新增 `reference-read`。解析只返回标识、标题和链接，不返回正文。目标详情工具须在同一 MCP 服务发布且获当前 token 授权；当前需求与草稿本详情仍隐藏，历史详情 grant 不会使引用解析绕过发布限制。详见 [稳定引用接口](stable-references.md)。
+
+## RINTO-143 计划分析（试行）
+
+新增 `planning-estimate_requirement`（Prompt，指南 v1）和 `planning-calibration`（只读 Tool）。两个精确授权键分别为 `prompt:planning-estimate_requirement`、`tool:planning-calibration`，互不包含。现有工具及 grant 不变；旧 `schedule`、`history`、`calibration`、原 guidance Prompt 和需求写工具仍隐藏。接口、样例与 C 依赖见 [估算与校准试行契约](mcp-planning.md)。
 
 ## RINTO-135 附件候选（尚未放行合并）
 
@@ -27,8 +31,8 @@ PR #51 保留 Fact v2 九项、标签目录三项及原授权，候选增量仅�
 
 ## 逐 scope 恢复流程
 
-1. 在对应工单核对业务语义、既有作用域与风险；选定允许公开的**确切协议身份**，才在 `server.ex` 的 `@published` 加入 `tool:<name>`、`resource:<uri>` 或 `resource_template:<uri_template>`。放回规范工具不自动放回别名；如批准别名，与其规范工具一并发布，仍使用同一原授权 key。仅更换协议名时，可显式映射经批准保留的旧 grant，但不发布旧协议名。发布目录来自筛选后的注册表。
-2. 放回不是授权。RPC 只向已发布且受当前 token 逐项授权的组件分发。已撤销、不可用的 actor 或原未授予该 action 的 token 不会获权；已空授权签发的 token 不会自动升权。两个历史 guidance Prompt 也不再有“只要认证即可取”的旁路；若恢复，需先批准 `prompt:<name>` 的授权和签发契约（本单不增加 Prompt 签发入口）。恢复 `guide` 或提示内容前，先核查它是否引用仍隐藏的行为；不要直接把旧指南摘要放回握手。
+1. 在对应工单核对业务语义、既有作用域与风险；选定允许公开的**确切协议身份**，才在 `server.ex` 的 `@published` 加入 `tool:<name>`、`prompt:<name>`、`resource:<uri>` 或 `resource_template:<uri_template>`。放回规范工具不自动放回别名；如批准别名，与其规范工具一并发布，仍使用同一原授权 key。仅更换协议名时，可显式映射经批准保留的旧 grant，但不发布旧协议名。发布目录来自筛选后的注册表。
+2. 放回不是授权。RPC 只向已发布且受当前 token 逐项授权的组件分发。已撤销、不可用的 actor 或原未授予该 action 的 token 不会获权；已空授权签发的 token 不会自动升权。两个历史 guidance Prompt 也不再有“只要认证即可取”的旁路；若恢复，仍须另行批准发布；现有 Prompt 签发目录只列已发布的 Prompt。恢复 `guide` 或提示内容前，先核查它是否引用仍隐藏的行为；不要直接把旧指南摘要放回握手。
 3. 在隔离环境对同一 scope 分别测已授权、未授权和已撤销的凭据，包括直接旧名调用、URI 读取和业务不变量；重新启动服务后用新会话重新发现，通过审批再上线。
 
 如某一 scope 的恢复需要回退，撤回对应发布条目并重新启动所有实例，客户端重新连线；不修改授权记录，不下迁移。若要回退整次暂停并恢复本次以前的对外可见性，需 Kenton 明确批准（包括旧 guidance Prompt 行为），再回退本变更并重新启动所有实例；不要回退 RINTO-90 的逐请求认证或撤销记录，也不要在只想保持全隐藏时回退到旧全量注册版本。

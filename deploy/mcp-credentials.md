@@ -10,14 +10,14 @@
 
 | 方法 | 路径（相对前缀） | 请求 | 成功 |
 |---|---|---|---|
-| GET | `/catalog` | 无 | `200 {actors, tools, resources, resource_templates}` |
+| GET | `/catalog` | 无 | `200 {actors, tools, prompts, resources, resource_templates}` |
 | GET | `/` | 无 | `200 {tokens: Credential[]}`，新到旧，含撤销记录 |
 | POST | `/` | `{actor_id: string, capability_keys: string[]}` | `201 {credential: Credential, token: string}`；唯一返回明文的操作 |
 | PATCH | `/{id}` | `{capability_keys: string[]}` | `200 {credential: Credential}`；按公开 ID 替换整组权限，不传或返回 secret |
 | DELETE | `/{id}` | 无 | `204`；原生公开 ID，不传 secret；撤销后不可恢复 |
 
 - `actors`：`{id, name, kind: "human" | "agent"}[]`，只列启用且未归档的本人和 Multica agent，排除无来源的历史记录。A1 替换原 `agents` 字段，前后端同步升级。两类归属使用同一个签发表单，不改变 `actor_id`。
-- `tools`、`resources`、`resource_templates`：`{key, kind, name, description, aliases: string[]}[]`；`kind` 是 `tool`、`resource` 或 `resource_template`。协议别名不能作为签发或编辑输入。两个资源数组当前为空；不是项目、文档或需求目录。将来真实注册的键分别为 `resource:<uri>`、`resource_template:<uri_template>`。
+- `tools`、`prompts`、`resources`、`resource_templates`：`{key, kind, name, description, aliases: string[]}[]`；`kind` 分别是 `tool`、`prompt`、`resource`、`resource_template`。Prompt 使用独立的 `prompt:<name>` 键，可随其他键一起签发或全量替换，不隐含工具权限。协议别名不能作为签发或编辑输入。两个资源数组当前为空；不是项目、文档或需求目录。将来真实注册的键分别为 `resource:<uri>`、`resource_template:<uri_template>`。
 - `Credential`：`{id, actor: {id,name}, capability_keys: string[], status, issued_at, revoked_at}`。`status` 为 `active | actor_unavailable | revoked`；时间为 ISO 8601 UTC，未撤销时 `revoked_at` 为 `null`。公开 ID 不是凭据；没有明文详情或重显接口。
 - `capability_keys: []` 合法（无业务能力）；缺字段、额外字段（含自带 `token`）、未知键、别名、通配符、重复键都拒绝，不部分写入。撤销前用清单中的 ID、actor 和范围二次确认。签发不要自动重试；若 201 丢失，刷新清单识别记录，撤销后重签。
 - RINTO-162：仅 `active` 的凭据可编辑。PATCH 是全量替换而非增量合并；历史范围里已不在目录中的键不能随新范围提交。保存不会更换 actor、签发时间或密钥，也不影响同一 actor 的其他凭据。提交成功后，原 token 的下一次 MCP 请求按新范围鉴权；不影响已开始的请求。若保存结果不明，先刷新清单确认。
