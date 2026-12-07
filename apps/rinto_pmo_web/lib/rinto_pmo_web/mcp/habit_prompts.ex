@@ -1,26 +1,17 @@
 defmodule RintoPMOWeb.MCP.HabitPrompts do
-  @moduledoc "Read-only MCP templates for habit review and published skill preparation."
+  @moduledoc "Retained MCP template for habit review."
 
   alias FastestMCP.Error
   alias RintoPMO.Knowledge.Input
 
   @review "review_habit_candidates"
-  @prepare "prepare_skill"
-
-  @doc "Identifies the historical RINTO-91 guidance templates; not an authorization rule."
-  def guidance?(name), do: name in [@review, @prepare]
 
   def register(server) do
-    server
-    |> FastestMCP.add_prompt(@review, &review/1,
+    FastestMCP.add_prompt(server, @review, &review/1,
       description: "Review a retrospective source for evidenced, non-duplicate habit candidates.",
       arguments: [
         {"source", "Stable reference to the retrospective issue, comment or document.", true}
       ]
-    )
-    |> FastestMCP.add_prompt(@prepare, &prepare/1,
-      description: "Draft a skill from selected habit IDs; do not publish it.",
-      arguments: [{"habit_ids", "Comma-separated UUIDs of the candidate habits.", true}]
     )
   end
 
@@ -47,35 +38,6 @@ defmodule RintoPMOWeb.MCP.HabitPrompts do
     如有建议标签，只从 label_list 中挑选已有标签，列出 UUID 和理由。
 
     仅提交复盘清单给人选择。本次不调用写入工具，不登记、不打标、不确认。
-    """
-  end
-
-  defp prepare(%{"habit_ids" => input} = args)
-       when map_size(args) == 1 and is_binary(input) do
-    ids = input |> String.split(",") |> Enum.map(&String.trim/1)
-
-    case Input.parse(%{ids: ids}, ids: :ids) do
-      {:ok, %{ids: ids}} -> prepare_message(ids)
-      _ -> invalid("habit_ids must contain one or more comma-separated UUIDs")
-    end
-  end
-
-  defp prepare(_args), do: invalid("supply only habit_ids as a comma-separated string")
-
-  defp prepare_message(ids) do
-    """
-    候选 habit IDs：#{JSON.encode!(ids)}
-
-    逐条用 habit_show 读取正文、参考、content_seq、确认和归档状态。缺失或不可读取就单列，不猜测。
-    用 skill_list / skill_show 核对已有正式 skill、成品及来源；查看这些 habit 的
-    habit_label_list 和 label_list 供分类参考。标签相同不是来源或覆盖的证据。
-
-    输出：技能草稿（适用前提、操作步骤及限制）；逐 ID 和代次的覆盖表（完全覆盖、
-    部分覆盖、未覆盖或无法核实，注明草稿条款和依据）；与已有 habit 或正式 skill
-    的重叠和冲突及待人工决定项；建议沿用的现有标签 UUID 和理由。
-    未确认条目标为待人工核对，不当成生效规则。标签不自动继承、创建或绑定。
-
-    只准备草稿，不写入、不确认、不发布、不登记成品、不归档。
     """
   end
 
