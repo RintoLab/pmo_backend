@@ -4,7 +4,17 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
   alias FastestMCP.Tools.Result
   alias RintoPMO.References.Web
   alias RintoPMO.{Requirements, Utils}
-  alias RintoPMOWeb.MCP.{DocumentEditTools, DocumentTools, Reply, Schema, Tool, WorksetTools}
+
+  alias RintoPMOWeb.MCP.{
+    Capabilities,
+    DocumentEditTools,
+    DocumentTools,
+    Reply,
+    Schema,
+    Tool,
+    WorksetTools
+  }
+
   alias RintoPMOWeb.V1.{DocumentJSON, RequirementJSON}
 
   @readers %{
@@ -29,9 +39,10 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
       )
 
     Tool.register(server, [
-      Tool.new("reference_resolve", &__MODULE__.resolve/2,
+      Tool.new("reference-resolve", &__MODULE__.resolve/2,
         description:
-          "Resolve a PMO resource and get its canonical URI and titled stable web link.",
+          "Resolve a PMO reference to a canonical URI and titled web link, not its body. " <>
+            "Requires access to the corresponding detail tool.",
         input_schema: schema,
         annotations: Tool.read_only()
       ),
@@ -62,7 +73,7 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
   end
 
   defp authorize(type, ctx) do
-    if ("tool:" <> Map.fetch!(@readers, type)) in ctx.capabilities,
+    if Capabilities.tool_available?(ctx, Map.fetch!(@readers, type)),
       do: :ok,
       else: {:error, :reference_read_forbidden}
   end

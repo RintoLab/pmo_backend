@@ -23,12 +23,22 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
   @doc "Filters already-published business components by the current credential grant."
   def filter(component, %{context: context}, aliases) do
-    with key when is_binary(key) <- grant_key(component, aliases),
-         true <- key in context.capabilities do
-      component
-    else
-      _hidden -> nil
-    end
+    if granted?(component, context, aliases), do: component
+  end
+
+  @doc "Checks a dependent tool in the current runtime registry using the caller's grants."
+  @spec tool_available?(FastestMCP.Context.t(), String.t()) :: boolean()
+  def tool_available?(%{server: %{tools: tools}} = context, name) do
+    aliases = ReviewTools.aliases()
+
+    Enum.any?(tools, fn tool ->
+      tool.name == name and visible?(tool) and granted?(tool, context, aliases)
+    end)
+  end
+
+  defp granted?(component, context, aliases) do
+    key = grant_key(component, aliases)
+    is_binary(key) and key in context.capabilities
   end
 
   @doc "Do not advertise component families the credential cannot use."
