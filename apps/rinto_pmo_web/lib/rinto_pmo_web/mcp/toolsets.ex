@@ -18,6 +18,9 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     attachment-prepare_upload attachment-get_download_url
     project_list project_show
     requirement_list requirement_show bind_requirement_issue requirement_tracking requirement_status_log
+    draft_book-list draft_book-create draft_book-update draft_book-archive draft_book-restore
+    draft_book-document_create draft_book-document_update
+    draft_book-prototype_create draft_book-prototype_append_files
     workset_list workset_show workset_create workset_update workset_archive workset_restore
     workset_document_list workset_document_show workset_document_create workset_document_update
     workset_document_revisions workset_document_revision

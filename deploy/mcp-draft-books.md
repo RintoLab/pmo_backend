@@ -1,68 +1,33 @@
-# Draft books and Sketchbook via MCP
+# Draft books via MCP (RINTO-138)
 
-**Draft Book** (草稿本) is the UI name for a workset. **Sketchbook** (画本) is the preview in a draft book document's reading view, not a separate entity. The RINTO-108 design and RINTO-110 frontend implementation store each named prototype as a closed, top-level `html` fence in the document's Markdown. Two designs A/B in one document can both be present in **one** saved document version. A saved revision is a snapshot of the **entire** document, not a design entry.
+A **draft book** is the UI name for a workset. It owns Markdown documents and independent static web prototypes. Markdown revisions cover the whole document, including any inline Sketchbook HTML fences. A standalone prototype has its own ID, entry path and files; it is not a document or a revision.
 
-## Existing tools, in UI terms
+## Published tools and grants
 
-| Draft book action | MCP tool | Key input/result |
+Connect to `/mcp` with a [scoped MCP credential](mcp-credentials.md). Each row has its own grant, used for discovery and direct calls. Parent and child IDs are UUIDs; a document or prototype must belong to the specified book.
+
+| Tool | Exact grant | Inputs and success result |
 | --- | --- | --- |
-| Find a draft book | `workset_list` | `q` matches title or description literally; returns `worksets` with `id` and `meta`. Defaults to `status: "open"` and `archived: false` independently. Use `status: "all"` for open and completed, and a separate `archived: true` search for archived books. |
-| Inspect a book | `workset_show` | `workset_id`; book details and `documents` directory, without bodies. |
-| Create a book | `workset_create` | `title`; optional `description`, `meta`, `status`; result `id` is the `workset_id`. No project or topic required. |
-| Edit book details / finish / reopen | `workset_update` | `workset_id`; `status: "completed"` does not make the book read-only. Supplying `meta` replaces it; omission preserves it, `null` clears it. |
-| Archive / restore a book | `workset_archive`, `workset_restore` | `workset_id`; archived books remain readable but need restoring before edits. |
-| Find a document | `workset_document_list` | `workset_id`, optional literal `q` over titles and Markdown; returns `documents` without bodies. |
-| Read current source | `workset_document_show` | `workset_id`, `document_id`; returns the whole `markdown` and current `version`. |
-| Save a new document | `workset_document_create` | `workset_id`, `title`, `markdown` (optional); returns `id` (the `document_id`) and `version` (starts at 1). Saves directly, without a proposal. |
-| Update designs or prose | `workset_document_update` | `workset_id`, `document_id`, `base_version`; optional `title` and/or replacement `markdown`. Omission preserves a field; empty Markdown clears the body. |
-| Find saved revisions | `workset_document_revisions` | `workset_id`, `document_id`; returns `revisions` newest first, with `version` and `id`, no bodies. |
-| Read historical source | `workset_document_revision` | Same IDs plus `revision_id` (the revision's `id`, **not** its `version`); returns the snapshot including Markdown. |
+| `draft_book-list` | `tool:workset_list` | Optional `q` matches title/description literally; `status` defaults to `open` (`completed` and `all` are also valid); separately, `archived` defaults to `false`. Returns `draft_books` with `id`, `title`, `description`, `status`, `archived_at` and `meta`. |
+| `draft_book-create` | `tool:workset_create` | Required `title`, optional `description`, `status` and `meta`. Defaults to open and not archived; no project is required. Returns a book summary. |
+| `draft_book-update` | `tool:workset_update` | `draft_book_id` and the `title`, `description`, `status` and/or `meta` to change. Omitted fields are kept; `meta` is a whole JSON value replacement, and `null` clears it. Returns a book summary. |
+| `draft_book-archive` | `tool:workset_archive` | `draft_book_id`; returns `id` and `archived_at`. |
+| `draft_book-restore` | `tool:workset_restore` | `draft_book_id`; returns `id` and a cleared `archived_at`. |
+| `draft_book-document_create` | `tool:workset_document_create` | `draft_book_id`, `title`, optional `markdown`; saves directly without a formal document or proposal. Returns `id` and `version: 1`. |
+| `draft_book-document_update` | `tool:workset_document_update` | `draft_book_id`, `document_id`, `base_version`, and optional `title` and/or whole `markdown`. Omission keeps a field; empty Markdown clears the body. Returns `id` and current `version`. |
+| `draft_book-prototype_create` | `tool:draft_book-prototype_create` | `draft_book_id`, `title`, `entry_path`, `files`; returns `prototype_id`, `entry_path`, `ready` and `file_count`. |
+| `draft_book-prototype_append_files` | `tool:draft_book-prototype_append_files` | `draft_book_id`, `prototype_id`, `files`; returns the same summary for that prototype. |
 
-Connect to `/mcp` with a [scoped MCP credential](mcp-credentials.md) issued for the caller and granted the required `tool:workset_…` keys. Check availability with `tools/list`; a server registering a tool does not grant access to it. Do not use or share the PMO web Bearer for MCP. The examples below are tool names and argument objects, not HTTP API routes.
+Completion does not lock a book. Archiving prevents edits to the book, documents and prototypes while preserving them, their history and the completion status. Restore to continue editing.
 
-### Compatibility and limits
+Use the version from a known copy of the document, such as the result of the last write in the same workflow. A stale `base_version` returns `stale_review_document` without changing the document or its history. Reconcile against the current body through the existing PMO UI before retrying; do not guess or just increment a stale version. Book details, the document directory, bodies and revision IDs are not released via MCP; later `resources/read` support is separate.
 
-- Keep `workset_*`, `workset_id`, `/api/v1/worksets`, `/worksets` unchanged for operational clients. RINTO-127 replaces the internal citation with `rinto://draft_book/<id>` and publishes the book's stable `/r/draft_book/<id>` URL. New clients use these names. Existing `review_*` tools (same suffix for each row above) and `/api/v1/reviews` still reach the same data. The legacy MCP aliases use `review_id` for the parent ID and `reviews` for the list wrapper. Grants remain canonical (`tool:workset_list`, not `tool:review_list`). Legacy error codes such as `stale_review_document` remain unchanged. No migration or reissue is needed for the terminology change.
-- There is no per-design ID, list, patch or history tool. Read the document and locate the named blocks in the Markdown. Use distinct fence titles within a document so a reviewer can identify each design; these titles are labels, not keys. Writing a document does not validate the fences, execute an example or report preview status. There is no MCP preview link generator or preview runner; don't add a second API that stores or executes the same content.
-- Use self-contained HTML with inline CSS/JS, and `data:` for images. No CDN, API, external fonts or relative assets. Opening a document does not run a prototype: a person must select a design. Switching or closing discards the running instance; interactions do not write back. Plain Markdown, the editor's preview and revision history remain static. If the isolated preview origin is missing or invalid, the design buttons are disabled; do not try to run the code on the PMO origin. The frontend's `deploy/sketchbook/README.md` describes setup and sandbox limits.
+## Independent prototypes
 
-## Worked example: one document, two named designs
+Pass a non-empty `files` array of objects with a relative `path` and `content_base64` (standard Base64 of the original bytes). The `.html` or `.htm` entry can be missing at creation; `ready` becomes true only once the entry exists. Appends cannot change the entry path or replace files. If one member is invalid or causes a duplicate, file/directory conflict or size violation, the entire batch is rejected. For example, a batch with an existing `index.html` and a new `logo.png` writes neither. Existing [path and decoded-size constraints](workset-prototypes.md) apply (2 MiB per file, 5 MiB and 200 files per prototype).
 
-1. Call `workset_list` with `{"q":"Workspace prototype","status":"all"}`. Compare candidates' `meta` (e.g. repo, branch and purpose); don't assume titles are unique. If several match, ask which to use. If no suitable book exists and a new one is intended, call `workset_create` with `{"title":"Workspace prototype","description":"Checklist and board design review","meta":{"purpose":"Compare A and B"}}`. Keep the selected/created book's `id` as `BOOK`.
-2. Call `workset_show` with `{"workset_id":"BOOK"}` to see what is already saved. For a new draft, call `workset_document_create` with `{"workset_id":"BOOK","title":"Today's workspace","markdown":"<the full Markdown below>"}`. Substitute the real UUID and pass the Markdown as one string with real newlines (use your client's JSON encoder). Keep the result's `id` as `DOC`.
+The existing PMO web panel can preview a ready prototype when its separate preview origin is configured. MCP does not issue preview credentials. No replacement, deletion, new popup or new preview API is introduced.
 
-````markdown
-# Today's workspace
-Compare the checklist with the board.
+## Publication delta
 
-```html title="A · Checklist"
-<label><input id="review" type="checkbox"> Review copy</label>
-<p>Done: <output id="count">0</output></p>
-<script>
-  const review = document.getElementById('review');
-  review.onchange = () => { document.getElementById('count').value = review.checked ? '1' : '0'; };
-</script>
-```
-
-```html title="B · Board"
-<style>main { display: flex; gap: 2rem; }</style>
-<main>
-  <section><h2>To do</h2><button id="card">Review copy</button></section>
-  <section id="done"><h2>Done</h2></section>
-</main>
-<script>
-  const card = document.getElementById('card');
-  card.onclick = () => document.getElementById('done').append(card);
-</script>
-```
-````
-
-3. Call `workset_document_show` with `{"workset_id":"BOOK","document_id":"DOC"}`. Keep both the returned `markdown` and `version`. Edit just the text of A in your copy, retaining B and the prose, then call `workset_document_update` with `{"workset_id":"BOOK","document_id":"DOC","base_version":1,"markdown":"<the entire edited Markdown>"}`. Use `1` only if that is the version just read. On `stale_review_document` (the underlying conflict is 409), reread and reconcile with the concurrent changes before attempting another write. Don't just substitute a newer version number into the original write.
-4. Call `workset_document_revisions` with `{"workset_id":"BOOK","document_id":"DOC"}`. Take the row with `version: 1` and pass its `id` in `workset_document_revision` with `{"workset_id":"BOOK","document_id":"DOC","revision_id":"REV"}` to read the original A **and** B. To restore that source as the current document, explicitly save the snapshot Markdown against the latest version; this creates a new revision rather than changing history.
-5. Give the reviewer `[Today's workspace](https://<PMO-frontend>/worksets/BOOK/documents/DOC)` with the actual frontend address and UUIDs, the current document version and the names of the designs. This URL opens the **current** reading view, not a pinned version or a preselected design. In PMO references that understand `rinto://`, `[Workspace prototype](rinto://draft_book/BOOK)` opens the book directory instead. Neither link grants access. Example handoff: “Open Today's workspace (saved v2), click A · Checklist and tick the box (0→1). Then click B · Board and click its card (moves to Done). Click A again (back to 0).”
-
-## Repeat the end-to-end check in a disposable instance
-
-1. Use the backend's [isolated dev pairing](dev/README.md) and the frontend's `deploy/sketchbook/README.md` for the PMO frontend and its separate local preview origin. Use the RINTO-110 implementation or later. Issue a test MCP token for the workset tools above, distinct from the token used by the web frontend, and connect the MCP client to the disposable backend's `/mcp`.
-2. Write through MCP as in steps 1–3, not by pasting the draft into the browser. You can use the RINTO-108 acceptance draft from frontend `scripts/fixtures/workset-preview-demo.md` instead (A · 清单视图, B · 看板视图); it exercises the same behaviors. Read back the exact source and verify both the current version and the original revision. Resend a stale update and check that it is refused and does not change the current source.
-3. Open the handed-off document URL with an authorized browser. Verify A's action, B's action and A's reset as above, in the same URL. Close and verify the preview disappears. Without the preview origin, verify that designs are disabled instead of running on the main site. Remove the disposable instance after testing; do not write a test draft in production.
+Seven existing operations return under new protocol names, reusing the seven exact stored grant keys above. All 12 `workset_*` and all 12 `review_*` protocol names remain hidden and uncallable on `/mcp`, including for credentials holding the old grants. The five omitted read operations (book detail, document list/detail, revision list/detail) are not republished under new names. The two prototype tools are new MCP entry points over existing storage and require separate new grants. No other scope, prompt, resource or resource template is added, and no token or data migration is required.

@@ -4,7 +4,7 @@
 
 `/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。RINTO-132 全隐藏后，当前主分支已恢复 [Fact v2 九项工具](mcp-fact-v2.md)与 RINTO-159 的三项标签目录工具，每项需要同名的显式 grant；后续放行见下文。未放行的资源、模板、Prompt 和工具仍不可发现或调用。知道旧名称或 URI（包括缓存的定义）也不能执行。空目录不代表 token 失效；不要自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
 
-凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布的能力键，拒绝旧键。既有凭据及存储授权原样保留，历史范围不会自动映射到新键。
+凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布能力对应的授权键。未被显式保留的历史键不可签发；既有凭据及存储授权原样保留，历史范围不会自动迁移到新键。
 
 ## RINTO-184 文档能力
 
@@ -13,6 +13,10 @@
 ## RINTO-141 资源引用
 
 仅发布 `reference-resolve`，使用显式同名授权 `tool:reference-resolve`。旧 `reference_resolve` 不注册为别名，旧授权不映射；`reference_read` 保留实现但继续隐藏，不新增 `reference-read`。解析只返回标识、标题和链接，不返回正文。目标详情工具须在同一 MCP 服务发布且获当前 token 授权；当前需求与草稿本详情仍隐藏，历史详情 grant 不会使引用解析绕过发布限制。详见 [稳定引用接口](stable-references.md)。
+
+## RINTO-138 草稿本
+
+只增加九个 [`draft_book-*` 工具](mcp-draft-books.md)：五个本级操作、两个文档写入和两个独立原型写入。七项既有行为沿用各自的 `tool:workset_*` 授权键；原型创建和追加分别使用新的同名授权键。新工具不暴露旧协议别名、目录、正文、修订或预览凭据；本组依然不发布 Resources、Resource Templates 或 Prompts。
 
 ## RINTO-147 技能修订
 

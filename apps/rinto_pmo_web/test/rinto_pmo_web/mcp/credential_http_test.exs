@@ -14,7 +14,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Projects,
     Repo,
     Requirements,
-    Tasks
+    Reviews,
+    Tasks,
+    WorksetPrototypes
   }
 
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
@@ -66,6 +68,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-reply_annotation reference-resolve skill-create skill-list
                            skill-show skill-bind_label skill-unbind_label planning-calibration)
                    ])
+  @draft_book_grants Enum.map(
+                       ~w(list create update archive restore document_create document_update),
+                       &{"draft_book-" <> &1, "tool:workset_" <> &1}
+                     ) ++
+                       Enum.map(
+                         ~w(draft_book-prototype_create draft_book-prototype_append_files),
+                         &{&1, "tool:" <> &1}
+                       )
+  @draft_book_names Enum.map(@draft_book_grants, &elem(&1, 0))
+  @all_published_names Enum.sort(@published_names ++ @draft_book_names)
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
                         fact_retry_embedding fact_search fact_show fact_skill_read)
@@ -465,6 +477,289 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  test "each draft book grant publishes and authorizes only its own protocol name", %{base: base} do
+    agent = insert(:multica_agent)
+    {_, token} = seed_grant(agent, Enum.map(@draft_book_grants, &elem(&1, 1)))
+    assert names(mcp(base, token, "tools/list")) == Enum.sort(@draft_book_names)
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    for {allowed, grant} <- @draft_book_grants do
+      assert %{status: 201, body: %{"token" => single}} =
+               web(base, :post, @management, %{actor_id: agent.id, capability_keys: [grant]})
+
+      assert names(mcp(base, single, "tools/list")) == [allowed]
+
+      for other <- @draft_book_names -- [allowed] do
+        assert rejection(call(base, single, other)) == unavailable
+      end
+    end
+
+    suffixes = ~w(list create update archive restore show document_create document_update
+                  document_list document_show document_revisions document_revision)
+
+    for prefix <- ~w(workset_ review_), suffix <- suffixes do
+      assert rejection(call(base, token, prefix <> suffix)) == unavailable
+    end
+
+    for suffix <- ~w(show document_list document_show document_revisions document_revision
+                      prototype_update prototype_delete prototype_preview) do
+      assert rejection(draft_call(base, token, suffix, %{})) == unavailable
+    end
+
+    book = draft_book(base, token)
+    uri = "rinto://draft_book/#{book}"
+
+    assert %{body: %{"error" => %{"data" => %{"fastestmcp" => %{"code" => "not_found"}}}}} =
+             mcp(base, token, "resources/read", %{"uri" => uri})
+
+    {_, legacy} =
+      seed_grant(agent, Enum.map(suffixes, &("tool:workset_" <> &1)))
+
+    for name <- ~w(draft_book-prototype_create draft_book-prototype_append_files) do
+      assert rejection(call(base, legacy, name, prototype_args(book))) == unavailable
+    end
+
+    writes = Repo.aggregate(Review, :count)
+    {_, empty} = seed_grant(agent, [])
+
+    assert rejection(draft_call(base, empty, "create", %{title: "Empty grant set"})) ==
+             unavailable
+
+    {revoked_id, revoked} = seed_grant(agent, ["tool:workset_create"])
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> revoked_id)
+    assert %{status: 401} = draft_call(base, revoked, "create", %{title: "Revoked"})
+    assert %{status: 401} = draft_call(base, nil, "create", %{title: "Anonymous"})
+    assert Repo.aggregate(Review, :count) == writes
+  end
+
+  test "draft book list filters archive and completion independently and returns only summaries",
+       %{base: base} do
+    token = draft_book_token()
+
+    open =
+      draft_book(base, token, %{
+        title: "Active",
+        description: "Needle in description",
+        meta: %{old: 1}
+      })
+
+    completed = draft_book(base, token, %{title: "Needle complete", status: "completed"})
+    archived = draft_book(base, token, %{title: "Needle archived", status: "completed"})
+    draft_call(base, token, "archive", %{draft_book_id: archived}) |> value()
+
+    value(
+      draft_call(base, token, "document_create", %{draft_book_id: open, title: "Hidden directory"})
+    )
+
+    assert value(draft_call(base, token, "list", %{q: "needle"})) ==
+             %{
+               "draft_books" => [
+                 %{
+                   "id" => open,
+                   "title" => "Active",
+                   "description" => "Needle in description",
+                   "archived_at" => nil,
+                   "meta" => %{"old" => 1},
+                   "status" => "open"
+                 }
+               ]
+             }
+
+    assert %{"draft_books" => []} = value(draft_call(base, token, "list", %{archived: true}))
+
+    assert %{
+             "draft_books" => [
+               %{"id" => ^archived, "status" => "completed", "archived_at" => time}
+             ]
+           } =
+             value(draft_call(base, token, "list", %{archived: true, status: "all"}))
+
+    assert is_binary(time)
+
+    assert %{"draft_books" => [%{"id" => ^completed}]} =
+             value(draft_call(base, token, "list", %{status: "completed", q: "Needle"}))
+
+    assert %{"draft_books" => books} = value(draft_call(base, token, "list", %{status: "all"}))
+    assert MapSet.new(books, & &1["id"]) == MapSet.new([open, completed])
+
+    assert %{"meta" => %{"old" => 1}, "title" => "Renamed"} =
+             value(draft_call(base, token, "update", %{draft_book_id: open, title: "Renamed"}))
+
+    assert %{"meta" => %{"new" => 2}} =
+             value(draft_call(base, token, "update", %{draft_book_id: open, meta: %{new: 2}}))
+
+    assert %{"meta" => nil} =
+             value(draft_call(base, token, "update", %{draft_book_id: open, meta: nil}))
+  end
+
+  test "document writes return version only, reject stale writes and cannot cross books", %{
+    base: base
+  } do
+    token = draft_book_token()
+    book = draft_book(base, token)
+    other = draft_book(base, token)
+    create = %{draft_book_id: book, title: "First", markdown: "Initial **draft**"}
+    payload = value(draft_call(base, token, "document_create", create))
+    assert %{"id" => doc, "version" => 1} = payload
+    assert map_size(payload) == 2
+
+    args = %{draft_book_id: book, document_id: doc, base_version: 1, markdown: "New body"}
+
+    assert %{"id" => doc, "version" => 2} ==
+             value(draft_call(base, token, "document_update", args))
+
+    for {edit, error} <- [
+          {%{args | markdown: "Stale overwrite"}, "stale_review_document"},
+          {%{args | draft_book_id: other, base_version: 2}, "not_found"}
+        ] do
+      assert tool_error(draft_call(base, token, "document_update", edit)) =~ error
+    end
+
+    assert %{title: "First", markdown: "New body", version: 2} = Reviews.get_document!(book, doc)
+    assert [%{version: 2}, %{version: 1, id: initial}] = Reviews.list_revisions(book, doc)
+    assert Reviews.get_revision!(book, doc, initial).markdown == create.markdown
+    assert Repo.aggregate(RintoPMO.Documents.Document, :count) == 0
+
+    assert %{"id" => doc, "version" => 3} ==
+             value(
+               draft_call(base, token, "document_update", %{args | base_version: 2, markdown: ""})
+             )
+
+    assert %{markdown: "", title: "First"} = Reviews.get_document!(book, doc)
+  end
+
+  test "completed books remain editable; archive protects both kinds of content until restore",
+       %{base: base} do
+    token = draft_book_token()
+    book = draft_book(base, token, %{status: "completed"})
+    draft = %{draft_book_id: book, title: "Writable"}
+
+    assert %{"id" => doc, "version" => 1} =
+             value(draft_call(base, token, "document_create", draft))
+
+    files = prototype_args(book)
+
+    assert %{"prototype_id" => prototype} =
+             value(draft_call(base, token, "prototype_create", files))
+
+    edit = %{draft_book_id: book, document_id: doc, base_version: 1, title: "Edited"}
+    append = append_args(book, prototype, [file("index.html", "<p>Ready</p>")])
+
+    assert %{"id" => ^book, "archived_at" => timestamp} =
+             value(draft_call(base, token, "archive", %{draft_book_id: book}))
+
+    assert is_binary(timestamp)
+
+    for {action, args} <- [
+          {"update", %{draft_book_id: book, status: "open"}},
+          {"document_create", draft},
+          {"document_update", edit},
+          {"prototype_create", files},
+          {"prototype_append_files", append}
+        ] do
+      assert tool_error(draft_call(base, token, action, args)) =~ "review_archived"
+    end
+
+    assert %{status: :completed} = Reviews.get_review!(book)
+    assert [%{id: ^doc, title: "Writable", version: 1}] = Reviews.list_documents(book)
+    assert [%{version: 1}] = Reviews.list_revisions(book, doc)
+    assert [%{id: ^prototype, file_count: 1, ready: false}] = WorksetPrototypes.list(book)
+    assert {:ok, "body{}"} = WorksetPrototypes.fetch_asset(prototype, "style.css")
+
+    assert %{"id" => ^book, "archived_at" => nil} =
+             value(draft_call(base, token, "restore", %{draft_book_id: book}))
+
+    assert %{status: :completed} = Reviews.get_review!(book)
+    assert %{"version" => 2} = value(draft_call(base, token, "document_update", edit))
+    assert %{"ready" => true} = value(draft_call(base, token, "prototype_append_files", append))
+  end
+
+  test "prototype creation and append preserve bytes and reject invalid batches as a whole",
+       %{base: base} do
+    token = draft_book_token()
+    book = draft_book(base, token)
+    other = draft_book(base, token)
+
+    assert %{"prototype_id" => prototype} =
+             pending =
+             value(draft_call(base, token, "prototype_create", prototype_args(book)))
+
+    assert pending == %{
+             "prototype_id" => prototype,
+             "ready" => false,
+             "file_count" => 1,
+             "entry_path" => "index.html"
+           }
+
+    entry = ~s(<link rel="stylesheet" href="style.css"><p>Draft prototype</p>)
+    append = append_args(book, prototype, [file("index.html", entry)])
+
+    assert tool_error(
+             draft_call(base, token, "prototype_append_files", %{append | draft_book_id: other})
+           ) =~ "not_found"
+
+    assert value(draft_call(base, token, "prototype_append_files", append)) ==
+             %{pending | "ready" => true, "file_count" => 2}
+
+    asset = <<0, 128, 255>>
+
+    assert %{"file_count" => 3} =
+             value(
+               draft_call(
+                 base,
+                 token,
+                 "prototype_append_files",
+                 append_args(book, prototype, [file("assets/pixel.bin", asset)])
+               )
+             )
+
+    assert WorksetPrototypes.fetch_asset(prototype, "assets/pixel.bin") == {:ok, asset}
+
+    for {files, error} <- [
+          {[file("index.html", "replace")], "prototype_path_conflict"},
+          {[file("style.css/theme.css", "file/dir")], "prototype_path_conflict"},
+          {[file("a.css", "first"), file("a.css", "second")], "invalid_prototype_bundle"},
+          {[file("../outside.css", "")], "invalid_prototype_bundle"},
+          {[%{path: "bad.css", content_base64: "!invalid!"}], "invalid_prototype_bundle"},
+          {[file("big.css", :binary.copy("x", 2 * 1024 * 1024 + 1))], "prototype_too_large"}
+        ] do
+      args = append_args(book, prototype, [file("logo.png", <<1, 2>>) | files])
+      assert tool_error(draft_call(base, token, "prototype_append_files", args)) =~ error
+      assert WorksetPrototypes.fetch_asset(prototype, "logo.png") == {:error, :not_found}
+      assert WorksetPrototypes.fetch_asset(prototype, "index.html") == {:ok, entry}
+
+      assert %{ready: true, entry_path: "index.html", file_count: 3} =
+               WorksetPrototypes.get!(book, prototype)
+    end
+  end
+
+  defp draft_book_token do
+    {_, token} = seed_grant(insert(:multica_agent), Enum.map(@draft_book_grants, &elem(&1, 1)))
+    token
+  end
+
+  defp draft_book(base, token, attrs \\ %{}) do
+    %{"id" => book} =
+      value(draft_call(base, token, "create", Map.put_new(attrs, :title, "Draft book")))
+
+    book
+  end
+
+  defp draft_call(base, token, suffix, args), do: call(base, token, "draft_book-" <> suffix, args)
+
+  defp prototype_args(book),
+    do: %{
+      draft_book_id: book,
+      title: "UI prototype",
+      entry_path: "index.html",
+      files: [file("style.css", "body{}")]
+    }
+
+  defp append_args(book, prototype, files),
+    do: %{draft_book_id: book, prototype_id: prototype, files: files}
+
+  defp file(path, bytes), do: %{path: path, content_base64: Base.encode64(bytes)}
+
   test "only approved component identities are published", %{base: base} do
     assert %{
              tools: tools,
@@ -477,12 +772,22 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert [%{name: @estimate_prompt, version: "1"}, %{name: "prepare_skill"}] =
              Enum.sort_by(prompts, & &1.name)
 
-    assert Enum.sort(Enum.map(tools, & &1.name)) == @published_names
+    assert Enum.sort(Enum.map(tools, & &1.name)) == @all_published_names
 
     agent = insert(:multica_agent)
 
+    baseline_grants =
+      Enum.map(@published_names -- [@download, @prepare], &"tool:#{&1}") ++
+        [@prepare_grant, @download_grant, @prompt_grant, "prompt:prepare_skill"]
+
+    {_, baseline} = seed_grant(agent, baseline_grants)
+    {_, full} = seed_grant(agent, baseline_grants ++ Enum.map(@draft_book_grants, &elem(&1, 1)))
+
+    assert names(mcp(base, baseline, "tools/list")) == @published_names
+    assert names(mcp(base, full, "tools/list")) == @all_published_names
+
     grants =
-      ~w(tool:label_list tool:label_create tool:label_cleanup tool:guide tool:workset_create
+      ~w(tool:label_list tool:label_create tool:label_cleanup tool:guide tool:workset_show
          tool:project_list tool:reference_read tool:bind_requirement_issue tool:requirement_set_estimate
          tool:schedule tool:history tool:calibration prompt:review_habit_candidates) ++
         Enum.map(@legacy_fact_names, &"tool:#{&1}")
@@ -519,7 +824,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     before_writes = Repo.aggregate(Review, :count)
     unavailable = rejection(call(base, token, "unregistered_tool"))
 
-    for name <- @legacy_fact_names ++ @published_names do
+    for name <- @legacy_fact_names ++ @all_published_names do
       assert rejection(call(base, token, name)) == unavailable
     end
 
@@ -1203,7 +1508,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, token, "tools/list", %{}, opts)) == ["fact-list"]
 
     for hidden <-
-          (@published_names -- ["fact-list"]) ++
+          (@all_published_names -- ["fact-list"]) ++
             @legacy_fact_names ++
             ~w(project_list fact-request_exploration fact_request_exploration) do
       assert rejection(call(base, token, hidden)) == unavailable
@@ -1227,8 +1532,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_empty_id, empty_token} = seed_grant(a, [])
 
     assert names(mcp(base, a_token, "tools/list")) == ["project_list"]
-    assert names(mcp(base, b_token, "tools/list")) == ["review_list", "workset_list"]
-    assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
+    workset_read_names = ~w(draft_book-list review_list workset_list)
+    assert names(mcp(base, b_token, "tools/list")) == workset_read_names
+    assert names(mcp(base, other_token, "tools/list")) == workset_read_names
     assert names(mcp(base, empty_token, "tools/list")) == []
 
     assert %{status: 200, body: %{"result" => discovery}} = mcp(base, a_token, "server/discover")
@@ -1286,7 +1592,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              mcp(base, a_token, "tools/list", %{}, version: @legacy, session: session)
 
     assert %{status: 401} = mcp(base, a_token, "server/discover")
-    assert names(mcp(base, other_token, "tools/list")) == ["review_list", "workset_list"]
+    assert names(mcp(base, other_token, "tools/list")) == workset_read_names
   end
 
   test "attachment grants are independent and both old protocol names stay hidden",
@@ -1697,11 +2003,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ]
            } = catalog
 
-    assert [{@prepare, @prepare_grant}, {@download, @download_grant} | main_grants] =
-             Enum.map(tools, &{&1["name"], &1["key"]})
+    expected_grants =
+      [{@prepare, @prepare_grant}, {@download, @download_grant} | @draft_book_grants] ++
+        Enum.map(@published_names -- [@download, @prepare], &{&1, "tool:#{&1}"})
 
-    assert main_grants ==
-             Enum.map(@published_names -- [@download, @prepare], &{&1, "tool:#{&1}"})
+    assert Enum.map(tools, &{&1["name"], &1["key"]}) ==
+             Enum.sort_by(expected_grants, &elem(&1, 1))
 
     assert Enum.all?(tools, &(&1["aliases"] == []))
 
@@ -1718,7 +2025,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           ["tool:fact_list"],
           ["tool:fact-*"],
           ["tool:fact-list", "tool:fact-list"],
-          ["tool:workset_list"],
+          ["tool:draft_book-list"],
+          ["tool:workset_show"],
           ["tool:workset_list", "tool:workset_list"],
           ["tool:workset_list", "tool:unknown"]
         ] do

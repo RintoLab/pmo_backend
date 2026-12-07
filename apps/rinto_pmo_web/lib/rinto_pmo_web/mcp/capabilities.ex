@@ -4,6 +4,11 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   alias FastestMCP.Components.{Prompt, Resource, ResourceTemplate, Tool}
   alias RintoPMOWeb.MCP.{ReviewTools, Servers}
 
+  @draft_book_grants Map.new(
+                       ~w(list create update archive restore document_create document_update),
+                       &{"draft_book-" <> &1, "tool:workset_" <> &1}
+                     )
+
   @doc "Keeps only explicitly published identities in the server's runtime registry."
   @spec publish(FastestMCP.Server.t(), [String.t()]) :: FastestMCP.Server.t()
   def publish(server, identities) do
@@ -113,6 +118,9 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   # Renaming the protocol tool does not rename its stored grant or publish an alias.
   defp grant_key(%Tool{name: "attachment-get_download_url"}, _aliases),
     do: "tool:attachment_download_url"
+
+  defp grant_key(%Tool{name: name}, _aliases) when is_map_key(@draft_book_grants, name),
+    do: Map.fetch!(@draft_book_grants, name)
 
   defp grant_key(%Tool{name: name}, aliases), do: "tool:" <> Map.get(aliases, name, name)
   defp grant_key(component, _aliases), do: protocol_key(component)
