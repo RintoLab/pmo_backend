@@ -71,7 +71,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       assert get_resp_header(conn, "cache-control") == ["no-store"]
 
       for input <- [uri, web_url, @origin <> page] do
-        resolved = call!(ctx.server, "reference_resolve", input)
+        resolved = call!(ctx.server, "reference-resolve", input)
         assert %Result{content: markdown, structured_content: identity} = resolved
         assert inspect(markdown) =~ web_url
 
@@ -205,7 +205,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
           "#{@origin}/r/project/#{ctx.project.id}",
           "https://s3.example.test/attachments/object"
         ] do
-      for tool <- ~w(reference_resolve reference_read) do
+      for tool <- ~w(reference-resolve reference_read) do
         assert refusal(ctx.server, tool, input) =~ "(not_convertible)"
       end
 
@@ -228,7 +228,9 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
              })
 
     for input <- [uri, stable, "#{@origin}/documents/#{ctx.document.id}?block=#{block}"] do
-      assert refusal(ctx.server, "reference_read", input) =~ "(not_found)"
+      for tool <- ~w(reference-resolve reference_read) do
+        assert refusal(ctx.server, tool, input) =~ "(not_found)"
+      end
     end
 
     missing = get(human_conn(), ~p"/api/v1/references/target/block/#{block}")
@@ -260,14 +262,14 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
 
     {:ok, _, token} =
       MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [
-        "tool:reference_resolve",
+        "tool:reference-resolve",
         "tool:reference_read",
         "tool:document-get_content"
       ])
 
     auth = %{"authorization" => "Bearer #{token}"}
 
-    for tool <- ~w(reference_resolve reference_read) do
+    for tool <- ~w(reference-resolve reference_read) do
       assert RintoPMOWeb.MCPHelpers.call(ctx.server, tool, %{"input" => input}, auth)
              |> RintoPMOWeb.MCPHelpers.refusal!() =~ "(reference_read_forbidden)"
     end

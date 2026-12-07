@@ -10,6 +10,10 @@
 
 发布十四个 `document-*` 工具，见 [文档编辑接口](../RINTO-184-document-editing.md)。每项使用新的同名 `tool:<name>` grant；旧文档 grant 不迁移，不提供协议别名，也不发布 formal 提案发版工具。
 
+## RINTO-141 资源引用
+
+仅发布 `reference-resolve`，使用显式同名授权 `tool:reference-resolve`。旧 `reference_resolve` 不注册为别名，旧授权不映射；`reference_read` 保留实现但继续隐藏，不新增 `reference-read`。解析只返回标识、标题和链接，不返回正文。目标详情工具须在同一 MCP 服务发布且获当前 token 授权；当前需求与草稿本详情仍隐藏，历史详情 grant 不会使引用解析绕过发布限制。详见 [稳定引用接口](stable-references.md)。
+
 ## RINTO-135 附件候选（尚未放行合并）
 
 PR #51 保留 Fact v2 九项、标签目录三项及原授权，候选增量仅为以下两项；其他业务能力继续隐藏。

@@ -39,6 +39,7 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:document-list_proposals tool:document-get_proposal tool:document-pin_proposal
     tool:document-list_backlinks tool:document-list_annotations tool:document-get_annotation
     tool:document-create_annotation tool:document-reply_annotation
+    tool:reference-resolve
   )
 
   @doc "Builds the public registry for the combined MCP endpoint."
