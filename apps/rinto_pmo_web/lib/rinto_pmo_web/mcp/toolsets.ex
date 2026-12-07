@@ -56,7 +56,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
           document-create_annotation document-reply_annotation document-update_content document-pin_proposal
           requirement_create requirement_update requirement_transition job_show
           requirement_set_estimate
-          history calibration
+          history calibration planning-calibration
           task_create task_update task_sync task_assign task_cancel
           task_reopen task_delete
         )

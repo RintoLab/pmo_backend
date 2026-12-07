@@ -75,8 +75,22 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
              |> post(~p"/api/v1/requirements", %{project_slug: project.slug, title: "No tasks"})
              |> json_response(201)
 
-    first = %{"optimistic" => 15, "likely" => 30, "pessimistic" => 60, "difficulty" => 3}
-    last = %{"optimistic" => 30, "likely" => 60, "pessimistic" => 120, "difficulty" => 5}
+    first = %{
+      "optimistic" => 15,
+      "likely" => 30,
+      "pessimistic" => 60,
+      "difficulty" => 3,
+      "complexity" => 1
+    }
+
+    last = %{
+      "optimistic" => 30,
+      "likely" => 60,
+      "pessimistic" => 120,
+      "difficulty" => 5,
+      "complexity" => 4
+    }
+
     tool = "requirement_set_estimate"
 
     assert {:ok, %{expected: 33}} = call(All, tool, Map.put(first, "id", id))
@@ -90,8 +104,10 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
     assert {:ok, latest} = call(All, tool, Map.put(last, "id", id), auth)
     assert Reply.as_json(latest) == Map.put(last, "expected", 65)
 
-    assert {:error, %{code: :invalid_params}} =
-             call(All, tool, last |> Map.delete("difficulty") |> Map.put("id", id), auth)
+    for field <- ["difficulty", "complexity"] do
+      assert {:error, %{code: :invalid_params}} =
+               call(All, tool, last |> Map.delete(field) |> Map.put("id", id), auth)
+    end
 
     assert {:ok, _, read_token} =
              MCPCredentials.issue(ctx.human_actor, second_writer.id, ["tool:requirement_tracking"])

@@ -2216,7 +2216,7 @@ paths:
                   type: array
                   uniqueItems: true
                   items: {type: string}
-                  description: Canonical keys from the published catalog, never an alias or wildcard. Only the empty array is accepted while publication is paused.
+                  description: Canonical keys from the published catalog, never an alias or wildcard. An empty array grants no business capabilities.
       responses:
         "201":
           description: A one-time secret; never returned by another request
@@ -2933,8 +2933,10 @@ paths:
       summary: Replace the current whole-duration leaf estimate
       description: >-
         The last successfully committed group wins, including a valid replay.
-        All four fields are required. The three points estimate total effective
-        time from start to delivery, including work already done, excluding waits.
+        All five fields are required, including complexity (integer 1–5).
+        An invalid or incomplete group leaves the current estimate unchanged.
+        The three points estimate total effective time from start to delivery,
+        including work already done, excluding waits.
         Does not change updated_at or status, start estimation, or create history.
         Reads use tracking.estimate.
       requestBody:
@@ -8139,12 +8141,13 @@ components:
         Total effective minutes from start to delivery, including completed and
         forecast analysis, implementation and acceptance, excluding waiting.
         Applies even when estimating midstream. Ordered optimistic <= likely <= pessimistic.
-      required: [optimistic, likely, pessimistic, difficulty]
+      required: [optimistic, likely, pessimistic, difficulty, complexity]
       properties:
         optimistic: {type: integer, minimum: 0, maximum: 2147483647}
         likely: {type: integer, minimum: 0, maximum: 2147483647}
         pessimistic: {type: integer, minimum: 0, maximum: 2147483647}
         difficulty: {type: integer, enum: [1, 2, 3, 5, 8, 13, 21]}
+        complexity: {type: integer, minimum: 1, maximum: 5}
       additionalProperties: false
     RequirementLeafEstimate:
       type: object
@@ -8153,12 +8156,13 @@ components:
         Latest whole-duration estimate, returned unchanged after completion,
         cancellation or archive. Null means the leaf has no estimate, not zero.
         Not a remaining-time prediction. Read actuals independently from the log.
-      required: [optimistic, likely, pessimistic, difficulty, expected]
+      required: [optimistic, likely, pessimistic, difficulty, complexity, expected]
       properties:
         optimistic: {type: integer, minimum: 0}
         likely: {type: integer, minimum: 0}
         pessimistic: {type: integer, minimum: 0}
         difficulty: {type: integer, enum: [1, 2, 3, 5, 8, 13, 21]}
+        complexity: {type: integer, minimum: 1, maximum: 5}
         expected: {type: integer, minimum: 0, readOnly: true, description: Rounded PERT of the three points}
       additionalProperties: false
     RequirementAggregateEstimate:
@@ -8167,7 +8171,7 @@ components:
       description: >-
         Whole-duration sum of known estimates for open and completed,
         unarchived descendant leaves. Count each leaf once, sum each point
-        before rounding PERT, and do not include intermediate nodes or difficulty.
+        before rounding PERT, and do not include intermediate nodes, difficulty or complexity.
         See missing_estimates to distinguish a known subtotal from a complete
         sum. Null means there are eligible leaves, but none is estimated.
         Cancelled leaves still have the legacy treatment pending a paired

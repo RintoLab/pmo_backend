@@ -320,7 +320,7 @@ defmodule RintoPMO.Requirements do
     |> match_name(filters[:name])
     |> match_field(:priority, filters[:priority])
     |> match_field(:status, filters[:status])
-    |> match_labels(filters[:label_ids], filters[:label_match])
+    |> RequirementLabel.filter_requirements(filters[:label_ids], filters[:label_match])
   end
 
   defp match_name(query, nil), do: query
@@ -331,23 +331,6 @@ defmodule RintoPMO.Requirements do
 
   defp match_field(query, _field, nil), do: query
   defp match_field(query, field, value), do: where(query, [r], field(r, ^field) == ^value)
-
-  defp match_labels(query, ids, _mode) when ids in [nil, []], do: query
-
-  defp match_labels(query, ids, mode) do
-    matching =
-      from binding in RequirementLabel,
-        where: binding.label_id in ^ids,
-        group_by: binding.requirement_id,
-        select: binding.requirement_id
-
-    matching =
-      if mode == :all,
-        do: having(matching, [b], count(b.label_id) == ^length(ids)),
-        else: matching
-
-    where(query, [r], r.id in subquery(matching))
-  end
 
   defp paginate_requirements(query, %{limit: limit, offset: offset}) when is_integer(limit),
     do: query |> limit(^limit) |> offset(^offset)

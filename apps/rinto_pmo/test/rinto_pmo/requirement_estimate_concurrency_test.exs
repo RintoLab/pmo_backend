@@ -55,7 +55,8 @@ defmodule RintoPMO.RequirementEstimateConcurrencyTest do
         "optimistic" => i,
         "likely" => 2 * i,
         "pessimistic" => 4 * i,
-        "difficulty" => if(rem(i, 2) == 0, do: 5, else: 3)
+        "difficulty" => if(rem(i, 2) == 0, do: 5, else: 3),
+        "complexity" => rem(i, 5) + 1
       }
 
       assert {:ok, estimate} = Estimates.replace(id, attrs)

@@ -31,6 +31,7 @@ defmodule RintoPMO.Requirements.Requirement do
     field :estimate_likely, :integer
     field :estimate_pessimistic, :integer
     field :estimate_difficulty, :integer
+    field :estimate_complexity, :integer
 
     field :archived_at, :utc_datetime_usec
     belongs_to :project, Project
@@ -72,7 +73,8 @@ defmodule RintoPMO.Requirements.Requirement do
       :estimate_optimistic,
       :estimate_likely,
       :estimate_pessimistic,
-      :estimate_difficulty
+      :estimate_difficulty,
+      :estimate_complexity
     ])
     |> foreign_key_constraint(:project_id)
     |> foreign_key_constraint(:parent_id)

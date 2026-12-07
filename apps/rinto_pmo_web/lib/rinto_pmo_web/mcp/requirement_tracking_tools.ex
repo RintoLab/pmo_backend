@@ -33,10 +33,10 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
       ),
       tool(
         "requirement_set_estimate",
-        "Replace a leaf's whole-duration estimate and independent difficulty. Include all analysis, implementation and acceptance, even work already done; exclude waiting. Last successful write wins; it does not change updated_at.",
+        "Replace a leaf's whole-duration estimate and independent difficulty and complexity. Include all analysis, implementation and acceptance, even work already done; exclude waiting. Last successful write wins; it does not change updated_at.",
         &replace_estimate/2,
         estimate_properties(),
-        ~w(optimistic likely pessimistic difficulty),
+        ~w(optimistic likely pessimistic difficulty complexity),
         %{idempotentHint: false}
       )
     ]
@@ -81,7 +81,9 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
         minutes("Most likely total effective minutes from start to delivery, at least optimistic"),
       "pessimistic" =>
         minutes("Pessimistic total effective minutes from start to delivery, at least likely"),
-      "difficulty" => %{"type" => "integer", "enum" => Estimates.difficulties()}
+      "difficulty" => %{"type" => "integer", "enum" => Estimates.difficulties()},
+      "complexity" =>
+        Schema.integer("How strongly the leaf's constraints interact", minimum: 1, maximum: 5)
     }
   end
 

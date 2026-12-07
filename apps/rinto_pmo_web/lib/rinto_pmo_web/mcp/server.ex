@@ -17,6 +17,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.HabitPrompts
   alias RintoPMOWeb.MCP.JobTools
   alias RintoPMOWeb.MCP.KnowledgeTools
+  alias RintoPMOWeb.MCP.Planning
   alias RintoPMOWeb.MCP.ProjectTools
   alias RintoPMOWeb.MCP.ReferenceTools
   alias RintoPMOWeb.MCP.RequirementTools
@@ -44,6 +45,7 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:reference-resolve
     tool:skill-create tool:skill-list tool:skill-show tool:skill-bind_label tool:skill-unbind_label
     prompt:prepare_skill
+    prompt:planning-estimate_requirement tool:planning-calibration
   )
 
   @doc "Builds the public registry for the combined MCP endpoint."
@@ -82,6 +84,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> ReferenceTools.register()
     |> SearchTools.register()
     |> ScheduleTools.register()
+    |> Planning.register()
     |> JobTools.register()
     |> KnowledgeTools.register()
     |> FactTools.register()

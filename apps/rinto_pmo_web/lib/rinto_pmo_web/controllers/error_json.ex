@@ -65,7 +65,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     invalid_requirement_transition: {422, "This requirement transition is not allowed."},
     invalid_requirement_estimate:
       {422,
-       "Send all four fields: ordered non-negative integer minutes and Fibonacci difficulty."},
+       "Send all five fields: ordered non-negative integer minutes, Fibonacci difficulty, and integer complexity (1–5)."},
     fact_revision_conflict: {409, "The fact no longer has the expected current revision."},
     fact_archived: {409, "The fact has been archived."},
     habit_archived: {409, "The habit has been archived."},

@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   }
 
   alias RintoPMO.MCPCredentials.Credential
-  alias RintoPMO.Requirements.StatusEntry
+  alias RintoPMO.Requirements.{Requirement, StatusEntry}
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
   alias RintoPMOWeb.MCP.FixtureEndpoint
@@ -49,6 +49,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @download_grant "tool:attachment_download_url"
   @resolve "reference-resolve"
   @resolve_grant "tool:reference-resolve"
+  @estimate_prompt "planning-estimate_requirement"
+  @calibration "planning-calibration"
+  @prompt_grant "prompt:#{@estimate_prompt}"
+  @calibration_grant "tool:#{@calibration}"
   @s3_endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
   @published_names Enum.sort([
                      @download,
@@ -60,7 +64,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
                            document-reply_annotation reference-resolve skill-create skill-list
-                           skill-show skill-bind_label skill-unbind_label)
+                           skill-show skill-bind_label skill-unbind_label planning-calibration)
                    ])
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
@@ -461,15 +465,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  test "only the approved tools and Skill drafting Prompt are published", %{base: base} do
+  test "only approved component identities are published", %{base: base} do
     assert %{
              tools: tools,
-             prompts: [%{name: "prepare_skill"}],
+             prompts: prompts,
              resources: [],
              resource_templates: [],
              providers: []
-           } =
-             All.server([])
+           } = All.server([])
+
+    assert [%{name: @estimate_prompt, version: "1"}, %{name: "prepare_skill"}] =
+             Enum.sort_by(prompts, & &1.name)
 
     assert Enum.sort(Enum.map(tools, & &1.name)) == @published_names
 
@@ -477,7 +483,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     grants =
       ~w(tool:label_list tool:label_create tool:label_cleanup tool:guide tool:workset_create
-         tool:project_list tool:reference_read tool:bind_requirement_issue tool:requirement_set_estimate) ++
+         tool:project_list tool:reference_read tool:bind_requirement_issue tool:requirement_set_estimate
+         tool:schedule tool:history tool:calibration prompt:review_habit_candidates) ++
         Enum.map(@legacy_fact_names, &"tool:#{&1}")
 
     {id, token} = seed_grant(agent, grants)
@@ -517,13 +524,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     for {name, args} <- [
+          {"schedule", %{}},
+          {"history", %{}},
+          {"calibration", %{}},
           {"guide", %{"name" => "rinto-task-execution"}},
           {"project_list", %{}},
           {"reference_read", %{"uri" => uri}},
           {"workset_create", %{"title" => "Not created"}},
           {"review_create", %{"title" => "Not created by alias"}},
           {"bind_requirement_issue", binding},
-          {"requirement_set_estimate", estimate_group(requirement.id, 15, 30, 60, 3)}
+          {"requirement_set_estimate", estimate_group(requirement.id, 15, 30, 60, 3, 2)}
         ] do
       assert rejection(call(base, token, name, args)) == unavailable
     end
@@ -571,13 +581,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                title: "No task"
              })
 
-    assert %{"expected" => 33} = value(call(base, first, tool, estimate_group(id, 15, 30, 60, 3)))
+    assert %{"expected" => 33, "complexity" => 1} =
+             value(call(base, first, tool, estimate_group(id, 15, 30, 60, 3, 1)))
 
-    assert %{"expected" => 65} =
-             value(call(base, second, tool, estimate_group(id, 30, 60, 120, 5)))
+    assert %{"expected" => 65, "complexity" => 4} =
+             value(call(base, second, tool, estimate_group(id, 30, 60, 120, 5, 4)))
 
     path = "/api/v1/requirements/#{id}"
-    last = estimate_group(id, 30, 60, 120, 5) |> Map.delete("id") |> Map.put("expected", 65)
+    last = estimate_group(id, 30, 60, 120, 5, 4) |> Map.delete("id") |> Map.put("expected", 65)
 
     assert %{
              status: 200,
@@ -646,6 +657,394 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  test "planning prompt and calibration grants can be issued and removed independently", %{
+    base: base
+  } do
+    agent = insert(:multica_agent)
+
+    assert %{status: 200, body: %{"prompts" => prompts, "tools" => tools}} =
+             web(base, :get, @management <> "/catalog")
+
+    prompt = Enum.find(prompts, &(&1["key"] == @prompt_grant))
+
+    assert %{
+             "name" => @estimate_prompt,
+             "kind" => "prompt",
+             "key" => @prompt_grant,
+             "aliases" => []
+           } = prompt
+
+    assert %{
+             "name" => @calibration,
+             "kind" => "tool",
+             "key" => @calibration_grant,
+             "aliases" => []
+           } = Enum.find(tools, &(&1["key"] == @calibration_grant))
+
+    assert %{status: 201, body: %{"credential" => %{"id" => id}, "token" => token}} =
+             web(base, :post, @management, %{actor_id: agent.id, capability_keys: [@prompt_grant]})
+
+    check_planning_access(base, token, true, false)
+
+    for {keys, prompt?, tool?} <- [
+          {[@prompt_grant, @calibration_grant], true, true},
+          {[@calibration_grant], false, true},
+          {[@prompt_grant], true, false},
+          {[], false, false}
+        ] do
+      assert %{status: 200, body: %{"credential" => %{"capability_keys" => ^keys}}} =
+               web(base, :patch, @management <> "/" <> id, %{capability_keys: keys})
+
+      check_planning_access(base, token, prompt?, tool?)
+    end
+  end
+
+  defp check_planning_access(base, token, prompt?, tool?) do
+    assert %{status: 200, body: %{"result" => %{"capabilities" => advertised}}} =
+             mcp(base, token, "server/discover")
+
+    assert Map.has_key?(advertised, "prompts") == prompt?
+    assert Map.has_key?(advertised, "tools") == tool?
+
+    assert %{status: 200, body: %{"result" => %{"prompts" => prompts}}} =
+             mcp(base, token, "prompts/list")
+
+    assert Enum.map(prompts, & &1["name"]) == if(prompt?, do: [@estimate_prompt], else: [])
+    assert names(mcp(base, token, "tools/list")) == if(tool?, do: [@calibration], else: [])
+
+    result = mcp(base, token, "prompts/get", %{"name" => @estimate_prompt})
+
+    if prompt? do
+      assert %{body: %{"result" => %{"messages" => [%{"content" => %{"text" => guide}}]}}} =
+               result
+
+      assert guide =~ "叶子需求基准估算 · v1"
+      assert guide =~ "1/2/3/5/8/13/21"
+      assert guide =~ "1–5"
+      assert guide =~ "O ≤ L ≤ P"
+      assert guide =~ "父需求不另给估值"
+    else
+      assert rejection(result) ==
+               rejection(mcp(base, token, "prompts/get", %{"name" => "unknown"}))
+    end
+
+    if tool? do
+      assert %{"overall" => %{"total" => 0}} = value(call(base, token, @calibration))
+    else
+      assert rejection(call(base, token, @calibration)) ==
+               rejection(call(base, token, "unregistered_tool"))
+    end
+  end
+
+  test "calibration reads current leaf facts and keeps absolute errors when biases cancel", %{
+    base: base
+  } do
+    {_id, token} = seed_grant(insert(:multica_agent), [@calibration_grant])
+    project = insert(:project)
+    other_project = insert(:project)
+    {:ok, api} = Labels.create("area", "API")
+    {:ok, ui} = Labels.create("area", "UI")
+    day = Date.add(Date.utc_today(), 2)
+    start = DateTime.new!(Date.add(day, -1), ~T[15:00:00.000000])
+    accepting = DateTime.new!(day, ~T[08:00:00.000000])
+    parent = create_requirement_http(base, %{project_slug: project.slug, title: "Grouped"})
+    a = create_requirement_http(base, %{parent_id: parent, title: "Small"})
+    b = create_requirement_http(base, %{parent_id: parent, title: "Large"})
+    c = create_requirement_http(base, %{project_slug: project.slug, title: "Overnight"})
+    archived = create_requirement_http(base, %{project_slug: project.slug, title: "Archived"})
+    cancelled = create_requirement_http(base, %{project_slug: project.slug, title: "Cancelled"})
+    other = create_requirement_http(base, %{project_slug: other_project.slug, title: "Other"})
+    filters = %{from: Date.to_iso8601(day), to: Date.to_iso8601(day), project_id: project.id}
+
+    insert(:task, project_id: project.id, requirement_id: a, status: :done)
+    set_estimate_http(base, a, 100, 3, 5)
+    set_estimate_http(base, a, 20, 3, 1)
+    set_estimate_http(base, b, 40, 3, 4)
+    assert {:ok, _} = Requirements.bind_label(a, api.id)
+    assert {:ok, _} = Requirements.bind_label(b, api.id)
+    assert {:ok, _} = Requirements.bind_label(b, ui.id)
+    assert {:ok, _} = Requirements.bind_label(parent, ui.id)
+    transition_at(base, cancelled, 1, "cancelled", accepting)
+
+    for id <- [a, b, archived, other],
+        do: complete_for_calibration(base, id, start, accepting, {5, 20, 5})
+
+    assert {:ok, _} = Requirements.archive_requirement(Repo.get!(Requirement, archived))
+
+    # Parent completion has no leaf review evidence and is not a sample.
+    for {status, seq} <-
+          Enum.with_index(
+            ~w(analyzing waiting_execution executing waiting_acceptance accepting completed),
+            1
+          ) do
+      attrs = %{command_id: Ecto.UUID.generate(), expected_sequence: seq, to_status: status}
+
+      assert %{status: 200, body: %{"data" => %{"id" => id}}} =
+               web(base, :post, "/api/v1/requirements/#{parent}/transitions", attrs)
+
+      Repo.get!(StatusEntry, id)
+      |> Ecto.Changeset.change(occurred_at: accepting)
+      |> Repo.update!()
+    end
+
+    assert %{
+             "overall" => %{
+               "total" => 2,
+               "comparable" => 2,
+               "missing_complexity" => 0,
+               "expected_minutes" => 60,
+               "actual_minutes" => 60.0,
+               "actual_to_expected_ratio" => 1.0,
+               "mean_absolute_error_minutes" => 10.0
+             },
+             "difficulty_complexity" => [
+               %{"difficulty" => 3, "complexity" => 1, "total" => 1},
+               %{"difficulty" => 3, "complexity" => 4, "total" => 1}
+             ],
+             "backtest" => %{"split_on" => nil, "computable" => false}
+           } = value(call(base, token, @calibration, filters))
+
+    for {mode, total} <- [{"all", 1}, {"any", 2}] do
+      filtered = Map.merge(filters, %{label_match: mode, label_ids: [api.id, ui.id, api.id]})
+
+      assert %{"overall" => %{"total" => ^total}} =
+               value(call(base, token, @calibration, filtered))
+    end
+
+    assert %{"overall" => %{"total" => 1}} =
+             value(call(base, token, @calibration, Map.merge(filters, %{label_ids: [ui.id]})))
+
+    set_estimate_http(base, c, 90)
+    complete_for_calibration(base, c, start, accepting, {15, 60, 15})
+    before_query = {Repo.all(Requirement), Repo.all(StatusEntry)}
+
+    assert %{"overall" => %{"total" => 3, "actual_minutes" => 150.0}} =
+             value(call(base, token, @calibration, filters))
+
+    assert before_query == {Repo.all(Requirement), Repo.all(StatusEntry)}
+
+    # Reopen a different project leaf. A previous completion is not a sample.
+    transition_at(base, other, 7, "executing", DateTime.add(accepting, 30, :minute))
+
+    assert %{"overall" => %{"total" => 3}} =
+             value(call(base, token, @calibration, Map.delete(filters, :project_id)))
+
+    # Complete again on the next UTC day. The first completion remains out
+    # of the original window and the new window includes the rework.
+    set_estimate_http(base, other, 40)
+    next_day = DateTime.add(accepting, 1, :day)
+    transition_at(base, other, 8, "waiting_acceptance", DateTime.add(accepting, 40, :minute))
+    transition_at(base, other, 9, "accepting", next_day)
+    transition_at(base, other, 10, "completed", next_day)
+
+    assert %{"overall" => %{"total" => 3}} =
+             value(call(base, token, @calibration, Map.delete(filters, :project_id)))
+
+    next_date = next_day |> DateTime.to_date() |> Date.to_iso8601()
+    later = %{from: next_date, to: next_date, project_id: other_project.id}
+
+    assert %{"overall" => %{"total" => 1, "expected_minutes" => 40, "actual_minutes" => 40.0}} =
+             value(call(base, token, @calibration, later))
+
+    # An incomplete log is a missing actual, not a zero or a batch share.
+    Repo.get_by!(StatusEntry, requirement_id: c, sequence: 3) |> Repo.delete!()
+
+    assert %{
+             "overall" => %{
+               "total" => 3,
+               "comparable" => 2,
+               "missing_actual" => 1,
+               "actual_minutes" => 60.0
+             }
+           } =
+             value(call(base, token, @calibration, filters))
+  end
+
+  test "persisted REST estimates flow through leaf completion to disjoint-cohort calibration", %{
+    base: base
+  } do
+    {_id, token} = seed_grant(insert(:multica_agent), [@calibration_grant])
+    project = insert(:project)
+    early = create_requirement_http(base, %{project_slug: project.slug, title: "Fit"})
+    late = create_requirement_http(base, %{project_slug: project.slug, title: "Compare"})
+
+    unestimated =
+      create_requirement_http(base, %{project_slug: project.slug, title: "No estimate"})
+
+    assert leaf_estimate_http(base, unestimated) == nil
+
+    set_estimate_http(base, early, 35, 2, 2)
+    set_estimate_http(base, late, 75, 3, 2)
+
+    assert %{"difficulty" => 2, "complexity" => 2, "expected" => 35} =
+             leaf_estimate_http(base, early)
+
+    assert %{"difficulty" => 3, "complexity" => 2, "expected" => 75} =
+             saved = leaf_estimate_http(base, late)
+
+    rejected = estimate_group(late, 60, 60, 60, 5, 6) |> Map.delete("id")
+
+    for attrs <- [Map.delete(rejected, "complexity"), rejected] do
+      assert %{status: 422, body: %{"error" => "invalid_requirement_estimate"}} =
+               web(base, :put, "/api/v1/requirements/#{late}/estimate", attrs)
+
+      assert leaf_estimate_http(base, late) == saved
+    end
+
+    early_date = Date.add(Date.utc_today(), 2)
+    late_date = Date.add(early_date, 1)
+    early_accepting = DateTime.new!(early_date, ~T[12:00:00.000000])
+    late_accepting = DateTime.new!(late_date, ~T[12:00:00.000000])
+
+    complete_for_calibration(
+      base,
+      early,
+      DateTime.add(early_accepting, -3, :hour),
+      early_accepting,
+      {10, 25, 5}
+    )
+
+    complete_for_calibration(
+      base,
+      late,
+      DateTime.add(late_accepting, -3, :hour),
+      late_accepting,
+      {15, 45, 5}
+    )
+
+    complete_for_calibration(
+      base,
+      unestimated,
+      DateTime.add(late_accepting, -3, :hour),
+      late_accepting,
+      {10, 20, 5}
+    )
+
+    assert leaf_estimate_http(base, late) == saved
+    assert leaf_estimate_http(base, unestimated) == nil
+
+    split = Date.to_iso8601(late_date)
+
+    filters = %{
+      from: Date.to_iso8601(early_date),
+      to: split,
+      split_on: split,
+      project_id: project.id
+    }
+
+    report = value(call(base, token, @calibration, filters))
+    refute Map.has_key?(report, "complexity_available")
+
+    assert %{
+             "overall" => %{
+               "total" => 3,
+               "comparable" => 2,
+               "missing_estimate" => 1,
+               "missing_complexity" => 1
+             },
+             "difficulty_complexity" => [
+               %{"difficulty" => 2, "complexity" => 2, "total" => 1, "actual_minutes" => 40.0},
+               %{"difficulty" => 3, "complexity" => 2, "total" => 1, "actual_minutes" => 65.0},
+               %{"difficulty" => nil, "complexity" => nil, "total" => 1, "comparable" => 0}
+             ],
+             "backtest" => %{
+               "split_on" => ^split,
+               "early_samples" => 1,
+               "late_samples" => 1,
+               "computable" => true,
+               "minutes_per_point" => 10.0,
+               "product_mae_minutes" => 5.0,
+               "pert_mae_minutes" => 10.0
+             }
+           } = report
+
+    # Only the late cohort gains another 15 effective minutes on the same UTC date.
+    transition_at(base, late, 7, "executing", DateTime.add(late_accepting, 1, :hour))
+    worked = DateTime.add(late_accepting, 75, :minute)
+    transition_at(base, late, 8, "waiting_acceptance", worked)
+    transition_at(base, late, 9, "accepting", worked)
+    transition_at(base, late, 10, "completed", worked)
+
+    assert %{
+             "backtest" => %{
+               "early_samples" => 1,
+               "late_samples" => 1,
+               "minutes_per_point" => 10.0,
+               "product_mae_minutes" => 20.0,
+               "pert_mae_minutes" => 5.0
+             }
+           } =
+             value(call(base, token, @calibration, filters))
+  end
+
+  defp leaf_estimate_http(base, id) do
+    assert %{status: 200, body: %{"data" => %{"estimate" => estimate}}} =
+             web(base, :get, "/api/v1/requirements/#{id}/tracking")
+
+    estimate
+  end
+
+  test "calibration rejects invalid windows and returns null metrics for an empty scope", %{
+    base: base
+  } do
+    {_id, token} = seed_grant(insert(:multica_agent), [@calibration_grant])
+
+    for filters <- [
+          %{from: "2026-02-30"},
+          %{to: 42},
+          %{from: "2026-03-01", to: "2026-02-01"},
+          %{from: "2024-01-01", to: "2026-01-02"},
+          %{from: "2026-01-01", to: "2026-01-10", split_on: "2026-01-01"},
+          %{project_id: "not a UUID"},
+          %{label_ids: ["not a UUID"]},
+          %{label_match: "both"},
+          %{requirement_id: Ecto.UUID.generate()}
+        ] do
+      assert %{status: 200, body: body} = call(base, token, @calibration, filters)
+
+      assert match?(%{"error" => %{"code" => -32_602}}, body) or
+               match?(%{"result" => %{"isError" => true}}, body)
+    end
+
+    args = %{to: "2026-03-31", label_ids: [], project_id: Ecto.UUID.generate()}
+
+    assert %{
+             "filters" => %{"from" => "2026-01-07", "to" => "2026-03-31", "label_ids" => []},
+             "overall" => %{
+               "total" => 0,
+               "actual_to_expected_ratio" => nil,
+               "mean_absolute_error_minutes" => nil
+             },
+             "weeks" => [],
+             "difficulty_complexity" => [],
+             "backtest" => %{
+               "split_on" => "2026-02-18",
+               "computable" => false,
+               "early_samples" => 0,
+               "late_samples" => 0,
+               "minutes_per_point" => nil,
+               "product_mae_minutes" => nil,
+               "pert_mae_minutes" => nil
+             }
+           } = value(call(base, token, @calibration, args))
+  end
+
+  defp complete_for_calibration(base, id, start, accepting, {analysis, execution, acceptance}) do
+    analyzed = DateTime.add(start, analysis, :minute)
+
+    steps = [
+      {"analyzing", start},
+      {"waiting_execution", analyzed},
+      {"executing", analyzed},
+      {"waiting_acceptance", DateTime.add(analyzed, execution, :minute)},
+      {"accepting", accepting},
+      {"completed", DateTime.add(accepting, acceptance, :minute)}
+    ]
+
+    for {{status, at}, seq} <- Enum.with_index(steps, 1),
+        do: transition_at(base, id, seq, status, at)
+  end
+
   defp create_requirement_http(base, params) do
     assert %{status: 201, body: %{"data" => %{"id" => id}}} =
              web(base, :post, "/api/v1/requirements", params)
@@ -653,9 +1052,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     id
   end
 
-  defp set_estimate_http(base, id, minutes) do
-    group = estimate_group(id, minutes, minutes, minutes, 3) |> Map.delete("id")
-    assert %{status: 200} = web(base, :put, "/api/v1/requirements/#{id}/estimate", group)
+  defp set_estimate_http(base, id, minutes, difficulty \\ 3, complexity \\ 2) do
+    group =
+      estimate_group(id, minutes, minutes, minutes, difficulty, complexity) |> Map.delete("id")
+
+    saved = Map.put(group, "expected", minutes)
+
+    assert %{status: 200, body: %{"data" => ^saved}} =
+             web(base, :put, "/api/v1/requirements/#{id}/estimate", group)
   end
 
   defp advance_to_accepting(base, id, start) do
@@ -711,8 +1115,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     tracking
   end
 
-  defp estimate_group(id, o, l, p, d),
-    do: %{"id" => id, "optimistic" => o, "likely" => l, "pessimistic" => p, "difficulty" => d}
+  defp estimate_group(id, o, l, p, d, c),
+    do: %{
+      "id" => id,
+      "optimistic" => o,
+      "likely" => l,
+      "pessimistic" => p,
+      "difficulty" => d,
+      "complexity" => c
+    }
 
   test "legacy negotiation and credential revocation still work for a token without published grants",
        %{
@@ -1281,6 +1692,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              "resources" => [],
              "resource_templates" => [],
              "prompts" => [
+               %{"name" => @estimate_prompt, "key" => @prompt_grant, "kind" => "prompt"},
                %{"name" => "prepare_skill", "key" => "prompt:prepare_skill", "kind" => "prompt"}
              ]
            } = catalog
