@@ -7,8 +7,8 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     FactIndex,
     FactReads,
     FactRevision,
-    HabitLabel,
     Habits,
+    Labels,
     RevisionWrites,
     SemanticRead,
     Skill,
@@ -50,7 +50,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     management(selection)
     |> by_state(:confirmed_at, Map.get(filters, :confirmed))
     |> by_state(:archived_at, Map.get(filters, :archived))
-    |> by_label(Map.get(filters, :label_id))
+    |> Labels.filter_records(:habit, filters)
     |> Repo.all()
     |> Enum.map(&list_view(&1, selection))
   end
@@ -121,13 +121,6 @@ defmodule RintoPMO.Knowledge.HabitManagement do
 
   defp by_state(query, :archived_at, value),
     do: where(query, [h], not is_nil(h.archived_at) == ^value)
-
-  defp by_label(query, nil), do: query
-
-  defp by_label(query, id) do
-    bound = from b in HabitLabel, where: b.label_id == ^id, select: b.habit_id
-    where(query, [h], h.id in subquery(bound))
-  end
 
   defp view({habit, revision}) do
     habit

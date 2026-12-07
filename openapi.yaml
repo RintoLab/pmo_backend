@@ -995,11 +995,36 @@ paths:
       tags: ["Knowledge Library"]
       operationId: "readKnowledgeLibraryPage"
       summary: "Read the authenticated knowledge-library page projection"
-      description: "Lists include unapproved Fact and Habit entries by default. Their summaries prefer the current confirmed revision, then the live pending revision, then the latest revision. Details include all revisions and their states, direct labels, and change history. No writes."
+      description: >-
+        Fact and Habit lists are unfiltered by default, including confirmed and unconfirmed
+        as well as archived and unarchived entries. Explicit confirmation, archive and label
+        filters are ANDed. Summaries prefer the current confirmed revision, then the live
+        pending revision, then the latest revision. Details include all revisions and their
+        states, direct labels, and change history. No writes.
       parameters:
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
-        - {in: query, name: label_id, schema: {type: string, format: uuid}}
+        - in: query
+          name: label_id
+          description: Legacy single-label filter. Do not combine with label_ids.
+          schema: {type: string, format: uuid}
+        - in: query
+          name: label_ids
+          description: >-
+            Comma-separated label UUIDs for Fact and Habit lists only (no id).
+            Duplicates have no effect; an unknown UUID matches no binding.
+            Omit when no labels are selected.
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 50
+            items: {type: string, format: uuid}
+        - in: query
+          name: label_match
+          description: Match any or all label_ids. Only accepted for Fact and Habit lists; has no effect without label_ids.
+          schema: {type: string, enum: [any, all], default: any}
         - {$ref: '#/components/parameters/KnowledgeConfirmed'}
         - {$ref: '#/components/parameters/KnowledgeArchived'}
       responses:

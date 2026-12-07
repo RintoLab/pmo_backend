@@ -181,19 +181,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   def filter_labels(query, _type, nil), do: query
 
   def filter_labels(query, type, {mode, ids}) do
-    {binding, key} = Labels.binding_schema(type)
-    bound = from b in binding, where: b.label_id in ^ids, select: field(b, ^key)
-
-    bound =
-      if mode == "all" do
-        bound
-        |> group_by([b], field(b, ^key))
-        |> having([b], count(b.label_id) == ^length(ids))
-      else
-        bound
-      end
-
-    where(query, [_r, f], f.id in subquery(bound))
+    where(query, [_r, f], f.id in subquery(Labels.matching_record_ids(type, mode, ids)))
   end
 
   def current(type) do
