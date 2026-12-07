@@ -24,7 +24,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
         Tool.read_only()
       ),
       tool(
-        "requirement_transition",
+        "requirement-transition",
         "Record an explicit state transition; use whole-item Multica review evidence for a leaf entering waiting_acceptance from executing.",
         &transition/2,
         transition_properties(),
@@ -32,7 +32,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
         %{idempotentHint: true}
       ),
       tool(
-        "requirement_set_estimate",
+        "requirement-set_estimate",
         "Replace a leaf's whole-duration estimate and independent difficulty and complexity. Include all analysis, implementation and acceptance, even work already done; exclude waiting. Last successful write wins; it does not change updated_at.",
         &replace_estimate/2,
         estimate_properties(),

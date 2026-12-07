@@ -48,6 +48,9 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:draft_book-document_create tool:draft_book-document_update
     tool:draft_book-prototype_create tool:draft_book-prototype_append_files
     tool:reference-resolve
+    tool:requirement-list tool:requirement-create tool:requirement-update
+    tool:requirement-transition tool:requirement-schedule tool:requirement-set_estimate
+    tool:bind_requirement_issue
     tool:skill-create tool:skill-list tool:skill-show tool:skill-bind_label tool:skill-unbind_label
     prompt:prepare_skill
     prompt:planning-estimate_requirement tool:planning-calibration

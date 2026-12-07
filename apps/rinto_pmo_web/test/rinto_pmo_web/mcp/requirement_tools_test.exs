@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
   @server All
 
-  describe "requirement_list" do
+  describe "requirement-list" do
     test "lists one project's roots and says which project they belong to" do
       project = insert(:project, slug: "pmo")
       requirement = insert(:requirement, project: project, title: "Export")
@@ -24,7 +24,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       end)
 
       assert {:ok, %{requirements: [row]}} =
-               call(@server, "requirement_list", %{
+               call(@server, "requirement-list", %{
                  "project_slug" => "pmo",
                  "parent_id" => "none"
                })
@@ -39,14 +39,14 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       requirement = insert(:requirement, title: "Export")
 
       assert {:ok, %{requirements: rows}} =
-               call(@server, "requirement_list", %{"parent_id" => "all"})
+               call(@server, "requirement-list", %{"parent_id" => "all"})
 
       row = Enum.find(rows, &(&1["id"] == requirement.id))
       assert row["project_slug"] == requirement.project.slug
     end
 
     test "an id that is not one is refused like the REST API refuses it" do
-      assert refusal!(call(@server, "requirement_list", %{"parent_id" => "nope"})) ==
+      assert refusal!(call(@server, "requirement-list", %{"parent_id" => "nope"})) ==
                "server returned 400 (bad_request): The request is invalid.\n  parent_id: is invalid"
     end
   end
@@ -241,7 +241,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
     end
   end
 
-  describe "requirement_create" do
+  describe "requirement-create" do
     test "creates a root requirement in a project" do
       project = insert(:project, slug: "pmo")
 
@@ -249,7 +249,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       expect(DocumentsMock, :list_documents, fn _filter -> [] end)
 
       assert {:ok, shown} =
-               call(@server, "requirement_create", %{
+               call(@server, "requirement-create", %{
                  "project_slug" => "pmo",
                  "title" => "Export",
                  "priority" => 2,
@@ -264,19 +264,27 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
     end
 
     test "needs exactly one of project and parent" do
-      assert refusal!(call(@server, "requirement_create", %{"title" => "Export"})) =~
+      assert refusal!(call(@server, "requirement-create", %{"title" => "Export"})) =~
                "supply project_slug or parent_id"
+
+      assert refusal!(
+               call(@server, "requirement-create", %{
+                 "title" => "Export",
+                 "project_slug" => "pmo",
+                 "parent_id" => ""
+               })
+             ) =~ "not both"
     end
   end
 
-  describe "requirement_update" do
+  describe "requirement-update" do
     test "changes the fields it was given and leaves the rest" do
       requirement = insert(:requirement, title: "Old", priority: 3)
 
       expect(DocumentsMock, :list_documents, fn _filter -> [] end)
 
       assert {:ok, shown} =
-               call(@server, "requirement_update", %{
+               call(@server, "requirement-update", %{
                  "id" => requirement.id,
                  "title" => "New"
                })
@@ -287,14 +295,18 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert shown["status_sequence"] == 1
 
       assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-               call(@server, "requirement_update", %{
+               call(@server, "requirement-update", %{
                  "id" => requirement.id,
+                 "title" => "Must not be written",
                  "status" => "analyzing"
                })
+
+      assert %{title: "New", status: :waiting_analysis, status_sequence: 1} =
+               Requirements.get_requirement!(requirement.id)
     end
 
     test "needs something to change" do
-      assert refusal!(call(@server, "requirement_update", %{"id" => UUIDv7.generate()})) =~
+      assert refusal!(call(@server, "requirement-update", %{"id" => UUIDv7.generate()})) =~
                "nothing to update"
     end
   end

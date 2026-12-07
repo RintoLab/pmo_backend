@@ -319,7 +319,7 @@ defmodule RintoPMO.Requirements do
     query
     |> match_name(filters[:name])
     |> match_field(:priority, filters[:priority])
-    |> match_field(:status, filters[:status])
+    |> match_status(filters[:status])
     |> match_ids(filters[:requirement_ids])
     |> RequirementLabel.filter_requirements(filters[:label_ids], filters[:label_match])
   end
@@ -332,6 +332,11 @@ defmodule RintoPMO.Requirements do
   defp match_name(query, name) do
     where(query, [r], fragment("strpos(lower(?), lower(?)) > 0", r.title, ^name))
   end
+
+  defp match_status(query, values) when is_list(values),
+    do: where(query, [r], r.status in ^values)
+
+  defp match_status(query, value), do: match_field(query, :status, value)
 
   defp match_field(query, _field, nil), do: query
   defp match_field(query, field, value), do: where(query, [r], field(r, ^field) == ^value)

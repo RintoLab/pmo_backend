@@ -4,12 +4,12 @@ REST 前缀 `/api/v1/requirements/{id}`；结果为 `{"data": ...}`，完整定�
 
 | REST | MCP 业务定义 | 契约 |
 |---|---|---|
-| POST /transitions | requirement_transition | UUID `command_id`、`expected_sequence`、`to_status`、条件必需的 `review_evidence` |
-| GET /status-log | requirement_status_log | 有序日志、当前状态和序号、有效分钟及 `as_of` |
-| GET /tracking | requirement_tracking | `kind=leaf\|aggregate`；列表和详情也返回同形 `tracking` |
-| PUT /estimate | requirement_set_estimate | 必填完整一组：`optimistic, likely, pessimistic, difficulty, complexity`，MCP 另传需求 `id` |
+| POST /transitions | requirement-transition | UUID `command_id`、`expected_sequence`、`to_status`、条件必需的 `review_evidence` |
+| GET /status-log | 不发布 | 有序日志、当前状态和序号、有效分钟及 `as_of` |
+| GET /tracking | 不发布 | `kind=leaf\|aggregate`；列表和详情也返回同形 `tracking` |
+| PUT /estimate | requirement-set_estimate | 必填完整一组：`optimistic, likely, pessimistic, difficulty, complexity`，MCP 另传需求 `id` |
 
-RINTO-132 默认不发布业务 MCP 工具。本变更保留该闸门；隔离测试使用 `FixtureServer`/测试凭证验证业务定义及授权，不在生产扩大 allowlist。经批准发布后，调用方还需相应凭证能力（例如 `tool:requirement_set_estimate`）。REST 仍使用已配置的安装 owner token。
+MCP 按 [RINTO-137 发布清单](mcp-publication.md#rinto-137-需求) 逐项授权。流转与估值继续使用 `tool:requirement_transition` 与 `tool:requirement_set_estimate` 授权键，不能使用旧协议名。REST 仍使用已配置的安装 owner token。
 
 ### v0.18 全程估时（R41-04、R48-07/08）
 
