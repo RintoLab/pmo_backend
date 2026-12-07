@@ -7,6 +7,7 @@ defmodule RintoPMO.Requirements.Lifecycle do
   alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tree}
+  alias RintoPMO.Requirements.Scheduling.Reservations
 
   @open Requirement.open_statuses()
   @path @open ++ [:completed]
@@ -204,10 +205,21 @@ defmodule RintoPMO.Requirements.Lifecycle do
            current
            |> Ecto.Changeset.change(status: command.next, status_sequence: entry.sequence)
            |> Repo.update(),
+         :ok <- clear_closed_schedule(current, command.next),
          :ok <- EventBus.record_requirement_status(entry.id, payload(current, entry)) do
       {:ok, StatusEntry.view(entry)}
     end
   end
+
+  defp clear_closed_schedule(current, status) when status in [:completed, :cancelled] do
+    # The project write lock is also held by Scheduling. Include the node
+    # itself and all descendants, even those that are already closed.
+    ids = [current.project_id] |> Tree.load() |> Tree.descendants([current.id])
+
+    Reservations.clear(ids)
+  end
+
+  defp clear_closed_schedule(_current, _status), do: :ok
 
   defp payload(requirement, entry) do
     %{

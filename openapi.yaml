@@ -2529,34 +2529,105 @@ paths:
           description: Project archived
         "404":
           $ref: "#/components/responses/NotFound"
+  /requirement-schedule:
+    get:
+      tags: [Requirements]
+      operationId: listRequirementSchedule
+      summary: Read week capacity and requirement allocations across all projects
+      description: >-
+        Returns whole weeks (Monday through Sunday) containing the inclusive dates,
+        up to 52 weeks. Reads committed daily allocations, with current work-day
+        capacity and leave. Changing priority, closing another leaf or changing the
+        calendar does not move an existing allocation. A capacity reduction may leave
+        an overbooked day; conflict_minutes reports the exact excess. Totals are global.
+        The top-level today is the current Asia/Shanghai planning date, independent of
+        the requested window. Explicit dates are civil dates, not timestamps.
+      parameters:
+        - name: from
+          in: query
+          description: Defaults to the Asia/Shanghai planning date.
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          description: Defaults to from; must not be earlier than from.
+          schema: {type: string, format: date}
+        - name: weeks
+          in: query
+          description: >-
+            Request this many weeks starting on Monday of the current Asia/Shanghai
+            planning week. Cannot be combined with from or to. Without any of these
+            parameters, the response still contains just the current week.
+          schema: {type: integer, minimum: 1, maximum: 52}
+      responses:
+        "200":
+          description: Weekly capacity and allocations, chronological.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, today]
+                properties:
+                  today: {type: string, format: date, description: Current Asia/Shanghai planning date.}
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/RequirementScheduleWeek"}
+        "400":
+          description: Invalid date window.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+
   /requirements/{id}/schedule:
     parameters:
       - name: id
         in: path
         required: true
-        schema:
-          type: string
-          format: uuid
+        schema: {type: string, format: uuid}
     post:
       tags: [Requirements]
       operationId: scheduleRequirement
-      summary: Atomically schedule a requirement's live backlog tasks
+      summary: Atomically select new estimated leaves into the requirement plan
       description: >-
-        Expands the requirement and its open descendants within the project. The selected
-        requirement and all ancestors must be open and unarchived
-        in an active project. Closed or archived descendant branches are excluded entirely.
-        Only open/in_progress tasks with a null planned_start_on are changed. Existing plans,
-        done/cancelled tasks and tasks outside this hierarchy are preserved. Skipped tasks
-        within the included hierarchy are returned with reasons; excluded branches are not
-        listed. Tasks without estimates can be selected too.
-        Sets the exact requested earliest start date; it does not normalize to Monday or
-        guarantee that all work fits that day/week. GET /schedule retains responsibility for
-        capacity packing and overflow. first_planned_on is set only when absent.
-        All dependency checks use the final batch state, including incoming and outgoing
-        cross-requirement/project dependencies. A conflict rolls back the entire batch and
-        never moves external dependencies. Repeated requests preserve already scheduled work;
-        an empty selection returns 200 with an empty tasks array. This is a one-time operation:
-        tasks created later are not automatically scheduled.
+        Accepts a leaf or a parent. The selected requirement and its ancestors must
+        be open and unarchived in an active project. For a parent, only structural
+        leaves in its open subtree are eligible. Unestimated leaves are skipped as
+        unestimated and remain in Backlog; already selected leaves are skipped as
+        already_scheduled and keep their allocations. Closed/archived branches are
+        omitted. The batch traverses siblings in UUID order, not priority order.
+        A zero estimate is valid. An omitted date uses the Asia/Shanghai planning
+        date as the earliest start. planned_start_on is a lower bound, not the
+        actual allocation date. At most 52 weeks beginning there are searched without
+        displacing any other allocation. At most one standard day of work is reserved
+        whole on a single day; longer work starts on a fully free standard day and
+        cannot bridge a fully booked workday. A leaf with no whole fit is skipped as
+        no_capacity without writing an intent or partial allocation.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                planned_start_on: {type: string, format: date}
+              additionalProperties: false
+      responses:
+        "200":
+          description: Added and skipped leaves, including successful no-ops.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RequirementScheduleResponse"}
+        "400":
+          description: Invalid ID, date or body, or a requirement outside an open hierarchy.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    patch:
+      tags: [Requirements]
+      operationId: rescheduleRequirement
+      summary: Replace a single open leaf's intent and allocations atomically
+      description: Uses the same bounded placement rule as POST and keeps the old plan if no whole slot fits.
       requestBody:
         required: true
         content:
@@ -2565,36 +2636,44 @@ paths:
               type: object
               required: [planned_start_on]
               properties:
-                planned_start_on:
-                  type: string
-                  format: date
-                  example: '2026-10-14'
+                planned_start_on: {type: string, format: date}
               additionalProperties: false
       responses:
         "200":
-          description: Work scheduled atomically, or no eligible backlog tasks.
+          description: Updated intent. Does not change requirement status or processing time.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RequirementScheduleResponse"
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/RequirementScheduleIntent"}
         "400":
-          description: Invalid id/date/body, or a closed requirement hierarchy/project.
+          description: Invalid ID/date/body, or not a scheduled estimated open leaf.
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "404":
-          $ref: "#/components/responses/NotFound"
+              schema: {$ref: "#/components/schemas/APIError"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
         "422":
-          description: >-
-            No tasks changed. dependency_out_of_order details contain task_id,
-            planned_start_on, depends_on_id and depends_on_planned_start_on
-            (null for an unscheduled prerequisite). Task changeset failures return
-            validation_error.
+          description: schedule_no_capacity; the previous intent and allocations are unchanged.
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
+              schema: {$ref: "#/components/schemas/APIError"}
+    delete:
+      tags: [Requirements]
+      operationId: removeRequirementFromSchedule
+      summary: Return an open leaf to Backlog without deleting the requirement
+      responses:
+        "204":
+          description: Intent removed, or the leaf was already in Backlog.
+        "400":
+          description: Invalid ID, or not an open leaf.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
 
   /requirements:
     get:
@@ -2631,6 +2710,8 @@ paths:
         - $ref: "#/components/parameters/RequirementFilterLabelMatch"
         - $ref: "#/components/parameters/RequirementFilterLimit"
         - $ref: "#/components/parameters/RequirementFilterOffset"
+        - $ref: "#/components/parameters/RequirementScheduledFrom"
+        - $ref: "#/components/parameters/RequirementScheduledTo"
       responses:
         "200":
           description: Requirement list
@@ -2810,6 +2891,11 @@ paths:
       tags: [Requirements]
       operationId: transitionRequirement
       summary: Record a state change or replay an identical command
+      description: >-
+        A transition to completed or cancelled clears the requirement's schedule intent
+        and those of its descendants in the same transaction. Descendant statuses and
+        logs are unchanged. Reopening a completed requirement does not restore its old
+        date; replaying the original close command does not clear a new schedule.
       requestBody:
         required: true
         content:
@@ -2961,6 +3047,9 @@ paths:
         The last successfully committed group wins, including a valid replay.
         All five fields are required, including complexity (integer 1–5).
         An invalid or incomplete group leaves the current estimate unchanged.
+        If an already planned leaf's expected minutes change, only that leaf is
+        replanned from its intent date; no whole fit leaves both the previous estimate
+        and allocations unchanged (schedule_no_capacity).
         The three points estimate total effective time from start to delivery,
         including work already done, excluding waits.
         Does not change updated_at or status, start estimation, or create history.
@@ -3007,7 +3096,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "422":
-          description: Invalid group or not a leaf
+          description: Invalid group, not a leaf, or schedule_no_capacity.
           content:
             application/json:
               schema:
@@ -3115,6 +3204,8 @@ paths:
         - $ref: "#/components/parameters/RequirementFilterLabelMatch"
         - $ref: "#/components/parameters/RequirementFilterLimit"
         - $ref: "#/components/parameters/RequirementFilterOffset"
+        - $ref: "#/components/parameters/RequirementScheduledFrom"
+        - $ref: "#/components/parameters/RequirementScheduledTo"
       responses:
         "400":
           description: Invalid filter, sort or pagination
@@ -6160,6 +6251,19 @@ components:
       in: query
       description: Number of matching rows to skip. Requires limit.
       schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}
+    RequirementScheduledFrom:
+      name: scheduled_from
+      in: query
+      description: >-
+        Start of the inclusive allocation window. Supply with scheduled_to; omit both
+        for the usual list including Backlog. Use parent_id=all to include nested leaves.
+        Each matching leaf appears once with its in-window allocations.
+      schema: {type: string, format: date}
+    RequirementScheduledTo:
+      name: scheduled_to
+      in: query
+      description: End of the inclusive allocation window. Supply with scheduled_from, covering at most 52 weeks.
+      schema: {type: string, format: date}
     RequirementCandidateParent:
       name: parent_id
       in: query
@@ -8061,42 +8165,78 @@ components:
               minimum: 0
           additionalProperties: false
       additionalProperties: false
+    RequirementScheduleIntent:
+      type: object
+      required: [requirement_id, planned_start_on]
+      properties:
+        requirement_id: {type: string, format: uuid}
+        planned_start_on: {type: string, format: date, description: Earliest requested date, not the assigned date.}
+      additionalProperties: false
     RequirementScheduleResponse:
       type: object
       required: [data]
       properties:
         data:
           type: object
-          required: [requirement_id, planned_start_on, tasks, skipped]
+          required: [requirement_id, planned_start_on, added, skipped, added_count, skipped_count]
           properties:
-            requirement_id:
-              type: string
-              format: uuid
-            planned_start_on:
-              type: string
-              format: date
-            tasks:
+            requirement_id: {type: string, format: uuid}
+            planned_start_on: {type: string, format: date}
+            added:
               type: array
-              description: Updated tasks, ordered by id. Empty on a successful no-op.
-              items:
-                $ref: "#/components/schemas/Task"
+              description: Newly reserved leaves in traversal order. Empty on a successful no-op.
+              items: {$ref: "#/components/schemas/RequirementScheduleIntent"}
             skipped:
               type: array
-              description: >-
-                Unchanged tasks in the included open hierarchy, ordered by id.
-                not_live takes precedence over already_scheduled for terminal tasks.
+              description: Skipped leaves in traversal order. Closed or archived branches are omitted.
               items:
                 type: object
-                required: [task_id, reason]
+                required: [requirement_id, reason]
                 properties:
-                  task_id:
-                    type: string
-                    format: uuid
-                  reason:
-                    type: string
-                    enum: [not_live, already_scheduled]
+                  requirement_id: {type: string, format: uuid}
+                  reason: {type: string, enum: [unestimated, already_scheduled, no_capacity]}
                 additionalProperties: false
+            added_count: {type: integer, minimum: 0}
+            skipped_count: {type: integer, minimum: 0}
           additionalProperties: false
+      additionalProperties: false
+    RequirementAllocation:
+      type: object
+      required: [requirement_id, day, minutes]
+      properties:
+        requirement_id: {type: string, format: uuid}
+        day: {type: string, format: date}
+        minutes:
+          type: integer
+          minimum: 0
+          description: A complete zero estimate is shown once on the intent date without consuming capacity.
+      additionalProperties: false
+    RequirementScheduleWeek:
+      type: object
+      required: [week, capacity, allocated, conflict_minutes, calendar_known, days]
+      properties:
+        week: {type: string, format: date, description: Monday of this week.}
+        capacity: {type: integer, minimum: 0, description: Available minutes after leave.}
+        allocated: {type: integer, minimum: 0, description: Allocated minutes across all projects.}
+        conflict_minutes: {type: integer, minimum: 0, description: Sum of overbooked minutes on individual days.}
+        calendar_known: {type: boolean, description: Whether holiday data was imported for every day.}
+        days:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            type: object
+            required: [day, capacity, allocated, conflict_minutes, calendar_known, allocations]
+            properties:
+              day: {type: string, format: date}
+              capacity: {type: integer, minimum: 0}
+              allocated: {type: integer, minimum: 0}
+              conflict_minutes: {type: integer, minimum: 0, description: Allocated minutes beyond this day's current capacity.}
+              calendar_known: {type: boolean}
+              allocations:
+                type: array
+                items: {$ref: "#/components/schemas/RequirementAllocation"}
+            additionalProperties: false
       additionalProperties: false
     RequirementStatus:
       type: string
@@ -8263,7 +8403,7 @@ components:
       additionalProperties: false
     Requirement:
       type: object
-      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, status_sequence, tracking, stage, archived_at, inserted_at, updated_at]
+      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, status_sequence, tracking, stage, archived_at, planned_start_on, inserted_at, updated_at]
       properties:
         workload:
           $ref: "#/components/schemas/RequirementWorkload"
@@ -8328,6 +8468,17 @@ components:
           format: uuid
           nullable: true
           description: Parent in the same project, or null for a root. Immutable after creation.
+        planned_start_on:
+          type: string
+          format: date
+          nullable: true
+          readOnly: true
+          description: Stored earliest start intent, or null for Backlog. An intent on an ineligible requirement does not allocate capacity.
+        allocations:
+          type: array
+          readOnly: true
+          description: Present only on lists with both scheduled_from and scheduled_to.
+          items: {$ref: "#/components/schemas/RequirementAllocation"}
         child_count:
           type: integer
           minimum: 0

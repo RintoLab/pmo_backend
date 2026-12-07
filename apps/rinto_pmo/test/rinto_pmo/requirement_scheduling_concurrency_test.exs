@@ -1,0 +1,254 @@
+defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
+  use ExUnit.Case, async: false
+
+  import Ecto.Query
+  import RintoPMO.Factory
+
+  alias Ecto.Adapters.SQL.Sandbox
+  alias RintoPMO.Calendar
+  alias RintoPMO.EventBus.Receipt
+  alias RintoPMO.Repo
+  alias RintoPMO.Requirements
+  alias RintoPMO.Requirements.{Estimates, Lifecycle, Scheduling, StatusEntry}
+
+  test "independent transactions dragging a parent and its leaf commit one addition total" do
+    {root, leaf} =
+      db(fn ->
+        root = insert(:requirement)
+        leaf = insert(:requirement, parent_id: root.id, project: root.project)
+
+        assert {:ok, _} =
+                 Estimates.replace(leaf.id, %{
+                   "optimistic" => 65,
+                   "likely" => 65,
+                   "pessimistic" => 65,
+                   "complexity" => 1,
+                   "difficulty" => 1
+                 })
+
+        {root, leaf}
+      end)
+
+    on_exit(fn ->
+      db(fn ->
+        Repo.delete!(leaf)
+        Repo.delete!(root)
+        Repo.delete!(root.project)
+      end)
+    end)
+
+    caller = self()
+    commands = [{root.id, "2026-10-16"}, {leaf.id, "2026-10-19"}, {leaf.id, "2026-10-20"}]
+
+    tasks =
+      for {id, day} <- commands do
+        Task.async(fn ->
+          send(caller, {:ready, self()})
+
+          receive do
+            :start -> db(fn -> Scheduling.request(id, %{"planned_start_on" => day}) end)
+          end
+        end)
+      end
+
+    for %Task{pid: pid} <- tasks, do: assert_receive({:ready, ^pid}, 5_000)
+    Enum.each(tasks, &send(&1.pid, :start))
+    results = Enum.map(Task.await_many(tasks, 10_000), fn {:ok, result} -> result end)
+    leaf_id = leaf.id
+
+    assert [%{requirement_id: ^leaf_id, planned_start_on: day}] =
+             Enum.flat_map(results, & &1.added)
+
+    assert Enum.sum_by(results, & &1.skipped_count) == 2
+    assert db(fn -> Repo.reload!(leaf).planned_start_on end) == day
+
+    assert %{^leaf_id => [%{minutes: 65}]} =
+             db(fn -> Scheduling.by_requirement(~D[2026-10-16], ~D[2026-10-20]) end)
+  end
+
+  test "different projects cannot reserve the same remaining 70 minutes" do
+    friday = ~D[2026-10-16]
+    monday = ~D[2026-10-19]
+
+    leaves =
+      db(fn ->
+        {:ok, _} = Calendar.put_leave(friday, 410)
+
+        for _ <- 1..2 do
+          row = insert(:requirement)
+
+          assert {:ok, _} =
+                   Estimates.replace(row.id, %{
+                     "optimistic" => 70,
+                     "likely" => 70,
+                     "pessimistic" => 70,
+                     "difficulty" => 1,
+                     "complexity" => 1
+                   })
+
+          row
+        end
+      end)
+
+    on_exit(fn ->
+      db(fn ->
+        Enum.each(leaves, fn row ->
+          Repo.delete!(row)
+          Repo.delete!(row.project)
+        end)
+
+        Calendar.delete_leave(friday)
+      end)
+    end)
+
+    caller = self()
+
+    tasks =
+      for row <- leaves do
+        Task.async(fn ->
+          send(caller, {:ready, self()})
+
+          receive do
+            :start ->
+              db(fn -> Scheduling.request(row.id, %{"planned_start_on" => "2026-10-16"}) end)
+          end
+        end)
+      end
+
+    for %Task{pid: pid} <- tasks, do: assert_receive({:ready, ^pid}, 5_000)
+    Enum.each(tasks, &send(&1.pid, :start))
+    assert Enum.all?(Task.await_many(tasks, 10_000), &match?({:ok, %{added_count: 1}}, &1))
+
+    reservations = db(fn -> Scheduling.by_requirement(friday, monday) end)
+    assert Enum.sort(Map.keys(reservations)) == Enum.sort(Enum.map(leaves, & &1.id))
+
+    assert [%{day: ^friday, minutes: 70}, %{day: ^monday, minutes: 70}] =
+             reservations |> Map.values() |> List.flatten() |> Enum.sort_by(& &1.day, Date)
+  end
+
+  for first <- [:schedule, :close] do
+    @first first
+    test "a racing subtree close and drag leave no date when #{@first} takes the lock first" do
+      {actor, root, leaf} = closing_fixture()
+      caller = self()
+
+      operations = %{
+        schedule: fn ->
+          Scheduling.request(leaf.id, %{"planned_start_on" => "2026-10-16"})
+        end,
+        close: fn ->
+          Lifecycle.transition(root.id, actor, :rest, %{
+            "command_id" => Ecto.UUID.generate(),
+            "expected_sequence" => 1,
+            "to_status" => "cancelled"
+          })
+        end
+      }
+
+      first = operations[@first]
+      second = operations[if(@first == :schedule, do: :close, else: :schedule)]
+
+      winner =
+        Task.async(fn -> db(fn -> hold_project_lock(root.project_id, caller, first) end) end)
+
+      assert_receive :project_locked, 5_000
+
+      racer =
+        Task.async(fn ->
+          db(fn ->
+            send(caller, :racing)
+            second.()
+          end)
+        end)
+
+      assert_receive :racing, 5_000
+      send(winner.pid, :proceed)
+
+      [first_result, second_result] = Task.await_many([winner, racer], 10_000)
+      assert {:ok, _} = first_result
+
+      case @first do
+        :schedule ->
+          assert {:ok, %{added_count: 1}} = first_result
+          assert {:ok, %{to_status: :cancelled}} = second_result
+
+        :close ->
+          assert {:ok, %{to_status: :cancelled}} = first_result
+          assert {:error, :bad_request, %{id: _}} = second_result
+      end
+
+      db(fn ->
+        assert Repo.reload!(root).status == :cancelled
+        assert Repo.reload!(leaf).status == :waiting_analysis
+        assert Repo.reload!(leaf).planned_start_on == nil
+        assert Scheduling.by_requirement(~D[2026-10-16], ~D[2026-10-20]) == %{}
+      end)
+    end
+  end
+
+  defp hold_project_lock(project_id, caller, operation) do
+    {:ok, outcome} =
+      Repo.transact(fn ->
+        Lifecycle.lock_project(project_id)
+        send(caller, :project_locked)
+
+        receive do
+          :proceed -> {:ok, operation.()}
+        end
+      end)
+
+    outcome
+  end
+
+  defp closing_fixture do
+    {actor, project, root, leaf} =
+      db(fn ->
+        actor = insert(:human_profile)
+        project = insert(:project)
+
+        {:ok, root} =
+          Requirements.create_requirement(project, %{title: "Closing"}, actor.id, :rest)
+
+        {:ok, leaf} =
+          Requirements.create_requirement(
+            project,
+            %{title: "Racing", parent_id: root.id},
+            actor.id,
+            :rest
+          )
+
+        assert {:ok, _} =
+                 Estimates.replace(leaf.id, %{
+                   "optimistic" => 10,
+                   "likely" => 10,
+                   "pessimistic" => 10,
+                   "complexity" => 1,
+                   "difficulty" => 1
+                 })
+
+        {actor, project, root, leaf}
+      end)
+
+    on_exit(fn ->
+      db(fn ->
+        ids = [root.id, leaf.id]
+        entries = from(e in StatusEntry, where: e.requirement_id in ^ids)
+        events = Repo.all(from e in entries, select: e.id)
+
+        {_, jobs} =
+          Repo.delete_all(from r in Receipt, where: r.event_id in ^events, select: r.job_id)
+
+        Repo.delete_all(from j in Oban.Job, where: j.id in ^jobs)
+        Repo.delete_all(entries)
+        Repo.delete!(leaf)
+        Repo.delete!(root)
+        Repo.delete!(project)
+        Repo.delete!(actor)
+      end)
+    end)
+
+    {actor, root, leaf}
+  end
+
+  defp db(fun), do: Sandbox.unboxed_run(Repo, fun)
+end

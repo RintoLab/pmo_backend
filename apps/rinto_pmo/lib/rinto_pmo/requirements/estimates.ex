@@ -4,6 +4,7 @@ defmodule RintoPMO.Requirements.Estimates do
 
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.{Lifecycle, Requirement, Tree}
+  alias RintoPMO.Requirements.Scheduling.Reservations
 
   @difficulties [1, 2, 3, 5, 8, 13, 21]
   @max_minutes 2_147_483_647
@@ -18,7 +19,10 @@ defmodule RintoPMO.Requirements.Estimates do
   @spec replace(Ecto.UUID.t(), map()) ::
           {:ok, map()}
           | {:error,
-             :invalid_requirement_estimate | :requirement_not_leaf | :requirement_read_only}
+             :invalid_requirement_estimate
+             | :requirement_not_leaf
+             | :requirement_read_only
+             | :schedule_no_capacity}
   def replace(id, attrs) do
     with {:ok, estimate} <- parse(attrs) do
       Repo.transact(fn -> replace_locked(id, estimate) end)
@@ -29,9 +33,19 @@ defmodule RintoPMO.Requirements.Estimates do
     Lifecycle.lock_project_for(id)
     requirement = Repo.get!(Requirement, id)
 
+    estimate = with_expected(estimate)
+
     with :ok <- Lifecycle.writable(requirement),
-         :ok <- require_leaf(requirement) do
+         :ok <- require_leaf(requirement),
+         :ok <- reestimate_if_changed(requirement, estimate.expected) do
       store(id, estimate)
+    end
+  end
+
+  defp reestimate_if_changed(requirement, expected) do
+    case current(requirement) do
+      %{expected: ^expected} -> :ok
+      _ -> Reservations.reestimate(requirement, expected)
     end
   end
 
@@ -70,7 +84,7 @@ defmodule RintoPMO.Requirements.Estimates do
         ]
       )
 
-    {:ok, with_expected(estimate)}
+    {:ok, estimate}
   end
 
   @doc false
@@ -79,6 +93,9 @@ defmodule RintoPMO.Requirements.Estimates do
   def clear_parent(id) do
     # Called under the same project lock as replace/2. A former leaf's value is
     # not a parent estimate and there is no historical estimate to preserve.
+    if Repo.exists?(from r in Requirement, where: r.id == ^id and not is_nil(r.planned_start_on)),
+      do: Reservations.clear([id])
+
     Repo.update_all(
       from(r in Requirement, where: r.id == ^id and not is_nil(r.estimate_optimistic)),
       set: [

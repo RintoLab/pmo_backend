@@ -2,18 +2,29 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
   alias RintoPMO.Projects.Project
   alias RintoPMO.Requirements.{MulticaIssue, Requirement, Tracking}
   alias RintoPMOWeb.V1.DocumentJSON
-  alias RintoPMOWeb.V1.TaskJSON
 
-  def schedule(%{result: result}) do
-    %{data: Map.update!(result, :tasks, &Enum.map(&1, fn task -> TaskJSON.data(task) end))}
-  end
-
-  def index(%{requirements: requirements}) do
+  def index(%{requirements: requirements} = assigns) do
     tracking = Tracking.summaries(requirements)
-    %{data: Enum.map(requirements, &data(&1, tracking[&1.id]))}
+
+    rows =
+      Enum.map(requirements, fn requirement ->
+        requirement
+        |> data(tracking[requirement.id])
+        |> list_schedule(requirement, assigns)
+      end)
+
+    %{data: rows}
   end
 
-  def show(%{requirement: requirement, documents: documents, multica_issues: issues}) do
+  defp list_schedule(row, requirement, %{allocations: allocations}) do
+    row = schedule_intent(row, requirement)
+    if allocations, do: Map.put(row, :allocations, allocations[requirement.id]), else: row
+  end
+
+  defp list_schedule(row, _requirement, _assigns), do: row
+  defp schedule_intent(row, r), do: Map.put(row, :planned_start_on, r.planned_start_on)
+
+  def show(%{requirement: requirement, documents: documents, multica_issues: issues} = assigns) do
     {:ok, tracking} = Tracking.summary(requirement.id)
     origin = Application.get_env(:rinto_pmo_web, :multica_web_origin)
 
@@ -23,7 +34,9 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
       |> Map.put(:documents, Enum.map(documents, &DocumentJSON.summary/1))
       |> Map.put(:multica_issues, Enum.map(issues, &issue_reference(&1, origin)))
 
-    %{data: result}
+    %{
+      data: if(assigns[:include_schedule], do: schedule_intent(result, requirement), else: result)
+    }
   end
 
   defp issue_reference(%MulticaIssue{issue_id: id, workspace_slug: slug}, origin) do

@@ -34,6 +34,7 @@ defmodule RintoPMO.Requirements.Requirement do
     field :estimate_complexity, :integer
 
     field :archived_at, :utc_datetime_usec
+    field :planned_start_on, :date
     belongs_to :project, Project
     belongs_to :parent, __MODULE__
     field :child_count, :integer, virtual: true, default: 0
@@ -68,6 +69,7 @@ defmodule RintoPMO.Requirements.Requirement do
     |> reject_fields(attrs, [
       :project_id,
       :archived_at,
+      :planned_start_on,
       :status_sequence,
       :estimate,
       :estimate_optimistic,

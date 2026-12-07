@@ -320,8 +320,12 @@ defmodule RintoPMO.Requirements do
     |> match_name(filters[:name])
     |> match_field(:priority, filters[:priority])
     |> match_field(:status, filters[:status])
+    |> match_ids(filters[:requirement_ids])
     |> RequirementLabel.filter_requirements(filters[:label_ids], filters[:label_match])
   end
+
+  defp match_ids(query, nil), do: query
+  defp match_ids(query, ids), do: where(query, [r], r.id in ^ids)
 
   defp match_name(query, nil), do: query
 
