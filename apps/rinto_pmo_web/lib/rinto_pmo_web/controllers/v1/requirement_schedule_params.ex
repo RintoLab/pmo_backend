@@ -4,8 +4,8 @@ defmodule RintoPMOWeb.V1.RequirementScheduleParams do
   alias RintoPMO.Calendar
   alias RintoPMOWeb.V1.ScheduleParams
 
-  def week_window(params) do
-    with {:ok, from} <- date(Map.get(params, "from", Date.to_iso8601(Date.utc_today())), "from"),
+  def week_window(params, today) do
+    with {:ok, from} <- date(Map.get(params, "from", Date.to_iso8601(today)), "from"),
          {:ok, to} <- date(Map.get(params, "to", Date.to_iso8601(from)), "to"),
          :ok <- validate_range(from, to, "to") do
       {:ok, {Calendar.monday_of(from), Date.add(Calendar.monday_of(to), 6)}}

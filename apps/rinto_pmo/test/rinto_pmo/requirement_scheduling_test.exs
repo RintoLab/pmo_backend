@@ -1,13 +1,15 @@
 defmodule RintoPMO.RequirementSchedulingTest do
   use RintoPMO.DataCase, async: true
 
-  alias RintoPMO.Calendar
-  alias RintoPMO.Requirements
+  alias RintoPMO.{Calendar, Projects, Requirements}
   alias RintoPMO.Requirements.{Estimates, Lifecycle, Scheduling, StatusEntry, Tracking}
   alias RintoPMO.Tasks.Task
 
   @friday ~D[2026-10-16]
   @monday ~D[2026-10-19]
+  @tuesday ~D[2026-10-20]
+  @wednesday ~D[2026-10-21]
+  @thursday ~D[2026-10-22]
   @base ~U[2026-01-01 07:00:00.000000Z]
 
   setup do
@@ -49,7 +51,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
     refute Repo.exists?(Task)
   end
 
-  test "65 minutes split 20 + 45 across weeks, with identical narrow reads and repeat drags",
+  test "65 minutes move as a whole across weeks, with identical narrow reads and repeat drags",
        ctx do
     {:ok, _} = Calendar.put_leave(@friday, Calendar.daily_capacity() - 20)
     r = requirement(ctx, %{title: "Cross-week"})
@@ -57,13 +59,10 @@ defmodule RintoPMO.RequirementSchedulingTest do
     id = r.id
     assert {:ok, %{added: [%{requirement_id: ^id, planned_start_on: @friday}]}} = schedule(r)
 
-    expected = [
-      %{requirement_id: id, day: @friday, minutes: 20},
-      %{requirement_id: id, day: @monday, minutes: 45}
-    ]
+    expected = [%{requirement_id: id, day: @monday, minutes: 65}]
 
     assert Scheduling.by_requirement(@friday, @monday) == %{id => expected}
-    assert Scheduling.by_requirement(@monday, @monday) == %{id => [List.last(expected)]}
+    assert Scheduling.by_requirement(@monday, @monday) == %{id => expected}
 
     assert {:ok, %{added: [], skipped: [%{requirement_id: ^id, reason: :already_scheduled}]}} =
              schedule(r, @monday)
@@ -73,8 +72,9 @@ defmodule RintoPMO.RequirementSchedulingTest do
     refute Repo.exists?(Task)
   end
 
-  test "default date starts on the closest calendar day with capacity", ctx do
-    today = Date.utc_today()
+  test "default date searches from the Shanghai business date and skips days without capacity",
+       ctx do
+    today = Calendar.planning_today()
     friday = Date.add(Calendar.monday_of(today), 4)
     next_monday = Calendar.next_week(today)
 
@@ -85,8 +85,123 @@ defmodule RintoPMO.RequirementSchedulingTest do
     r = requirement(ctx, %{title: "Default start"})
     estimate!(r, 1, 1, 1)
 
-    assert {:ok, %{added_count: 1, planned_start_on: ^next_monday}} =
-             Scheduling.request(r.id, %{})
+    assert {:ok, %{added_count: 1, planned_start_on: ^today}} = Scheduling.request(r.id, %{})
+
+    assert [%{day: ^next_monday, minutes: 1}] =
+             Scheduling.by_requirement(today, next_monday)[r.id]
+  end
+
+  test "the PMO day crosses midnight in Shanghai without shifting explicit dates" do
+    assert Calendar.planning_today(~U[2026-10-19 15:59:59Z]) == @monday
+    assert Calendar.planning_today(~U[2026-10-19 17:00:00Z]) == @tuesday
+    assert Calendar.planning_today(~U[2026-10-18 17:00:00Z]) == @monday
+  end
+
+  test "short work leaves smaller gaps, and manual and priority changes do not displace others",
+       ctx do
+    {:ok, _} = Calendar.put_leave(@friday, 420)
+    monday = estimated(ctx, "Existing Monday", 480)
+    larger = estimated(ctx, "New work", 70)
+    smaller = estimated(ctx, "Low priority", 50)
+    assert {:ok, _} = Requirements.update_requirement(smaller, %{priority: 5})
+    assert {:ok, %{added_count: 1}} = schedule(monday, @monday)
+    assert {:ok, %{added_count: 1}} = schedule(larger)
+    assert {:ok, %{added_count: 1}} = schedule(smaller)
+    assert {:ok, _} = Requirements.update_requirement(larger, %{priority: 1})
+
+    assert [{@monday, 480}] = slots(monday)
+    assert [{@tuesday, 70}] = slots(larger)
+    assert [{@friday, 50}] = slots(smaller)
+  end
+
+  test "a long leaf starts on a completely vacant day and cannot cross booked work", ctx do
+    monday = estimated(ctx, "Full Monday", 480)
+    assert {:ok, %{added_count: 1}} = schedule(monday, @monday)
+    assert {:ok, 1} = Calendar.import_year(2026, "test", [{@wednesday, :holiday, "Holiday"}])
+
+    long = estimated(ctx, "Ten hours", 600)
+    assert {:ok, %{added_count: 1}} = schedule(long)
+
+    assert [{@tuesday, 480}, {@thursday, 120}] = slots(long)
+    assert [{@monday, 480}] = slots(monday)
+  end
+
+  test "completion frees its exact slot, while existing Monday work stays put", ctx do
+    first = estimated(ctx, "Ahead of schedule", 480)
+    second = estimated(ctx, "Committed on Monday", 70)
+    assert {:ok, %{added_count: 1}} = schedule(first)
+    assert {:ok, %{added_count: 1}} = schedule(second)
+    assert [{@monday, 70}] = slots(second)
+
+    for {phase, seq} <-
+          Enum.with_index(
+            [
+              :analyzing,
+              :waiting_execution,
+              :executing,
+              :waiting_acceptance,
+              :accepting,
+              :completed
+            ],
+            1
+          ) do
+      attrs = %{
+        "command_id" => Ecto.UUID.generate(),
+        "expected_sequence" => seq,
+        "to_status" => to_string(phase)
+      }
+
+      attrs =
+        if phase == :waiting_acceptance do
+          Map.put(attrs, "review_evidence", %{
+            "issue_id" => Ecto.UUID.generate(),
+            "evidence" => "Passed acceptance"
+          })
+        else
+          attrs
+        end
+
+      assert {:ok, _} = Lifecycle.transition(first.id, ctx.owner, :rest, attrs)
+    end
+
+    assert slots(first) == []
+    assert [{@monday, 70}] = slots(second)
+    third = estimated(ctx, "Explicit slot reuse", 60)
+    assert {:ok, %{added_count: 1}} = schedule(third)
+    assert [{@friday, 60}] = slots(third)
+    assert [{@monday, 70}] = slots(second)
+  end
+
+  test "a failed booking or re-estimate leaves all existing commitments intact", ctx do
+    r = estimated(ctx, "Committed", 70)
+    too_long = estimated(ctx, "Does not fit", 2_147_483_647)
+    assert {:ok, %{added_count: 1}} = schedule(r)
+
+    assert {:ok, %{added: [], skipped: [%{reason: :no_capacity}]}} = schedule(too_long)
+    assert Repo.reload!(too_long).planned_start_on == nil
+    assert slots(too_long) == []
+
+    assert {:error, :schedule_no_capacity} = Estimates.replace(r.id, estimate(2_147_483_647))
+    assert Estimates.current(Repo.reload!(r)).expected == 70
+    assert [{@friday, 70}] = slots(r)
+  end
+
+  test "calendar shrink reports excess without moving either plan; re-estimating changes one",
+       ctx do
+    a = estimated(ctx, "First", 380)
+    b = estimated(ctx, "Second", 80)
+    assert {:ok, %{added_count: 1}} = schedule(a)
+    assert {:ok, %{added_count: 1}} = schedule(b)
+    assert {:ok, _} = Calendar.put_leave(@friday, 100)
+
+    assert [%{capacity: 380, allocated: 460, conflict_minutes: 80}] =
+             Scheduling.plan(@friday, @friday)
+
+    assert [{@friday, 380}] = slots(a)
+    assert [{@friday, 80}] = slots(b)
+    estimate!(a, 450, 450, 450)
+    assert [{@monday, 450}] = slots(a)
+    assert [{@friday, 80}] = slots(b)
   end
 
   test "parent expansion adds only eligible leaves and does not make closed branches into work",
@@ -149,13 +264,37 @@ defmodule RintoPMO.RequirementSchedulingTest do
     assert Repo.reload!(child).planned_start_on == nil
     assert {:ok, %{added_count: 1}} = schedule(child)
 
-    Repo.update!(Ecto.Changeset.change(root, status: :completed))
+    step(ctx.owner, root, 1, :cancelled, 1)
     assert Scheduling.by_requirement(@friday, @monday) == %{}
     assert {:error, :bad_request, _} = schedule(child)
-    Repo.update!(Ecto.Changeset.change(root, status: :waiting_analysis))
-    Repo.update!(Ecto.Changeset.change(ctx.project, status: :archived))
+
+    independent = estimated(ctx, "Independent", 10)
+    assert {:ok, %{added_count: 1}} = schedule(independent)
+    assert {:ok, _} = Projects.archive_project(ctx.project)
     assert Scheduling.by_requirement(@friday, @monday) == %{}
-    assert {:error, :bad_request, _} = schedule(root)
+    assert {:error, :bad_request, _} = schedule(independent)
+  end
+
+  defp estimated(ctx, title, minutes) do
+    r = requirement(ctx, %{title: title})
+    assert {:ok, _} = Estimates.replace(r.id, estimate(minutes))
+    r
+  end
+
+  defp estimate(minutes) do
+    %{
+      "optimistic" => minutes,
+      "likely" => minutes,
+      "pessimistic" => minutes,
+      "difficulty" => 3,
+      "complexity" => 2
+    }
+  end
+
+  defp slots(r) do
+    Scheduling.by_requirement(@friday, @thursday)
+    |> Map.get(r.id, [])
+    |> Enum.map(&{&1.day, &1.minutes})
   end
 
   defp requirement(ctx, attrs) do

@@ -2510,15 +2510,16 @@ paths:
       summary: Read week capacity and requirement allocations across all projects
       description: >-
         Returns whole weeks (Monday through Sunday) containing the inclusive dates,
-        up to 52 weeks. Reads no Task estimates or dates. Allocates from each leaf's
-        earliest start using the work calendar, leave and current PERT estimate;
-        unallocated minutes continue across days/weeks. Earlier capacity is accounted
-        for so overlapping reads agree. Daily allocation rows carry requirement IDs.
-        Capacity and allocation totals are global, not per project.
+        up to 52 weeks. Reads committed daily allocations, with current work-day
+        capacity and leave. Changing priority, closing another leaf or changing the
+        calendar does not move an existing allocation. A capacity reduction may leave
+        an overbooked day; conflict_minutes reports the exact excess. Totals are global.
+        The top-level today is the current Asia/Shanghai planning date, independent of
+        the requested window. Explicit dates are civil dates, not timestamps.
       parameters:
         - name: from
           in: query
-          description: Defaults to the current UTC date.
+          description: Defaults to the Asia/Shanghai planning date.
           schema: {type: string, format: date}
         - name: to
           in: query
@@ -2531,8 +2532,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data]
+                required: [data, today]
                 properties:
+                  today: {type: string, format: date, description: Current Asia/Shanghai planning date.}
                   data:
                     type: array
                     items: {$ref: "#/components/schemas/RequirementScheduleWeek"}
@@ -2558,12 +2560,15 @@ paths:
         be open and unarchived in an active project. For a parent, only structural
         leaves in its open subtree are eligible. Unestimated leaves are skipped as
         unestimated and remain in Backlog; already selected leaves are skipped as
-        already_scheduled and keep their start dates. Closed/archived branches are
-        omitted. A zero estimate is valid. An omitted date uses the nearest calendar
-        date with positive capacity on or after the current UTC date. The start is a
-        lower bound, not a promise of a first allocation on that day. This response
-        replaces the former Task response; switch the week-board reads and writes
-        together.
+        already_scheduled and keep their allocations. Closed/archived branches are
+        omitted. The batch traverses siblings in UUID order, not priority order.
+        A zero estimate is valid. An omitted date uses the Asia/Shanghai planning
+        date as the earliest start. planned_start_on is a lower bound, not the
+        actual allocation date. At most 52 weeks beginning there are searched without
+        displacing any other allocation. At most one standard day of work is reserved
+        whole on a single day; longer work starts on a fully free standard day and
+        cannot bridge a fully booked workday. A leaf with no whole fit is skipped as
+        no_capacity without writing an intent or partial allocation.
       requestBody:
         content:
           application/json:
@@ -2588,7 +2593,8 @@ paths:
     patch:
       tags: [Requirements]
       operationId: rescheduleRequirement
-      summary: Change the earliest start of a scheduled open leaf
+      summary: Replace a single open leaf's intent and allocations atomically
+      description: Uses the same bounded placement rule as POST and keeps the old plan if no whole slot fits.
       requestBody:
         required: true
         content:
@@ -2616,6 +2622,11 @@ paths:
               schema: {$ref: "#/components/schemas/APIError"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "422":
+          description: schedule_no_capacity; the previous intent and allocations are unchanged.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
     delete:
       tags: [Requirements]
       operationId: removeRequirementFromSchedule
@@ -3003,6 +3014,9 @@ paths:
         The last successfully committed group wins, including a valid replay.
         All five fields are required, including complexity (integer 1–5).
         An invalid or incomplete group leaves the current estimate unchanged.
+        If an already planned leaf's expected minutes change, only that leaf is
+        replanned from its intent date; no whole fit leaves both the previous estimate
+        and allocations unchanged (schedule_no_capacity).
         The three points estimate total effective time from start to delivery,
         including work already done, excluding waits.
         Does not change updated_at or status, start estimation, or create history.
@@ -3049,7 +3063,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "422":
-          description: Invalid group or not a leaf
+          description: Invalid group, not a leaf, or schedule_no_capacity.
           content:
             application/json:
               schema:
@@ -8123,7 +8137,7 @@ components:
       required: [requirement_id, planned_start_on]
       properties:
         requirement_id: {type: string, format: uuid}
-        planned_start_on: {type: string, format: date}
+        planned_start_on: {type: string, format: date, description: Earliest requested date, not the assigned date.}
       additionalProperties: false
     RequirementScheduleResponse:
       type: object
@@ -8137,17 +8151,17 @@ components:
             planned_start_on: {type: string, format: date}
             added:
               type: array
-              description: Newly added leaves in UUID order. Empty on a successful no-op.
+              description: Newly reserved leaves in traversal order. Empty on a successful no-op.
               items: {$ref: "#/components/schemas/RequirementScheduleIntent"}
             skipped:
               type: array
-              description: Skipped leaves in UUID order. Closed or archived branches are omitted.
+              description: Skipped leaves in traversal order. Closed or archived branches are omitted.
               items:
                 type: object
                 required: [requirement_id, reason]
                 properties:
                   requirement_id: {type: string, format: uuid}
-                  reason: {type: string, enum: [unestimated, already_scheduled]}
+                  reason: {type: string, enum: [unestimated, already_scheduled, no_capacity]}
                 additionalProperties: false
             added_count: {type: integer, minimum: 0}
             skipped_count: {type: integer, minimum: 0}
@@ -8166,11 +8180,12 @@ components:
       additionalProperties: false
     RequirementScheduleWeek:
       type: object
-      required: [week, capacity, allocated, calendar_known, days]
+      required: [week, capacity, allocated, conflict_minutes, calendar_known, days]
       properties:
         week: {type: string, format: date, description: Monday of this week.}
         capacity: {type: integer, minimum: 0, description: Available minutes after leave.}
         allocated: {type: integer, minimum: 0, description: Allocated minutes across all projects.}
+        conflict_minutes: {type: integer, minimum: 0, description: Sum of overbooked minutes on individual days.}
         calendar_known: {type: boolean, description: Whether holiday data was imported for every day.}
         days:
           type: array
@@ -8178,11 +8193,12 @@ components:
           maxItems: 7
           items:
             type: object
-            required: [day, capacity, allocated, calendar_known, allocations]
+            required: [day, capacity, allocated, conflict_minutes, calendar_known, allocations]
             properties:
               day: {type: string, format: date}
               capacity: {type: integer, minimum: 0}
               allocated: {type: integer, minimum: 0}
+              conflict_minutes: {type: integer, minimum: 0, description: Allocated minutes beyond this day's current capacity.}
               calendar_known: {type: boolean}
               allocations:
                 type: array

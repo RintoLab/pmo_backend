@@ -59,6 +59,7 @@ defmodule RintoPMOWeb.ErrorJSON do
       {409, "Finish or cancel open descendants before completing the parent."},
     requirement_actor_forbidden: {403, "This operation requires a different kind of actor."},
     requirement_not_leaf: {422, "Only leaves have independent estimates."},
+    schedule_no_capacity: {422, "No complete schedule slot was found within 52 weeks."},
     requirement_review_evidence:
       {422,
        "Whole-requirement review evidence is required only when submitting a leaf for acceptance."},

@@ -160,6 +160,20 @@ defmodule RintoPMO.Calendar do
   def daily_capacity, do: @daily_capacity
 
   @doc """
+  Today's PMO planning day (Asia/Shanghai). Modern Shanghai business time
+  is UTC+08:00 year-round. This civil-date default is not used to convert
+  stored dates or historical event timestamps.
+  """
+  @spec planning_today(DateTime.t()) :: Date.t()
+  def planning_today(instant \\ DateTime.utc_now()) do
+    instant
+    |> DateTime.to_unix(:second)
+    |> Kernel.+(8 * 60 * 60)
+    |> DateTime.from_unix!()
+    |> DateTime.to_date()
+  end
+
+  @doc """
   Whether work happens on `date` at all.
 
   Monday to Friday, unless the announcement says otherwise: a statutory holiday

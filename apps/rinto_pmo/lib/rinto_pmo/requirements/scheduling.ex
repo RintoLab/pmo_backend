@@ -1,23 +1,27 @@
 defmodule RintoPMO.Requirements.Scheduling do
-  @moduledoc "Stores a single start-date intent per leaf; allocations are derived from the current plan."
-  import Ecto.Query
+  @moduledoc "Reserves stable daily capacity for each leaf and keeps its earliest requested date."
 
   alias RintoPMO.Calendar
   alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
-  alias RintoPMO.Requirements.{Lifecycle, Requirement, Tree}
-  alias RintoPMO.Requirements.Scheduling.Plan
+  alias RintoPMO.Requirements.{Estimates, Lifecycle, Requirement, Tree}
+  alias RintoPMO.Requirements.Scheduling.{Placement, Plan, Reservations}
 
   @type intent :: %{requirement_id: Ecto.UUID.t(), planned_start_on: Date.t()}
   @type request_result :: %{
           requirement_id: Ecto.UUID.t(),
           planned_start_on: Date.t(),
           added: [intent()],
-          skipped: [%{requirement_id: Ecto.UUID.t(), reason: :already_scheduled | :unestimated}],
+          skipped: [
+            %{
+              requirement_id: Ecto.UUID.t(),
+              reason: :already_scheduled | :unestimated | :no_capacity
+            }
+          ],
           added_count: non_neg_integer(),
           skipped_count: non_neg_integer()
         }
-  @type error :: {:error, :not_found} | {:error, :bad_request, map()}
+  @type error :: {:error, :not_found | :schedule_no_capacity} | {:error, :bad_request, map()}
 
   @doc "Adds only new, estimated open leaves in the selected subtree."
   @spec request(Ecto.UUID.t(), map()) :: {:ok, request_result()} | error()
@@ -49,9 +53,18 @@ defmodule RintoPMO.Requirements.Scheduling do
 
   defp move(id, tree, day) do
     with :ok <- validate_scope(:leaf, tree, id),
-         :ok <- require_intent_and_estimate(tree, id) do
-      save([id], day)
+         {:ok, estimate} <- require_intent_and_estimate(tree, id),
+         :ok <- place(id, day, estimate.expected) do
       {:ok, intent(id, day)}
+    end
+  end
+
+  defp place(id, day, minutes) do
+    Reservations.lock()
+
+    case Placement.find(Reservations.availability(day, id), minutes) do
+      {:ok, slots} -> Reservations.replace(id, day, slots)
+      :no_capacity -> {:error, :schedule_no_capacity}
     end
   end
 
@@ -60,7 +73,7 @@ defmodule RintoPMO.Requirements.Scheduling do
   def remove(id) do
     with_tree(id, fn id, tree ->
       with :ok <- validate_scope(:leaf, tree, id) do
-        save([id], nil)
+        Reservations.clear([id])
         {:ok, :removed}
       end
     end)
@@ -74,8 +87,7 @@ defmodule RintoPMO.Requirements.Scheduling do
   @spec by_requirement(Date.t(), Date.t()) :: %{Ecto.UUID.t() => [Plan.allocation()]}
   def by_requirement(from, to) do
     from
-    |> plan(to)
-    |> Enum.flat_map(& &1.allocations)
+    |> Reservations.list(to)
     |> Enum.group_by(& &1.requirement_id)
   end
 
@@ -125,23 +137,49 @@ defmodule RintoPMO.Requirements.Scheduling do
     case Enum.find(tree, &(&1.id == id)) do
       %Requirement{planned_start_on: nil} -> invalid(:id, "must already be scheduled")
       %Requirement{estimate_optimistic: nil} -> invalid(:id, "estimate the requirement first")
-      %Requirement{} -> :ok
+      %Requirement{} = leaf -> {:ok, Estimates.current(leaf)}
     end
   end
 
   defp add(id, day, leaves) do
-    {added, skipped} = Enum.split_with(leaves, &(skip_reason(&1) == nil))
-    ids = Enum.map(added, & &1.id)
-    save(ids, day)
+    Reservations.lock()
+    available = Reservations.availability(day)
+
+    {added, skipped, _available} =
+      Enum.reduce(leaves, {[], [], available}, &try_add(&1, day, &2))
 
     %{
       requirement_id: id,
       planned_start_on: day,
-      added: Enum.map(ids, &intent(&1, day)),
-      skipped: Enum.map(skipped, &%{requirement_id: &1.id, reason: skip_reason(&1)}),
-      added_count: length(ids),
+      added: Enum.reverse(added),
+      skipped: Enum.reverse(skipped),
+      added_count: length(added),
       skipped_count: length(skipped)
     }
+  end
+
+  defp try_add(leaf, day, {added, skipped, available}) do
+    case placement(leaf, available) do
+      {:ok, slots} ->
+        Reservations.replace(leaf.id, day, slots)
+        {[intent(leaf.id, day) | added], skipped, Placement.reserve(available, slots)}
+
+      {:skip, reason} ->
+        {added, [%{requirement_id: leaf.id, reason: reason} | skipped], available}
+    end
+  end
+
+  defp placement(leaf, available) do
+    case skip_reason(leaf) do
+      nil ->
+        case Placement.find(available, Estimates.current(leaf).expected) do
+          :no_capacity -> {:skip, :no_capacity}
+          choice -> choice
+        end
+
+      reason ->
+        {:skip, reason}
+    end
   end
 
   defp skip_reason(%Requirement{planned_start_on: %Date{}}), do: :already_scheduled
@@ -149,13 +187,6 @@ defmodule RintoPMO.Requirements.Scheduling do
   defp skip_reason(%Requirement{}), do: nil
 
   defp intent(id, day), do: %{requirement_id: id, planned_start_on: day}
-
-  defp save([], _day), do: :ok
-
-  defp save(ids, day) do
-    Repo.update_all(from(r in Requirement, where: r.id in ^ids), set: [planned_start_on: day])
-    :ok
-  end
 
   defp cast_id(value) when is_binary(value) and byte_size(value) == 36 do
     case Ecto.UUID.cast(value) do
@@ -168,7 +199,7 @@ defmodule RintoPMO.Requirements.Scheduling do
   defp invalid_id, do: {:error, :bad_request, %{id: ["must be a requirement UUID"]}}
 
   defp cast_day(attrs, :optional) when attrs == %{} do
-    {:ok, next_work_date(Date.utc_today())}
+    {:ok, Calendar.planning_today()}
   end
 
   defp cast_day(%{"planned_start_on" => value} = attrs, _mode)
@@ -185,12 +216,4 @@ defmodule RintoPMO.Requirements.Scheduling do
     do: {:error, :bad_request, %{planned_start_on: ["supply only an ISO 8601 date"]}}
 
   defp invalid(field, message), do: {:error, {:bad_request, %{field => [message]}}}
-
-  defp next_work_date(from) do
-    last = Date.add(from, 27)
-    calendar = Calendar.load(from, last)
-
-    Enum.find(Date.range(from, last), &(Calendar.capacity_on(calendar, &1) > 0)) ||
-      next_work_date(Date.add(last, 1))
-  end
 end

@@ -7,6 +7,7 @@ defmodule RintoPMO.Requirements.Lifecycle do
   alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tree}
+  alias RintoPMO.Requirements.Scheduling.Reservations
 
   @open Requirement.open_statuses()
   @path @open ++ [:completed]
@@ -215,12 +216,7 @@ defmodule RintoPMO.Requirements.Lifecycle do
     # itself and all descendants, even those that are already closed.
     ids = [current.project_id] |> Tree.load() |> Tree.descendants([current.id])
 
-    Repo.update_all(
-      from(r in Requirement, where: r.id in ^ids and not is_nil(r.planned_start_on)),
-      set: [planned_start_on: nil]
-    )
-
-    :ok
+    Reservations.clear(ids)
   end
 
   defp clear_closed_schedule(_current, _status), do: :ok

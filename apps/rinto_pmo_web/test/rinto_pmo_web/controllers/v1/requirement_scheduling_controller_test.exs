@@ -10,7 +10,7 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
   @monday "2026-10-19"
   @tuesday "2026-10-20"
 
-  test "board and list agree on split allocation, move and removal without lifecycle writes",
+  test "board and list agree on whole-slot allocation, move and removal without lifecycle writes",
        ctx do
     conn = ctx.conn
     {:ok, _} = Calendar.put_leave(Date.from_iso8601!(@friday), 460)
@@ -29,9 +29,8 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
     |> post(~p"/api/v1/requirements/#{other.id}/schedule", %{planned_start_on: @tuesday})
     |> json_response(200)
 
-    [fri, mon] = initial = board(conn, @friday, @monday) |> for_leaf(id)
-    assert %{"day" => @friday, "minutes" => 20} = fri
-    assert %{"day" => @monday, "minutes" => 45} = mon
+    [mon] = initial = board(conn, @friday, @monday) |> for_leaf(id)
+    assert %{"day" => @monday, "minutes" => 65} = mon
     assert [%{"id" => ^id, "allocations" => ^initial}] = list(conn, @friday, @monday)
     assert [%{"id" => ^id, "allocations" => [^mon]}] = list(conn, @monday, @monday)
 
@@ -206,6 +205,64 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
     parent_path = ~p"/api/v1/requirements/#{parent.id}/schedule"
     assert conn |> patch(parent_path, %{planned_start_on: @monday}) |> json_response(400)
     assert conn |> delete(parent_path) |> json_response(400)
+  end
+
+  test "exposes the Shanghai date and leaves existing allocations visible when over capacity",
+       ctx do
+    r = leaf(ctx, {70, 70, 70})
+    conn = ctx.conn
+    today = Calendar.planning_today()
+    path = ~p"/api/v1/requirements/#{r.id}/schedule"
+
+    assert %{"data" => %{"added_count" => 1}} =
+             conn |> post(path, %{planned_start_on: @monday}) |> json_response(200)
+
+    assert {:ok, _} = Calendar.put_leave(Date.from_iso8601!(@monday), 450)
+
+    assert %{"today" => day, "data" => [%{"days" => days, "conflict_minutes" => 40}]} =
+             conn |> get(~p"/api/v1/requirement-schedule", from: @monday) |> json_response(200)
+
+    assert day == Date.to_iso8601(today)
+
+    assert %{"day" => @monday, "capacity" => 30, "allocated" => 70, "conflict_minutes" => 40} =
+             hd(days)
+
+    assert %{"data" => [%{"week" => week}]} =
+             conn |> get(~p"/api/v1/requirement-schedule") |> json_response(200)
+
+    assert week == today |> Calendar.monday_of() |> Date.to_iso8601()
+
+    assert [%{"allocations" => [%{"day" => @monday, "minutes" => 70}]}] =
+             list(conn, @monday, @monday)
+  end
+
+  test "no whole slot returns a reason and a failed move preserves the old plan", ctx do
+    r = leaf(ctx, {600, 600, 600})
+    id = r.id
+    path = ~p"/api/v1/requirements/#{id}/schedule"
+    outside = %{planned_start_on: "9999-12-31"}
+    conn = ctx.conn
+
+    assert %{
+             "data" => %{
+               "added" => [],
+               "skipped" => [%{"requirement_id" => ^id, "reason" => "no_capacity"}]
+             }
+           } =
+             conn |> post(path, outside) |> json_response(200)
+
+    assert Repo.reload!(r).planned_start_on == nil
+    assert conn |> post(path, %{planned_start_on: @monday}) |> json_response(200)
+
+    assert %{"error" => "schedule_no_capacity"} =
+             conn |> patch(path, outside) |> json_response(422)
+
+    assert Repo.reload!(r).planned_start_on == Date.from_iso8601!(@monday)
+
+    assert [
+             %{"requirement_id" => ^id, "day" => @monday, "minutes" => 480},
+             %{"requirement_id" => ^id, "day" => @tuesday, "minutes" => 120}
+           ] = board(conn, @monday, @tuesday)
   end
 
   test "rejects bad read windows instead of falling back to backlog or the default week", %{

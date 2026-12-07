@@ -5,6 +5,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
   import RintoPMO.Factory
 
   alias Ecto.Adapters.SQL.Sandbox
+  alias RintoPMO.Calendar
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Repo
   alias RintoPMO.Requirements
@@ -63,6 +64,66 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
 
     assert %{^leaf_id => [%{minutes: 65}]} =
              db(fn -> Scheduling.by_requirement(~D[2026-10-16], ~D[2026-10-20]) end)
+  end
+
+  test "different projects cannot reserve the same remaining 70 minutes" do
+    friday = ~D[2026-10-16]
+    monday = ~D[2026-10-19]
+
+    leaves =
+      db(fn ->
+        {:ok, _} = Calendar.put_leave(friday, 410)
+
+        for _ <- 1..2 do
+          row = insert(:requirement)
+
+          assert {:ok, _} =
+                   Estimates.replace(row.id, %{
+                     "optimistic" => 70,
+                     "likely" => 70,
+                     "pessimistic" => 70,
+                     "difficulty" => 1,
+                     "complexity" => 1
+                   })
+
+          row
+        end
+      end)
+
+    on_exit(fn ->
+      db(fn ->
+        Enum.each(leaves, fn row ->
+          Repo.delete!(row)
+          Repo.delete!(row.project)
+        end)
+
+        Calendar.delete_leave(friday)
+      end)
+    end)
+
+    caller = self()
+
+    tasks =
+      for row <- leaves do
+        Task.async(fn ->
+          send(caller, {:ready, self()})
+
+          receive do
+            :start ->
+              db(fn -> Scheduling.request(row.id, %{"planned_start_on" => "2026-10-16"}) end)
+          end
+        end)
+      end
+
+    for %Task{pid: pid} <- tasks, do: assert_receive({:ready, ^pid}, 5_000)
+    Enum.each(tasks, &send(&1.pid, :start))
+    assert Enum.all?(Task.await_many(tasks, 10_000), &match?({:ok, %{added_count: 1}}, &1))
+
+    reservations = db(fn -> Scheduling.by_requirement(friday, monday) end)
+    assert Enum.sort(Map.keys(reservations)) == Enum.sort(Enum.map(leaves, & &1.id))
+
+    assert [%{day: ^friday, minutes: 70}, %{day: ^monday, minutes: 70}] =
+             reservations |> Map.values() |> List.flatten() |> Enum.sort_by(& &1.day, Date)
   end
 
   for first <- [:schedule, :close] do
