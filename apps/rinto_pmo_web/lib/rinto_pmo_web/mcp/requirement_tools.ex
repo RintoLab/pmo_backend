@@ -117,7 +117,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
       "project_slug" => Schema.string("Only this project's requirements"),
       "parent_id" => Schema.string("Direct parent UUID, none for roots, all levels by default"),
       "name" => Schema.string("Case-insensitive substring of the title"),
-      "status" => Schema.enum("Requirement lifecycle status", @statuses),
+      "status" => status_schema(),
       "priority" => Schema.integer("Only this priority (1 is highest)", minimum: 1, maximum: 5),
       "label_ids" => Schema.string("Comma-separated requirement label UUIDs (up to 50)"),
       "label_match" => Schema.enum("Match any or all of the labels (default any)", ~w(any all)),
@@ -137,12 +137,27 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     }
   end
 
+  defp status_schema do
+    single = Schema.enum("Requirement lifecycle status", @statuses)
+
+    %{
+      "description" => "One lifecycle status or a non-empty array; match any listed status",
+      "anyOf" => [
+        single,
+        Schema.array("Match any of these statuses", single,
+          min_items: 1,
+          max_items: length(@statuses)
+        )
+      ]
+    }
+  end
+
   @doc false
   def requirement_list(args, _ctx) do
     Reply.run(fn ->
       project = scoped_project(args)
 
-      with {:ok, filters} <- RequirementFilter.parse_list(project, list_params(args)),
+      with {:ok, filters} <- RequirementFilter.parse_mcp_list(project, list_params(args)),
            {:ok, window} <- RequirementScheduleParams.list_window(args) do
         {:ok, %{requirements: summary_rows(project, filters, window)}}
       end

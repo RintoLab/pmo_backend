@@ -1004,6 +1004,48 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: :analyzing, status_sequence: 2} = requirement
   end
 
+  test "MCP status arrays match any listed status before sorting and pagination", %{base: base} do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:requirement_list"])
+    project = insert(:project)
+
+    seed = fn title, status, priority ->
+      insert(:requirement, project: project, title: title, status: status, priority: priority).id
+    end
+
+    first = seed.("Status filter A", :analyzing, 2)
+    second = seed.("Status filter B", :waiting_analysis, 3)
+    seed.("Status filter C", :completed, 1)
+    seed.("Status filter D", :cancelled, 1)
+    seed.("Other name", :analyzing, 1)
+
+    tool = "requirement-list"
+
+    filters = %{
+      name: "Status filter",
+      sort: "priority",
+      status: ["waiting_analysis", "analyzing"]
+    }
+
+    assert %{"requirements" => [%{"id" => ^first}, %{"id" => ^second}]} =
+             value(call(base, token, tool, filters))
+
+    assert %{"requirements" => [%{"id" => ^first}]} =
+             value(call(base, token, tool, Map.put(filters, :limit, 1)))
+
+    assert %{"requirements" => [%{"id" => ^second}]} =
+             value(call(base, token, tool, Map.merge(filters, %{limit: 1, offset: 1})))
+
+    assert %{"requirements" => [%{"id" => ^second}]} =
+             value(call(base, token, tool, %{filters | status: "waiting_analysis"}))
+
+    for invalid <- [[], ["analyzing", "unknown"], ["analyzing", nil], nil] do
+      assert {200, -32_602} = rejection(call(base, token, tool, %{filters | status: invalid}))
+    end
+
+    assert %{status: 400} =
+             web(base, :get, "/api/v1/requirements?status%5B%5D=analyzing")
+  end
+
   test "MCP schedules a taskless leaf once and lists the same daily allocations as REST", %{
     base: base
   } do
@@ -1071,7 +1113,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert best == other.id
     assert backlog.id in Enum.map(pending, & &1["id"])
 
-    query = Map.merge(filters, %{scheduled_from: requested, scheduled_to: finish, limit: 1})
+    query =
+      Map.merge(filters, %{
+        status: ["waiting_analysis", "analyzing"],
+        scheduled_from: requested,
+        scheduled_to: finish,
+        limit: 1
+      })
 
     assert %{"requirements" => [%{"id" => ^id, "uri" => uri, "allocations" => slots}]} =
              value(call(base, token, "requirement-list", query))

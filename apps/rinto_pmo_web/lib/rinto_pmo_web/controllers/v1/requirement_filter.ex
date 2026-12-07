@@ -12,7 +12,7 @@ defmodule RintoPMOWeb.V1.RequirementFilter do
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.Requirement
 
-  @statuses Requirement.statuses()
+  @statuses Map.new(Requirement.statuses(), &{Atom.to_string(&1), &1})
   @max_label_ids_bytes 50 * 37 - 1
   @type project :: Project.t() | :all
   @type invalid :: {:error, :bad_request, map()}
@@ -34,6 +34,17 @@ defmodule RintoPMOWeb.V1.RequirementFilter do
       {:ok, scope |> Map.merge(fields) |> Map.merge(labels) |> Map.merge(page)}
     end
   end
+
+  @doc "Parses the MCP filters, which also accept a list of statuses. REST stays single-valued."
+  @spec parse_mcp_list(project(), map()) :: {:ok, map()} | invalid()
+  def parse_mcp_list(project, %{"status" => values} = params) when is_list(values) do
+    with {:ok, statuses} <- status_list(values),
+         {:ok, filters} <- parse_list(project, Map.delete(params, "status")) do
+      {:ok, %{filters | status: statuses}}
+    end
+  end
+
+  def parse_mcp_list(project, params), do: parse_list(project, params)
 
   @spec parse_candidate_scope(project(), map()) :: {:ok, Ecto.UUID.t() | nil | :all} | invalid()
   def parse_candidate_scope(project, params),
@@ -65,11 +76,18 @@ defmodule RintoPMOWeb.V1.RequirementFilter do
   defp status(nil), do: {:ok, nil}
 
   defp status(value) do
-    case Enum.find(@statuses, &(Atom.to_string(&1) == value)) do
-      nil -> invalid(:status)
-      status -> {:ok, status}
+    case Map.fetch(@statuses, value) do
+      {:ok, status} -> {:ok, status}
+      :error -> invalid(:status)
     end
   end
+
+  defp status_list([_ | _] = values) when length(values) <= map_size(@statuses) do
+    statuses = Enum.map(values, &Map.get(@statuses, &1))
+    if nil in statuses, do: invalid(:status), else: {:ok, Enum.uniq(statuses)}
+  end
+
+  defp status_list(_values), do: invalid(:status)
 
   defp labels(params) do
     with {:ok, ids} <- label_ids(params["label_ids"]),

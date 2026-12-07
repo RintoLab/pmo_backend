@@ -38,7 +38,7 @@
 | `requirement-set_estimate` | `tool:requirement_set_estimate` | 最后一次成功提交覆盖整组：乐观、最可能、悲观、难度和复杂度 |
 | `bind_requirement_issue` | `tool:bind_requirement_issue` | 沿用 RINTO-129，只登记已知 issue；同一对 ID 重试不新增、不改工作区 |
 
-清单默认查各层级，`parent_id: "none"` 只查根项，指定父 ID 只查直接子项。`label_ids` 接逗号分隔的标签 UUID；`label_match` 可取 `any` 或 `all`。例如 `{"name":"安全","status":"waiting_analysis","sort":"priority","limit":3,"scheduled_from":"2026-10-19","scheduled_to":"2026-10-19"}` 只取该日实际排入且符合条件的前三项。日期范围为闭区间，两端须同时传；跨日分配只列同一需求一次，不传范围则也包含 Backlog。`planned_start_on` 是最早起排日，实际落日看所查询范围内的 `allocations`。
+清单默认查各层级，`parent_id: "none"` 只查根项，指定父 ID 只查直接子项。`label_ids` 接逗号分隔的标签 UUID；`label_match` 可取 `any` 或 `all`。例如 `{"name":"安全","status":"waiting_analysis","sort":"priority","limit":3,"scheduled_from":"2026-10-19","scheduled_to":"2026-10-19"}` 只取该日实际排入且符合条件的前三项。`status` 可传单个状态或非空数组，例如 `["waiting_analysis","analyzing"]`；数组内任一状态命中即满足状态条件，与其余条件取交集。未知状态或空数组拒绝，不改变 REST 的单值契约。日期范围为闭区间，两端须同时传；跨日分配只列同一需求一次，不传范围则也包含 Backlog。`planned_start_on` 是最早起排日，实际落日看所查询范围内的 `allocations`。
 
 `requirement-schedule` 可传 `planned_start_on`，省略时从 PMO 业务当天（上海日期）找位置。看 `added_count` 和 `skipped` 区分真实新增与已排、未估、无容量；不修改已有排期。估时使用主线五字段契约（含 `complexity` 1–5），详见 [需求生命周期](requirement-lifecycle.md)。
 
