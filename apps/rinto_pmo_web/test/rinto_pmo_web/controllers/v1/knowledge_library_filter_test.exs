@@ -86,14 +86,11 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     end
   end
 
-  test "plural filters are restricted to facts and habits lists", %{tab: tab, a_only: id, a: a} do
+  test "plural filters are restricted to lists", %{tab: tab, a_only: id, a: a} do
     assert %{"detail" => %{"id" => ^id}} = tab |> library(id: id) |> json_response(200)
 
     assert %{"error" => "validation_error"} =
              tab |> library(id: id, label_ids: a) |> json_response(422)
-
-    assert %{"error" => "validation_error"} =
-             :skill |> library(label_ids: a) |> json_response(422)
   end
 
   defp register(context, tab, statement, audit) do

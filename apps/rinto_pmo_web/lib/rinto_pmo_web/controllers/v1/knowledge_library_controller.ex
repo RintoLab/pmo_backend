@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
       archived: optional(:boolean)
     ]
 
-    if query["tab"] in ["fact", "habit"] and not Map.has_key?(query, "id") do
+    if is_map_key(@tabs, query["tab"]) and not Map.has_key?(query, "id") do
       specs ++ [label_ids: optional(:ids), label_match: {:default, {:enum, ~w(any all)}, "any"}]
     else
       specs
@@ -60,7 +60,7 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
 
   defp list(:habit, filters), do: {:ok, HabitManagement.list(filters)}
   defp list(:fact, filters), do: Facts.management_list(filters)
-  defp list(:skill, %{label_id: label_id}), do: {:ok, Skills.list(label_id, true)}
+  defp list(:skill, filters), do: {:ok, Skills.list(filters, true)}
 
   defp record(:habit, id), do: HabitManagement.show(id)
   defp record(:skill, id), do: Skills.show(id, true)

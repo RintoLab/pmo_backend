@@ -15,6 +15,7 @@
 使用页面现有合法 Bearer。保持原详情书签，旧带 project 的 fact 地址只用 fact UUID 读取，不据此过滤。页面投影请求：
 
 - `GET /api/v1/knowledge-library?tab=habit|fact|skill` → `{tab, records, labels}`。Habit 和 Fact 支持 `label_id`、`confirmed=true|false`、`archived=true|false` 交集；不传为不限。返回标签目录；Fact 以 current revision 是否存在判断确认，与 pending 候选独立。管理页 Skill 同时展示已通过与待审。
+- 三个列表均支持 `label_ids=<uuid>,<uuid>` 与 `label_match=any|all`（默认 `any`）。最多传 50 个 UUID，重复值不影响结果；不选标签就省略 `label_ids`。旧版 `label_id` 保留，与 `label_ids` 互斥。Skill 只匹配自身直接绑定的标签，不匹配来源习惯的标签。
 - 加 `id=<uuid>` → `{tab, detail, labels, changes}`。此处是直接绑定标签；`changes` 记录 `action, version, performed_at, operator_id, channel, channel_subject`。Skill 候选返回确切 `body` 与 `sources`（`habit_id,content_seq,fully_covered,latest_content_seq,review_needed`）。
 - `POST /api/v1/habits/{id}/confirm` 与 `/skills/{id}/confirm`：`{"expected_content_seq":7}`。 `POST /api/v1/facts/{id}/confirm`：`{"revision_id":"…","expected_current_revision_id":null}`；更正时传所见 current ID。
 - 按钮携带渲染时的版本，不先刷成最新版再提交。200 的 `status` 区分 `confirmed` 和 `already_confirmed`；409 表示所见版本已失效或事实已归档；重读状态后再决定是否确认。不要从 Actor 或 project 推导授权和标签。不放开编辑、归档或标签写。
