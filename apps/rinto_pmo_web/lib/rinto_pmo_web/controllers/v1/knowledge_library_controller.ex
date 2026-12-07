@@ -5,8 +5,26 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
   alias RintoPMO.Knowledge.{Change, Facts, HabitManagement, Input, Labels, Skills}
 
   @tabs %{"habit" => :habit, "fact" => :fact, "skill" => :skill}
+  @max_label_ids_bytes 50 * 37 - 1
 
   def show(conn, _params) do
+    specs = specs(conn.query_params)
+    known = Map.new(specs, fn {key, _} -> {to_string(key), key} end)
+
+    query =
+      Map.new(conn.query_params, fn {key, value} ->
+        key = Map.get(known, key, key)
+        {key, parse_query_value(key, value)}
+      end)
+
+    with {:ok, filters} <- Input.parse(query, specs),
+         :ok <- validate_labels(filters),
+         {:ok, view} <- view(Map.fetch!(@tabs, filters.tab), filters) do
+      conn |> put_resp_header("cache-control", "no-store") |> json(view)
+    end
+  end
+
+  defp specs(query) do
     specs = [
       tab: {:enum, Map.keys(@tabs)},
       id: optional(:id),
@@ -15,19 +33,17 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
       archived: optional(:boolean)
     ]
 
-    known = Map.new(specs, fn {key, _} -> {to_string(key), key} end)
-
-    query =
-      Map.new(conn.query_params, fn {key, value} ->
-        key = Map.get(known, key, key)
-        {key, parse_boolean(key, value)}
-      end)
-
-    with {:ok, filters} <- Input.parse(query, specs),
-         {:ok, view} <- view(Map.fetch!(@tabs, filters.tab), filters) do
-      conn |> put_resp_header("cache-control", "no-store") |> json(view)
+    if query["tab"] in ["fact", "habit"] and not Map.has_key?(query, "id") do
+      specs ++ [label_ids: optional(:ids), label_match: {:default, {:enum, ~w(any all)}, "any"}]
+    else
+      specs
     end
   end
+
+  defp validate_labels(%{label_id: id, label_ids: ids}) when not is_nil(id) and not is_nil(ids),
+    do: Input.invalid(:label_ids, "cannot be combined with label_id")
+
+  defp validate_labels(_filters), do: :ok
 
   defp view(tab, %{id: nil} = filters) do
     with {:ok, rows} <- list(tab, filters) do
@@ -52,7 +68,13 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
   defp record(:fact, id), do: Facts.management_show(%{id: id})
 
   defp optional(type), do: {:default, {:nullable, type}, nil}
-  defp parse_boolean(key, "true") when key in [:confirmed, :archived], do: true
-  defp parse_boolean(key, "false") when key in [:confirmed, :archived], do: false
-  defp parse_boolean(_key, value), do: value
+  defp parse_query_value(key, "true") when key in [:confirmed, :archived], do: true
+  defp parse_query_value(key, "false") when key in [:confirmed, :archived], do: false
+
+  defp parse_query_value(:label_ids, value)
+       when is_binary(value) and byte_size(value) <= @max_label_ids_bytes,
+       do: String.split(value, ",")
+
+  defp parse_query_value(:label_ids, _value), do: :invalid
+  defp parse_query_value(_key, value), do: value
 end

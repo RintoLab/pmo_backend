@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.FactReads do
   @moduledoc false
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Fact, FactIndex, FactLabel, FactRevision, Input, Label, Labels}
+  alias RintoPMO.Knowledge.{Fact, FactIndex, FactRevision, Input, Label, Labels}
 
   @view {:default, {:enum, ~w(essential full)}, "essential"}
   @include_history {:default, :boolean, false}
@@ -278,11 +278,10 @@ defmodule RintoPMO.Knowledge.FactReads do
 
   # Existing authenticated management view; deliberately not a consumer read.
   def management_list(filters) do
-    query = from f in Fact.of_type(:fact), as: :fact, order_by: f.id
-
     facts =
-      query
-      |> legacy_label(Map.get(filters, :label_id))
+      Fact.of_type(:fact)
+      |> order_by([f], f.id)
+      |> Labels.filter_records(:fact, filters)
       |> by_presence(:archived_at, Map.get(filters, :archived))
       |> by_presence(:current_revision_id, Map.get(filters, :confirmed))
       |> with_revisions()
@@ -296,17 +295,6 @@ defmodule RintoPMO.Knowledge.FactReads do
       nil -> {:error, :not_found}
       fact -> {:ok, management_view(fact)}
     end
-  end
-
-  defp legacy_label(query, nil), do: query
-
-  defp legacy_label(query, label) do
-    where(
-      query,
-      exists(
-        from b in FactLabel, where: b.fact_id == parent_as(:fact).id and b.label_id == ^label
-      )
-    )
   end
 
   defp by_presence(query, _field, nil), do: query

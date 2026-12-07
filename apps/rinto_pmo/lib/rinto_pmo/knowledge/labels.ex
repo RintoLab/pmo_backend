@@ -29,6 +29,33 @@ defmodule RintoPMO.Knowledge.Labels do
     |> Enum.map(&Label.view/1)
   end
 
+  @doc false
+  def filter_records(query, target, %{label_ids: [_ | _] = ids, label_match: mode}) do
+    where(query, [record], record.id in subquery(matching_record_ids(target, mode, ids)))
+  end
+
+  def filter_records(query, target, %{label_id: id}) when not is_nil(id) do
+    where(query, [record], record.id in subquery(matching_record_ids(target, "any", [id])))
+  end
+
+  def filter_records(query, _target, _filters), do: query
+
+  @doc false
+  def matching_record_ids(target, mode, ids) do
+    {binding, key} = binding_schema(target)
+    matches = from b in binding, where: b.label_id in ^ids, select: field(b, ^key)
+
+    case mode do
+      "any" ->
+        matches
+
+      "all" ->
+        matches
+        |> group_by([b], field(b, ^key))
+        |> having([b], count(b.label_id) == ^length(ids))
+    end
+  end
+
   defp match_field(query, _key, nil), do: query
   defp match_field(query, key, value), do: where(query, [l], field(l, ^key) == ^value)
 
