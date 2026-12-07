@@ -261,6 +261,12 @@ defmodule RintoPMOWeb.Router do
 
     patch "/documents/:id", DocumentController, :update
 
+    get "/documents/library", DocumentController, :library
+    get "/documents/label-candidates", DocumentLabelController, :candidates
+    get "/documents/:id/labels", DocumentLabelController, :index
+    put "/documents/:id/labels/:label_id", DocumentLabelController, :bind
+    delete "/documents/:id/labels/:label_id", DocumentLabelController, :unbind
+
     resources "/documents", DocumentController, only: [:index, :show, :create, :delete] do
       resources "/revisions", DocumentRevisionController,
         only: [:index, :show],

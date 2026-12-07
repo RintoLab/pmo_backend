@@ -10,12 +10,14 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.BlockOps
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
+  alias RintoPMO.Documents.DocumentLabel
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Markdown
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.EventBus
+  alias RintoPMO.Knowledge.{Label, Labels}
   alias RintoPMO.Links
   alias RintoPMO.PublishWebhooks
   alias RintoPMO.References
@@ -49,6 +51,102 @@ defmodule RintoPMO.Documents do
     |> Enum.map(fn {document, revision} ->
       %{document | latest_revision: revision}
     end)
+  end
+
+  @doc """
+  Lists one page of the independent document library and its full match count.
+
+  The count and page use the same filtered scope and database snapshot. The
+  library cannot opt into project or requirement scopes.
+  """
+  @spec list_library(map()) :: %{documents: [Document.t()], total: non_neg_integer()}
+  def list_library(%{sort: sort, limit: limit, offset: offset} = filters) do
+    matches =
+      library_documents()
+      |> filter_documents(
+        Map.reject(Map.take(filters, [:kind, :status]), fn {_, v} -> is_nil(v) end)
+      )
+      |> filter_library_fields(filters)
+      |> Labels.filter_records(:document, filters)
+
+    count = select(matches, [], %{total: count()})
+
+    page =
+      matches
+      |> sort_library(sort)
+      |> limit(^limit)
+      |> offset(^offset)
+      |> select([document: d, revision: r], %{document_id: d.id, revision_id: r.id})
+
+    # The count produces one row even when the requested page has no rows.
+    query =
+      from total in subquery(count),
+        left_join: entry in subquery(page),
+        on: true,
+        left_join: document in Document,
+        as: :document,
+        on: document.id == entry.document_id,
+        left_join: revision in DocumentRevision,
+        as: :revision,
+        on: revision.id == entry.revision_id,
+        select: {total.total, document, revision}
+
+    [{total, _, _} | _] = rows = query |> sort_library(sort) |> Repo.all()
+
+    documents =
+      for {_total, %Document{} = document, revision} <- rows,
+          do: %{document | latest_revision: revision}
+
+    %{documents: documents, total: total}
+  end
+
+  @doc "Lists directory labels directly bound to documents in the unfiltered library scope."
+  @spec list_library_label_candidates() :: [Labels.label()]
+  def list_library_label_candidates do
+    scope = select(library_documents(), [document: d], d.id)
+
+    Repo.all(
+      from label in Label,
+        as: :label,
+        where:
+          exists(
+            from binding in DocumentLabel,
+              where:
+                binding.label_id == parent_as(:label).id and
+                  binding.document_id in subquery(scope)
+          ),
+        order_by: [label.name, label.value, label.id]
+    )
+    |> Enum.map(&Label.view/1)
+  end
+
+  defp library_documents, do: Scope.apply(listed_documents(), %{})
+
+  defp filter_library_fields(query, filters) do
+    Enum.reduce(filters, query, fn
+      {:pin, pin}, query when is_boolean(pin) ->
+        where(query, [document: d], d.pin == ^pin)
+
+      {:name, name}, query when is_binary(name) ->
+        where(query, [revision: r], fragment("strpos(lower(?), lower(?)) > 0", r.title, ^name))
+
+      _, query ->
+        query
+    end)
+  end
+
+  defp sort_library(query, sort) do
+    query = order_by(query, [document: d], desc: d.pin)
+
+    query =
+      case sort do
+        :revision_desc -> order_by(query, [revision: r], desc: r.inserted_at)
+        :revision_asc -> order_by(query, [revision: r], asc: r.inserted_at)
+        :title_asc -> order_by(query, [revision: r], asc: fragment("lower(?)", r.title))
+        :title_desc -> order_by(query, [revision: r], desc: fragment("lower(?)", r.title))
+      end
+
+    order_by(query, [document: d], asc: d.id)
   end
 
   @doc """

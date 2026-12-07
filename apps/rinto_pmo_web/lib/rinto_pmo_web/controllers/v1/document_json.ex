@@ -6,6 +6,8 @@ defmodule RintoPMOWeb.V1.DocumentJSON do
     %{data: Enum.map(documents, &summary/1)}
   end
 
+  def library(%{total: total} = page), do: Map.put(index(page), :total, total)
+
   def show(%{document: document}) do
     %{data: data(document)}
   end
