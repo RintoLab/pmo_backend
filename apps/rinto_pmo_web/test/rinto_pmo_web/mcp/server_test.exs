@@ -42,8 +42,8 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert Enum.filter(names, &String.starts_with?(&1, ["reference-", "reference_"])) ==
                ~w(reference-resolve reference_read)
 
-      for tool <- ~w(bind_requirement_issue requirement_transition requirement_tracking
-                      requirement_set_estimate) do
+      for tool <- ~w(bind_requirement_issue requirement-transition requirement_tracking
+                      requirement-set_estimate requirement-schedule) do
         assert tool in names
       end
 

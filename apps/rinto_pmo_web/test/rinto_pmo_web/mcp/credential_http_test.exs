@@ -7,6 +7,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Actors,
     Annotations,
     Attachments,
+    Calendar,
     DirectUploadFixture,
     Documents,
     ImageFixtures,
@@ -77,7 +78,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                          &{&1, "tool:" <> &1}
                        )
   @draft_book_names Enum.map(@draft_book_grants, &elem(&1, 0))
-  @all_published_names Enum.sort(@published_names ++ @draft_book_names)
+  @requirement_grants Enum.map(
+                        ~w(list create update transition set_estimate),
+                        &{"requirement-" <> &1, "tool:requirement_" <> &1}
+                      ) ++
+                        [
+                          {"requirement-schedule", "tool:requirement-schedule"},
+                          {"bind_requirement_issue", "tool:bind_requirement_issue"}
+                        ]
+  @requirement_names Enum.map(@requirement_grants, &elem(&1, 0))
+  @all_published_names Enum.sort(@published_names ++ @draft_book_names ++ @requirement_names)
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
                         fact_retry_embedding fact_search fact_show fact_skill_read)
@@ -781,15 +791,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         [@prepare_grant, @download_grant, @prompt_grant, "prompt:prepare_skill"]
 
     {_, baseline} = seed_grant(agent, baseline_grants)
-    {_, full} = seed_grant(agent, baseline_grants ++ Enum.map(@draft_book_grants, &elem(&1, 1)))
+    additional = Enum.map(@draft_book_grants ++ @requirement_grants, &elem(&1, 1))
+    {_, full} = seed_grant(agent, baseline_grants ++ additional)
 
     assert names(mcp(base, baseline, "tools/list")) == @published_names
     assert names(mcp(base, full, "tools/list")) == @all_published_names
 
     grants =
       ~w(tool:label_list tool:label_create tool:label_cleanup tool:guide tool:workset_show
-         tool:project_list tool:reference_read tool:bind_requirement_issue tool:requirement_set_estimate
-         tool:schedule tool:history tool:calibration prompt:review_habit_candidates) ++
+         tool:project_list tool:reference_read tool:requirement_show tool:requirement_tracking
+         tool:requirement_status_log tool:schedule tool:history tool:calibration
+         prompt:review_habit_candidates) ++
         Enum.map(@legacy_fact_names, &"tool:#{&1}")
 
     {id, token} = seed_grant(agent, grants)
@@ -871,13 +883,242 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 200} = web(base, :get, "/api/v1/actors/me")
   end
 
-  @tag :fixture
+  test "only the approved requirement names work, with one grant per action", %{base: base} do
+    agent = insert(:multica_agent)
+    {_, ungranted} = seed_grant(agent, [])
+    unavailable = rejection(call(base, ungranted, "unregistered_tool"))
+
+    for {name, key} <- @requirement_grants do
+      {_, token} = seed_grant(agent, [key])
+      assert names(mcp(base, token, "tools/list")) == [name]
+      assert {200, -32_602} = rejection(call(base, token, name, %{unexpected: true}))
+
+      for other <- @requirement_names -- [name],
+          do: assert(rejection(call(base, token, other)) == unavailable)
+
+      if key != "tool:" <> name do
+        assert rejection(call(base, token, String.replace_prefix(key, "tool:", ""))) ==
+                 unavailable
+
+        {_, wrong} = seed_grant(agent, ["tool:" <> name])
+        assert names(mcp(base, wrong, "tools/list")) == []
+        assert rejection(call(base, wrong, name)) == unavailable
+      end
+    end
+
+    id = insert(:requirement).id
+    hidden = ~w(requirement_show requirement_status_log requirement_tracking reference_read)
+
+    {token_id, token} =
+      seed_grant(agent, ["tool:requirement_list" | Enum.map(hidden, &"tool:#{&1}")])
+
+    assert names(mcp(base, token, "tools/list")) == ["requirement-list"]
+    for name <- hidden, do: assert(rejection(call(base, token, name, %{id: id})) == unavailable)
+
+    assert %{body: %{"error" => %{"data" => %{"fastestmcp" => %{"code" => "not_found"}}}}} =
+             mcp(base, token, "resources/read", %{"uri" => "rinto://requirement/#{id}"})
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> token_id)
+    assert %{status: 401} = mcp(base, token, "tools/list")
+    assert %{status: 401} = call(base, token, "requirement-list")
+  end
+
+  test "public create, update, transition and bind keep separate effects and retry semantics", %{
+    base: base
+  } do
+    {_, token} = seed_grant(insert(:multica_agent), Enum.map(@requirement_grants, &elem(&1, 1)))
+    project = insert(:project)
+    stub(RintoPMO.ProjectsMock, :get_project_by_slug!, &Projects.get_project_by_slug!/1)
+    stub(RintoPMO.DocumentsMock, :list_documents, fn _ -> [] end)
+
+    assert %{"id" => root, "status" => "waiting_analysis"} =
+             value(
+               call(base, token, "requirement-create", %{
+                 title: "Root",
+                 project_slug: project.slug
+               })
+             )
+
+    assert %{
+             "id" => child,
+             "status_sequence" => 1,
+             "parent_id" => ^root,
+             "project_id" => project_id
+           } =
+             value(call(base, token, "requirement-create", %{title: "Leaf", parent_id: root}))
+
+    assert project_id == project.id
+
+    assert {200, -32_602} =
+             rejection(
+               call(base, token, "requirement-update", %{
+                 id: child,
+                 title: "Rejected",
+                 status: "analyzing"
+               })
+             )
+
+    assert %{title: "Leaf", status: :waiting_analysis, status_sequence: 1} =
+             Repo.get!(Requirement, child)
+
+    assert %{"status_sequence" => 1, "priority" => 1} =
+             value(
+               call(base, token, "requirement-update", %{
+                 id: child,
+                 description: "Scope",
+                 priority: 1
+               })
+             )
+
+    args = %{
+      id: child,
+      command_id: UUIDv7.generate(),
+      expected_sequence: 1,
+      to_status: "analyzing"
+    }
+
+    first = value(call(base, token, "requirement-transition", args))
+    assert %{"sequence" => 2, "to_status" => "analyzing"} = first
+    assert value(call(base, token, "requirement-transition", args)) == first
+    assert Enum.map(Requirements.Lifecycle.entries(child), & &1.sequence) == [1, 2]
+
+    binding = %{
+      requirement_id: child,
+      issue_id: UUIDv7.generate(),
+      workspace_slug: "test-workspace"
+    }
+
+    expected_binding = %{"requirement_id" => child, "issue_id" => binding.issue_id}
+    assert value(call(base, token, "bind_requirement_issue", binding)) == expected_binding
+
+    assert value(
+             call(base, token, "bind_requirement_issue", %{binding | workspace_slug: "another"})
+           ) == expected_binding
+
+    requirement = Repo.get!(Requirement, child)
+
+    assert [%{issue_id: issue, workspace_slug: "test-workspace"}] =
+             Requirements.list_multica_issues(requirement)
+
+    assert issue == binding.issue_id
+    assert %{status: :analyzing, status_sequence: 2} = requirement
+  end
+
+  test "MCP schedules a taskless leaf once and lists the same daily allocations as REST", %{
+    base: base
+  } do
+    {_, token} = seed_grant(insert(:multica_agent), Enum.map(@requirement_grants, &elem(&1, 1)))
+    project = insert(:project)
+    root = insert(:requirement, project: project)
+    attrs = [project: project, parent_id: root.id]
+    leaf = insert(:requirement, attrs ++ [title: "Security export", priority: 2])
+    backlog = insert(:requirement, attrs ++ [title: "Security follow-up", priority: 2])
+    other = insert(:requirement, attrs ++ [title: "Security review", priority: 1])
+    assert {:ok, label} = Labels.create("area", "security")
+    assert {:ok, review} = Labels.create("phase", "review")
+
+    for requirement <- [leaf, backlog, other],
+        do: assert({:ok, _} = Requirements.bind_label(requirement.id, label.id))
+
+    assert {:ok, _} = Requirements.bind_label(leaf.id, review.id)
+
+    id = leaf.id
+    requested = "2026-10-16"
+    start = "2026-10-19"
+    finish = "2026-10-20"
+    assert {:ok, _} = Calendar.put_leave(~D[2026-10-16], 420)
+
+    assert %{"expected" => 600} =
+             value(
+               call(
+                 base,
+                 token,
+                 "requirement-set_estimate",
+                 estimate_group(id, 600, 600, 600, 5, 2)
+               )
+             )
+
+    assert tool_error(call(base, token, "requirement-schedule", %{id: root.id})) =~
+             "must be a leaf"
+
+    assert %{"added_count" => 0, "skipped" => [%{"reason" => "unestimated"}]} =
+             value(call(base, token, "requirement-schedule", %{id: backlog.id}))
+
+    assert %{
+             "added_count" => 1,
+             "added" => [%{"requirement_id" => ^id, "planned_start_on" => ^requested}]
+           } =
+             value(
+               call(base, token, "requirement-schedule", %{id: id, planned_start_on: requested})
+             )
+
+    assert %{
+             "added_count" => 0,
+             "skipped" => [%{"requirement_id" => ^id, "reason" => "already_scheduled"}]
+           } =
+             value(call(base, token, "requirement-schedule", %{id: id, planned_start_on: finish}))
+
+    filters = %{
+      name: "SECURITY",
+      status: "waiting_analysis",
+      label_ids: label.id,
+      sort: "priority"
+    }
+
+    assert %{"requirements" => [%{"id" => best} | pending]} =
+             value(call(base, token, "requirement-list", filters))
+
+    assert best == other.id
+    assert backlog.id in Enum.map(pending, & &1["id"])
+
+    query = Map.merge(filters, %{scheduled_from: requested, scheduled_to: finish, limit: 1})
+
+    assert %{"requirements" => [%{"id" => ^id, "uri" => uri, "allocations" => slots}]} =
+             value(call(base, token, "requirement-list", query))
+
+    assert uri == "rinto://requirement/#{id}"
+    assert [%{"day" => ^start, "minutes" => 480}, %{"day" => ^finish, "minutes" => 120}] = slots
+
+    assert %{status: 200, body: %{"data" => [%{"id" => ^id, "allocations" => ^slots}]}} =
+             web(
+               base,
+               :get,
+               "/api/v1/requirements?parent_id=all&scheduled_from=#{requested}&scheduled_to=#{finish}"
+             )
+
+    assert %{"requirements" => [%{"id" => ^id, "allocations" => [%{"day" => ^finish}]}]} =
+             value(call(base, token, "requirement-list", %{query | scheduled_from: finish}))
+
+    assert %{"requirements" => []} =
+             value(call(base, token, "requirement-list", %{query | scheduled_to: requested}))
+
+    assert %{"requirements" => [%{"id" => ^id}]} =
+             value(
+               call(
+                 base,
+                 token,
+                 "requirement-list",
+                 Map.merge(filters, %{
+                   priority: 2,
+                   label_match: "all",
+                   label_ids: "#{label.id},#{review.id}"
+                 })
+               )
+             )
+
+    assert tool_error(call(base, token, "requirement-list", %{scheduled_from: requested})) =~
+             "supply scheduled_from and scheduled_to together"
+
+    assert %{status: :waiting_analysis, status_sequence: 1} = Repo.get!(Requirement, id)
+    refute Repo.exists?(Task)
+  end
+
   test "two granted MCP writers replace a leaf estimate read through real REST HTTP", %{
     base: base
   } do
-    tool = "requirement_set_estimate"
-    {_id, first} = seed_grant(insert(:multica_agent), ["tool:" <> tool])
-    {_id, second} = seed_grant(insert(:multica_agent), ["tool:" <> tool])
+    tool = "requirement-set_estimate"
+    {_id, first} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
+    {_id, second} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
     project = insert(:project)
 
     assert %{status: 201, body: %{"data" => %{"id" => id, "updated_at" => initial_updated_at}}} =
@@ -2005,6 +2246,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     expected_grants =
       [{@prepare, @prepare_grant}, {@download, @download_grant} | @draft_book_grants] ++
+        @requirement_grants ++
         Enum.map(@published_names -- [@download, @prepare], &{&1, "tool:#{&1}"})
 
     assert Enum.map(tools, &{&1["name"], &1["key"]}) ==
@@ -2027,6 +2269,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           ["tool:fact-list", "tool:fact-list"],
           ["tool:draft_book-list"],
           ["tool:workset_show"],
+          ["tool:requirement-list"],
+          ["tool:requirement_show"],
           ["tool:workset_list", "tool:workset_list"],
           ["tool:workset_list", "tool:unknown"]
         ] do

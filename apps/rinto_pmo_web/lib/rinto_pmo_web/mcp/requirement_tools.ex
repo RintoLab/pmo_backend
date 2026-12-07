@@ -2,27 +2,21 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   @moduledoc """
   Reading and refining requirements.
 
-  These tools use the same requirements context as REST. The hierarchy -- a
-  root requirement per project, children under it, and the leaf that owns
-  tasks -- is the context's, not this layer's: a tool only names the scope it
-  was given and renders what came back.
-
-  Unlike the task and document tools, the requirements context has no injector
-  to swap in a mock: these tests are DB-backed instead. The list's ordering and
-  parent scope still come from the controller's own parser
-  (`RintoPMOWeb.V1.RequirementFilter`), so the two channels cannot disagree
-  about what a parameter means.
+  The list uses the same requirement filters and daily allocations as REST.
+  Write tools delegate hierarchy, lifecycle and capacity decisions to the context.
   """
 
+  alias RintoPMO.References
+  alias RintoPMO.References.Reference
   alias RintoPMO.Requirements
+  alias RintoPMO.Requirements.{Requirement, Scheduling}
   alias RintoPMO.Utils
-  alias RintoPMOWeb.MCP.{Caller, Reply, RequirementTrackingTools}
-  alias RintoPMOWeb.MCP.Schema
-  alias RintoPMOWeb.MCP.Tool
-  alias RintoPMOWeb.V1.RequirementFilter
-  alias RintoPMOWeb.V1.RequirementJSON
+  alias RintoPMOWeb.MCP.{Caller, Reply, RequirementTrackingTools, Schema, Tool}
+  alias RintoPMOWeb.V1.{RequirementFilter, RequirementJSON, RequirementScheduleParams}
 
-  @summary_fields ~w(id project_id parent_id title status status_sequence priority child_count updated_at tracking)
+  @statuses Enum.map(Requirement.statuses(), &Atom.to_string/1)
+  @summary_fields ~w(id project_id parent_id title status status_sequence priority child_count updated_at
+                     tracking planned_start_on allocations)
 
   @doc false
   def register(server), do: Tool.register(server, tools() ++ RequirementTrackingTools.tools())
@@ -30,18 +24,14 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   @doc false
   def tools do
     [
-      Tool.new("requirement_list", &__MODULE__.requirement_list/2,
+      Tool.new("requirement-list", &__MODULE__.requirement_list/2,
         title: "List requirements",
         description:
-          "Lists unarchived requirements. Without `project_slug`, every project's roots; " <>
-            "with it, that project's. `parent_id` selects direct children, `none` the " <>
-            "roots, and `all` every level. Each row names the project it belongs to.",
-        input_schema:
-          Schema.object(%{
-            "project_slug" => Schema.string("Only this project's requirements"),
-            "parent_id" => Schema.string("A requirement id, or the words none and all"),
-            "sort" => Schema.enum("Order of the rows", ~w(created updated priority))
-          }),
+          "Lists unarchived requirements with their canonical URIs. Filters intersect before " <>
+            "sorting and pagination. Schedule dates match actual allocations, not requested " <>
+            "start dates. Supply both bounds (the same date for one day); without them, " <>
+            "the list also includes backlog. Each requirement appears at most once.",
+        input_schema: Schema.object(list_properties()),
         annotations: Tool.read_only()
       ),
       Tool.new("requirement_show", &__MODULE__.requirement_show/2,
@@ -52,7 +42,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
         input_schema: Schema.object(%{"id" => Schema.uuid("The requirement's id")}, ["id"]),
         annotations: Tool.read_only()
       ),
-      Tool.new("requirement_create", &__MODULE__.requirement_create/2,
+      Tool.new("requirement-create", &__MODULE__.requirement_create/2,
         title: "Create a requirement",
         description:
           "Creates a requirement in waiting_analysis, as a project's root or under an open parent. " <>
@@ -70,10 +60,10 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
             ["title"]
           )
       ),
-      Tool.new("requirement_update", &__MODULE__.requirement_update/2,
+      Tool.new("requirement-update", &__MODULE__.requirement_update/2,
         title: "Update a requirement",
         description:
-          "Changes a requirement's title, description or priority. For a state change use requirement_transition.",
+          "Changes only a requirement's title, description or priority. Use requirement-transition for state changes.",
         input_schema:
           Schema.object(
             %{
@@ -84,6 +74,22 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
             },
             ["id"]
           )
+      ),
+      Tool.new("requirement-schedule", &__MODULE__.requirement_schedule/2,
+        title: "Add a leaf requirement to the schedule",
+        description:
+          "Adds one estimated, open leaf without changing its status. With no date, starts " <>
+            "looking for capacity from the current PMO business date. Inspect added_count " <>
+            "and skipped: an already scheduled, unestimated or no-capacity leaf is not added.",
+        input_schema:
+          Schema.object(
+            %{
+              "id" => Schema.uuid("Leaf requirement ID"),
+              "planned_start_on" => Schema.date("Earliest start date (optional, YYYY-MM-DD)")
+            },
+            ["id"]
+          ),
+        annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true}
       ),
       Tool.new("bind_requirement_issue", &__MODULE__.bind_requirement_issue/2,
         title: "Bind a Multica issue to a requirement",
@@ -106,29 +112,80 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     ]
   end
 
+  defp list_properties do
+    %{
+      "project_slug" => Schema.string("Only this project's requirements"),
+      "parent_id" => Schema.string("Direct parent UUID, none for roots, all levels by default"),
+      "name" => Schema.string("Case-insensitive substring of the title"),
+      "status" => Schema.enum("Requirement lifecycle status", @statuses),
+      "priority" => Schema.integer("Only this priority (1 is highest)", minimum: 1, maximum: 5),
+      "label_ids" => Schema.string("Comma-separated requirement label UUIDs (up to 50)"),
+      "label_match" => Schema.enum("Match any or all of the labels (default any)", ~w(any all)),
+      "sort" =>
+        Schema.enum(
+          "Order: newest created by default, updated or highest priority",
+          ~w(created updated priority)
+        ),
+      "limit" => Schema.integer("Maximum number of matches", minimum: 1, maximum: 100),
+      "offset" =>
+        Schema.integer("Skip this many matches; requires limit",
+          minimum: 0,
+          maximum: 2_147_483_647
+        ),
+      "scheduled_from" => Schema.date("First actual allocation date (inclusive)"),
+      "scheduled_to" => Schema.date("Last actual allocation date (inclusive)")
+    }
+  end
+
   @doc false
   def requirement_list(args, _ctx) do
     Reply.run(fn ->
       project = scoped_project(args)
 
-      with {:ok, %{sort: sort, parent_id: parent_id}} <- RequirementFilter.parse(project, args) do
-        requirements = Requirements.list_requirements(project, parent_id, sort)
-        %{"data" => rows} = Reply.as_json(RequirementJSON.index(%{requirements: requirements}))
-
-        {:ok,
-         %{
-           requirements:
-             Enum.map(rows, fn row ->
-               row
-               |> Map.take(@summary_fields)
-               |> Map.put(
-                 "project_slug",
-                 Map.get(args, "project_slug") || get_in(row, ["project", "slug"])
-               )
-             end)
-         }}
+      with {:ok, filters} <- RequirementFilter.parse_list(project, list_params(args)),
+           {:ok, window} <- RequirementScheduleParams.list_window(args) do
+        {:ok, %{requirements: summary_rows(project, filters, window)}}
       end
     end)
+  end
+
+  defp list_params(args) do
+    # REST receives query strings; MCP's integer arguments are validated by its schema.
+    args
+    |> Map.put_new("parent_id", "all")
+    |> Enum.map(fn {key, value} ->
+      {key, if(is_integer(value), do: Integer.to_string(value), else: value)}
+    end)
+    |> Map.new()
+  end
+
+  defp summary_rows(project, filters, window) do
+    {filters, allocations} = schedule_filter(filters, window)
+    requirements = Requirements.search_requirements(project, filters)
+
+    %{data: rows} = RequirementJSON.index(%{requirements: requirements, allocations: allocations})
+
+    Enum.map(rows, fn row ->
+      reference = %Reference{type: "requirement", key: row.id}
+      slug = if project == :all, do: row.project.slug, else: project.slug
+
+      row
+      |> Reply.as_json()
+      |> Map.take(@summary_fields)
+      |> Map.merge(%{"uri" => References.to_uri(reference), "project_slug" => slug})
+    end)
+  end
+
+  defp schedule_filter(filters, nil), do: {filters, nil}
+
+  defp schedule_filter(filters, {from, to}) do
+    allocations = Scheduling.by_requirement(from, to)
+    {Map.put(filters, :requirement_ids, Map.keys(allocations)), allocations}
+  end
+
+  @doc false
+  def requirement_schedule(%{"id" => id} = args, _ctx) do
+    Reply.run(fn -> Scheduling.request_leaf(id, Map.delete(args, "id")) end)
   end
 
   @doc false
@@ -209,31 +266,28 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     requirement
   end
 
-  defp scoped_project(%{"project_slug" => slug}) when is_binary(slug) and slug != "",
+  defp scoped_project(%{"project_slug" => slug}),
     do: Utils.module(:projects).get_project_by_slug!(slug)
 
   defp scoped_project(_args), do: :all
 
   defp creation_project(args) do
-    case {presence(Map.get(args, "project_slug")), presence(Map.get(args, "parent_id"))} do
-      {slug, parent} when is_binary(slug) and is_binary(parent) ->
+    case args do
+      %{"project_slug" => _, "parent_id" => _} ->
         Reply.input_error("supply project_slug or parent_id, not both")
 
-      {slug, _parent} when is_binary(slug) ->
+      %{"project_slug" => slug} when is_binary(slug) and slug != "" ->
         {:ok, Utils.module(:projects).get_project_by_slug!(slug)}
 
-      {_slug, parent} when is_binary(parent) ->
+      %{"parent_id" => parent} ->
         with {:ok, id} <- cast_uuid(parent, "parent_id") do
           {:ok, Requirements.get_requirement!(id).project}
         end
 
-      {nil, nil} ->
+      _ ->
         Reply.input_error("supply project_slug or parent_id")
     end
   end
-
-  defp presence(value) when is_binary(value) and value != "", do: value
-  defp presence(_absent), do: nil
 
   defp cast_uuid(value, field) do
     case UUIDv7.cast(value) do

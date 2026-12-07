@@ -91,14 +91,16 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
       "complexity" => 4
     }
 
-    tool = "requirement_set_estimate"
+    tool = "requirement-set_estimate"
 
     assert {:ok, %{expected: 33}} = call(All, tool, Map.put(first, "id", id))
 
     second_writer = insert(:multica_agent)
 
     assert {:ok, _, token} =
-             MCPCredentials.issue(ctx.human_actor, second_writer.id, ["tool:" <> tool])
+             MCPCredentials.issue(ctx.human_actor, second_writer.id, [
+               "tool:requirement_set_estimate"
+             ])
 
     auth = %{"authorization" => "Bearer " <> token}
     assert {:ok, latest} = call(All, tool, Map.put(last, "id", id), auth)

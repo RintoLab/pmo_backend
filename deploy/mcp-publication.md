@@ -24,7 +24,25 @@
 
 ## RINTO-143 计划分析（试行）
 
-新增 `planning-estimate_requirement`（Prompt，指南 v1）和 `planning-calibration`（只读 Tool）。两个精确授权键分别为 `prompt:planning-estimate_requirement`、`tool:planning-calibration`，互不包含。现有工具及 grant 不变；旧 `schedule`、`history`、`calibration`、`review_habit_candidates` 和需求写工具仍隐藏。接口、样例与 C 依赖见 [估算与校准试行契约](mcp-planning.md)。
+新增 `planning-estimate_requirement`（Prompt，指南 v1）和 `planning-calibration`（只读 Tool）。两个精确授权键分别为 `prompt:planning-estimate_requirement`、`tool:planning-calibration`，互不包含。旧 `schedule`、`history`、`calibration`、`review_habit_candidates` 仍隐藏；本组不发布需求写工具。接口、样例与 C 依赖见 [估算与校准试行契约](mcp-planning.md)。
+
+## RINTO-137 需求
+
+| 协议工具名 | 签发与校验使用的 grant | 行为 |
+|---|---|---|
+| `requirement-list` | `tool:requirement_list` | 按项目、层级、名称、状态、优先级、标签和实际排期日查摘要及规范 URI |
+| `requirement-create` | `tool:requirement_create` | 指定项目建根项，或指定父需求建子项；二者只能选一个 |
+| `requirement-update` | `tool:requirement_update` | 仅编辑标题、描述和优先级；含状态字段的请求整笔拒绝 |
+| `requirement-transition` | `tool:requirement_transition` | 显式流转，按命令 UUID 和期望状态序号重试 |
+| `requirement-schedule` | `tool:requirement-schedule` | 用 RINTO-131 的共享容量为已估开放叶子入排，不建 Task、不推进状态 |
+| `requirement-set_estimate` | `tool:requirement_set_estimate` | 最后一次成功提交覆盖整组：乐观、最可能、悲观、难度和复杂度 |
+| `bind_requirement_issue` | `tool:bind_requirement_issue` | 沿用 RINTO-129，只登记已知 issue；同一对 ID 重试不新增、不改工作区 |
+
+清单默认查各层级，`parent_id: "none"` 只查根项，指定父 ID 只查直接子项。`label_ids` 接逗号分隔的标签 UUID；`label_match` 可取 `any` 或 `all`。例如 `{"name":"安全","status":"waiting_analysis","sort":"priority","limit":3,"scheduled_from":"2026-10-19","scheduled_to":"2026-10-19"}` 只取该日实际排入且符合条件的前三项。日期范围为闭区间，两端须同时传；跨日分配只列同一需求一次，不传范围则也包含 Backlog。`planned_start_on` 是最早起排日，实际落日看所查询范围内的 `allocations`。
+
+`requirement-schedule` 可传 `planned_start_on`，省略时从 PMO 业务当天（上海日期）找位置。看 `added_count` 和 `skipped` 区分真实新增与已排、未估、无容量；不修改已有排期。估时使用主线五字段契约（含 `complexity` 1–5），详见 [需求生命周期](requirement-lifecycle.md)。
+
+五项改名工具保留历史授权键，不发布旧协议名或兼容别名；RINTO-129 的绑定名和授权不变。详情、跟踪、状态日志与 `reference_read` 不发布，也不新增协议资源；清单的 `rinto://requirement/<UUID>` 只是规范标识，不表示 `resources/read` 已开放（归 RINTO-204）。
 
 ## RINTO-135 附件候选（尚未放行合并）
 

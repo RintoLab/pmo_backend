@@ -17,7 +17,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     actor_list
     attachment-prepare_upload attachment-get_download_url
     project_list project_show
-    requirement_list requirement_show bind_requirement_issue requirement_tracking requirement_status_log
+    requirement-list requirement_show bind_requirement_issue requirement_tracking requirement_status_log
     draft_book-list draft_book-create draft_book-update draft_book-archive draft_book-restore
     draft_book-document_create draft_book-document_update
     draft_book-prototype_create draft_book-prototype_append_files
@@ -49,7 +49,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
                ~w(
                  document-create document-classify document-list_proposals document-get_proposal
                  document-create_annotation document-reply_annotation document-update_content document-pin_proposal
-                 requirement_create requirement_update job_show
+                 requirement-create requirement-update job_show
                  task_create task_update task_sync
                )
 
@@ -57,8 +57,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
         ~w(
           document-create document-classify document-list_proposals document-get_proposal
           document-create_annotation document-reply_annotation document-update_content document-pin_proposal
-          requirement_create requirement_update requirement_transition job_show
-          requirement_set_estimate
+          requirement-create requirement-update requirement-transition job_show
+          requirement-set_estimate requirement-schedule
           history calibration planning-calibration
           task_create task_update task_sync task_assign task_cancel
           task_reopen task_delete
@@ -67,7 +67,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @dev @common ++
          ~w(
            document-create_annotation document-reply_annotation
-           requirement_update
+           requirement-update
            task_claim task_release task_start task_complete task_cancel task_reopen
          )
 

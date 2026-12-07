@@ -217,14 +217,14 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> json_response(201)
 
     assert {:ok, %{"id" => child, "description" => ^expected}} =
-             call(All, "requirement_create", %{
+             call(All, "requirement-create", %{
                "parent_id" => parent,
                "title" => "Child",
                "description" => t.current_body
              })
 
     assert {:ok, %{"description" => ^expected}} =
-             call(All, "requirement_update", %{"id" => parent, "description" => t.current_body})
+             call(All, "requirement-update", %{"id" => parent, "description" => t.current_body})
 
     assert %{"data" => %{"description" => ^expected}} =
              t.web

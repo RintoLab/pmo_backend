@@ -9,6 +9,11 @@ defmodule RintoPMOWeb.MCP.Capabilities do
                        &{"draft_book-" <> &1, "tool:workset_" <> &1}
                      )
 
+  @requirement_grants Map.new(
+                        ~w(list create update transition set_estimate),
+                        &{"requirement-" <> &1, "tool:requirement_" <> &1}
+                      )
+
   @doc "Keeps only explicitly published identities in the server's runtime registry."
   @spec publish(FastestMCP.Server.t(), [String.t()]) :: FastestMCP.Server.t()
   def publish(server, identities) do
@@ -121,6 +126,9 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
   defp grant_key(%Tool{name: name}, _aliases) when is_map_key(@draft_book_grants, name),
     do: Map.fetch!(@draft_book_grants, name)
+
+  defp grant_key(%Tool{name: name}, _aliases) when is_map_key(@requirement_grants, name),
+    do: Map.fetch!(@requirement_grants, name)
 
   defp grant_key(%Tool{name: name}, aliases), do: "tool:" <> Map.get(aliases, name, name)
   defp grant_key(component, _aliases), do: protocol_key(component)
