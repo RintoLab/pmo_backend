@@ -2,8 +2,8 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Calendar
-  alias RintoPMO.Repo
-  alias RintoPMO.Requirements.{Estimates, Lifecycle}
+  alias RintoPMO.{Repo, Requirements}
+  alias RintoPMO.Requirements.{Estimates, Lifecycle, Tree}
   alias RintoPMO.Tasks.Task
 
   @friday "2026-10-16"
@@ -56,6 +56,92 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
     assert Repo.reload!(other).planned_start_on == Date.from_iso8601!(@tuesday)
     assert Repo.reload!(r) == before
     assert Lifecycle.entries(id) == log
+    refute Repo.exists?(Task)
+  end
+
+  test "cancelling a parent clears its subtree but keeps a sibling's date and child histories",
+       ctx do
+    conn = ctx.conn
+    project = insert(:project)
+    grandparent = create_requirement(ctx, project)
+    parent = create_requirement(ctx, project, %{parent_id: grandparent.id})
+    branch = create_requirement(ctx, project, %{parent_id: parent.id})
+    first = create_requirement(ctx, project, %{parent_id: branch.id})
+    second = create_requirement(ctx, project, %{parent_id: parent.id})
+    sibling = create_requirement(ctx, project, %{parent_id: grandparent.id})
+
+    for r <- [first, second, sibling], do: estimate(r, {10, 10, 10})
+
+    assert %{"data" => %{"added_count" => 3}} =
+             conn
+             |> post(~p"/api/v1/requirements/#{grandparent.id}/schedule", %{
+               planned_start_on: @friday
+             })
+             |> json_response(200)
+
+    snapshots = for r <- [branch, first, second, sibling], do: snapshot(r)
+    sibling_id = sibling.id
+
+    assert %{"data" => %{"to_status" => "cancelled"}} =
+             conn |> transition(parent, "cancelled", 1) |> json_response(200)
+
+    assert Enum.all?([branch, first, second], &is_nil(Repo.reload!(&1).planned_start_on))
+    assert Repo.reload!(sibling).planned_start_on == Date.from_iso8601!(@friday)
+    assert Enum.map([branch, first, second, sibling], &snapshot/1) == snapshots
+
+    assert [%{"requirement_id" => ^sibling_id, "minutes" => 10}] =
+             board(conn, @friday, @monday)
+
+    assert [%{"id" => ^sibling_id}] = list(conn, @friday, @monday)
+    refute Repo.exists?(Task)
+  end
+
+  test "a completed and reopened subtree stays in Backlog until explicitly scheduled again",
+       ctx do
+    conn = ctx.conn
+    project = insert(:project)
+    parent = create_requirement(ctx, project)
+    child = create_requirement(ctx, project, %{parent_id: parent.id})
+    estimate(child, {10, 10, 10})
+    child_id = child.id
+    path = ~p"/api/v1/requirements/#{child_id}/schedule"
+
+    assert %{"data" => %{"added_count" => 1}} =
+             conn |> post(path, %{planned_start_on: @friday}) |> json_response(200)
+
+    advance_to_accepting(conn, parent)
+
+    assert %{"error" => "requirement_open_descendants"} =
+             conn |> transition(parent, "completed", 6) |> json_response(409)
+
+    assert Repo.reload!(child).planned_start_on == Date.from_iso8601!(@friday)
+
+    advance_to_accepting(conn, child)
+    close = transition_attrs("completed", 6)
+    close_path = ~p"/api/v1/requirements/#{child_id}/transitions"
+    assert conn |> post(close_path, close) |> json_response(200)
+    assert Repo.reload!(child).planned_start_on == nil
+    assert conn |> transition(parent, "completed", 6) |> json_response(200)
+    assert conn |> transition(parent, "waiting_execution", 7) |> json_response(200)
+    assert conn |> transition(child, "waiting_execution", 7) |> json_response(200)
+
+    assert board(conn, @friday, @monday) == []
+    assert list(conn, @friday, @monday) == []
+
+    assert %{"data" => rows} =
+             conn |> get(~p"/api/v1/requirements", parent_id: "all") |> json_response(200)
+
+    assert %{"planned_start_on" => nil, "tracking" => %{"estimate" => %{"expected" => 10}}} =
+             Enum.find(rows, &(&1["id"] == child_id))
+
+    assert %{"data" => %{"added_count" => 1}} =
+             conn |> post(path, %{planned_start_on: @monday}) |> json_response(200)
+
+    # Replay returns the old receipt; it is not another close or clear.
+    assert conn |> post(close_path, close) |> json_response(200)
+    assert Repo.reload!(child).planned_start_on == Date.from_iso8601!(@monday)
+    assert [%{"id" => ^child_id}] = list(conn, @monday, @monday)
+    assert List.last(Lifecycle.entries(child_id)).to_status == :waiting_execution
     refute Repo.exists?(Task)
   end
 
@@ -138,18 +224,60 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
            |> json_response(400)
   end
 
-  defp leaf(ctx, {o, l, p}, attrs \\ []) do
-    # The context creates the leaf and its real lifecycle record; no Task fixture.
-    project = insert(:project)
+  defp advance_to_accepting(conn, r) do
+    for {phase, sequence} <-
+          Enum.with_index(
+            ~w(analyzing waiting_execution executing waiting_acceptance accepting),
+            1
+          ) do
+      assert conn |> transition(r, phase, sequence) |> json_response(200)
+    end
+  end
 
+  defp transition(conn, r, status, sequence) do
+    attrs = transition_attrs(status, sequence)
+
+    attrs =
+      if status == "waiting_acceptance" and Tree.leaf?(r.id) do
+        Map.put(attrs, :review_evidence, %{issue_id: Ecto.UUID.generate(), evidence: "Verified"})
+      else
+        attrs
+      end
+
+    post(conn, ~p"/api/v1/requirements/#{r.id}/transitions", attrs)
+  end
+
+  defp transition_attrs(status, sequence) do
+    %{command_id: Ecto.UUID.generate(), expected_sequence: sequence, to_status: status}
+  end
+
+  defp snapshot(r) do
+    {
+      r.id,
+      Repo.reload!(r) |> Map.drop([:planned_start_on]),
+      Lifecycle.entries(r.id)
+    }
+  end
+
+  defp create_requirement(ctx, project, attrs \\ %{}) do
     assert {:ok, r} =
-             RintoPMO.Requirements.create_requirement(
+             Requirements.create_requirement(
                project,
-               Map.new([title: "Scheduled leaf"] ++ attrs),
+               Map.put_new(attrs, :title, "Scheduled requirement"),
                ctx.current_actor.id,
                :rest
              )
 
+    %{r | project: project}
+  end
+
+  defp leaf(ctx, minutes, attrs \\ []) do
+    r = create_requirement(ctx, insert(:project), Map.new(attrs))
+    estimate(r, minutes)
+    r
+  end
+
+  defp estimate(r, {o, l, p}) do
     assert {:ok, _} =
              Estimates.replace(r.id, %{
                "optimistic" => o,
@@ -158,8 +286,6 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
                "complexity" => 1,
                "difficulty" => 1
              })
-
-    %{r | project: project}
   end
 
   defp board(conn, from, to) do

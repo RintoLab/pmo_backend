@@ -2847,6 +2847,11 @@ paths:
       tags: [Requirements]
       operationId: transitionRequirement
       summary: Record a state change or replay an identical command
+      description: >-
+        A transition to completed or cancelled clears the requirement's schedule intent
+        and those of its descendants in the same transaction. Descendant statuses and
+        logs are unchanged. Reopening a completed requirement does not restore its old
+        date; replaying the original close command does not clear a new schedule.
       requestBody:
         required: true
         content:
