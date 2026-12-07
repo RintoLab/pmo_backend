@@ -12,6 +12,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
+  alias RintoPMOWeb.MCP.DraftBookTools
   alias RintoPMOWeb.MCP.FactTools
   alias RintoPMOWeb.MCP.Guides
   alias RintoPMOWeb.MCP.HabitPrompts
@@ -42,6 +43,10 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:document-list_proposals tool:document-get_proposal tool:document-pin_proposal
     tool:document-list_backlinks tool:document-list_annotations tool:document-get_annotation
     tool:document-create_annotation tool:document-reply_annotation
+    tool:draft_book-list tool:draft_book-create tool:draft_book-update
+    tool:draft_book-archive tool:draft_book-restore
+    tool:draft_book-document_create tool:draft_book-document_update
+    tool:draft_book-prototype_create tool:draft_book-prototype_append_files
     tool:reference-resolve
     tool:skill-create tool:skill-list tool:skill-show tool:skill-bind_label tool:skill-unbind_label
     prompt:prepare_skill
@@ -77,6 +82,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> AttachmentTools.register()
     |> ProjectTools.register()
     |> RequirementTools.register()
+    |> DraftBookTools.register()
     |> WorksetTools.register()
     |> ReviewTools.register()
     |> TaskTools.register()
