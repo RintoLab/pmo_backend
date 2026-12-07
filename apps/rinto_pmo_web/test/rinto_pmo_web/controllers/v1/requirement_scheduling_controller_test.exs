@@ -236,6 +236,32 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
              list(conn, @monday, @monday)
   end
 
+  test "reads a requested number of whole business weeks in one response", %{conn: conn} do
+    path = ~p"/api/v1/requirement-schedule"
+
+    assert %{"today" => today, "data" => weeks} =
+             conn |> get(path, weeks: 4) |> json_response(200)
+
+    monday = today |> Date.from_iso8601!() |> Calendar.monday_of()
+
+    assert Enum.map(weeks, & &1["week"]) ==
+             Enum.map(0..3, &Date.to_iso8601(Date.add(monday, &1 * 7)))
+
+    assert Enum.map(Enum.flat_map(weeks, & &1["days"]), & &1["day"]) ==
+             Enum.map(0..27, &Date.to_iso8601(Date.add(monday, &1)))
+
+    for query <- [
+          [weeks: 0],
+          [weeks: 53],
+          [weeks: "4x"],
+          [weeks: ["4"]],
+          [weeks: 4, from: @friday],
+          [weeks: 4, to: @monday]
+        ] do
+      assert %{"details" => %{"weeks" => [_]}} = conn |> get(path, query) |> json_response(400)
+    end
+  end
+
   test "no whole slot returns a reason and a failed move preserves the old plan", ctx do
     r = leaf(ctx, {600, 600, 600})
     id = r.id

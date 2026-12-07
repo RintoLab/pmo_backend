@@ -4,6 +4,23 @@ defmodule RintoPMOWeb.V1.RequirementScheduleParams do
   alias RintoPMO.Calendar
   alias RintoPMOWeb.V1.ScheduleParams
 
+  def week_window(%{"weeks" => _} = params, _today)
+      when is_map_key(params, "from") or is_map_key(params, "to"),
+      do: invalid("weeks", "omit from and to when using weeks")
+
+  def week_window(%{"weeks" => raw}, today) do
+    limit = ScheduleParams.max_weeks(:schedule)
+
+    case parse_weeks(raw) do
+      weeks when weeks in 1..limit//1 ->
+        start = Calendar.monday_of(today)
+        {:ok, {start, Date.add(start, weeks * 7 - 1)}}
+
+      _ ->
+        invalid("weeks", "must be an integer between 1 and #{limit}")
+    end
+  end
+
   def week_window(params, today) do
     with {:ok, from} <- date(Map.get(params, "from", Date.to_iso8601(today)), "from"),
          {:ok, to} <- date(Map.get(params, "to", Date.to_iso8601(from)), "to"),
@@ -25,6 +42,15 @@ defmodule RintoPMOWeb.V1.RequirementScheduleParams do
       do: invalid("scheduled_to", "supply scheduled_from and scheduled_to together"),
       else: {:ok, nil}
   end
+
+  defp parse_weeks(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {count, ""} -> count
+      _ -> nil
+    end
+  end
+
+  defp parse_weeks(_value), do: nil
 
   defp date(value, field) when is_binary(value) and byte_size(value) == 10 do
     case Date.from_iso8601(value) do

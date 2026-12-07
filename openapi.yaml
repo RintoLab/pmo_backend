@@ -2525,6 +2525,13 @@ paths:
           in: query
           description: Defaults to from; must not be earlier than from.
           schema: {type: string, format: date}
+        - name: weeks
+          in: query
+          description: >-
+            Request this many weeks starting on Monday of the current Asia/Shanghai
+            planning week. Cannot be combined with from or to. Without any of these
+            parameters, the response still contains just the current week.
+          schema: {type: integer, minimum: 1, maximum: 52}
       responses:
         "200":
           description: Weekly capacity and allocations, chronological.
