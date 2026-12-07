@@ -1,7 +1,7 @@
 defmodule RintoPMO.RequirementCalibrationTest do
   use ExUnit.Case, async: true
 
-  alias RintoPMO.Requirements.Calibration
+  alias RintoPMO.Requirements.{Calibration, Timeline}
 
   @early ~D[2026-02-01]
   @split ~D[2026-02-02]
@@ -128,6 +128,49 @@ defmodule RintoPMO.RequirementCalibrationTest do
              Calibration.summarize([later_only], @split).backtest
 
     assert %{split_on: nil, computable: false} = Calibration.summarize([later_only], nil).backtest
+  end
+
+  test "effective minutes need a continuous log whose processing stays on the leaf" do
+    start = ~U[2026-02-01 15:00:00.000000Z]
+    at = fn minutes -> DateTime.add(start, minutes, :minute) end
+
+    log = fn minutes, parents ->
+      [
+        {nil, :waiting_analysis},
+        {:waiting_analysis, :analyzing},
+        {:analyzing, :waiting_execution},
+        {:waiting_execution, :executing},
+        {:executing, :waiting_acceptance},
+        {:waiting_acceptance, :accepting},
+        {:accepting, :completed}
+      ]
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{from, to}, sequence} ->
+        %{
+          sequence: sequence,
+          from_status: from,
+          to_status: to,
+          occurred_at: at.(Enum.fetch!(minutes, sequence - 1)),
+          leaf_at_transition: sequence not in parents
+        }
+      end)
+    end
+
+    overnight = [0, 10, 25, 30, 90, 1500, 1515]
+
+    # 15 analyzing + 60 executing + 15 accepting; the overnight wait is excluded.
+    assert Timeline.completed_leaf_minutes(log.(overnight, []), at.(1515)) == 90.0
+
+    # Leaving a processing stage at the same instant is a real zero, not missing.
+    assert Timeline.completed_leaf_minutes(log.([0, 10, 10, 30, 30, 1500, 1500], []), at.(1515)) ==
+             0.0
+
+    # A requirement that gained a child inside a processing interval has no
+    # reliable single-leaf interval, so nothing is reported for it.
+    assert is_nil(Timeline.completed_leaf_minutes(log.(overnight, [3]), at.(1515)))
+
+    # A log that does not start at creation is not reconstructed.
+    assert is_nil(Timeline.completed_leaf_minutes(tl(log.(overnight, [])), at.(1515)))
   end
 
   defp sample(day, d, c, e, a),
