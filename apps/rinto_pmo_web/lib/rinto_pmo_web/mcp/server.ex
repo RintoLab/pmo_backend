@@ -24,6 +24,8 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.ReviewTools
   alias RintoPMOWeb.MCP.ScheduleTools
   alias RintoPMOWeb.MCP.SearchTools
+  alias RintoPMOWeb.MCP.SkillPrompts
+  alias RintoPMOWeb.MCP.SkillTools
   alias RintoPMOWeb.MCP.TaskTools
   alias RintoPMOWeb.MCP.WorksetTools
 
@@ -41,6 +43,8 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:document-list_backlinks tool:document-list_annotations tool:document-get_annotation
     tool:document-create_annotation tool:document-reply_annotation
     tool:reference-resolve
+    tool:skill-create tool:skill-list tool:skill-show tool:skill-bind_label tool:skill-unbind_label
+    prompt:prepare_skill
     prompt:planning-estimate_requirement tool:planning-calibration
   )
 
@@ -68,6 +72,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> FastestMCP.add_middleware(&Capabilities.describe_registry(&1, &2, aliases))
     |> Guides.register()
     |> HabitPrompts.register()
+    |> SkillPrompts.register()
     |> ActorTools.register()
     |> AttachmentTools.register()
     |> ProjectTools.register()
@@ -83,5 +88,6 @@ defmodule RintoPMOWeb.MCP.Server do
     |> JobTools.register()
     |> KnowledgeTools.register()
     |> FactTools.register()
+    |> SkillTools.register()
   end
 end

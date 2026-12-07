@@ -72,9 +72,9 @@ defmodule RintoPMOWeb.MCP.Capabilities do
         tools
         |> Enum.reject(&Map.has_key?(aliases, &1.name))
         |> entries(published_aliases),
-      prompts: entries(server.prompts, %{}),
       resources: entries(server.resources, %{}),
-      resource_templates: entries(server.resource_templates, %{})
+      resource_templates: entries(server.resource_templates, %{}),
+      prompts: entries(server.prompts, %{})
     }
   end
 

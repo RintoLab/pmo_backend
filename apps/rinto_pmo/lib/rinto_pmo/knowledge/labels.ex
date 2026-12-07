@@ -192,6 +192,9 @@ defmodule RintoPMO.Knowledge.Labels do
     }
   end
 
+  defp binding_version(%Skill{current_revision_id: id}) when is_binary(id),
+    do: %{"revision_id" => id}
+
   defp binding_version(%Skill{} = row), do: %{"content_seq" => row.content_seq}
 
   defp unbound(query) do

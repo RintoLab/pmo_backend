@@ -1,9 +1,19 @@
 defmodule RintoPMO.Knowledge.Skills do
-  @moduledoc "Approval and confirmed source coverage of the latest skill artifact."
+  @moduledoc "Legacy Skill approval, Habit coverage, and management read compatibility."
   use RintoPMO, :context
 
   alias RintoPMO.EventBus
-  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Request, Skill, SkillLabel, SkillSource}
+
+  alias RintoPMO.Knowledge.{
+    Change,
+    Fact,
+    FactRevision,
+    Request,
+    Skill,
+    SkillLabel,
+    SkillRevision,
+    SkillSource
+  }
 
   alias RintoPMO.References.{Guard, Web}
 
@@ -57,7 +67,7 @@ defmodule RintoPMO.Knowledge.Skills do
         end
 
       0 ->
-        if declarations(skill.id) == input.sources,
+        if is_nil(skill.current_revision_id) and declarations(skill.id) == input.sources,
           do: {:ok, registration(skill)},
           else: {:error, :skill_artifact_conflict}
     end
@@ -68,7 +78,7 @@ defmodule RintoPMO.Knowledge.Skills do
       normalized = Web.normalize_fields(input, [:body])
 
       with :ok <- lock_source_versions(input.sources),
-           {:ok, skill} <- lock_skill(id),
+           {:ok, skill} <- lock_legacy_skill(id),
            :ok <- check_seq(skill, seq),
            :ok <- Guard.bind_and_check(Repo, [], [{skill.body, normalized.body}]) do
         update_candidate(skill, normalized, audit)
@@ -112,11 +122,22 @@ defmodule RintoPMO.Knowledge.Skills do
   def confirm(%{id: id, expected_content_seq: seq}, audit) do
     Repo.transact(fn ->
       with {:ok, skill} <- lock_skill(id),
+           :ok <- allow_legacy_confirmation(skill),
            :ok <- check_seq(skill, seq) do
         confirm_current(skill, audit)
       end
     end)
   end
+
+  defp allow_legacy_confirmation(%Skill{current_revision_id: nil}), do: :ok
+
+  defp allow_legacy_confirmation(%Skill{approved_at: %DateTime{}} = skill) do
+    # Keep an old approval retry idempotent while its exact artifact is current.
+    # An effective revision can never be approved by this legacy action.
+    if legacy_coverage?(skill), do: :ok, else: {:error, :not_found}
+  end
+
+  defp allow_legacy_confirmation(%Skill{}), do: {:error, :not_found}
 
   defp confirm_current(%{approved_at: %DateTime{}} = skill, _audit),
     do: {:ok, confirmation(skill, "already_confirmed")}
@@ -138,7 +159,7 @@ defmodule RintoPMO.Knowledge.Skills do
       ) do
     Repo.transact(fn ->
       with :ok <- lock_source_versions([%{habit_id: habit_id, content_seq: habit_seq}]),
-           {:ok, skill} <- lock_skill(id),
+           {:ok, skill} <- lock_legacy_skill(id),
            :ok <- check_seq(skill, seq),
            %SkillSource{} = source <- Repo.get_by(SkillSource, skill_id: id, habit_id: habit_id) do
         review_current_source(skill, source, habit_seq, audit)
@@ -171,7 +192,7 @@ defmodule RintoPMO.Knowledge.Skills do
     from(src in SkillSource,
       join: skill in Skill,
       on: skill.id == src.skill_id,
-      where: src.habit_id == ^habit.id,
+      where: src.habit_id == ^habit.id and is_nil(skill.current_revision_id),
       where: src.covered_content_seq < ^habit.content_seq,
       select: src.skill_id
     )
@@ -196,10 +217,26 @@ defmodule RintoPMO.Knowledge.Skills do
   @doc "An archived-as-covered habit must match approved, complete coverage of that version."
   def verify_archive(habits, id) do
     case lock_skill(id) do
-      {:ok, %Skill{approved_at: %DateTime{}}} -> verify_coverage(habits, id)
-      {:ok, _pending} -> {:error, :skill_source_conflict}
-      error -> error
+      {:ok, %Skill{approved_at: %DateTime{}} = skill} ->
+        if legacy_coverage?(skill),
+          do: verify_coverage(habits, id),
+          else: {:error, :skill_source_conflict}
+
+      {:ok, _without_legacy_approval} ->
+        {:error, :skill_source_conflict}
+
+      error ->
+        error
     end
+  end
+
+  defp legacy_coverage?(%Skill{current_revision_id: nil}), do: true
+
+  defp legacy_coverage?(%Skill{} = skill) do
+    Repo.exists?(
+      from r in SkillRevision,
+        where: r.id == ^skill.current_revision_id and r.content_seq == ^skill.content_seq
+    )
   end
 
   defp verify_coverage(habits, id) do
@@ -216,23 +253,53 @@ defmodule RintoPMO.Knowledge.Skills do
   defp covered?(_source, _seq), do: false
 
   def list(label_id, include_pending) do
-    Skill
+    management_query()
     |> by_label(label_id)
     |> by_approval(include_pending)
     |> order_by([s], s.id)
     |> Repo.all()
-    |> Enum.map(&view/1)
+    |> Enum.map(fn {skill, current} -> management_view(skill, current) end)
   end
 
   def show(id, include_pending) do
-    query =
-      from(s in Skill, where: s.id == ^id)
-      |> by_approval(include_pending)
+    query = management_query() |> where([s], s.id == ^id) |> by_approval(include_pending)
 
     case Repo.one(query) do
-      nil -> {:error, :not_found}
-      skill -> {:ok, Map.merge(view(skill), %{body: skill.body, sources: source_views(skill)})}
+      nil ->
+        {:error, :not_found}
+
+      {skill, current} ->
+        body = if current, do: current.body, else: skill.body
+        # The old source view denotes Habit coverage, not general provenance.
+        sources =
+          if is_nil(current) or current.content_seq == skill.content_seq,
+            do: source_views(skill),
+            else: []
+
+        {:ok, Map.merge(management_view(skill, current), %{body: body, sources: sources})}
     end
+  end
+
+  defp management_query do
+    from s in Skill,
+      left_join: r in SkillRevision,
+      on: r.id == s.current_revision_id,
+      select: {s, r}
+  end
+
+  defp management_view(skill, nil), do: view(skill)
+
+  defp management_view(skill, current) do
+    original? = current.content_seq == skill.content_seq
+
+    Map.merge(view(skill), %{
+      name: current.name,
+      content_seq: current.content_seq,
+      artifact_ref: artifact_ref(current),
+      approved: true,
+      approved_at: if(original?, do: skill.approved_at),
+      approved_by: if(original?, do: skill.approved_by)
+    })
   end
 
   defp source_views(skill) do
@@ -264,7 +331,16 @@ defmodule RintoPMO.Knowledge.Skills do
   end
 
   defp by_approval(query, true), do: query
-  defp by_approval(query, _), do: where(query, [s], not is_nil(s.approved_at))
+
+  defp by_approval(query, _),
+    do: where(query, [s], not is_nil(s.approved_at) or not is_nil(s.current_revision_id))
+
+  defp lock_legacy_skill(id) do
+    case lock_skill(id) do
+      {:ok, %Skill{current_revision_id: nil} = skill} -> {:ok, skill}
+      _ -> {:error, :not_found}
+    end
+  end
 
   defp lock_skill(id) do
     case Repo.one(from s in Skill, where: s.id == ^id, lock: "FOR UPDATE") do

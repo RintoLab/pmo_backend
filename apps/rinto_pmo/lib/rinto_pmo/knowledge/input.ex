@@ -1,6 +1,8 @@
 defmodule RintoPMO.Knowledge.Input do
   @moduledoc false
 
+  alias RintoPMO.Knowledge.Change
+
   def parse(params, fields) when is_map(params) do
     case Map.keys(params) -- Enum.map(fields, &elem(&1, 0)) do
       [] ->
@@ -65,6 +67,18 @@ defmodule RintoPMO.Knowledge.Input do
     end
   end
 
+  defp value({:ok, sources}, :skill_revision_sources) when is_list(sources) do
+    fields = [source_id: :id, source_revision_id: :id]
+    keys = %{"source_id" => :source_id, "source_revision_id" => :source_revision_id}
+
+    with {:ok, refs} <- Change.map_all(sources, &parse_revision_source(&1, keys, fields)),
+         true <- length(refs) == MapSet.size(MapSet.new(refs)) do
+      {:ok, refs}
+    else
+      _ -> :error
+    end
+  end
+
   defp value({:ok, boolean}, :boolean) when is_boolean(boolean), do: {:ok, boolean}
 
   defp value({:ok, integer}, {:integer, range}) when is_integer(integer) do
@@ -76,6 +90,12 @@ defmodule RintoPMO.Knowledge.Input do
   end
 
   defp value(_value, _spec), do: :error
+
+  defp parse_revision_source(source, keys, fields) when is_map(source) do
+    source |> Map.new(fn {key, value} -> {Map.get(keys, key, key), value} end) |> parse(fields)
+  end
+
+  defp parse_revision_source(_source, _keys, _fields), do: {:error, :invalid_source}
 
   defp collect_source(source, result, keys, fields) when is_map(source) do
     translated = Map.new(source, fn {key, value} -> {Map.get(keys, key, key), value} end)

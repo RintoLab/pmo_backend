@@ -2160,7 +2160,7 @@ paths:
       description: Requires the existing human REST Bearer token; no source IP allowlist is required.
       responses:
         "200":
-          description: Catalog of published capabilities by MCP component family
+          description: Catalog of independently grantable published tools, prompts, resources and resource templates
           content:
             application/json:
               schema:
