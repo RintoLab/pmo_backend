@@ -35,6 +35,17 @@ defmodule RintoPMO.Requirements.Tree do
     active_descendants(children, rest, acc)
   end
 
+  # Scheduling never treats a parent as a leaf merely because none of its
+  # children can enter the open plan.
+  def open_structural_leaves(requirements, roots) do
+    parents = MapSet.new(requirements, & &1.parent_id)
+    open_ids = requirements |> descendants(roots, true) |> MapSet.new()
+
+    requirements
+    |> Enum.filter(&(MapSet.member?(open_ids, &1.id) and not MapSet.member?(parents, &1.id)))
+    |> Enum.sort_by(& &1.id)
+  end
+
   def leaf_ids(requirements) do
     parents = requirements |> Enum.filter(&is_nil(&1.archived_at)) |> MapSet.new(& &1.parent_id)
     requirements |> Enum.reject(&MapSet.member?(parents, &1.id)) |> MapSet.new(& &1.id)

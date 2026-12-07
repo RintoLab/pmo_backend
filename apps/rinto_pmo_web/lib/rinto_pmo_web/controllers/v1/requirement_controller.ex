@@ -5,13 +5,7 @@ defmodule RintoPMOWeb.V1.RequirementController do
   alias RintoPMO.Projects
   alias RintoPMO.Requirements
   alias RintoPMOWeb.Plugs.ActorToken
-  alias RintoPMOWeb.V1.RequirementFilter
-
-  def schedule(conn, %{"id" => id}) do
-    with {:ok, result} <- Requirements.Scheduling.request(id, conn.body_params) do
-      render(conn, :schedule, result: result)
-    end
-  end
+  alias RintoPMOWeb.V1.{RequirementFilter, RequirementScheduleParams}
 
   def overview(conn, params), do: list(conn, :all, params)
 
@@ -19,9 +13,22 @@ defmodule RintoPMOWeb.V1.RequirementController do
     do: list(conn, Projects.get_project_by_slug!(slug), params)
 
   defp list(conn, project, params) do
-    with {:ok, filters} <- RequirementFilter.parse_list(project, params) do
-      render(conn, :index, requirements: Requirements.search_requirements(project, filters))
+    with {:ok, filters} <- RequirementFilter.parse_list(project, params),
+         {:ok, window} <- RequirementScheduleParams.list_window(params) do
+      {filters, allocations} = schedule_filter(filters, window)
+
+      render(conn, :index,
+        requirements: Requirements.search_requirements(project, filters),
+        allocations: allocations
+      )
     end
+  end
+
+  defp schedule_filter(filters, nil), do: {filters, nil}
+
+  defp schedule_filter(filters, {from, to}) do
+    allocations = Requirements.Scheduling.by_requirement(from, to)
+    {Map.put(filters, :requirement_ids, Map.keys(allocations)), allocations}
   end
 
   def show(conn, %{"project_slug" => slug, "id" => id}) do
@@ -136,6 +143,7 @@ defmodule RintoPMOWeb.V1.RequirementController do
 
     render(conn, :show,
       requirement: requirement,
+      include_schedule: true,
       documents: documents,
       multica_issues: Requirements.list_multica_issues(requirement)
     )

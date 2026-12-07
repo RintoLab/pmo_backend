@@ -149,6 +149,7 @@ defmodule RintoPMOWeb.Router do
     # a week's minutes are shared across every project, so packing one project
     # alone would hand it the whole week. A per-project view filters this.
     get "/schedule", ScheduleController, :index
+    get "/requirement-schedule", RequirementScheduleController, :index
 
     # The same subject read backwards: not a forecast but what the clocks
     # recorded. A separate endpoint rather than a flag, because a client that
@@ -183,7 +184,9 @@ defmodule RintoPMOWeb.Router do
     get "/requirements/:id/document-references", RequirementController, :document_references
     put "/requirements/:id/labels/:label_id", RequirementLabelController, :bind
     delete "/requirements/:id/labels/:label_id", RequirementLabelController, :unbind
-    post "/requirements/:id/schedule", RequirementController, :schedule
+    post "/requirements/:id/schedule", RequirementScheduleController, :create
+    patch "/requirements/:id/schedule", RequirementScheduleController, :update
+    delete "/requirements/:id/schedule", RequirementScheduleController, :delete
     post "/requirements/:id/transitions", RequirementTrackingController, :transition
     get "/requirements/:id/status-log", RequirementTrackingController, :status_log
     get "/requirements/:id/tracking", RequirementTrackingController, :summary
