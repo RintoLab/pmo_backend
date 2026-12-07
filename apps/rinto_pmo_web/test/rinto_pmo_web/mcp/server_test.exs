@@ -157,7 +157,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       for {name, arg, value, instruction, boundary} <- [
             {"review_habit_candidates", "source", "RINTO-91 comment", "registered_via.source",
              "不确认"},
-            {"prepare_skill", "sources", sources, "不能以当前版或其他版代替", "不自动保存"}
+            {"skill-prepare", "sources", sources, "不能以当前版或其他版代替", "不自动保存"}
           ] do
         assert %{"arguments" => [%{"name" => ^arg, "required" => true}]} =
                  Enum.find(prompts, &(&1["name"] == name))
@@ -180,7 +180,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                call(All, "guide", %{"name" => "habit-lifecycle"})
 
       assert guide =~ "review_habit_candidates"
-      assert guide =~ "prepare_skill"
+      assert guide =~ "skill-prepare"
       assert guide =~ "`habit_skill_read`"
       assert guide =~ "`skill_submit`"
       assert guide =~ "`fact_skill_read`"
@@ -205,7 +205,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       for params <- [
             params,
             %{params | "arguments" => %{}},
-            %{"name" => "prepare_skill", "arguments" => %{"sources" => "not-json"}}
+            %{"name" => "skill-prepare", "arguments" => %{"sources" => "not-json"}}
           ] do
         assert %{"error" => %{"code" => -32_602}} =
                  conn |> mcp_request(path, "prompts/get", params) |> json_response(200)

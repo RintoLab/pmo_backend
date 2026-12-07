@@ -52,8 +52,8 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:requirement-transition tool:requirement-schedule tool:requirement-set_estimate
     tool:bind_requirement_issue
     tool:skill-create tool:skill-list tool:skill-show tool:skill-bind_label tool:skill-unbind_label
-    prompt:prepare_skill
-    prompt:planning-estimate_requirement tool:planning-calibration
+    prompt:skill-prepare
+    prompt:requirement-estimate tool:planning-calibration
   )
 
   @doc "Builds the public registry for the combined MCP endpoint."

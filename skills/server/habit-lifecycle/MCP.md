@@ -19,7 +19,7 @@
 连接 `/mcp`，可用工具按凭据 grant 裁剪。调用 `initialize` 与 `tools/list` 核对实际能力。
 支持 prompt 时用 `prompts/list` 找模板，例如
 `prompts/get {name:"review_habit_candidates",arguments:{source:"<复盘引用>"}}` 或
-`prepare_skill` 加 `{habit_ids:"<UUID1>,<UUID2>"}`。
+`skill-prepare` 加 `{habit_ids:"<UUID1>,<UUID2>"}`。
 只支持 tools 时用 `guide {name:"habit-lifecycle"}`，再用授权的 list/show 查重和
 核实证据。没有 grant 就报告未核验；模板及 guide 都不读业务库、不代理写入或确认。
 
@@ -36,7 +36,7 @@
 
 ## 从 Habit 到 Skill
 
-1. 用 `prepare_skill` 或本指南核对来源的正文、适用条件、证据、内容代次与已有成品。
+1. 用 `skill-prepare` 或本指南核对来源的正文、适用条件、证据、内容代次与已有成品。
    草稿应逐来源注明完全覆盖、部分覆盖或未覆盖；Fact 仅作有证据的依据。
 2. 用 `skill_submit` 登记确切正文和评审来源
    `sources: [{habit_id, content_seq, fully_covered}]`。用 `skill_confirm` 确认所审

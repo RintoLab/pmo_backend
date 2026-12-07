@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.MCP.SkillPrompts do
   alias RintoPMO.Knowledge.Input
 
   def register(server) do
-    FastestMCP.add_prompt(server, "prepare_skill", &prepare/1,
+    FastestMCP.add_prompt(server, "skill-prepare", &prepare/1,
       description: "Draft a Skill from exact Fact/Habit revisions. Does not read or save them.",
       arguments: [
         {"sources", "JSON array of {source_id, source_revision_id} UUID pairs.", true}

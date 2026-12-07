@@ -6,7 +6,7 @@ defmodule RintoPMOWeb.MCP.Planning do
   alias RintoPMO.Requirements.{Calibration, Estimates}
   alias RintoPMOWeb.MCP.{Reply, Schema, Tool}
 
-  @prompt "planning-estimate_requirement"
+  @prompt "requirement-estimate"
   @prompt_version "1"
   @tool "planning-calibration"
   @max_labels 50
