@@ -26,7 +26,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     review_document_revisions review_document_revision
     task_list task_show task_stats
     document-list document-show document-list_backlinks document-list_annotations document-get_annotation document-get_content
-    reference_resolve reference_read
+    reference-resolve reference_read
     search schedule
     habit_register habit_list habit_show habit_skill_read habit_archive habit_update habit_confirm habit_search
     label_list label_create label_cleanup

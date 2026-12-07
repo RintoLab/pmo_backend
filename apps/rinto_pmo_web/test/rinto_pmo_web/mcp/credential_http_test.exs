@@ -47,6 +47,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @download "attachment-get_download_url"
   @prepare_grant "tool:attachment-prepare_upload"
   @download_grant "tool:attachment_download_url"
+  @resolve "reference-resolve"
+  @resolve_grant "tool:reference-resolve"
   @s3_endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
   @published_names Enum.sort([
                      @download,
@@ -57,8 +59,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-get_content document-update_content document-list_proposals
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
-                           document-reply_annotation skill-create skill-list skill-show
-                           skill-bind_label skill-unbind_label)
+                           document-reply_annotation reference-resolve skill-create skill-list
+                           skill-show skill-bind_label skill-unbind_label)
                    ])
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
@@ -374,6 +376,89 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              value(call(base, token, "label-cleanup", %{id: id, execute: true}))
 
     assert [] = value(call(base, token, "label-list"))
+  end
+
+  test "public reference resolution uses the new grant and returns only identity and links",
+       %{base: base} do
+    agent = insert(:multica_agent)
+    revision = insert(:document_revision, title: "Reference target")
+    id = revision.document_id
+    origin = "https://pmo.example.test:8443"
+    uri = "rinto://document/#{id}"
+    url = "#{origin}/r/document/#{id}"
+    args = %{"input" => "#{origin}/documents/#{id}"}
+    detail = "tool:document-get_content"
+
+    assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
+             web(base, :post, @management, %{
+               actor_id: agent.id,
+               capability_keys: [@resolve_grant, detail]
+             })
+
+    assert names(mcp(base, token, "tools/list")) == ["document-get_content", @resolve]
+    markdown = "[Reference target](#{url})"
+
+    assert %{status: 200, body: %{"result" => result}} = call(base, token, @resolve, args)
+
+    assert result["content"] == [%{"type" => "text", "text" => markdown}]
+
+    assert result["structuredContent"] == %{
+             "type" => "document",
+             "id" => id,
+             "title" => revision.title,
+             "uri" => uri,
+             "web_url" => url
+           }
+
+    refute result["isError"]
+
+    {_, legacy} = seed_grant(agent, [detail, "tool:reference_resolve", "tool:reference_read"])
+    assert names(mcp(base, legacy, "tools/list")) == ["document-get_content"]
+
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    for caller <- [token, legacy],
+        old_name <- ~w(reference_resolve reference_read reference-read) do
+      assert rejection(call(base, caller, old_name, args)) == unavailable
+    end
+
+    assert rejection(call(base, legacy, @resolve, args)) == unavailable
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> credential_id)
+    assert %{status: 401} = mcp(base, token, "tools/list")
+    assert %{status: 401} = call(base, token, @resolve, args)
+  end
+
+  test "public reference resolution refuses ungranted and unpublished target details before lookup",
+       %{base: base} do
+    agent = insert(:multica_agent)
+    revision = insert(:document_revision, title: "Ungranted document")
+    requirement = insert(:requirement, project: insert(:project), title: "Hidden requirement")
+    {:ok, book} = RintoPMO.Reviews.create_review(%{title: "Hidden draft book"})
+
+    {_, token} = seed_grant(agent, [@resolve_grant, "tool:requirement_show", "tool:workset_show"])
+    assert names(mcp(base, token, "tools/list")) == [@resolve]
+
+    for {type, id} <- [
+          {"document", revision.document_id},
+          {"requirement", requirement.id},
+          {"draft_book", book.id}
+        ],
+        target <- [id, UUIDv7.generate()] do
+      assert %{status: 200, body: %{"result" => result}} =
+               call(base, token, @resolve, %{"input" => "rinto://#{type}/#{target}"})
+
+      assert result["isError"]
+      refute Map.has_key?(result, "structuredContent")
+
+      assert result["content"] == [
+               %{
+                 "type" => "text",
+                 "text" =>
+                   "server returned 403 (reference_read_forbidden): The credential cannot access this resource type."
+               }
+             ]
+    end
   end
 
   test "only the approved tools and Skill drafting Prompt are published", %{base: base} do
@@ -1215,6 +1300,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           ["tool:attachment_upload"],
           ["tool:attachment-get_download_url"],
           ["tool:attachment"],
+          ["tool:reference_resolve"],
+          ["tool:reference_read"],
           [@download_grant, @download_grant],
           ["tool:fact_list"],
           ["tool:fact-*"],
