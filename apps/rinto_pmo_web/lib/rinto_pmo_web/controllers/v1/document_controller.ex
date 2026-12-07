@@ -1,10 +1,12 @@
 defmodule RintoPMOWeb.V1.DocumentController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Documents
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.DocumentFilter
+  alias RintoPMOWeb.V1.DocumentLibraryParams
   alias RintoPMOWeb.V1.TaskJSON
 
   def index(conn, params) do
@@ -13,6 +15,12 @@ defmodule RintoPMOWeb.V1.DocumentController do
       filter = Map.merge(filter, scope)
       documents = Utils.module(:documents).list_documents(filter)
       render(conn, :index, documents: documents)
+    end
+  end
+
+  def library(conn, params) do
+    with {:ok, filters} <- DocumentLibraryParams.parse(params) do
+      render(conn, :library, Documents.list_library(filters))
     end
   end
 
