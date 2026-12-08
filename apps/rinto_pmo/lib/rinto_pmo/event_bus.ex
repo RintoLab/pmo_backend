@@ -34,7 +34,10 @@ defmodule RintoPMO.EventBus do
   )
 
   @resource_exploration_types ~w(fact.resource_exploration_requested habit.resource_exploration_requested)
+  @requirement_change_types ~w(requirement.created requirement.updated requirement.archived)
+  @requirement_types ["requirement.status_changed" | @requirement_change_types]
 
+  def requirement_types, do: @requirement_types
   def knowledge_types, do: @knowledge_types
   def resource_exploration_types, do: @resource_exploration_types
 
@@ -85,11 +88,17 @@ defmodule RintoPMO.EventBus do
     with {:ok, _receipt} <- persist("pmo", Ecto.UUID.generate(), type, payload), do: :ok
   end
 
-  def record_requirement_status(event_id, payload) do
-    true = Repo.in_transaction?()
+  def record_requirement_change(type, payload) when type in @requirement_change_types do
+    record_requirement(Ecto.UUID.generate(), type, payload)
+  end
 
-    with {:ok, _receipt} <- persist("pmo", event_id, "requirement.status_changed", payload),
-         do: :ok
+  def record_requirement_status(event_id, payload) do
+    record_requirement(event_id, "requirement.status_changed", payload)
+  end
+
+  defp record_requirement(event_id, type, payload) do
+    true = Repo.in_transaction?()
+    with {:ok, _receipt} <- persist("pmo", event_id, type, payload), do: :ok
   end
 
   def submit_declared(

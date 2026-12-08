@@ -229,10 +229,13 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
       db(fn ->
         ids = [root.id, leaf.id]
         entries = from(e in StatusEntry, where: e.requirement_id in ^ids)
-        events = Repo.all(from e in entries, select: e.id)
 
         {_, jobs} =
-          Repo.delete_all(from r in Receipt, where: r.event_id in ^events, select: r.job_id)
+          Repo.delete_all(
+            from r in Receipt,
+              where: r.source == "pmo" and r.payload["requirement_id"] in ^ids,
+              select: r.job_id
+          )
 
         Repo.delete_all(from j in Oban.Job, where: j.id in ^jobs)
         Repo.delete_all(entries)

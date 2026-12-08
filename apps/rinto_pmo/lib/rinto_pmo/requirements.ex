@@ -4,7 +4,7 @@ defmodule RintoPMO.Requirements do
   """
   use RintoPMO, :context
 
-  alias RintoPMO.Documents
+  alias RintoPMO.{Documents, EventBus}
   alias RintoPMO.Documents.Document
   alias RintoPMO.Knowledge.{Label, Labels}
   alias RintoPMO.References.{Guard, Web}
@@ -159,7 +159,9 @@ defmodule RintoPMO.Requirements do
   end
 
   @spec create_requirement(map()) ::
-          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
+          {:ok, Requirement.t()}
+          | {:error, Ecto.Changeset.t() | :admission_unavailable}
+          | {:error, atom(), map()}
   def create_requirement(attrs),
     do: create_requirement(attrs, nil, :internal)
 
@@ -175,8 +177,9 @@ defmodule RintoPMO.Requirements do
              |> put_parent(attrs)
              |> repo.insert(),
            :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])),
-           {:ok, _} <- Lifecycle.record_creation(requirement, actor_id, channel) do
-        Estimates.clear_parent(requirement.parent_id)
+           {:ok, _} <- Lifecycle.record_creation(requirement, actor_id, channel),
+           :ok <- Estimates.clear_parent(requirement.parent_id),
+           :ok <- record_change("requirement.created", requirement) do
         {:ok, requirement}
       end
     end)
@@ -184,7 +187,9 @@ defmodule RintoPMO.Requirements do
   end
 
   @spec update_requirement(Requirement.t(), map()) ::
-          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
+          {:ok, Requirement.t()}
+          | {:error, Ecto.Changeset.t() | :admission_unavailable}
+          | {:error, atom(), map()}
   def update_requirement(%Requirement{} = requirement, attrs) do
     attrs = Web.normalize_fields(attrs, [:description])
 
@@ -197,7 +202,8 @@ defmodule RintoPMO.Requirements do
              |> Requirement.changeset(attrs)
              |> validate_editable(current)
              |> repo.update(),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)) do
+           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)),
+           :ok <- record_update(current, updated) do
         {:ok, get_requirement!(updated.id)}
       end
     end)
@@ -205,17 +211,50 @@ defmodule RintoPMO.Requirements do
   end
 
   @spec archive_requirement(Requirement.t()) ::
-          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
+          {:ok, Requirement.t()} | {:error, Ecto.Changeset.t() | :admission_unavailable}
   def archive_requirement(%Requirement{} = requirement) do
     Repo.transact(fn ->
       Lifecycle.lock_tree()
       current = lock_requirement!(requirement)
 
-      current
-      |> Ecto.Changeset.change(archived_at: current.archived_at || DateTime.utc_now())
-      |> validate_archivable(current)
-      |> Repo.update()
+      case current do
+        %Requirement{archived_at: nil} -> archive(current)
+        %Requirement{} -> {:ok, current}
+      end
     end)
+  end
+
+  defp archive(current) do
+    with {:ok, archived} <-
+           current
+           |> Ecto.Changeset.change(archived_at: DateTime.utc_now())
+           |> validate_archivable(current)
+           |> Repo.update(),
+         :ok <- record_change("requirement.archived", archived) do
+      {:ok, archived}
+    end
+  end
+
+  defp record_update(current, updated) do
+    fields =
+      for field <- [:description, :priority, :title],
+          Map.fetch!(current, field) != Map.fetch!(updated, field),
+          do: Atom.to_string(field)
+
+    case fields do
+      [] -> :ok
+      _ -> record_change("requirement.updated", updated, %{"changed_fields" => fields})
+    end
+  end
+
+  defp record_change(type, requirement, details \\ %{}) do
+    EventBus.record_requirement_change(
+      type,
+      Map.merge(
+        %{"requirement_id" => requirement.id, "parent_id" => requirement.parent_id},
+        details
+      )
+    )
   end
 
   defp transact_issue_binding(binding, workspace_slug) do
