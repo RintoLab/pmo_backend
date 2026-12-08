@@ -1011,8 +1011,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       for {other, other_id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
           other != type,
-          history? <- [false, true],
-          uri <- knowledge_uris(other, other_id, history?) do
+          {history?, full?} <- knowledge_views(other),
+          uri <- knowledge_uris(other, other_id, history?, full?) do
         assert resource_error(base, single, uri) == {-31_000, "Resource unavailable"}
       end
 
@@ -1055,52 +1055,75 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                  audit
                )
 
-      assert tool_error(call(base, tools, type <> "-show", %{id: id})) =~ "not_found"
+      for full? <- [false, true] do
+        args = if full?, do: %{id: id, view: "full"}, else: %{id: id}
+        assert tool_error(call(base, tools, type <> "-show", args)) =~ "not_found"
 
-      for uri <- knowledge_uris(type, id, false),
-          do: assert(resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"})
+        for uri <- knowledge_uris(type, id, false, full?) do
+          assert resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"}
+        end
 
-      expected = value(call(base, tools, type <> "-show", %{id: id, include_revisions: true}))
+        expected =
+          value(call(base, tools, type <> "-show", Map.put(args, :include_revisions, true)))
 
-      assert %{"revisions" => [%{"revision_id" => ^pending, "statement" => "Not current"}]} =
-               expected
+        assert %{
+                 "current_revision_id" => nil,
+                 "pending_revision_id" => ^pending,
+                 "revisions" => [
+                   %{
+                     "revision_id" => ^pending,
+                     "statement" => "Not current",
+                     "status" => "pending",
+                     "classification" => "current_pending"
+                   }
+                 ]
+               } = expected
 
-      [canonical | _] = inputs = knowledge_uris(type, id, true)
-      for uri <- inputs, do: assert(resource_value(base, token, uri, canonical, opts) == expected)
+        refute Map.has_key?(expected, "revision_id")
+        refute Map.has_key?(expected, "statement")
+
+        [canonical | _] = inputs = knowledge_uris(type, id, true, full?)
+
+        for uri <- inputs,
+            do: assert(resource_value(base, token, uri, canonical, opts) == expected)
+      end
     end
 
     assert {:ok, _} = MCPCredentials.replace_capabilities(human, credential, [])
 
     for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
-        history? <- [false, true],
-        uri <- knowledge_uris(type, id, history?) do
+        {history?, full?} <- knowledge_views(type),
+        uri <- knowledge_uris(type, id, history?, full?) do
       assert resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"}
     end
 
     assert :ok = MCPCredentials.revoke(human, credential)
 
     for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
-        history? <- [false, true],
-        uri <- knowledge_uris(type, id, history?) do
+        {history?, full?} <- knowledge_views(type),
+        uri <- knowledge_uris(type, id, history?, full?) do
       assert %{status: 401} = resource_read(base, token, uri, opts)
     end
   end
 
   for {type, domain} <- [{"fact", Facts}, {"habit", Habits}] do
-    test "#{type}-show full is not a resource projection, even with history", %{base: base} do
+    test "#{type} resource matches all four show views with one template grant",
+         %{base: base, current_actor: human} do
       type = unquote(type)
       domain = unquote(domain)
       agent = insert(:multica_agent)
-      audit = %{actor_id: agent.id, channel: "mcp"}
+      author = agent.id
+      reviewer = human.id
+      audit = %{actor_id: author, channel: "mcp"}
+      review = %{actor_id: reviewer, channel: "web"}
       key = type <> "_id"
-      evidence = "Evidence outside the essential projection"
 
-      assert {:ok, %{^key => id, "pending_revision_id" => revision}} =
+      assert {:ok, %{^key => id, "pending_revision_id" => original}} =
                domain.register(
                  %{
                    subject: "Fixture",
-                   statement: "Current",
-                   evidence: evidence,
+                   statement: "Original",
+                   evidence: "Original evidence",
                    request_id: "show-full"
                  },
                  audit
@@ -1108,35 +1131,114 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       assert {:ok, _} =
                domain.confirm(
-                 %{id: id, revision_id: revision, expected_current_revision_id: nil},
+                 %{id: id, revision_id: original, expected_current_revision_id: nil},
+                 review
+               )
+
+      assert {:ok, %{"revision_id" => current}} =
+               domain.propose(
+                 %{
+                   id: id,
+                   base_revision_id: original,
+                   statement: "Current",
+                   evidence: "Current evidence",
+                   request_id: "show-full-current"
+                 },
                  audit
                )
 
+      assert {:ok, _} =
+               domain.confirm(
+                 %{id: id, revision_id: current, expected_current_revision_id: original},
+                 review
+               )
+
+      pending = pending_resource_revision(domain, audit, id, current, "Pending")
       {:ok, label} = Labels.create("topic", "test full projection")
       assert {:ok, _} = domain.bind_label(id, {:id, label.id}, audit)
+      label_id = label.id
 
       {_id, tool_token} = seed_grant(agent, ["tool:#{type}-show"])
       {_id, resource_token} = seed_grant(agent, [resource_grant(type)])
 
-      full = value(call(base, tool_token, "#{type}-show", %{id: id, view: "full"}))
+      assert discovered_templates(base, resource_token) == [resource_template(type)]
 
-      assert %{
-               "evidence" => ^evidence,
-               "labels" => [%{"id" => label_id}],
-               "registered_via" => %{"channel" => "mcp"}
-             } = full
-
-      assert label_id == label.id
-
-      for history? <- [false, true] do
-        [canonical | _] = inputs = knowledge_uris(type, id, history?)
+      for {history?, full?} <- knowledge_views(type) do
+        args = %{id: id, include_revisions: history?}
+        args = if full?, do: Map.put(args, :view, "full"), else: args
+        expected = value(call(base, tool_token, "#{type}-show", args))
+        [canonical | _] = inputs = knowledge_uris(type, id, history?, full?)
 
         for uri <- inputs do
-          data = resource_value(base, resource_token, uri, canonical)
-          for field <- ~w(evidence labels registered_via), do: refute(Map.has_key?(data, field))
-          refute JSON.encode!(data) =~ evidence
+          assert resource_value(base, resource_token, uri, canonical) == expected
           assert resource_error(base, tool_token, uri) == {-31_000, "Resource unavailable"}
         end
+
+        assert %{"revision_id" => ^current, "statement" => "Current"} = expected
+        if type == "habit", do: assert(expected["content_seq"] == 2)
+
+        if full? do
+          assert %{
+                   "evidence" => "Current evidence",
+                   "labels" => [%{"id" => ^label_id}],
+                   "actor_id" => ^author,
+                   "registered_at" => registered_at,
+                   "registered_via" => %{"actor_id" => ^author, "channel" => "mcp"},
+                   "base_revision_id" => ^original,
+                   "proposed_at" => proposed_at,
+                   "proposed_via" => %{"actor_id" => ^author, "channel" => "mcp"},
+                   "reviewed_at" => reviewed_at,
+                   "reviewed_by" => ^reviewer
+                 } = expected
+
+          for time <- [registered_at, proposed_at, reviewed_at],
+              do: assert({:ok, _, 0} = DateTime.from_iso8601(time))
+        else
+          for field <- ~w(evidence labels registered_at registered_via proposed_at reviewed_by),
+              do: refute(Map.has_key?(expected, field))
+
+          refute JSON.encode!(expected) =~ "evidence"
+        end
+
+        if history? do
+          revisions = expected["revisions"]
+
+          assert Enum.map(revisions, &{&1["revision_id"], &1["status"], &1["classification"]}) ==
+                   [
+                     {pending, "pending", "current_pending"},
+                     {current, "confirmed", "current_confirmed"},
+                     {original, "confirmed", "historical_confirmed"}
+                   ]
+
+          if full? do
+            assert [pending_view, current_view, original_view] = revisions
+            assert pending_view["reviewed_by"] == nil
+            assert current_view["evidence"] == "Current evidence"
+            assert original_view["evidence"] == "Original evidence"
+            assert original_view["reviewed_by"] == reviewer
+          end
+        else
+          refute Map.has_key?(expected, "revisions")
+        end
+      end
+
+      [canonical, page] = knowledge_uris(type, id, true, true)
+
+      reversed_page =
+        if type == "fact",
+          do: @release_origin <> "/facts?include_revisions=true&fact=#{id}&view=full",
+          else: @release_origin <> "/habits/#{id}?include_revisions=true&view=full"
+
+      assert resource_value(base, resource_token, reversed_page, canonical) ==
+               resource_value(base, resource_token, page, canonical)
+
+      for uri <- [
+            "rinto://#{type}/#{id}?view=full&view=full",
+            "rinto://#{type}/#{id}?view=full&include_revisions=false",
+            "rinto://#{type}/#{id}?view=essential",
+            uri_selection(List.last(knowledge_uris(type, id, false)), "view=full&unknown=true")
+          ] do
+        assert resource_error(base, resource_token, uri) == {-32_602, "Invalid PMO resource URI"}
       end
 
       assert rejection(call(base, resource_token, "#{type}-show", %{id: id, view: "full"})) ==
@@ -1210,8 +1312,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     for {type, entity} <- [{"fact", fact}, {"habit", habit}, {"skill", skill}],
-        history? <- [false, true],
-        uri <- knowledge_uris(type, entity, history?) do
+        {history?, full?} <- knowledge_views(type),
+        uri <- knowledge_uris(type, entity, history?, full?) do
       assert resource_error(hidden, token, uri) == {-31_000, "Resource unavailable"}
     end
   end
@@ -1247,7 +1349,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     for uri <- [
-          "rinto://fact/#{other}?view=full",
+          "rinto://document/#{document}?view=full",
+          "rinto://skill/#{other}?view=full",
           "rinto://fact/#{other}?include_revisions=false",
           "rinto://habit/#{other}?include_revisions=true&include_revisions=true",
           "rinto://skill/#{other}?source=#{other}",
@@ -1260,8 +1363,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           @release_origin <> "/documents/#{document}?block=#{block}&annotation=#{note}",
           @release_origin <> "/facts",
           @release_origin <> "/facts?fact=#{other}&candidate=#{other}",
-          @release_origin <> "/facts?fact=#{other}&fact=#{other}",
+          @release_origin <> "/facts?fact=#{other}&fact=#{other}&view=full",
+          @release_origin <> "/facts?fact=#{other}&view=full&view=full",
           @release_origin <> "/habits/#{other}?revision=#{other}",
+          @release_origin <> "/skills/#{other}?view=full&include_revisions=true",
           @release_origin <> "/skills/#{other}?source=#{other}",
           @release_origin <> "/r/fact/#{other}"
         ] do
@@ -3413,7 +3518,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     token
   end
 
-  defp knowledge_uris(type, id, history?) do
+  defp knowledge_views(type) when type in ~w(fact habit),
+    do: for(history? <- [false, true], full? <- [false, true], do: {history?, full?})
+
+  defp knowledge_views("skill"), do: [{false, false}, {true, false}]
+
+  defp knowledge_uris(type, id, history?, full? \\ false) do
     page =
       case type do
         "fact" -> "/facts?fact=#{id}"
@@ -3421,14 +3531,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         "skill" -> "/skills/#{id}"
       end
 
-    uris = ["rinto://#{type}/#{id}", @release_origin <> page]
-
-    if history?, do: Enum.map(uris, &history_uri/1), else: uris
+    for uri <- ["rinto://#{type}/#{id}", @release_origin <> page] do
+      uri = if full?, do: uri_selection(uri, "view=full"), else: uri
+      if history?, do: uri_selection(uri, "include_revisions=true"), else: uri
+    end
   end
 
-  defp history_uri(uri) do
+  defp uri_selection(uri, selector) do
     separator = if String.contains?(uri, "?"), do: "&", else: "?"
-    uri <> separator <> "include_revisions=true"
+    uri <> separator <> selector
   end
 
   defp resource_template(type), do: "rinto://#{type}/{id}"
