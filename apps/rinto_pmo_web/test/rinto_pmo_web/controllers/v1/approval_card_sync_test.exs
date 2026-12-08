@@ -21,7 +21,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     Targets
   }
 
-  alias RintoPMO.Knowledge.{Change, Facts, Habits}
+  alias RintoPMO.Knowledge.{Change, Facts, Habits, Labels}
   alias RintoPMO.Notify.Bot
 
   setup do
@@ -44,9 +44,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       t3 = target("T3")
       type = @type_under_review
       context = @knowledge_context
-      route([t1.id, t2.id], ["#{type}.created"])
+      route([t1.id, t2.id], ["#{type}.revision_proposed"])
       hook = webhook()
-      route([t3.id, hook], ["#{type}.updated"])
+      route([t3.id, hook], ["#{type}.revision_decided"])
 
       item = register(context)
       drain()
@@ -57,7 +57,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       invalidate(t2, @target_change)
 
       reject(context, conn, item)
-      result = receipt("#{type}.updated")
+      result = receipt("#{type}.revision_decided")
       drain()
       assert_receive {:patch, ^original, body}
       assert Jason.encode!(body) =~ "已拒绝"
@@ -70,14 +70,14 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
                "payload" => result.payload
              }
 
+      assert_result("T3", item, "已拒绝")
       refute_received {:patch, _, _}
       refute_received {:post, _, _, _}
 
       assert %{state: "failed", reason: "target_revoked"} =
                Repo.get_by!(ApprovalCard, delivery_id: d2)
 
-      refute Repo.get_by(Delivery, target_id: t3.id)
-      assert_mixed_report(result, item, hook, [{t1, d1}, {t2, d2}])
+      assert_mixed_report(result, item, hook, t3.id, [{t1, d1}, {t2, d2}])
 
       reject(context, conn, item)
       assert %{success: 0} = drain()
@@ -85,11 +85,159 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     end
   end
 
+  for {type, context} <- [{:fact, Facts}, {:habit, Habits}] do
+    @type_under_review type
+    @knowledge_context context
+    test "#{type}: proposal, result, both, and neither are independent subscriptions", %{
+      conn: conn
+    } do
+      type = @type_under_review
+      context = @knowledge_context
+      proposed = "#{type}.revision_proposed"
+      decided = "#{type}.revision_decided"
+      proposal_only = target("proposal")
+      result_only = target("result")
+      both = target("both")
+      metadata = target("metadata")
+      explore = target("explore")
+      target("neither")
+
+      proposal_rule = route([proposal_only.id], [proposed])
+      route([result_only.id], [decided])
+      route([both.id], [proposed, decided])
+      route([metadata.id], ["#{type}.updated"])
+      route([explore.id], ["#{type}.exploration_requested"])
+
+      a = register(context)
+      assert_occurrence(proposed, "created", a)
+      drain()
+      first_proposal = assert_proposal("proposal")
+      first_both = assert_proposal("both")
+      refute_received {:post, _, _, _}
+
+      confirm(context, a)
+      assert_occurrence(decided, "confirmed", a)
+      drain()
+      assert_patch(first_proposal, "已通过")
+      assert_patch(first_both, "已通过")
+      assert_result("result", a, "已通过")
+      assert_result("both", a, "已通过")
+      refute_received {:post, _, _, _}
+      refute_received {:patch, _, _}
+
+      proposal = %{
+        id: a.id,
+        base_revision_id: a.revision_id,
+        statement: "Version B",
+        request_id: "b"
+      }
+
+      assert {:ok, %{"revision_id" => revision}} = context.propose(proposal, audit())
+      b = %{a | revision_id: revision}
+      assert_occurrence(proposed, "corrected", b)
+      drain()
+      second_proposal = assert_proposal("proposal")
+      second_both = assert_proposal("both")
+      refute_received {:post, _, _, _}
+
+      assert {:ok, _} =
+               context.request_exploration(
+                 Map.merge(b, %{question: "What changed?", request_id: "question"}),
+                 audit()
+               )
+
+      assert_occurrence("#{type}.exploration_requested", "exploration_requested", b)
+      drain()
+      assert_receive {:post, "explore", _, _}
+      refute_received {:post, _, _, _}
+
+      assert {:ok, _} = Routing.toggle(proposal_rule.id, %{"enabled" => false})
+
+      reject(context, conn, b)
+      assert_occurrence(decided, "rejected", b)
+      drain()
+      assert_patch(second_proposal, "已拒绝")
+      assert_patch(second_both, "已拒绝")
+      assert_result("result", b, "已拒绝")
+      assert_result("both", b, "已拒绝")
+      refute_received {:post, _, _, _}
+      refute_received {:patch, _, _}
+
+      assert {:ok, label} = Labels.create("priority", "high")
+      assert {:ok, _} = Labels.bind(type, a.id, {:id, label.id}, audit())
+      assert {:ok, _} = Labels.unbind(type, a.id, label.id, audit())
+      assert {:ok, _} = context.archive(%{ids: [a.id]}, audit())
+      drain()
+      for _ <- 1..3, do: assert_receive({:post, "metadata", _, _})
+      refute_received {:post, _, _, _}
+      refute_received {:patch, _, _}
+
+      assert Enum.frequencies_by(Repo.all(Receipt), &{&1.type, &1.payload["change"]}) ==
+               %{
+                 {proposed, "created"} => 1,
+                 {proposed, "corrected"} => 1,
+                 {decided, "confirmed"} => 1,
+                 {decided, "rejected"} => 1,
+                 {"#{type}.exploration_requested", "exploration_requested"} => 1,
+                 {"#{type}.updated", "label_bound"} => 1,
+                 {"#{type}.updated", "label_unbound"} => 1,
+                 {"#{type}.updated", "archived"} => 1
+               }
+
+      assert Repo.aggregate(ApprovalCard, :count) == 4
+    end
+  end
+
+  test "catalog exposes new subscriptions and rejects removed types", %{conn: conn} do
+    %{"events" => events} = conn |> get("/api/v1/notifications/events") |> json_response(200)
+    target = target("catalog")
+
+    for type <- ~w(fact habit) do
+      for suffix <-
+            ~w(revision_proposed revision_decided updated exploration_requested resource_exploration_requested) do
+        assert %{"source" => "pmo", "type" => "#{type}.#{suffix}"} in events
+      end
+
+      refute Enum.any?(events, &(&1["type"] == "#{type}.created"))
+
+      assert {:error, :invalid_fields} =
+               Routing.create(%{
+                 "name" => "Removed subscription",
+                 "enabled" => true,
+                 "events" => ["#{type}.created"],
+                 "target_ids" => [target.id]
+               })
+    end
+
+    for type <- ~w(skill.created skill.updated skill.source_review_needed),
+        do: assert(%{"source" => "pmo", "type" => type} in events)
+  end
+
+  test "a failed result POST does not prevent the original-card PATCH" do
+    target = target("T")
+    route([target.id], ~w(fact.revision_proposed fact.revision_decided))
+    item = register(Facts)
+    drain()
+    original = assert_proposal("T")
+    confirm(Facts, item)
+
+    stub(fn
+      conn, "POST", _ -> limited(conn)
+      conn, "PATCH", body -> respond(conn, "PATCH", body)
+    end)
+
+    assert %{failure: 1} = drain()
+    result_delivery = assert_result("T", item, "已通过")
+    assert_patch(original, "已通过")
+    assert %{outcome: "retry", reason: "temporary"} = Repo.get!(Delivery, result_delivery)
+    assert %{state: "succeeded"} = Repo.get_by!(ApprovalCard, revision_id: item.revision_id)
+  end
+
   test "overlapping rules and repeated receipts reserve only one POST while still pending" do
     t = target("T")
-    for _ <- 1..2, do: route([t.id], ["fact.created"])
+    for _ <- 1..2, do: route([t.id], ["fact.revision_proposed"])
     item = register(Facts)
-    duplicate(receipt("fact.created"))
+    duplicate(receipt("fact.revision_proposed"))
 
     drain()
     assert_receive {:post, "T", first, _}
@@ -104,14 +252,14 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
 
   test "an in-flight original catches up when the result routes before its send receipt" do
     t = target("T")
-    route([t.id], ["fact.created"])
+    route([t.id], ["fact.revision_proposed"])
     item = register(Facts)
-    candidate = receipt("fact.created")
+    candidate = receipt("fact.revision_proposed")
 
     stub(fn
       conn, "POST", %{"uuid" => uuid} ->
         confirm(Facts, item)
-        result = receipt("fact.updated")
+        result = receipt("fact.revision_decided")
         route_receipt(result)
 
         assert %{
@@ -136,7 +284,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
                    "reason" => nil,
                    "cards" => [%{"state" => "pending", "attempts" => 1}]
                  }
-               } = report(receipt("fact.updated"))
+               } = report(receipt("fact.revision_decided"))
 
         respond(conn, "PATCH", %{})
     end)
@@ -151,7 +299,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     assert [%{action: "confirmed"}, %{action: "created"}] = Change.list(:fact, item.id)
 
     route_receipt(candidate)
-    result = receipt("fact.updated")
+    result = receipt("fact.revision_decided")
 
     assert %{
              "processing" => %{"state" => "approval_sync"},
@@ -176,9 +324,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
 
   test "a definitively rate-limited POST keeps the UUID; an ambiguous POST is not repeated" do
     t = target("T")
-    route([t.id], ["fact.created"])
+    route([t.id], ["fact.revision_proposed"])
     item = register(Facts)
-    route_receipt(receipt("fact.created"))
+    route_receipt(receipt("fact.revision_proposed"))
     d = Repo.one!(Delivery)
     job = Repo.get!(Oban.Job, d.job_id)
 
@@ -198,9 +346,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   end
 
   test "a reserved legacy Habit send retries with its original kind" do
-    route([target("T").id], ["habit.created"])
+    route([target("T").id], ["habit.revision_proposed"])
     item = register(Habits)
-    route_receipt(receipt("habit.created"))
+    route_receipt(receipt("habit.revision_proposed"))
     delivery = Repo.one!(Delivery)
     job = Repo.get!(Oban.Job, delivery.job_id)
 
@@ -220,7 +368,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   end
 
   test "Habit decision stays committed when its original card PATCH is rejected", %{conn: conn} do
-    route([target("T").id], ["habit.created"])
+    route([target("T").id], ["habit.revision_proposed", "habit.revision_decided"])
     item = register(Habits)
     drain()
     assert_receive {:post, "T", uuid, _}
@@ -231,7 +379,11 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
              |> post("/api/v1/habits/#{item.id}/revisions/#{item.revision_id}/reject", %{})
              |> json_response(200)
 
-    stub(fn conn, "PATCH", _ -> Req.Test.json(conn, %{code: 230_011}) end)
+    stub(fn
+      conn, "PATCH", _ -> Req.Test.json(conn, %{code: 230_011})
+      conn, "POST", body -> respond(conn, "POST", body)
+    end)
+
     drain()
     assert_receive {:patch, ^original, terminal}
     assert Jason.encode!(terminal) =~ "Version A"
@@ -242,13 +394,15 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     assert %{outcome: "succeeded", attempts: 1} = Repo.get!(Delivery, uuid)
     assert {:ok, %{status: "rejected", reviewable: false}} = Habits.approval(item)
     assert [%{action: "rejected"}, %{action: "created"}] = Change.list(:habit, item.id)
+    result_delivery = assert_result("T", item, "已拒绝")
+    assert %{outcome: "succeeded"} = Repo.get!(Delivery, result_delivery)
     refute_received {:post, _, _, _}
     refute_received {:patch, _, _}
   end
 
   test "receipt surfaces queued, retrying and stopped original-card sync" do
     {_item, card, job} = pending_patch()
-    result = receipt("fact.updated")
+    result = receipt("fact.revision_decided")
     logical = Repo.insert!(%Target{channel: "feishu", current: false, enabled: false}).id
     version = card.target_id
     Repo.update!(Ecto.Changeset.change(Repo.get!(Target, version), logical_id: logical))
@@ -303,9 +457,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     @binding_field field
     test "missing #{@binding_field} is diagnosed independently of revision reviewability" do
       t = target("T")
-      route([t.id], ["fact.created"])
+      route([t.id], ["fact.revision_proposed"])
       item = register(Facts)
-      submitted = receipt("fact.created")
+      submitted = receipt("fact.revision_proposed")
       route_receipt(submitted)
       target = Repo.get!(Target, t.id)
 
@@ -332,7 +486,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   test "an unresolvable decision has its own log reason, not no_original_card" do
     item = register(Facts)
     confirm(Facts, item)
-    decision = receipt("fact.updated")
+    decision = receipt("fact.revision_decided")
 
     Repo.update!(
       Ecto.Changeset.change(decision,
@@ -417,7 +571,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
              "approval_sync" => %{
                "cards" => [%{"state" => "unconfirmed", "attempts" => 5, "uncertain" => true}]
              }
-           } = report(receipt("fact.updated"))
+           } = report(receipt("fact.revision_decided"))
   end
 
   for {code, reason} <- [
@@ -445,13 +599,13 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   test "verified legacy Habit attempts resolve the exact sequence; missing IDs are not adopted" do
     good = target("good")
     missing = target("missing")
-    route([good.id, missing.id], ["habit.created"])
+    route([good.id, missing.id], ["habit.revision_proposed"])
     item = register(Habits)
     drain()
     assert_receive {:post, "good", old_delivery, _card}
     assert_receive {:post, "missing", missing_delivery, _}
     Repo.delete_all(ApprovalCard)
-    candidate = receipt("habit.created")
+    candidate = receipt("habit.revision_proposed")
     legacy_payload = Map.take(candidate.payload, ~w(resource_id change content_seq))
     legacy_payload = Map.put(legacy_payload, "confirmation", %{"expected_content_seq" => 1})
     legacy_receipt = Repo.update!(Ecto.Changeset.change(candidate, payload: legacy_payload))
@@ -459,6 +613,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     assert {:ok, %{elements: [_, %{actions: [%{value: value}]}]}} =
              KnowledgeCard.render(legacy_receipt, old_delivery)
 
+    Repo.update!(Ecto.Changeset.change(legacy_receipt, type: "habit.created"))
     attempt = Repo.get_by!(Attempt, delivery_id: missing_delivery)
     Repo.update!(Ecto.Changeset.change(attempt, detail: %{"http_status" => 200}))
     original = message(old_delivery)
@@ -469,7 +624,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     assert %{type: "success"} =
              KnowledgeApproval.handle(good.bot_id, %{"message_id" => original, "value" => value})
 
-    result = receipt("habit.updated")
+    result = receipt("habit.revision_decided")
 
     result_payload =
       result.payload
@@ -516,10 +671,10 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     )
   end
 
-  defp assert_mixed_report(result, item, hook, [{t1, d1}, {t2, d2}]) do
+  defp assert_mixed_report(result, item, hook, feishu, [{t1, d1}, {t2, d2}]) do
     assert %{
              "processing" => %{"state" => "matched"},
-             "deliveries" => [%{"channel" => "webhook", "target_id" => ^hook}],
+             "deliveries" => deliveries,
              "approval_sync" => %{
                "decision" => "rejected",
                "revision_id" => revision,
@@ -529,6 +684,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
            } = report(result)
 
     assert revision == item.revision_id
+
+    assert Enum.sort(Enum.map(deliveries, &{&1["channel"], &1["target_id"], &1["state"]})) ==
+             [{"feishu", feishu, "succeeded"}, {"webhook", hook, "succeeded"}]
 
     expected = [
       card_report(t1.id, t1.id, d1, "succeeded", nil),
@@ -553,12 +711,12 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   end
 
   defp pending_patch do
-    route([target("T").id], ["fact.created"])
+    route([target("T").id], ["fact.revision_proposed"])
     item = register(Facts)
     drain()
     assert_receive {:post, "T", _, _}
     confirm(Facts, item)
-    route_receipt(receipt("fact.updated"))
+    route_receipt(receipt("fact.revision_decided"))
     card = Repo.one!(ApprovalCard)
     {item, card, Repo.get!(Oban.Job, card.job_id)}
   end
@@ -608,7 +766,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     }
 
     assert {:ok, %{"revision_id" => b}} = context.propose(proposal, audit())
-    route([target.id], ["#{type}.updated"])
+    route([target.id], ["#{type}.revision_proposed"])
     drain()
     assert_receive {:post, "T1", b_delivery, card}
     assert b_delivery not in old_deliveries
@@ -655,13 +813,55 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   end
 
   defp route(ids, types) do
-    assert {:ok, _} =
+    assert {:ok, rule} =
              Routing.create(%{
                "name" => Ecto.UUID.generate(),
                "target_ids" => ids,
                "events" => types,
                "enabled" => true
              })
+
+    rule
+  end
+
+  defp assert_occurrence(type, change, %{id: id, revision_id: revision}) do
+    assert %Receipt{
+             source: "pmo",
+             payload: %{"resource_id" => ^id, "revision_id" => ^revision} = payload
+           } =
+             Repo.one!(
+               from(r in Receipt, where: r.type == ^type and r.payload["change"] == ^change)
+             )
+
+    if String.ends_with?(type, ".revision_proposed") do
+      assert %{
+               "pending_revision_id" => ^revision,
+               "confirmation" => %{"revision_id" => ^revision}
+             } = payload
+    end
+  end
+
+  defp assert_proposal(target) do
+    assert_receive {:post, ^target, delivery, card}
+    assert Jason.encode!(card) =~ "审批通过"
+    message(delivery)
+  end
+
+  defp assert_patch(message, status) do
+    assert_receive {:patch, ^message, card}
+    assert Jason.encode!(card) =~ status
+    refute Jason.encode!(card) =~ ~s("callback")
+  end
+
+  defp assert_result(target, item, status) do
+    assert_receive {:post, ^target, delivery, card}
+    encoded = Jason.encode!(card)
+    assert encoded =~ status
+    assert encoded =~ item.id
+    assert encoded =~ item.revision_id
+    refute encoded =~ ~s("button")
+    refute Repo.get_by(ApprovalCard, delivery_id: delivery)
+    delivery
   end
 
   defp webhook do

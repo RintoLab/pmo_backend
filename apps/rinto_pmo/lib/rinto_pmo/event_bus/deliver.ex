@@ -130,9 +130,6 @@ defmodule RintoPMO.EventBus.Deliver do
 
   defp work(%Delivery{channel: "feishu"} = d, target, adapter, receipt) do
     case ApprovalRevision.classify(receipt) do
-      :decision ->
-        {:skip, "approval_result_not_a_send"}
-
       # A recovered execution cannot prove what the previous POST did. Do not
       # rely on the provider's time-limited UUID dedupe to retry blindly.
       {:candidate, _} when d.uncertain ->
@@ -142,7 +139,7 @@ defmodule RintoPMO.EventBus.Deliver do
         with {:ok, card} <- ApprovalCards.claim(d, target, receipt, type),
              do: {:ok, {:approval, card, receipt, type}}
 
-      :ordinary ->
+      _ ->
         work_for_channel(adapter, receipt)
     end
   end

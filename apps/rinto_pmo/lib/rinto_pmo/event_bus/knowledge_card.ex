@@ -10,6 +10,13 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
   @label_text_bytes 2_000
   @types RintoPMO.EventBus.knowledge_types()
   @candidate_events %{
+    {"habit.revision_proposed", "created"} => :habit_confirm,
+    {"habit.revision_proposed", "edited"} => :habit_confirm,
+    {"habit.revision_proposed", "corrected"} => :habit_confirm,
+    {"fact.revision_proposed", "created"} => :fact_confirm,
+    {"fact.revision_proposed", "corrected"} => :fact_confirm,
+    {"fact.revision_proposed", "edited"} => :fact_confirm,
+    # Old types are only recognized when validating historical card receipts.
     {"habit.created", "created"} => :habit_confirm,
     {"habit.updated", "edited"} => :habit_confirm,
     {"habit.updated", "corrected"} => :habit_confirm,
@@ -18,6 +25,24 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     {"skill.created", "created"} => :skill_confirm,
     {"skill.updated", "edited"} => :skill_confirm
   }
+
+  def render(%{type: type} = event, _delivery)
+      when type in ["fact.revision_decided", "habit.revision_decided"] do
+    case event.payload do
+      %{"resource_id" => id, "revision_id" => revision, "change" => decision}
+      when is_binary(id) and is_binary(revision) and decision in ["confirmed", "rejected"] ->
+        resource = if type == "fact.revision_decided", do: "事实", else: "习惯"
+
+        {:ok,
+         v2_card(terminal_header(resource, decision), [
+           text_block("#{resource} #{id}", "normal"),
+           text_block("修订 #{revision}", "notation")
+         ])}
+
+      _ ->
+        {:error, :invalid_decision}
+    end
+  end
 
   def render(
         %{

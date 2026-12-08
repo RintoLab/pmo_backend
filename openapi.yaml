@@ -402,6 +402,13 @@ paths:
       tags: [Notifications]
       operationId: getNotificationEvents
       summary: Read predefined event keys and normalized sources
+      description: |
+        For each of Fact and Habit, the `pmo` catalog exposes
+        `*.revision_proposed` (change: created, corrected, edited) and
+        `*.revision_decided` (change: confirmed, rejected). A rule may select
+        either or both. `*.updated` covers metadata changes, and `*.created`
+        is no longer a selectable Fact/Habit type. Revision-level and
+        resource-level exploration types and Skill events remain unchanged.
       responses:
         '200':
           description: Read predefined event keys and normalized sources

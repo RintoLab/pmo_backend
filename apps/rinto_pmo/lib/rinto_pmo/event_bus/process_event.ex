@@ -50,10 +50,13 @@ defmodule RintoPMO.EventBus.ProcessEvent do
   end
 
   defp materialize(receipt, insert_job) do
+    if ApprovalRevision.classify(receipt) == :decision do
+      ApprovalCards.record_decision(receipt, insert_job)
+    end
+
     targets =
       receipt
       |> targets()
-      |> delivery_targets(receipt, insert_job)
       |> keep_active_bots()
       |> reserve_targets()
 
@@ -65,17 +68,6 @@ defmodule RintoPMO.EventBus.ProcessEvent do
       })
 
     Enum.each(targets, &enqueue(instance.id, &1, insert_job))
-  end
-
-  defp delivery_targets(targets, receipt, insert_job) do
-    if ApprovalRevision.classify(receipt) == :decision do
-      {feishu, other} = Enum.split_with(targets, fn {_, t} -> t.channel == "feishu" end)
-      subscribed = feishu |> Enum.map(fn {_, t} -> t.id end) |> Enum.uniq()
-      ApprovalCards.record_decision(receipt, subscribed, insert_job)
-      other
-    else
-      targets
-    end
   end
 
   # One statement: the rules and registered targets share an MVCC snapshot.
