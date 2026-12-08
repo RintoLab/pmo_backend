@@ -13,7 +13,6 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.DraftBookTools
-  alias RintoPMOWeb.MCP.FactTools
   alias RintoPMOWeb.MCP.Guides
   alias RintoPMOWeb.MCP.HabitPrompts
   alias RintoPMOWeb.MCP.JobTools
@@ -23,6 +22,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.ReferenceTools
   alias RintoPMOWeb.MCP.RequirementTools
   alias RintoPMOWeb.MCP.ReviewTools
+  alias RintoPMOWeb.MCP.RevisionTools
   alias RintoPMOWeb.MCP.ScheduleTools
   alias RintoPMOWeb.MCP.SearchTools
   alias RintoPMOWeb.MCP.SkillPrompts
@@ -37,6 +37,9 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:fact-list tool:fact-show tool:fact-list_candidates
     tool:fact-register tool:fact-propose_correction tool:fact-confirm tool:fact-reject
     tool:fact-bind_label tool:fact-unbind_label
+    tool:habit-list tool:habit-show tool:habit-list_candidates
+    tool:habit-register tool:habit-propose_correction tool:habit-confirm tool:habit-reject
+    tool:habit-bind_label tool:habit-unbind_label
     tool:label-list tool:label-create tool:label-cleanup
     tool:document-list tool:document-show tool:document-create tool:document-classify
     tool:document-get_content tool:document-update_content
@@ -96,7 +99,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> Planning.register()
     |> JobTools.register()
     |> KnowledgeTools.register()
-    |> FactTools.register()
+    |> RevisionTools.register()
     |> SkillTools.register()
   end
 end
