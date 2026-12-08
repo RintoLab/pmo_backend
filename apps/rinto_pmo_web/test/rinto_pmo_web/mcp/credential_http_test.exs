@@ -38,7 +38,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
-  alias RintoPMOWeb.MCP.{Capabilities, FixtureEndpoint, ResourceReleaseFixtureServer, Server}
+
+  alias RintoPMOWeb.MCP.{
+    Capabilities,
+    FixtureEndpoint,
+    PaginationFixtureServer,
+    ResourceReleaseFixtureServer,
+    Server
+  }
+
   alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.V1.AnnotationJSON
 
@@ -147,6 +155,29 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     requirement_estimate_request_show requirement_estimate_resolve requirement_estimate_retry
     requirement_list requirement_set_estimate requirement_transition requirement_update
   )
+
+  test "tools/list paginates the credential's exact authorized tool set" do
+    allowed = for n <- 1..101, do: "pagination-fixture-#{1000 + 2 * n}"
+    ungranted = ~w(pagination-fixture-1051 pagination-fixture-1199)
+    start_supervised!({PaginationFixtureServer, fixture_tool_names: allowed ++ ungranted})
+    base = listen({FixtureEndpoint, server: PaginationFixtureServer})
+
+    grants = ["tool:workset_list", "tool:requirement_list" | Enum.map(allowed, &"tool:#{&1}")]
+    {_id, token} = seed_grant(insert(:multica_agent), grants)
+
+    first = mcp(base, token, "tools/list")
+    assert %{status: 200, body: %{"result" => %{"nextCursor" => cursor}}} = first
+    assert is_binary(cursor) and cursor != ""
+
+    last = mcp(base, token, "tools/list", %{"cursor" => cursor})
+    assert %{status: 200, body: %{"result" => last_page}} = last
+    refute Map.has_key?(last_page, "nextCursor")
+
+    listed = names(first) ++ names(last)
+    assert names(first) != [] and names(last) != []
+    assert Enum.uniq(listed) == listed
+    assert Enum.sort(listed) == Enum.sort(~w(draft_book-list requirement-list) ++ allowed)
+  end
 
   test "retired names are absent from definition, discovery, dispatch and issuance", %{base: base} do
     retired = @removed_names ++ @previously_absent_names

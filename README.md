@@ -19,7 +19,10 @@ Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 The REST API contract is maintained in [`openapi.yaml`](openapi.yaml). See
 [the Multica chat contract and cutover checklist](deploy/multica-chat.md) for chat,
-and [knowledge labels](HABIT_LABELS.md) for MCP operations and the read-only Web projection.
+and the [MCP publication guide](deploy/mcp-publication.md) for publicly available
+tools, resources and grants. See [knowledge labels](HABIT_LABELS.md) for current
+label operations, and the [knowledge library](KNOWLEDGE_LIBRARY.md) for reading
+effective content and inspecting management records.
 
 For an isolated PostgreSQL-backed Compose instance that a frontend and a private MCP client can
 pair with, see [development pairing](deploy/dev/README.md).
@@ -99,7 +102,7 @@ existing grants for the seven renamed actions remain valid.
 
 For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
 
-### Attachment MCP tools (RINTO-135 candidate)
+### Attachment MCP tools
 
 The attachment group defines only two tools. Use separate grants on a
 [scoped MCP credential](deploy/mcp-credentials.md):

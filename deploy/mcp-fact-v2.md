@@ -17,13 +17,13 @@
 | 无 | `tool:fact-reject` | 新的独立审批权限。指定目标修订，不移动正式指针；不能凭 confirm grant 拒绝，反之亦然。 |
 | `tool:fact_label_bind` | `tool:fact-bind_label` | 只接 `id, label_id`，不接旧可选 `request_id`，不创建目录项。重复绑定同一项不重复写事件。 |
 | `tool:fact_label_unbind` | `tool:fact-unbind_label` | 只移除这条绑定，不删目录项，重复解绑不重复写事件。 |
-| `tool:fact_label_list` | 不发布 | 无独立标签列表入口；已确认事实的标签可从 `full` 读取。共享标签目录继续隐藏。 |
+| `tool:fact_label_list` | 不发布 | 无独立标签列表入口；已确认事实的标签可从 `full` 读取；共享目录另见[知识标签](../HABIT_LABELS.md)。 |
 | `tool:fact_search` | 不发布 | 语义查询仅走 `fact-list(q: …)`；先筛标签，再召回最多 50 条，重排后默认取 10 条。不继承独立 search grant。 |
 | `tool:fact_skill_read` | 不发布 | 不恢复 Markdown 拼装兼容入口。 |
 | `tool:fact_archive` | 不发布 | 不开放归档。 |
 | `tool:fact_retry_embedding` | 不发布 | 不开放索引运维；写入事务内交给 Oban，查询不补建索引。 |
 
-探索、旧协议名、其他 scope、指南、Prompt、资源和资源模板不发布。消费者两种视图匹配顺序相同；有匹配资格但索引未就绪、查询服务失败、超返回预算都不是空列表。过时审批冲突包含实时指针（可为 `null`）。
+本次 Fact v2 发布不包含探索、旧 Fact 协议名、其他 scope、指南、Prompt、资源和资源模板。后续标签目录等能力及 Fact Resource 的当前状态见[发布手册](mcp-publication.md)。消费者两种视图匹配顺序相同；有匹配资格但索引未就绪、查询服务失败、超返回预算都不是空列表。过时审批冲突包含实时指针（可为 `null`）。
 
 ## 验证与回退
 

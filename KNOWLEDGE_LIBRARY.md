@@ -1,14 +1,14 @@
-# 知识库 v4.2 后端联调（RINTO-106）
+# 知识库：读取与确认
 
-依据：RINTO-105 的 `RINTO-105-v4.2.md`，以及 RINTO-106 评论 `01a23d01-9ee2-7b81-aede-d02b54497c19` 批准的 MCP 读取收敛。Agent 工作流见 `skills/server/habit-lifecycle/MCP.md`。
+此文档区分当前 MCP 与 Web 操作和历史联调记录。MCP 全量发布边界见[发布手册](deploy/mcp-publication.md)，标签规则及调用见[知识标签](HABIT_LABELS.md)。原 `habit-lifecycle` 指南仅作历史材料，不通过 MCP 加载。
 
-## MCP 生效内容列表
+## 当前 MCP 读法
 
-- 常规 `habit_list` / `fact_list` 不传 `q` 或 `view`，仍返回原管理列表，按 `label_id`、`confirmed`、`archived` 组合筛选。Web 投影与 REST 不变。
-- 客户端要组装提示时，使用 `habit_list({view:"effective", label_id:L})` 或 `fact_list({view:"effective", label_id:L, q:"…"})`。传 `q` 不指定 `view` 也选生效视图；`view:"management"` 不能带 `q`。生效视图强制已确认、未归档，不接受 `limit`，拒绝 `confirmed:false` 或 `archived:true`；不传标签则包含无标签项。
-- 生效视图返回 `{records:[…]}`。Habit 仅 `id, content_seq, body`；Fact 仅 `id, revision_id, subject, applies_to, statement`，来自当前确认修订，不返回候选、历史、证据或审计。无 `q` 按确认时间、ID 排序，不调模型；有 `q` 先按标签和状态限定，再做向量召回与分批重排，返回全部达标项。客户端按结果顺序拼装，可略过空的 `applies_to`；不让模型重选版本或挑字段。
-- 超预算返回 `knowledge_result_too_large` 和所需/可用字节。没有匹配返回 `{records:[]}`；索引未就绪、读取期间生效集合变化或推理失败不会当作无匹配。
-- 新客户端需要对应的 `tool:habit_list` / `tool:fact_list` grant，它们也授权管理列表。不要为仍只需消费权限的旧凭据批量加广授权；本阶段 `*_skill_read` 标为弃用但保留原 grant 和响应。给已有 list grant 的调用方替换工具及入参，客户端读取 `records` 并确定性拼接。仅持有旧 grant 的调用方在明确批准授权变化前继续使用旧接口。确认联调脚本及 token 消费者切换后再移除旧名。
+- `habit-list({})` 和 `fact-list({})` 只列未归档的当前已确认修订，各用同名 `tool:habit-list`、`tool:fact-list` 授权。解码后的工具结果是数组，不是 `{records:[…]}`；无匹配返回 `[]`。默认 `essential` 投影含 `habit_id` 或 `fact_id`、`revision_id`、`subject`、`applies_to`、`statement`，Habit 另有 `content_seq`。`view:"full"` 才带证据、标签与审计；管理态筛选走下文 Web 只读投影。
+- 如 `fact-list({"label_ids":["<label UUID>"],"q":"…","limit":10})`：先限定生效状态和直接标签再做语义查询。有 `q` 时默认最多返回 10 条；无 `q` 时按条目 ID 排序且不调用模型，省略 `limit` 不限行数。无论是否传 `q`，显式 `limit` 范围为 1–50。超传输预算不截断；索引未就绪或查询服务失败不当作空匹配。客户端按结果顺序使用明确返回的修订。
+- `skill-list({})`（`tool:skill-list`）仅列每条 Skill 的当前摘要，不返回正文或管理态待审记录。读正文、直接标签和来源用 `skill-show({"id":"<skill UUID>"})`（`tool:skill-show`）。
+- `fact-show` / `habit-show` 有各自的同名工具授权，传 `id`；默认读生效版，可按需传 `view:"full"` 或 `include_revisions:true`。Fact/Habit/Skill 也可凭各自独立的 `resource_template:rinto://<type>/{id}` 授权调用 `resources/read`，传 `rinto://<type>/<UUID>`，显式 `?include_revisions=true` 请求历史。Fact/Habit 资源不提供 `view:"full"`；工具 grant 不赋予模板权限，反之亦然。
+- 原下划线工具和 `*_skill_read` 已退役。旧授权不自动映射到现行知识工具。没有 `view:"management"`、`view:"effective"`、单值 `label_id`、`confirmed`、`archived` 或 `include_pending` 等 MCP 列表兼容参数。
 
 ## Web 只读投影与确认
 
@@ -34,9 +34,11 @@
 
 隔离验证：先运行 `npm --prefix apps/rinto_pmo/priv/notify ci --omit=dev --ignore-scripts`，再运行 `node --test test_support/knowledge_approval.test.cjs`（官方 SDK 事件分发和 JSON 行协议）。`mise run check` 使用假飞书投递、受控 Node 子进程和隔离数据库验证真实确认事务；不连接真实飞书。
 
-## 语义、迁移及联调切换
+## 历史：RINTO-106 v4.2 迁移及联调
 
-- 生效内容列表及兼容的 `*_skill_read` 无 q 不调用模型；有 q 在生效及直接标签范围内计算。默认服务 `qwen3`（Qwen3-Embedding-0.6B、Reranker-0.6B）使用距离 ≤0.70、重排分 ≥0.50；50 只是重排分批大小。按分降序、同分按稳定 ID。超传输预算失败，不截断；任一批失败或重排期间可见版本变化则整体失败。替换模型须重新校准，完整语义提示不会把已有阈值静默套到其他模型名。阈值由固定隔离响应覆盖；真实推理端点和阈值效果待目标环境验证。
-- 按 RINTO-106 评论 `01a23d16-3050-7d2f-885b-b171f7bf2a0f`，无需旧知识数据迁移。DDL 移除 Fact 项目列、保留修订及标签 FK，并要求三类记录的创建者、Skill 的确切正文和来源代次非空。切换前若发现旧项目事实或缺少新字段的记录，DDL 拒绝继续：不删除行、不填占位 actor、不推断标签。
-- 移除旧通用知识 REST（包括项目级 Fact 列表/搜索、临时提示、写入和旧审批路径）。Web 只使用页面投影和三条公开确认 REST；常规写入、归档及标签治理走 MCP。旧项目级列表/搜索书签不迁移；以资源 ID 打开的详情不依赖项目归属。旧 MCP 提示工具的兼容期独立于旧 REST。
-- `mise run check` 使用隔离 pgvector/Postgres 以及假推理和假通知。生产 agent grant、订阅和推理配置不由本变更修改。
+以下为历史记录，不是当前 MCP 调用指南。依据 RINTO-105 的 `RINTO-105-v4.2.md` 与 RINTO-106 评论 `01a23d01-9ee2-7b81-aede-d02b54497c19`。
+
+- 当时的生效列表和旧临时提示按生效状态与直接标签限定查询。默认 `qwen3` 的距离与重排阈值由隔离样例验证；真实推理效果须在目标环境验证，替换模型须重新校准。现行列表契约见上文，不沿用旧的“返回全部达标项”语义。
+- DDL 移除了 Fact 项目列，保留修订及标签外键，并要求三类记录的创建者、Skill 的确切正文和来源代次非空。若切换前发现旧项目事实或缺字段，拒绝继续；不删除行、不填占位 actor、不推断标签。
+- 旧通用知识 REST（项目级 Fact 列表/搜索、临时提示、写入和旧审批路径）已移除。旧项目级列表/搜索书签不迁移；按资源 ID 打开的详情不依赖项目归属。
+- `mise run check` 使用隔离 pgvector/Postgres、假推理和假通知。生产授权、订阅和推理配置不由联调修改。
