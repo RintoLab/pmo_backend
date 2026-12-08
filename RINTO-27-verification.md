@@ -2,6 +2,8 @@
 
 实现依据为 PMO [RINTO-22 设计稿](rinto://document/01a225e9-dcc8-72fe-982e-ec94bf7bfd40)，固定修订 `01a225ff-ea33-72ed-98cc-4121b33d4c2d`。后端最初开发基线为 `Rinto/pmo_backend@94aeedc03e761926045a19c7e10d0870bccb197e`；PR #9 当前送验基线为 `Rinto/pmo_backend@24acd95e683156e105b18651bdafe86e917ab0c5`。
 
+> 历史验证记录（不是现行调用指南）。RINTO-222 后，下列旧下划线 MCP 工具不可发现或直调；参见 [现行发布手册](deploy/mcp-publication.md)。
+
 ## 本地迁移和测试
 
 准备启用了 pgvector 的隔离 PostgreSQL 数据库。按仓库惯例从 `.env.example` 和 `.env.dev.example` 建立本地配置，填入本地数据库连接信息。执行迁移后新增表为空，现有数据无需回填。

@@ -2,9 +2,11 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
+  alias RintoPMO.Knowledge.Habits
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
-  test "the Web projection shows direct labels and independent state filters after MCP changes" do
+  test "the Web projection shows direct labels and independent state filters after MCP changes",
+       %{current_actor: agent} do
     first = register("first")
     second = register("second")
     detail = "/api/v1/knowledge-library?tab=habit&id="
@@ -28,8 +30,8 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
              post(shared(), "/api/v1/habits/#{first}/confirm", %{expected_content_seq: 1})
              |> json_response(200)
 
-    assert {:ok, [%{id: ^second, archived: true}]} =
-             call(All, "habit_archive", %{"ids" => [second]})
+    assert {:ok, [%{id: ^second, archived_at: %DateTime{}}]} =
+             Habits.archive(%{ids: [second]}, %{actor_id: agent.id, channel: "mcp"})
 
     filter = "/api/v1/knowledge-library?tab=habit&label_id=#{project}"
 
@@ -43,10 +45,10 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
              get(shared(), filter <> "&confirmed=true&archived=true") |> json_response(200)
 
     assert {:ok, %{unbound: true}} =
-             call(All, "habit_label_unbind", %{"id" => first, "label_id" => project})
+             call(All, "habit-unbind_label", %{"id" => first, "label_id" => project})
 
     assert {:ok, %{unbound: false}} =
-             call(All, "habit_label_unbind", %{"id" => first, "label_id" => project})
+             call(All, "habit-unbind_label", %{"id" => first, "label_id" => project})
 
     assert %{"labels" => [%{"id" => ^topic}]} =
              get(shared(), detail <> first) |> json_response(200)
@@ -54,7 +56,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
     assert %{"records" => [%{"id" => ^second}]} = get(shared(), filter) |> json_response(200)
 
     assert {:ok, %{unbound: true}} =
-             call(All, "habit_label_unbind", %{"id" => second, "label_id" => project})
+             call(All, "habit-unbind_label", %{"id" => second, "label_id" => project})
 
     assert %{"records" => [], "labels" => [%{"id" => ^project}, %{"id" => ^topic}]} =
              get(shared(), filter) |> json_response(200)
@@ -93,7 +95,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
              get(shared(), path <> "?k=topic") |> json_response(200)
 
     assert first == keep.id
-    assert {:ok, [%{id: ^id}]} = call(All, "label_list", %{"k" => "topic", "v" => "beta"})
+    assert {:ok, [%{id: ^id}]} = call(All, "label-list", %{"k" => "topic", "v" => "beta"})
 
     assert %{"error" => "validation_error"} =
              get(shared(), path <> "?v=beta") |> json_response(422)
@@ -107,16 +109,16 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
              post(shared(), cleanup, %{id: id}) |> json_response(200)
 
     assert {:ok, %{labels: []}} =
-             call(All, "label_cleanup", %{"id" => keep.id, "execute" => true})
+             call(All, "label-cleanup", %{"id" => keep.id, "execute" => true})
 
     assert {:ok, %{labels: [%{id: ^id}]}} =
-             call(All, "label_cleanup", %{"id" => id, "execute" => true})
+             call(All, "label-cleanup", %{"id" => id, "execute" => true})
 
     assert %{"labels" => [%{"id" => remaining}]} =
              post(shared(), cleanup, %{execute: true}) |> json_response(200)
 
     assert remaining == other.id
-    assert {:ok, [^keep]} = call(All, "label_list", %{})
+    assert {:ok, [^keep]} = call(All, "label-list", %{})
 
     assert %{"error" => "unauthorized"} =
              post(build_conn(), cleanup, %{execute: true}) |> json_response(401)
@@ -124,19 +126,19 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
 
   defp register(key) do
     assert {:ok, %{"habit_id" => id}} =
-             call(All, "habit_register", %{"body" => key, "request_id" => key})
+             call(All, "habit-register", %{"statement" => key, "request_id" => key})
 
     id
   end
 
   defp create_label(name, value) do
-    assert {:ok, label} = call(All, "label_create", %{"name" => name, "value" => value})
+    assert {:ok, label} = call(All, "label-create", %{"name" => name, "value" => value})
     label
   end
 
   defp bind(habit, label) do
     assert {:ok, %{id: ^label}} =
-             call(All, "habit_label_bind", %{"id" => habit, "label_id" => label})
+             call(All, "habit-bind_label", %{"id" => habit, "label_id" => label})
   end
 
   defp shared, do: authenticate(build_conn())

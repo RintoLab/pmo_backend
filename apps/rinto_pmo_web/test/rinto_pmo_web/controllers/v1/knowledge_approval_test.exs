@@ -18,7 +18,17 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     Targets
   }
 
-  alias RintoPMO.Knowledge.{Change, Fact, FactExploration, Facts, Habits, Labels}
+  alias RintoPMO.Knowledge.{
+    Change,
+    Fact,
+    FactExploration,
+    Facts,
+    HabitManagement,
+    Habits,
+    Labels,
+    Skills
+  }
+
   alias RintoPMO.Notify.Bot
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -81,7 +91,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
          %{bot: bot} = context do
       socket = start_listener(context)
       kind = @type_under_test
-      id = register(kind)
+      id = register(kind, context.current_actor)
       receipt = get_created(kind)
       assert receipt.payload["resource_id"] == id
       assert is_integer(receipt.job_id)
@@ -197,18 +207,21 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   test "clicking a delivered skill card after an edit does not approve its replacement",
        context do
     port = start_listener(context)
-    id = register(:skill)
+    id = register(:skill, context.current_actor)
     drain()
     assert_receive {:card, delivery, card}
 
     assert {:ok, %{content_seq: 2, approved: false}} =
-             call(All, "skill_update", %{
-               "id" => id,
-               "name" => "name",
-               "body" => "v2",
-               "sources" => [],
-               "expected_content_seq" => 1
-             })
+             Skills.update(
+               %{
+                 id: id,
+                 name: "name",
+                 body: "v2",
+                 sources: [],
+                 expected_content_seq: 1
+               },
+               mcp_audit(context.current_actor)
+             )
 
     assert %{"type" => "warning", "content" => "此版本无法确认，请刷新知识库后重新核对。"} =
              click(port, message(delivery), action(card))
@@ -391,7 +404,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       domain = @exploration_domain
       event_type = "#{kind}.exploration_requested"
       assert %{type: event_type, source: "pmo"} in Routing.events()
-      id = register(kind)
+      id = register(kind, context.current_actor)
       revision = get_created(kind).payload["revision_id"]
       drain()
       assert_receive {:card, delivery, card}
@@ -509,7 +522,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     subscribe_isolated_webhooks(types)
     fact = register(:fact)
-    habit = register(:habit)
+    habit = register(:habit, agent)
     drain()
 
     for _ <- 1..2 do
@@ -664,7 +677,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   test "Habit callbacks reject cross-kind and stale revisions without touching the replacement",
        %{bot: bot, human_actor: owner} = context do
     socket = start_listener(context)
-    h = register(:habit)
+    h = register(:habit, context.current_actor)
     f = register(:fact)
     first = get_created(:habit)
     drain()
@@ -726,11 +739,14 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     audit = %{actor_id: owner.id, channel: "http_api"}
 
     assert {:ok, %{content_seq: 2}} =
-             call(All, "habit_update", %{
-               "id" => h,
-               "body" => "Replacement B",
-               "expected_content_seq" => 1
-             })
+             HabitManagement.update(
+               %{
+                 id: h,
+                 body: "Replacement B",
+                 expected_content_seq: 1
+               },
+               mcp_audit(context.current_actor)
+             )
 
     b =
       Repo.one!(
@@ -817,7 +833,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   test "legacy callbacks still require an enabled, current target for the same binding",
        context do
     socket = start_listener(context)
-    register(:habit)
+    register(:habit, context.current_actor)
     drain()
     assert_receive {:card, delivery, card}
     target = Repo.get!(Target, context.target_id)
@@ -881,12 +897,15 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
   test "an explicitly older card cannot confirm newer content", context do
     socket = start_listener(context)
-    id = register(:habit)
+    id = register(:habit, context.current_actor)
     assert %{success: 2} = drain()
     assert_receive {:card, old, old_card}
 
     assert {:ok, %{content_seq: 2}} =
-             call(All, "habit_update", %{"id" => id, "body" => "new", "expected_content_seq" => 1})
+             HabitManagement.update(
+               %{id: id, body: "new", expected_content_seq: 1},
+               mcp_audit(context.current_actor)
+             )
 
     path = "/api/v1/habits/#{id}/confirm"
 
@@ -927,7 +946,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
     assert [%{id: rule}] = Routing.rules()
     assert {:ok, _} = Routing.toggle(rule, %{"enabled" => false})
-    register(:habit)
+    register(:habit, agent)
     receipt = get_created(:habit)
     assert %{success: 1} = drain()
     assert {:ok, %{processing: %{state: "no_match"}}} = EventBus.lookup({"pmo", receipt.event_id})
@@ -1126,30 +1145,40 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     {result["#{type}_id"], result["pending_revision_id"]}
   end
 
-  defp register(:habit) do
+  defp register(:habit, actor) do
     assert {:ok, %{"habit_id" => id}} =
-             call(All, "habit_register", %{"body" => "sensitive body", "request_id" => "habit"})
+             HabitManagement.register(
+               %{body: "sensitive body", request_id: "habit", reference: nil, source: nil},
+               mcp_audit(actor)
+             )
 
     id
   end
 
-  defp register(:skill) do
+  defp register(:skill, actor) do
     assert {:ok, %{"skill_id" => id}} =
-             call(All, "skill_submit", %{
-               "name" => "name",
-               "body" => "sensitive body",
-               "sources" => [],
-               "request_id" => "skill"
-             })
+             Skills.submit(
+               %{
+                 name: "name",
+                 body: "sensitive body",
+                 sources: [],
+                 request_id: "skill"
+               },
+               mcp_audit(actor)
+             )
 
     id
   end
+
+  defp register(:fact, _actor), do: register(:fact)
+
+  defp mcp_audit(actor), do: %{actor_id: actor.id, channel: "mcp"}
 
   defp register(:fact), do: register_fact("sensitive body", "sensitive evidence")
 
   defp register_fact(statement, evidence) do
     assert {:ok, %{"fact_id" => id}} =
-             call(All, "fact_register", %{
+             call(All, "fact-register", %{
                "subject" => "Annotation",
                "statement" => statement,
                "evidence" => evidence,

@@ -34,14 +34,6 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
         input_schema: Schema.object(list_properties()),
         annotations: Tool.read_only()
       ),
-      Tool.new("requirement_show", &__MODULE__.requirement_show/2,
-        title: "Show a requirement",
-        description:
-          "Shows one requirement in full, with its workload, its documents and its " <>
-            "place in the hierarchy.",
-        input_schema: Schema.object(%{"id" => Schema.uuid("The requirement's id")}, ["id"]),
-        annotations: Tool.read_only()
-      ),
       Tool.new("requirement-create", &__MODULE__.requirement_create/2,
         title: "Create a requirement",
         description:
@@ -198,11 +190,6 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   end
 
   @doc false
-  def requirement_show(%{"id" => id}, _ctx) do
-    Reply.run(fn -> {:ok, detail(id)} end)
-  end
-
-  @doc false
   def requirement_create(args, ctx) do
     Reply.run(fn -> create(args, Caller.actor(ctx).id) end)
   end
@@ -257,8 +244,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     Reply.run(fn -> Requirements.bind_requirement_issue(requirement_id, issue_id, slug) end)
   end
 
-  # The read behind `requirement show`: the requirement, and the documents
-  # filed under it, as the controller renders both.
+  # Return the updated requirement detail as the controller renders it.
   defp detail(id) do
     requirement = Requirements.get_requirement!(id)
     documents = Utils.module(:documents).list_documents(%{requirement_id: requirement.id})

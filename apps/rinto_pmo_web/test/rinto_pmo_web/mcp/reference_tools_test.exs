@@ -56,7 +56,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     }
   end
 
-  test "each of the six identities round-trips through HTTP, both MCP tools and write-back",
+  test "each of the six identities round-trips through HTTP, resource reads and write-back",
        ctx do
     for {type, id, page, assert_body} <- samples(ctx) do
       uri = "rinto://#{type}/#{id}"
@@ -69,23 +69,26 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       assert get_resp_header(conn, "cache-control") == ["no-store"]
 
       for input <- [uri, web_url, @origin <> page] do
-        resolved = call!(ctx.server, "reference-resolve", input)
-        assert %Result{content: markdown, structured_content: identity} = resolved
-        assert inspect(markdown) =~ web_url
+        if type in ~w(requirement draft_book) do
+          assert refusal(ctx.server, "reference-resolve", input) =~ "(reference_read_forbidden)"
+        else
+          resolved = call!(ctx.server, "reference-resolve", input)
+          assert %Result{content: markdown, structured_content: identity} = resolved
+          assert inspect(markdown) =~ web_url
 
-        assert %{
-                 "type" => ^type,
-                 "id" => ^id,
-                 "uri" => ^uri,
-                 "web_url" => ^web_url,
-                 "title" => title
-               } = identity
+          assert %{
+                   "type" => ^type,
+                   "id" => ^id,
+                   "uri" => ^uri,
+                   "web_url" => ^web_url,
+                   "title" => title
+                 } = identity
 
-        assert is_binary(title) and title != ""
+          assert map_size(identity) == 5
+          assert is_binary(title) and title != ""
+        end
 
-        read = call!(ctx.server, "reference_read", input).structured_content
-        assert {resource, ^identity} = Map.pop(read, "resource")
-        assert_body.(resource)
+        assert_body.(read!(ctx.server, input))
 
         source = create_document(ctx.human_actor.id, "[作者标签](#{input} \"提示\")")
         assert [saved] = source.latest_revision.blocks
@@ -104,8 +107,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     assert {:ok, _} =
              Requirements.bind_requirement_issue(requirement.id, issue_id, "test-workspace")
 
-    result = call!(server, "reference_read", "rinto://requirement/#{requirement.id}")
-    data = result.structured_content["resource"]
+    data = read!(server, "rinto://requirement/#{requirement.id}")
 
     assert data["multica_issues"] == [%{"issue_id" => issue_id, "url" => nil}]
     refute Map.has_key?(data, "project")
@@ -150,8 +152,8 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
                  ]
                })
 
-      assert %{"resource" => %{"block_id" => ^block_id, "content" => committed}} =
-               call!(ctx.server, "reference_read", "rinto://block/#{block_id}").structured_content
+      assert %{"id" => ^block_id, "content" => committed} =
+               read!(ctx.server, "rinto://block/#{block_id}")
 
       assert_shared_targets(committed, uri, url)
       assert {:ok, formal} = Documents.formalize_document(source)
@@ -172,8 +174,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       assert {:ok, %{proposals: [%{"id" => id}]}} =
                WorkingCopies.review(formal)
 
-      assert %{"resource" => %{"after" => proposed}} =
-               call!(ctx.server, "reference_read", "rinto://proposal/#{id}").structured_content
+      assert %{"after" => proposed} = read!(ctx.server, "rinto://proposal/#{id}")
 
       assert_shared_targets(String.trim_trailing(proposed, "\n\nNew prose"), uri, url)
     end
@@ -203,10 +204,14 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
           "#{@origin}/r/project/infra",
           "https://s3.example.test/attachments/object"
         ] do
-      for tool <- ~w(reference-resolve reference_read) do
-        assert refusal(ctx.server, tool, input) =~ "(not_convertible)"
-      end
+      assert refusal(ctx.server, "reference-resolve", input) =~ "(not_convertible)"
 
+      assert {:error, %FastestMCP.Error{code: code}} =
+               FastestMCP.read_resource(ctx.server, input,
+                 auth_input: RintoPMOWeb.MCPHelpers.caller()
+               )
+
+      assert code in [:invalid_params, :not_found]
       markdown = "[Exact](#{input})"
       assert {:ok, [^markdown]} = Documents.preview_blocks(markdown)
     end
@@ -226,9 +231,12 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
              })
 
     for input <- [uri, stable, "#{@origin}/documents/#{ctx.document.id}?block=#{block}"] do
-      for tool <- ~w(reference-resolve reference_read) do
-        assert refusal(ctx.server, tool, input) =~ "(not_found)"
-      end
+      assert refusal(ctx.server, "reference-resolve", input) =~ "(not_found)"
+
+      assert {:error, %FastestMCP.Error{code: :not_found}} =
+               FastestMCP.read_resource(ctx.server, input,
+                 auth_input: RintoPMOWeb.MCPHelpers.caller()
+               )
     end
 
     missing = get(human_conn(), ~p"/api/v1/references/target/block/#{block}")
@@ -260,16 +268,13 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     {:ok, _, token} =
       MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [
         "tool:reference-resolve",
-        "tool:reference_read",
         "tool:document-get_content"
       ])
 
     auth = %{"authorization" => "Bearer #{token}"}
 
-    for tool <- ~w(reference-resolve reference_read) do
-      assert RintoPMOWeb.MCPHelpers.call(ctx.server, tool, %{"input" => input}, auth)
-             |> RintoPMOWeb.MCPHelpers.refusal!() =~ "(reference_read_forbidden)"
-    end
+    assert RintoPMOWeb.MCPHelpers.call(ctx.server, "reference-resolve", %{"input" => input}, auth)
+           |> RintoPMOWeb.MCPHelpers.refusal!() =~ "(reference_read_forbidden)"
   end
 
   defp samples(ctx) do
@@ -285,13 +290,12 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
        fn data ->
          assert data["id"] == doc
 
-         assert [%{"content" => "## Exact block\n\nThe block body"}] =
-                  data["latest_revision"]["blocks"]
+         assert data["markdown"] == "## Exact block\n\nThe block body"
        end},
       {"block", block, "/documents/#{doc}?block=#{block}",
        fn data ->
          assert %{
-                  "block_id" => ^block,
+                  "id" => ^block,
                   "document_id" => ^doc,
                   "content" => "## Exact block\n\nThe block body"
                 } = data
@@ -367,6 +371,13 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
 
   defp human_conn do
     put_req_header(build_conn(), "authorization", "Bearer test-actor-token")
+  end
+
+  defp read!(server, input) do
+    assert {:ok, %{contents: [%{content: text}]}} =
+             FastestMCP.read_resource(server, input, auth_input: RintoPMOWeb.MCPHelpers.caller())
+
+    JSON.decode!(text)
   end
 
   defp call!(server, tool, input) do

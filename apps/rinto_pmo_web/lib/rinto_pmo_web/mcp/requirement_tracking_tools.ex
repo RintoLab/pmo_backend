@@ -1,28 +1,12 @@
 defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
   @moduledoc false
-  alias RintoPMO.Requirements.{Estimates, Lifecycle, Requirement, Tracking}
+  alias RintoPMO.Requirements.{Estimates, Lifecycle, Requirement}
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
   @statuses Enum.map(Requirement.statuses(), &Atom.to_string/1)
 
   def tools do
     [
-      tool(
-        "requirement_tracking",
-        "Read whole-duration timing. Parent estimates and missing counts include open and completed unarchived descendant leaves once. Cancelled leaves retain legacy treatment (actual only) pending a paired comparison policy.",
-        &tracking/2,
-        %{},
-        [],
-        Tool.read_only()
-      ),
-      tool(
-        "requirement_status_log",
-        "Ordered requirement status log and effective minutes as of this read",
-        &status_log/2,
-        %{},
-        [],
-        Tool.read_only()
-      ),
       tool(
         "requirement-transition",
         "Record an explicit state transition; use whole-item Multica review evidence for a leaf entering waiting_acceptance from executing.",
@@ -89,9 +73,6 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
 
   defp minutes(description),
     do: Schema.integer(description, minimum: 0, maximum: Estimates.max_minutes())
-
-  defp tracking(args, _ctx), do: with_id(args, &Tracking.summary/1)
-  defp status_log(args, _ctx), do: with_id(args, &Tracking.status_log/1)
 
   defp transition(args, ctx),
     do: with_id(args, &Lifecycle.transition(&1, Caller.actor(ctx), :mcp, args))

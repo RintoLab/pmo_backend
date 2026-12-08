@@ -2,78 +2,26 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
   alias FastestMCP.Transport.Serializer
-  alias RintoPMO.Knowledge.{FactIndex, Facts, HabitManagement, Habits, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits, Input, Labels, Skills}
   alias RintoPMO.Knowledge.ResourceExploration
   alias RintoPMOWeb.MCP.Schema
 
   @fact_text {:nonblank, 8_192}
-  @evidence {:nonblank, 65_536}
   @request_id {:nonblank, 128}
   @label_name {:nonblank, 128}
   @label_value {:nonblank, 256}
   @revision [id: :id, revision_id: :id]
   @sequence {:integer, 1..9_007_199_254_740_991}
-  @label_ops [:habit_label_list, :skill_label_list, :fact_label_list]
-  @label_binds [:habit_label_bind, :skill_label_bind, :fact_label_bind]
-  @label_unbinds [:habit_label_unbind, :skill_label_unbind, :fact_label_unbind]
 
-  def fields(:habit_register) do
-    [
-      body: {:nonblank, config(:habit_body_bytes)},
-      reference: optional({:text, config(:habit_reference_bytes)}),
-      request_id: @request_id,
-      source: optional({:nonblank, 2_048})
-    ]
-  end
-
-  def fields(:habit_list) do
-    list_filters() ++
-      [q: optional({:nonblank, 4_096}), view: optional({:enum, ~w(management effective)})]
-  end
-
-  def fields(:habit_show), do: [id: :id]
-
-  def fields(operation) when operation in [:habit_skill_read, :fact_skill_read],
-    do: [label_id: optional(:id), q: optional({:nonblank, 4_096})]
-
-  def fields(:habit_archive), do: [ids: :ids, skill_id: optional(:id)]
   def fields(:habit_confirm), do: [id: :id, expected_content_seq: @sequence]
-
-  def fields(:habit_update),
-    do: fields(:habit_confirm) ++ [body: {:nonblank, config(:habit_body_bytes)}]
 
   def fields(:label_list), do: [k: optional(@label_name), v: optional(@label_value)]
   def fields(:label_create), do: [name: @label_name, value: @label_value]
-  def fields(operation) when operation in @label_ops, do: [id: :id]
-
-  def fields(operation) when operation in @label_binds,
-    do: [id: :id, label_id: :id, request_id: optional(@request_id)]
-
-  def fields(operation) when operation in @label_unbinds, do: [id: :id, label_id: :id]
+  def fields(:fact_label_unbind), do: [id: :id, label_id: :id]
 
   def fields(:label_cleanup), do: [execute: {:default, :boolean, false}, id: {:default, :id, nil}]
 
-  def fields(:skill_submit) do
-    [
-      name: {:nonblank, 512},
-      body: {:nonblank, config(:habit_body_bytes)},
-      sources: :skill_sources,
-      request_id: @request_id
-    ]
-  end
-
-  def fields(:skill_update),
-    do: fields(:skill_confirm) ++ Keyword.delete(fields(:skill_submit), :request_id)
-
   def fields(:skill_confirm), do: [id: :id, expected_content_seq: @sequence]
-
-  def fields(:skill_review_source),
-    do: fields(:skill_confirm) ++ [habit_id: :id, habit_content_seq: @sequence]
-
-  def fields(:skill_list),
-    do: [label_id: optional(:id), include_pending: {:default, :boolean, false}]
-
-  def fields(:skill_show), do: [id: :id, include_pending: {:default, :boolean, false}]
 
   def fields(:fact_register) do
     [
@@ -81,22 +29,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
       applies_to: optional({:text, 1_024}),
       statement: @fact_text,
       evidence: optional({:text, 65_536}),
-      request_id: @request_id
-    ]
-  end
-
-  def fields(:fact_list), do: fields(:habit_list)
-  def fields(:fact_show), do: [id: :id]
-
-  def fields(operation) when operation in [:fact_search, :habit_search],
-    do: [label_id: optional(:id), q: {:nonblank, 4_096}, limit: {:default, {:integer, 1..50}, 10}]
-
-  def fields(:fact_propose_correction) do
-    [
-      id: :id,
-      base_revision_id: {:nullable, :id},
-      statement: @fact_text,
-      evidence: @evidence,
       request_id: @request_id
     ]
   end
@@ -113,9 +45,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   def fields(:fact_request_exploration),
     do: @revision ++ [request_id: @request_id, question: @fact_text]
-
-  def fields(:fact_archive), do: [ids: :ids]
-  def fields(:fact_retry_embedding), do: @revision
 
   def call(operation, params, audit, transport) do
     with {:ok, input} <- parse(params, fields(operation)) do
@@ -155,10 +84,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     Input.parse(attrs, specs)
   end
 
-  defp list_filters do
-    [confirmed: optional(:boolean), archived: optional(:boolean), label_id: optional(:id)]
-  end
-
   defp optional(spec), do: {:default, {:nullable, spec}, nil}
 
   defp shape({:default, spec, _default}, key), do: shape(spec, key)
@@ -170,61 +95,15 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp shape(:id, key), do: Schema.uuid(description(key))
 
-  defp shape(:ids, key),
-    do: Schema.array(description(key), Schema.uuid("Record ID."), min_items: 1)
-
-  defp shape(:skill_sources, key) do
-    specs = Input.skill_source_fields()
-    properties = Map.new(specs, fn {field, spec} -> {to_string(field), shape(spec, field)} end)
-    Schema.array(description(key), Schema.object(properties, Map.keys(properties)))
-  end
-
   defp shape(:boolean, key), do: Schema.boolean(description(key), nil)
 
-  defp shape({:integer, first..last//1}, key),
-    do: Schema.integer(description(key), minimum: first, maximum: last)
-
-  defp shape({:enum, values}, key), do: Schema.enum(description(key), values)
-
   defp description(:id), do: "The record ID."
-  defp description(:ids), do: "IDs to archive."
-  defp description(:habit_ids), do: "Source habit IDs."
   defp description(:label_id), do: "Stable label UUID."
   defp description(:execute), do: "Set true to delete labels after rechecking bindings."
-  defp description(:body), do: "The Markdown rule agents should execute."
-  defp description(:reference), do: "Supporting material kept in the habit detail."
-  defp description(:source), do: "Caller-supplied issue or comment reference."
   defp description(:request_id), do: "Client-generated idempotency key."
 
-  defp description(:base_revision_id),
-    do: "The fact's current revision used as the correction base."
-
-  defp description(:q), do: "The semantic search query."
-
-  defp description(:view),
-    do: "Management entries (default without q), or effective content only (default with q)."
-
-  defp description(:limit), do: "Maximum results. Defaults to 10."
   defp description(:applies_to), do: "Applicable version or condition."
   defp description(key), do: key |> to_string() |> String.replace("_", " ") |> String.capitalize()
-
-  defp execute(:habit_register, attrs, audit, :mcp), do: HabitManagement.register(attrs, audit)
-  defp execute(:habit_list, attrs, _audit, :mcp), do: list_knowledge(:habit, attrs)
-
-  defp execute(:habit_show, attrs, _audit, _transport),
-    do: HabitManagement.show(attrs.id, :latest)
-
-  defp execute(:habit_skill_read, attrs, _audit, :mcp),
-    do: within_budget(HabitManagement.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
-
-  defp execute(:fact_skill_read, attrs, _audit, :mcp),
-    do: within_budget(FactIndex.temporary_skill(attrs.label_id, attrs.q), :skill_too_large)
-
-  defp execute(:habit_search, attrs, _audit, :mcp), do: HabitManagement.search(attrs)
-  defp execute(:habit_update, attrs, audit, :mcp), do: HabitManagement.update(attrs, audit)
-
-  defp execute(:habit_archive, attrs, audit, _transport),
-    do: HabitManagement.archive(attrs, audit)
 
   defp execute(:habit_confirm, attrs, audit, _transport),
     do: HabitManagement.confirm(attrs, audit)
@@ -247,42 +126,10 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:label_create, attrs, _audit, _transport),
     do: Labels.create(attrs.name, attrs.value)
 
-  defp execute(operation, attrs, _audit, _transport) when operation in @label_ops,
-    do: Labels.list_for(label_target(operation), attrs.id)
-
-  defp execute(operation, attrs, audit, :mcp) when operation in @label_binds,
-    do:
-      Labels.bind(
-        label_target(operation),
-        attrs.id,
-        {:id, attrs.label_id},
-        Map.put(audit, :request_id, attrs.request_id)
-      )
-
-  defp execute(operation, attrs, audit, _transport) when operation in @label_unbinds,
-    do: Labels.unbind(label_target(operation), attrs.id, attrs.label_id, audit)
-
   defp execute(:label_cleanup, attrs, _audit, _transport),
     do: Labels.cleanup(attrs.execute, attrs.id)
 
-  defp execute(:skill_submit, attrs, audit, :mcp), do: Skills.submit(attrs, audit)
-  defp execute(:skill_update, attrs, audit, :mcp), do: Skills.update(attrs, audit)
-  defp execute(:skill_review_source, attrs, audit, :mcp), do: Skills.review_source(attrs, audit)
   defp execute(:skill_confirm, attrs, audit, _transport), do: Skills.confirm(attrs, audit)
-
-  defp execute(:skill_list, attrs, _audit, :mcp),
-    do: {:ok, Skills.list(attrs.label_id, attrs.include_pending)}
-
-  defp execute(:skill_show, attrs, _audit, :mcp), do: Skills.show(attrs.id, attrs.include_pending)
-
-  defp execute(:fact_register, attrs, audit, :mcp), do: Facts.register(attrs, audit)
-  defp execute(:fact_list, attrs, _audit, :mcp), do: list_knowledge(:fact, attrs)
-  defp execute(:fact_show, attrs, _audit, :mcp), do: Facts.management_show(attrs)
-
-  defp execute(:fact_search, attrs, _audit, _transport), do: Facts.search(attrs)
-
-  defp execute(:fact_propose_correction, attrs, audit, _transport),
-    do: Facts.propose(attrs, audit)
 
   defp execute(:fact_confirm, attrs, audit, _transport), do: Facts.confirm(attrs, audit)
 
@@ -291,48 +138,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp execute(:fact_request_exploration, attrs, audit, :http),
     do: Facts.request_exploration(attrs, audit)
-
-  defp execute(:fact_archive, attrs, audit, _transport), do: Facts.archive(attrs, audit)
-  defp execute(:fact_retry_embedding, attrs, _audit, _transport), do: Facts.retry_embedding(attrs)
-
-  defp label_target(operation)
-       when operation in [:fact_label_list, :fact_label_bind, :fact_label_unbind],
-       do: :fact
-
-  defp label_target(operation)
-       when operation in [:habit_label_list, :habit_label_bind, :habit_label_unbind],
-       do: :habit
-
-  defp label_target(operation)
-       when operation in [:skill_label_list, :skill_label_bind, :skill_label_unbind],
-       do: :skill
-
-  defp list_knowledge(kind, %{view: view, q: nil} = attrs) when view != "effective",
-    do: list_management(kind, attrs)
-
-  defp list_knowledge(_kind, %{view: "management"}),
-    do: Input.invalid(:q, "semantic search is available only in the effective view")
-
-  defp list_knowledge(_kind, %{confirmed: false}),
-    do: Input.invalid(:confirmed, "the effective view only includes confirmed content")
-
-  defp list_knowledge(_kind, %{archived: true}),
-    do: Input.invalid(:archived, "the effective view only includes unarchived content")
-
-  defp list_knowledge(kind, attrs) do
-    with {:ok, rows} <- list_effective(kind, attrs) do
-      within_budget({:ok, %{records: rows}}, :knowledge_result_too_large)
-    end
-  end
-
-  defp list_management(:habit, attrs), do: {:ok, HabitManagement.list(attrs, :latest)}
-  defp list_management(:fact, attrs), do: Facts.management_list(attrs)
-
-  defp list_effective(:habit, %{label_id: label_id, q: q}),
-    do: HabitManagement.list_effective(label_id, q)
-
-  defp list_effective(:fact, %{label_id: label_id, q: q}),
-    do: FactIndex.list_effective(label_id, q)
 
   @doc false
   def within_budget(answer, error, serializer_opts \\ []) do
