@@ -52,9 +52,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @download_grant "tool:attachment_download_url"
   @resolve "reference-resolve"
   @resolve_grant "tool:reference-resolve"
-  @estimate_prompt "planning-estimate_requirement"
+  @estimate_prompt "requirement-estimate"
   @calibration "planning-calibration"
-  @prompt_grant "prompt:#{@estimate_prompt}"
+  @prompt_grant "prompt:planning-estimate_requirement"
   @calibration_grant "tool:#{@calibration}"
   @s3_endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
   @published_names Enum.sort([
@@ -283,7 +283,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Repo.aggregate(SkillRevision, :count) == 3
   end
 
-  test "prepare_skill is an independently issued text-only grant", %{base: base} do
+  test "skill-prepare is an independently issued text-only grant", %{base: base} do
     agent = insert(:multica_agent)
     audit = %{actor_id: agent.id, channel: "mcp"}
     {fact, fr} = skill_source(Facts, audit, "private Fact fixture")
@@ -299,7 +299,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         ])
     }
 
-    prompt = %{"name" => "prepare_skill", "arguments" => arguments}
+    prompt = %{"name" => "skill-prepare", "arguments" => arguments}
 
     assert %{status: 201, body: %{"token" => token, "credential" => %{"id" => token_id}}} =
              web(base, :post, @management, %{
@@ -315,7 +315,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     refute Map.has_key?(capabilities, "resources")
     assert names(mcp(base, token, "tools/list")) == []
 
-    assert %{body: %{"result" => %{"prompts" => [%{"name" => "prepare_skill"}]}}} =
+    assert %{body: %{"result" => %{"prompts" => [%{"name" => "skill-prepare"}]}}} =
              mcp(base, token, "prompts/list")
 
     assert %{body: %{"result" => %{"messages" => [%{"content" => %{"text" => instructions}}]}}} =
@@ -335,7 +335,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert rejection(call(base, token, "skill-create", %{name: "N", summary: "S", body: "B"})) ==
              unavailable
 
-    assert rejection(call(base, token, "prepare_skill", arguments)) == unavailable
+    assert rejection(call(base, token, "skill-prepare", arguments)) == unavailable
 
     hidden_names =
       ~w(skill_confirm skill_label_bind skill_label_list skill_label_unbind skill_list
@@ -779,7 +779,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              providers: []
            } = All.server([])
 
-    assert [%{name: @estimate_prompt, version: "1"}, %{name: "prepare_skill"}] =
+    assert [%{name: @estimate_prompt, version: "1"}, %{name: "skill-prepare"}] =
              Enum.sort_by(prompts, & &1.name)
 
     assert Enum.sort(Enum.map(tools, & &1.name)) == @all_published_names
@@ -860,7 +860,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     for {name, args} <- [
           {"review_habit_candidates", %{"source" => "RINTO-132"}},
-          {"prepare_skill", %{"habit_ids" => UUIDv7.generate()}}
+          {"skill-prepare", %{"habit_ids" => UUIDv7.generate()}}
         ] do
       assert %{status: 200, body: %{"error" => %{"code" => -32_602}}} =
                mcp(base, token, "prompts/get", %{"name" => name, "arguments" => args})
@@ -870,7 +870,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              mcp(base, token, "resources/read", %{"uri" => uri})
 
     assert %{status: 401} = call(base, "invalid", "workset_create", %{"title" => "Not created"})
-    assert %{status: 401} = mcp(base, "invalid", "prompts/get", %{"name" => "prepare_skill"})
+
+    assert %{status: 401} =
+             mcp(base, "invalid", "prompts/get", %{"name" => "skill-prepare"})
+
     assert %{status: 401} = mcp(base, "invalid", "resources/read", %{"uri" => uri})
 
     assert %{status: 200, body: %{"tokens" => listed}} = web(base, :get, @management)
@@ -2288,7 +2291,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              "resource_templates" => [],
              "prompts" => [
                %{"name" => @estimate_prompt, "key" => @prompt_grant, "kind" => "prompt"},
-               %{"name" => "prepare_skill", "key" => "prompt:prepare_skill", "kind" => "prompt"}
+               %{
+                 "name" => "skill-prepare",
+                 "key" => "prompt:prepare_skill",
+                 "kind" => "prompt"
+               }
              ]
            } = catalog
 

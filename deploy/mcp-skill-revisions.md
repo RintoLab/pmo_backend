@@ -8,7 +8,7 @@
 | `skill-show` | `tool:skill-show` | 传稳定 `id`；默认返回当前正文、标签、来源；`include_revisions: true` 另列已保存的各版正文与各版来源，新到旧。 |
 | `skill-list` | `tool:skill-list` | 每条 Skill 只投影当前版 ID、序号、名称和摘要，不读出正文。可传非空 `label_ids`，重复 ID 按一个算；`label_match` 默认 `all`，也可选 `any`。 |
 | `skill-bind_label` / `skill-unbind_label` | `tool:skill-bind_label` / `tool:skill-unbind_label` | 传稳定 `id` 和 `label_id`。只改现有标签绑定，重复调用成功，不产生新修订。 |
-| Prompt `prepare_skill` | `prompt:prepare_skill` | `sources` 是 MCP 字符串参数，内容为非空 JSON 引用数组。只返回起草消息，不查库、不保存、不打标；无法核对指定修订须标明缺失，不用最新版代替。 |
+| Prompt `skill-prepare` | `prompt:prepare_skill` | `sources` 是 MCP 字符串参数，内容为非空 JSON 引用数组。只返回起草消息，不查库、不保存、不打标；无法核对指定修订须标明缺失，不用最新版代替。 |
 
 写入来源格式为 `{"source_id":"<条目 UUID>","source_revision_id":"<修订 UUID>"}`。详情从条目读取 `type`（`fact` 或 `habit`）；不会返回来源正文。来源修订必须属于该条目；错误时不保留 Skill、修订、来源或当前指针的部分更新。指针在 Skill 行锁下检查、更新。写入沿用旧创建入口的身份条件（已授权且有效的 Multica agent）。新建和改版均直接生效，不发送审批卡。名称、摘要、正文使用非空 UTF-8，分别最多 512、2048、8192 字节。
 

@@ -20,11 +20,11 @@
 
 ## RINTO-147 技能修订
 
-发布五个 `skill-*` 工具和独立授权的只读 Prompt `prepare_skill`，见 [Skill 修订与迁移](mcp-skill-revisions.md)。旧 Skill、Habit 与 review 入口不随本组恢复。
+发布五个 `skill-*` 工具和独立授权的只读 Prompt `skill-prepare`，见 [Skill 修订与迁移](mcp-skill-revisions.md)。旧 Skill、Habit 与 review 入口不随本组恢复。
 
 ## RINTO-143 计划分析（试行）
 
-新增 `planning-estimate_requirement`（Prompt，指南 v1）和 `planning-calibration`（只读 Tool）。两个精确授权键分别为 `prompt:planning-estimate_requirement`、`tool:planning-calibration`，互不包含。旧 `schedule`、`history`、`calibration`、`review_habit_candidates` 仍隐藏；本组不发布需求写工具。接口、样例与 C 依赖见 [估算与校准试行契约](mcp-planning.md)。
+新增 `requirement-estimate`（Prompt，指南 v1）和 `planning-calibration`（只读 Tool）。两个精确授权键分别为 `prompt:planning-estimate_requirement`、`tool:planning-calibration`，互不包含。旧 `schedule`、`history`、`calibration`、`review_habit_candidates` 仍隐藏；本组不发布需求写工具。接口、样例与 C 依赖见 [估算与校准试行契约](mcp-planning.md)。
 
 ## RINTO-137 需求
 
@@ -155,7 +155,7 @@ PR #51 保留 Fact v2 九项、标签目录三项及原授权，候选增量仅�
 
 ### 技能 · skill
 
-实现：`knowledge_tools.ex`、`habit_prompts.ex`。包括 Prompt `prepare_skill`。
+实现：`knowledge_tools.ex`、`habit_prompts.ex`。包括 Prompt `skill-prepare`。
 
 `skill_confirm`、`skill_label_bind`、`skill_label_list`、`skill_label_unbind`、`skill_list`、`skill_review_source`、`skill_show`、`skill_submit`、`skill_update`
 

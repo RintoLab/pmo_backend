@@ -4,7 +4,7 @@
 
 | MCP 入口 | 独立 grant | 用法 |
 |---|---|---|
-| `prompts/list` / `prompts/get` | `prompt:planning-estimate_requirement` | 按 `name` 取指南 v1，无参数。宿主用自身权限取得并另行提供需求描述、验收范围、层级；本入口不读需求、不调模型、不写数据。 |
+| `prompts/list` / `prompts/get` | `prompt:planning-estimate_requirement` | 按协议名 `requirement-estimate` 取指南 v1，无参数。宿主用自身权限取得并另行提供需求描述、验收范围、层级；本入口不读需求、不调模型、不写数据。 |
 | `tools/list` / `tools/call` | `tool:planning-calibration` | 只读已完成未归档的叶子，不导出需求明细，包括重做完成前的有效区间。 |
 
 `GET /api/v1/mcp-tokens/catalog` 分别在 `prompts`（`kind: "prompt"`）及 `tools`（`kind: "tool"`）列出两个条目。签发或 PATCH 全量替换 `capability_keys`；删除一个键不影响保留的键，下一请求即按新授权检查。鉴权沿用系统级工具范围，不引入项目 ACL；项目参数是筛选，不是授权。撤回 `server.ex` 两个发布键并重启即可停用，无需改数据。
