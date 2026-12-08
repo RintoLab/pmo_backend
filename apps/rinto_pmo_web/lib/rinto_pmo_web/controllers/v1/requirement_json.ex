@@ -26,17 +26,22 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
 
   def show(%{requirement: requirement, documents: documents, multica_issues: issues} = assigns) do
     {:ok, tracking} = Tracking.summary(requirement.id)
-    origin = Application.get_env(:rinto_pmo_web, :multica_web_origin)
 
     result =
       requirement
       |> data(tracking)
       |> Map.put(:documents, Enum.map(documents, &DocumentJSON.summary/1))
-      |> Map.put(:multica_issues, Enum.map(issues, &issue_reference(&1, origin)))
+      |> Map.put(:multica_issues, issue_references(issues))
 
     %{
       data: if(assigns[:include_schedule], do: schedule_intent(result, requirement), else: result)
     }
+  end
+
+  @doc false
+  def issue_references(issues) do
+    origin = Application.get_env(:rinto_pmo_web, :multica_web_origin)
+    Enum.map(issues, &issue_reference(&1, origin))
   end
 
   defp issue_reference(%MulticaIssue{issue_id: id, workspace_slug: slug}, origin) do
