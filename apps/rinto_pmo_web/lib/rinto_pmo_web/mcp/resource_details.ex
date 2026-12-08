@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   @knowledge %{"fact" => Facts, "habit" => Habits, "skill" => SkillRevisions}
 
   # These projections are reached only through an authorized resource template.
-  def read("requirement", id, _parent, _history?, _context) do
+  def read("requirement", id, _parent, _selectors, _context) do
     requirement = Repo.get!(Requirement, id)
 
     with {:ok, tracking} <- Tracking.summary(id) do
@@ -32,7 +32,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     end
   end
 
-  def read("draft_book", id, _parent, _history?, _context) do
+  def read("draft_book", id, _parent, _selectors, _context) do
     book =
       id
       |> Reviews.get_review!()
@@ -42,7 +42,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     {:ok, Map.put(book, :documents, directory)}
   end
 
-  def read("document", id, _parent, _history?, _context) do
+  def read("document", id, _parent, _selectors, _context) do
     revision = Documents.get_document!(id).latest_revision
 
     {:ok,
@@ -54,7 +54,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
      }}
   end
 
-  def read("block", id, parent, _history?, _context) do
+  def read("block", id, parent, _selectors, _context) do
     query =
       from(b in DocumentBlock,
         join: r in subquery(Revisions.latest()),
@@ -71,14 +71,14 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     check_owner(Repo.one(query), parent)
   end
 
-  def read("annotation", id, parent, _history?, _context) do
+  def read("annotation", id, parent, _selectors, _context) do
     with {:ok, annotation} <- check_owner(Repo.get(Annotation, id), parent) do
       annotation = Repo.preload(annotation, :replies)
       {:ok, AnnotationJSON.show(%{annotation: annotation}).data}
     end
   end
 
-  def read("proposal", id, parent, _history?, _context) do
+  def read("proposal", id, parent, _selectors, _context) do
     document = if parent, do: Repo.get!(Document, parent)
 
     with {:ok, %{"document_id" => owner} = detail} <- WorkingCopies.show(document, id),
@@ -90,8 +90,8 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     end
   end
 
-  def read(type, id, _parent, history?, context) when is_map_key(@knowledge, type) do
-    Map.fetch!(@knowledge, type).show(%{id: id, include_revisions: history?})
+  def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do
+    Map.fetch!(@knowledge, type).show(Map.put(selectors, :id, id))
     |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
       protocol_version: context.negotiated_protocol_version
     )

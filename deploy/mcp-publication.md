@@ -24,15 +24,28 @@
 | `habit` | `/habits/U` | 默认生效 Habit |
 | `skill` | `/skills/U` | 默认当前 Skill，含来源 |
 
-前六类也接受 `/r/<type>/U`。`U` 是目标，`D` 必须匹配实际所属文档。仅 Fact、Habit、Skill 接受 URI 查询项 `include_revisions=true`；Fact 页面用 `?fact=U&include_revisions=true`，其他地址用 `?include_revisions=true`。历史和当前共用该类型的 grant。Fact/Habit 没有生效版时当前视图不可用；历史视图仍按原工具默认投影返回待审等修订及状态。详情页多余参数、候选选择器、外域、片段或错误地址拒绝，不降级到当前详情。
+前六类也接受 `/r/<type>/U`。`U` 是目标，`D` 必须匹配实际所属文档。Fact、Habit、Skill 的两种地址都接受 `include_revisions=true`：它选择是否返回修订历史（含顺序与状态）。仅 Fact/Habit 接受 `view=full`：它选择与对应 `*-show` 相同的完整字段，包括直接标签、登记信息及当前或历史修订各自的证据与提议/审核信息。可同时传两项，顺序不限；不传则沿用默认读取。没有生效版时，单独请求 `view=full` 也不可读；请求历史可读到候选修订，但不会把它作为生效版返回。
+
+例如，将下列 URI 作为 `resources/read` 的 `params.uri`（`U` 换成实际 UUID，HTTPS 使用配置的本站源）：
+
+| 读法 | Fact 规范 URI | Habit HTTPS 详情地址 |
+|---|---|---|
+| 默认 | `rinto://fact/U` | `https://pmo.example.com/habits/U` |
+| 完整当前版 | `rinto://fact/U?view=full` | `https://pmo.example.com/habits/U?view=full` |
+| 默认字段及历史 | `rinto://fact/U?include_revisions=true` | `https://pmo.example.com/habits/U?include_revisions=true` |
+| 完整字段及历史 | `rinto://fact/U?view=full&include_revisions=true` | `https://pmo.example.com/habits/U?view=full&include_revisions=true` |
+
+Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`；Habit 的规范地址用 `rinto://habit/U?view=full&include_revisions=true`。响应的规范 URI 保留选中的查询项（两项同时存在时先 `view` 后 `include_revisions`）。详情页多余参数、重复或非法选择器、外域、片段或错误地址拒绝，不降级到默认详情。
+
+`view=full` 是显式字段选择，不是独立权限。默认/完整、当前/历史共用该类型的现有模板 grant；已有对应模板授权的凭据可主动读取完整字段，不用换凭据。Fact 和 Habit 仍分别授权，旧 tool grant 不赋予模板权限，也没有新增授权键。
 
 认证失败/凭据撤销为 HTTP 401。非法地址为 JSON-RPC `-32602`；未发布、无 grant、对象不存在或归属不符共用 `not_found` / “Resource unavailable”（旧版协议 `-32002`；FastestMCP 1.0.1 按现代 2026-07-28 协议映射为应用错误 `-31000`）。失效提案不替换为最新条目。
 
 ### 过渡、切换与回退（尚未切换）
 
 1. 在隔离环境为每个消费方验证其 MCP 客户端支持 Resources、当前/历史调用、两种地址和撤权。直接调用者、Agent 指令、自动化脚本及工具列表缓存均需盘点；`skill-prepare` 说明如何用独立获权的历史资源核对精确修订，过渡期间仍可使用已授权的 `fact-show` / `habit-show`。旧 `habit-lifecycle` 指南仅作为历史材料，不是迁移路径。服务端仓库无法确认外部消费方已切换。
-2. 审批后由凭据管理者为调用方显式添加各自的模板授权，过渡期保留必要的旧 tool grant。更换读取方法，历史参数迁入 URI，不新增 RPC 业务参数。Fact/Habit 的 `view=full` 是原工具的独立可选投影（证据、标签和审计），不在本版 URI 契约内；若存在该用法，必须先确认替代方案或保留相应旧工具。
-3. 所有消费方确认切换后，再逐项移除已确认可退场的发布身份、注册及专用 MCP 适配，保留各领域读取实现及其他工具。重启后验证遗留 grant 也不能发现或调用旧名且新版仍可读，再由管理者按需回收旧 grant。RINTO-222 没有调用方切换证据，三个入口本次保留。隔离测试可单独关闭这些发布项；不部署、不改真实 token。**保留 `document-show` 与 `document-get_content` 原行为**：文档 Resource 不是版本/工作副本索引，也不读历史。
+2. 调用方尚无该类型模板授权时，由凭据管理者经审批显式添加，过渡期保留必要的旧 tool grant。更换读取方法，将历史参数及 Fact/Habit 的完整视图参数迁入 URI，不新增 RPC 业务参数。
+3. 三个知识类 `show` 本次均保留。Fact、Habit 退役前分别通过完整性验收并取得实际调用方迁移确认；Skill 无需 `view=full`，其等价读取仍须调用方确认迁移。条件齐备并获批后，再逐项移除对应发布身份、注册及专用 MCP 适配，保留各领域读取实现及其他工具。重启后验证遗留 grant 不能发现或调用旧名且资源仍可读，再由管理者按需回收旧 grant。**保留 `document-show` 与 `document-get_content` 原行为**：文档 Resource 不是版本/工作副本索引，也不读历史。
 4. 切换测试不通过则停止清退，消费方继续使用仍有效的旧入口。清退后回退需恢复相应定义与发布条目、重启并让消费方重新发现；已经回收的旧 grant 由管理者单独审批恢复。若只回退 Resources 发布，则撤回相应模板发布条目即可拒绝两种地址，不改凭据库、不恢复隐藏工具或关闭认证。
 
 ## RINTO-221 习惯修订

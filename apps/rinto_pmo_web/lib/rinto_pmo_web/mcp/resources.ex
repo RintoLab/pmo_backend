@@ -38,9 +38,15 @@ defmodule RintoPMOWeb.MCP.Resources do
   end
 
   defp describe(type, description, page) when type in @knowledge do
+    full_view =
+      if type in ~w(fact habit),
+        do: " Add view=full to include evidence, direct labels and audit fields.",
+        else: ""
+
     description <>
       " Also accepts the configured PMO HTTPS page #{page}." <>
-      " Add include_revisions=true to the URI query to include revision history."
+      " Add include_revisions=true to the URI query to include revision history." <>
+      full_view
   end
 
   defp describe(type, description, page),
@@ -50,8 +56,8 @@ defmodule RintoPMOWeb.MCP.Resources do
   # and filters it against the caller's exact grant. No IO or domain lookup here.
   def route_read(%{method: "resources/read", target: uri} = operation, next) do
     case ResourceAddress.parse(uri) do
-      {:ok, {type, id, parent, history?}} ->
-        dispatch(operation, next, ResourceAddress.uri(type, id), parent, history?)
+      {:ok, {type, id, parent, selectors}} ->
+        dispatch(operation, next, ResourceAddress.uri(type, id), parent, selectors)
 
       :error ->
         {:error, %Error{code: :invalid_params, message: "Invalid PMO resource URI"}}
@@ -60,11 +66,11 @@ defmodule RintoPMOWeb.MCP.Resources do
 
   def route_read(operation, next), do: next.(operation)
 
-  defp dispatch(operation, next, target, parent, history?) do
+  defp dispatch(operation, next, target, parent, selectors) do
     operation = %{
       operation
       | target: target,
-        arguments: %{"parent" => parent, "history?" => history?}
+        arguments: %{"parent" => parent, "selectors" => selectors}
     }
 
     case next.(operation) do
@@ -77,10 +83,10 @@ defmodule RintoPMOWeb.MCP.Resources do
     end
   end
 
-  defp read(type, %{"id" => id, "parent" => parent, "history?" => history?}, context) do
-    case ResourceDetails.read(type, id, parent, history?, context) do
+  defp read(type, %{"id" => id, "parent" => parent, "selectors" => selectors}, context) do
+    case ResourceDetails.read(type, id, parent, selectors, context) do
       {:ok, payload} ->
-        Content.new(payload, uri: ResourceAddress.uri(type, id, history?), mime_type: @mime)
+        Content.new(payload, uri: ResourceAddress.uri(type, id, selectors), mime_type: @mime)
 
       {:error, :not_found} ->
         raise unavailable()
