@@ -8,12 +8,10 @@ defmodule RintoPMO.TaskDocumentSyncTest do
   alias RintoPMO.Tasks.Task
 
   setup do
-    project = insert(:project)
-    requirement = insert(:requirement, project: project, priority: 2)
+    requirement = insert(:requirement, priority: 2)
 
     document =
       insert(:document,
-        project: project,
         requirement_id: requirement.id,
         kind: :task,
         status: :formal
@@ -33,7 +31,6 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     }
 
     %{
-      project: project,
       requirement: requirement,
       document: document,
       revision: revision,
@@ -51,7 +48,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     assert RintoPMO.Requirements.get_requirement!(ctx.requirement.id).status == :waiting_execution
   end
 
-  test "creates distinct tasks in a project and retries reuse IDs and execution data", ctx do
+  test "creates distinct tasks and retries reuse IDs and execution data", ctx do
     second = %{ctx.item | "key" => "T002"}
     input = payload(ctx.revision, [ctx.item, second])
     assert {:ok, result} = Tasks.sync_document(ctx.document, input)
@@ -83,7 +80,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
   test "task synchronization compares canonical descriptions and stores a canonical baseline",
        ctx do
     origin = "https://pmo.example.test:8443"
-    target_doc = insert(:document, project: ctx.project)
+    target_doc = insert(:document)
     target_revision = insert(:document_revision, document: target_doc)
     target = insert(:document_block, revision: target_revision)
     uri = "rinto://block/#{target.block_id}"
@@ -227,7 +224,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     assert Repo.aggregate(Task, :count) == 0
   end
 
-  test "requires an adopted task document in an active project and open leaf requirement", ctx do
+  test "requires an adopted task document and open leaf requirement", ctx do
     for attrs <- [
           %{kind: :spec},
           %{status: :draft},
@@ -245,22 +242,13 @@ defmodule RintoPMO.TaskDocumentSyncTest do
       |> Repo.update!()
     end
 
-    insert(:requirement, project: ctx.project, parent: ctx.requirement)
+    insert(:requirement, parent: ctx.requirement)
 
     assert {:error, :validation_error, _} =
              Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))
   end
 
-  test "archived projects and closed requirements cannot be synchronized", ctx do
-    ctx.project |> Ecto.Changeset.change(status: :archived) |> Repo.update!()
-
-    assert {:error, :validation_error, %{project_id: _}} =
-             Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))
-
-    Repo.get!(RintoPMO.Projects.Project, ctx.project.id)
-    |> Ecto.Changeset.change(status: :active)
-    |> Repo.update!()
-
+  test "closed requirements cannot be synchronized", ctx do
     ctx.requirement |> Ecto.Changeset.change(status: :completed) |> Repo.update!()
 
     assert {:error, :validation_error, %{requirement_id: _}} =

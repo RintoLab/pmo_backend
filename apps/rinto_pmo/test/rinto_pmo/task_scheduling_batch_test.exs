@@ -7,24 +7,21 @@ defmodule RintoPMO.TaskSchedulingBatchTest do
   @day ~D[2026-10-14]
 
   setup do
-    project = insert(:project)
-    root = insert(:requirement, project: project)
-    %{project: project, root: root}
+    root = insert(:requirement)
+    %{root: root}
   end
 
   test "schedules only selected requirements’ backlog tasks, preserving existing plans and history",
        %{
-         project: project,
          root: root
        } do
-    branch = insert(:requirement, project: project, parent_id: root.id)
-    leaf = insert(:requirement, project: project, parent_id: branch.id, priority: 1)
-    sibling = insert(:requirement, project: project, parent_id: root.id)
-    first = insert(:task, project: project, requirement: leaf)
+    branch = insert(:requirement, parent_id: root.id)
+    leaf = insert(:requirement, parent_id: branch.id, priority: 1)
+    sibling = insert(:requirement, parent_id: root.id)
+    first = insert(:task, requirement: leaf)
 
     second =
       insert(:task,
-        project: project,
         requirement: sibling,
         status: :in_progress,
         first_planned_on: ~D[2026-10-01]
@@ -32,15 +29,14 @@ defmodule RintoPMO.TaskSchedulingBatchTest do
 
     scheduled =
       insert(:task,
-        project: project,
         requirement: sibling,
         planned_start_on: ~D[2026-10-20],
         first_planned_on: ~D[2026-10-10]
       )
 
-    done = insert(:task, project: project, requirement: leaf, status: :done)
-    cancelled = insert(:task, project: project, requirement: leaf, status: :cancelled)
-    unrelated = insert(:task, project: project)
+    done = insert(:task, requirement: leaf, status: :done)
+    cancelled = insert(:task, requirement: leaf, status: :cancelled)
+    unrelated = insert(:task)
     other_project = insert(:task)
 
     ids = [leaf.id, sibling.id]
@@ -71,12 +67,11 @@ defmodule RintoPMO.TaskSchedulingBatchTest do
   end
 
   test "validates internal dependencies against the final batch regardless of task order", %{
-    project: project,
     root: root
   } do
-    waiting = insert(:task, project: project, requirement: root)
-    middle = insert(:task, project: project, requirement: root)
-    prerequisite = insert(:task, project: project, requirement: root)
+    waiting = insert(:task, requirement: root)
+    middle = insert(:task, requirement: root)
+    prerequisite = insert(:task, requirement: root)
     assert {:ok, _} = Tasks.add_dependency(waiting, middle.id)
     assert {:ok, _} = Tasks.add_dependency(middle, prerequisite.id)
 
@@ -86,11 +81,10 @@ defmodule RintoPMO.TaskSchedulingBatchTest do
   end
 
   test "external unscheduled or later prerequisites roll back the entire batch", %{
-    project: project,
     root: root
   } do
-    independent = insert(:task, project: project, requirement: root)
-    waiting = insert(:task, project: project, requirement: root)
+    independent = insert(:task, requirement: root)
+    waiting = insert(:task, requirement: root)
     external = insert(:task)
     assert {:ok, _} = Tasks.add_dependency(waiting, external.id)
 
@@ -113,13 +107,12 @@ defmodule RintoPMO.TaskSchedulingBatchTest do
   end
 
   test "keeps scheduled tasks even within the requirement and checks their constraints", %{
-    project: project,
     root: root
   } do
     prerequisite =
-      insert(:task, project: project, requirement: root, planned_start_on: Date.add(@day, 1))
+      insert(:task, requirement: root, planned_start_on: Date.add(@day, 1))
 
-    waiting = insert(:task, project: project, requirement: root)
+    waiting = insert(:task, requirement: root)
     assert {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
     assert {:error, :dependency_out_of_order, _} = schedule(root.id)
     assert Repo.reload!(waiting).planned_start_on == nil
@@ -127,10 +120,9 @@ defmodule RintoPMO.TaskSchedulingBatchTest do
   end
 
   test "checks downstream tasks outside the batch without moving them", %{
-    project: project,
     root: root
   } do
-    prerequisite = insert(:task, project: project, requirement: root)
+    prerequisite = insert(:task, requirement: root)
     waiting = insert(:task, planned_start_on: Date.add(@day, -1))
     # A previously completed prerequisite can have been reopened into the backlog.
     %{task_id: waiting.id, depends_on_id: prerequisite.id}
@@ -144,10 +136,9 @@ defmodule RintoPMO.TaskSchedulingBatchTest do
   end
 
   test "accepts earlier, same-day and terminal external prerequisites", %{
-    project: project,
     root: root
   } do
-    waiting = insert(:task, project: project, requirement: root)
+    waiting = insert(:task, requirement: root)
 
     for attrs <- [
           [planned_start_on: Date.add(@day, -1)],

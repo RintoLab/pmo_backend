@@ -59,15 +59,6 @@ defmodule RintoPMO.CalibrationTest do
 
     # A cover's estimate and actual are sums over its children, so counting it
     # too would count the same work twice.
-
-    test "narrows to one project when asked" do
-      mine = insert(:project)
-      finished([project: mine, actual_minutes: 60] ++ estimated(60))
-      finished([project: insert(:project), actual_minutes: 999] ++ estimated(480))
-
-      assert [%{completed: 1, actual_minutes: 60}] =
-               Calibration.weeks(~D[2026-06-08], ~D[2026-06-14], mine.id)
-    end
   end
 
   describe "by_difficulty/3" do

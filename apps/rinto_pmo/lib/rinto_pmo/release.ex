@@ -56,7 +56,7 @@ defmodule RintoPMO.Release do
   end
 
   @doc """
-  Creates the human this installation belongs to, and the default project.
+  Creates the human this installation belongs to.
 
   The release counterpart of `mix rinto.actors.setup_human`, and the same work:
   see `RintoPMO.Setup`. Run once against a fresh database -- a server whose
@@ -69,7 +69,6 @@ defmodule RintoPMO.Release do
 
     {:ok, _result, _apps} =
       Ecto.Migrator.with_repo(RintoPMO.Repo, fn _repo ->
-        IO.puts(RintoPMO.Setup.describe(RintoPMO.Setup.ensure_default_project()))
         IO.puts(RintoPMO.Setup.describe(RintoPMO.Setup.ensure_human(name)))
       end)
 

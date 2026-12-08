@@ -4,12 +4,10 @@ defmodule RintoPMOWeb.V1.TaskSyncControllerTest do
   setup do
     stub_with(RintoPMO.DocumentsMock, RintoPMO.Documents)
     stub_with(RintoPMO.TasksMock, RintoPMO.Tasks)
-    project = insert(:project)
-    requirement = insert(:requirement, project: project)
+    requirement = insert(:requirement)
 
     document =
       insert(:document,
-        project: project,
         requirement_id: requirement.id,
         kind: :task,
         status: :formal

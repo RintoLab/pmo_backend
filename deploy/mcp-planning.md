@@ -12,7 +12,7 @@
 ## 校准参数与结果
 
 - 可省略全部参数。日期为 UTC `YYYY-MM-DD`（含首尾），`to` 默认今天，`from` 默认往前 83 天（共 84 天）。最长两个日历年。`split_on` 是晚批首日，须晚于 `from` 且不晚于 `to`；默认按日期平分，奇数天多的一天在晚批。单日窗口不可回测。按**最后**完成日期归组，不纳入当前已重开的需求。
-- `project_id` 为项目 UUID。`label_ids` 为最多 50 个直接绑定标签 UUID（去重，空集不筛选）；`label_match` 为 `any`（默认）或 `all`。不继承父标签。有效空集是零样本，参数无效明确报错。
+- `label_ids` 为最多 50 个直接绑定标签 UUID（去重，空集不筛选）；`label_match` 为 `any`（默认）或 `all`。不继承父标签。有效空集是零样本，参数无效明确报错。
 - `filters` 回显实际筛选。`overall`、`weeks`（按 UTC 周一）、`difficulty_complexity`（按 D 与 C；未估时两者为 `null`）均含 `total`、`comparable`、`missing_estimate`、`missing_actual`、`missing_complexity`、`zero_baseline`。各档另有 `median_expected_minutes`、`median_actual_minutes`，取相同可比样本。各缺失计数独立，不保证互斥。
 - 仅在正基准、有可靠单项实绩的成对样本上返回 `expected_minutes`、`actual_minutes`、`actual_to_expected_ratio`、`mean_absolute_error_minutes`；无可比样本时这些指标为 `null`。单项实绩来自按序连续的完成日志，累计分析、执行及验收（含返工），排除等待。缺失单项时段不均摊、不当作零；有有效记录但同刻进出处理阶段可为真实零。
 - `backtest` 包含 `split_on`、`early_samples`、`late_samples`、`computable`、`minutes_per_point`、`product_mae_minutes`、`pert_mae_minutes`。任一批无合格样本，不返回试算数值。使用早批实际总分钟 ÷ 早批 D×C 总点数，只在同一晚批上比较两法。回测要求完整估值和可靠实绩，允许有效的零基准；日常可比样本仍要求正基准。末次估值不是历史初估；观测比率及回测均不自动成为个人系数或正式排期公式。

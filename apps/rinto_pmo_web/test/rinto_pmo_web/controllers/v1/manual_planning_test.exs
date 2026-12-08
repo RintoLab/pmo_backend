@@ -8,9 +8,8 @@ defmodule RintoPMOWeb.V1.ManualPlanningTest do
   @estimate %{"optimistic" => 15, "likely" => 30, "pessimistic" => 45}
 
   setup do
-    project = insert(:project)
-    requirement = insert(:requirement, project: project)
-    task = insert(:task, project: project, requirement: requirement)
+    requirement = insert(:requirement)
+    task = insert(:task, requirement: requirement)
 
     stub(TasksMock, :get_task!, &Tasks.get_task!/1)
     stub(TasksMock, :update_task, &Tasks.update_task/2)

@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus.KnowledgeCard do
   @moduledoc false
 
-  alias RintoPMO.EventBus.FactCardAction
+  alias RintoPMO.EventBus.{ApprovalRevision, FactCardAction}
   alias RintoPMO.Knowledge.{Facts, Labels}
 
   # Cap each excerpt so all three still fit alongside the card's controls,
@@ -10,6 +10,13 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
   @label_text_bytes 2_000
   @types RintoPMO.EventBus.knowledge_types()
   @candidate_events %{
+    {"habit.revision_proposed", "created"} => :habit_confirm,
+    {"habit.revision_proposed", "edited"} => :habit_confirm,
+    {"habit.revision_proposed", "corrected"} => :habit_confirm,
+    {"fact.revision_proposed", "created"} => :fact_confirm,
+    {"fact.revision_proposed", "corrected"} => :fact_confirm,
+    {"fact.revision_proposed", "edited"} => :fact_confirm,
+    # Old types are only recognized when validating historical card receipts.
     {"habit.created", "created"} => :habit_confirm,
     {"habit.updated", "edited"} => :habit_confirm,
     {"habit.updated", "corrected"} => :habit_confirm,
@@ -18,6 +25,26 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     {"skill.created", "created"} => :skill_confirm,
     {"skill.updated", "edited"} => :skill_confirm
   }
+
+  def render(%{type: type} = event, _delivery)
+      when type in ["fact.revision_decided", "habit.revision_decided"] do
+    case event.payload do
+      %{"revision_id" => revision_id, "change" => decision}
+      when is_binary(revision_id) and decision in ["confirmed", "rejected"] ->
+        with {:ok, kind, id, revision} <- ApprovalRevision.decision(event) do
+          {resource, version} = result_identity(kind, revision)
+
+          elements =
+            [text_block("#{resource} #{id}", "normal"), version] ++
+              preview("所审正文", revision.statement, "heading-2")
+
+          {:ok, v2_card(terminal_header(resource, decision), elements)}
+        end
+
+      _ ->
+        {:error, :invalid_decision}
+    end
+  end
 
   def render(
         %{
@@ -134,9 +161,17 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
     %{title: text("#{type} · #{status}"), template: "blue"}
   end
 
+  defp result_identity(:fact, revision),
+    do: {"事实", text_block("修订 #{revision.revision_id}", "notation")}
+
+  defp result_identity(:habit, revision), do: {"习惯", habit_revision_line(revision)}
+
+  defp habit_revision_line(revision),
+    do: text_block("代次 #{revision.content_seq} · 修订 #{revision.revision_id}", "notation")
+
   defp habit_preview(revision) do
     [
-      text_block("代次 #{revision.content_seq} · 修订 #{revision.revision_id}", "notation")
+      habit_revision_line(revision)
       | preview("偏好规则", revision.statement, "heading-2") ++
           preview("适用范围", revision.applies_to || "未指定", "normal")
     ]

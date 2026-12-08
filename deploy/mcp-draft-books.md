@@ -9,7 +9,7 @@ Connect to `/mcp` with a [scoped MCP credential](mcp-credentials.md). Each row h
 | Tool | Exact grant | Inputs and success result |
 | --- | --- | --- |
 | `draft_book-list` | `tool:workset_list` | Optional `q` matches title/description literally; `status` defaults to `open` (`completed` and `all` are also valid); separately, `archived` defaults to `false`. Returns `draft_books` with `id`, `title`, `description`, `status`, `archived_at` and `meta`. |
-| `draft_book-create` | `tool:workset_create` | Required `title`, optional `description`, `status` and `meta`. Defaults to open and not archived; no project is required. Returns a book summary. |
+| `draft_book-create` | `tool:workset_create` | Required `title`, optional `description`, `status` and `meta`. Defaults to open and not archived. Returns a book summary. |
 | `draft_book-update` | `tool:workset_update` | `draft_book_id` and the `title`, `description`, `status` and/or `meta` to change. Omitted fields are kept; `meta` is a whole JSON value replacement, and `null` clears it. Returns a book summary. |
 | `draft_book-archive` | `tool:workset_archive` | `draft_book_id`; returns `id` and `archived_at`. |
 | `draft_book-restore` | `tool:workset_restore` | `draft_book_id`; returns `id` and a cleared `archived_at`. |

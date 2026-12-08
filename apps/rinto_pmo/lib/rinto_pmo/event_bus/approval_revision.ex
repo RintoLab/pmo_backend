@@ -9,19 +9,14 @@ defmodule RintoPMO.EventBus.ApprovalRevision do
   def classify(%{source: "pmo", type: type, payload: %{"change" => change}}) do
     case {type, change} do
       {type, decision}
-      when type in ["fact.updated", "habit.updated"] and decision in ["confirmed", "rejected"] ->
+      when type in ["fact.revision_decided", "habit.revision_decided"] and
+             decision in ["confirmed", "rejected"] ->
         :decision
 
-      {"fact.created", "created"} ->
+      {"fact.revision_proposed", action} when action in ["created", "corrected", "edited"] ->
         {:candidate, :fact}
 
-      {"fact.updated", "corrected"} ->
-        {:candidate, :fact}
-
-      {"habit.created", "created"} ->
-        {:candidate, :habit}
-
-      {"habit.updated", change} when change in ["edited", "corrected"] ->
+      {"habit.revision_proposed", action} when action in ["created", "corrected", "edited"] ->
         {:candidate, :habit}
 
       _ ->
@@ -45,7 +40,7 @@ defmodule RintoPMO.EventBus.ApprovalRevision do
   end
 
   def decision(%{type: event_type, payload: payload}) do
-    type = if event_type == "fact.updated", do: :fact, else: :habit
+    type = if event_type == "fact.revision_decided", do: :fact, else: :habit
 
     with {:ok, id} <- uuid(payload["resource_id"]),
          {:ok, rid} <- revision_id(type, id, payload["revision_id"], sequence(payload)),

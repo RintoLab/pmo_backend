@@ -46,15 +46,13 @@ tags:
 - name: Worksets
   description: Purpose-driven collections of temporary documents for human and agent collaboration, with completion, direct Markdown editing and version history.
 - name: Reviews
-  description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No project ownership or automated execution.
+  description: Independent human-directed reviews with open/completed status, directly editable Markdown documents and version history. No automated execution.
 - name: Actors
   description: Global human participants and AI personas.
 - name: Multica Chat
   description: The configured member's workspace chat. The backend keeps the Multica credential private.
-- name: Projects
-  description: Projects and their archive lifecycle.
 - name: Requirements
-  description: Project-scoped development requirements.
+  description: Development requirements.
 - name: Documents
   description: Top-level, block-based documents and their immutable revision history.
 - name: Annotations
@@ -70,9 +68,7 @@ tags:
 - name: Schedule
   description: 'What each week holds and what did not fit. An iteration is a week
     and is stored nowhere -- it is computed from the tasks selected into it, so there
-    is nothing to open, close, or keep in step with the calendar. Deliberately not
-    scoped to a project: a week''s minutes are shared across every project, so a per-project
-    view filters these results rather than asking for a project''s own schedule.
+    is nothing to open, close, or keep in step with the calendar.
 
 '
 - name: Calendar
@@ -104,7 +100,7 @@ tags:
 
 '
 - name: Knowledge Library
-  description: Habits, published skill provenance and project facts.
+  description: Habits, published skill provenance and facts.
 paths:
   /references/target/{type}/{id}:
     get:
@@ -402,6 +398,13 @@ paths:
       tags: [Notifications]
       operationId: getNotificationEvents
       summary: Read predefined event keys and normalized sources
+      description: |
+        For each of Fact and Habit, the `pmo` catalog exposes
+        `*.revision_proposed` (change: created, corrected, edited) and
+        `*.revision_decided` (change: confirmed, rejected). A rule may select
+        either or both. `*.updated` covers metadata changes, and `*.created`
+        is no longer a selectable Fact/Habit type. Revision-level and
+        resource-level exploration types and Skill events remain unchanged.
       responses:
         '200':
           description: Read predefined event keys and normalized sources
@@ -1091,7 +1094,7 @@ paths:
         - "Worksets"
       operationId: "createWorkset"
       summary: "Create a workset collection"
-      description: "An independent human-directed workset with no project ownership. Starts open by default. No execution is started."
+      description: "An independent human-directed workset. Starts open by default. No execution is started."
       requestBody:
         required: true
         content:
@@ -1728,7 +1731,7 @@ paths:
         - "Reviews"
       operationId: "createReview"
       summary: "Create a review collection"
-      description: "An independent human-directed review with no project ownership. Starts open by default. No execution is started."
+      description: "An independent human-directed review. Starts open by default. No execution is started."
       requestBody:
         required: true
         content:
@@ -2440,100 +2443,11 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
-  /projects:
-    get:
-      tags: [Projects]
-      operationId: listProjects
-      summary: List active projects
-      responses:
-        "200":
-          description: Active project list
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectListResponse"
-    post:
-      tags: [Projects]
-      operationId: createProject
-      summary: Create a project
-      requestBody:
-        $ref: "#/components/requestBodies/ProjectCreate"
-      responses:
-        "201":
-          description: Project created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectResponse"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  /projects/{slug}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectSlug"
-    get:
-      tags: [Projects]
-      operationId: getProject
-      summary: Get an active or archived project
-      responses:
-        "200":
-          description: Project details
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    patch:
-      tags: [Projects]
-      operationId: updateProject
-      summary: Update project metadata
-      description: Neither status nor slug can be changed through this endpoint.
-      requestBody:
-        $ref: "#/components/requestBodies/ProjectUpdate"
-      responses:
-        "200":
-          description: Project updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    put:
-      tags: [Projects]
-      operationId: replaceProject
-      summary: Update project metadata
-      description: Alias of PATCH. Neither status nor slug can be changed through this endpoint.
-      requestBody:
-        $ref: "#/components/requestBodies/ProjectUpdate"
-      responses:
-        "200":
-          description: Project updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProjectResponse"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    delete:
-      tags: [Projects]
-      operationId: archiveProject
-      summary: Archive a project
-      description: Idempotently sets status to archived. The project is not physically deleted and cannot be restored.
-      responses:
-        "204":
-          description: Project archived
-        "404":
-          $ref: "#/components/responses/NotFound"
   /requirement-schedule:
     get:
       tags: [Requirements]
       operationId: listRequirementSchedule
-      summary: Read week capacity and requirement allocations across all projects
+      summary: Read week capacity and requirement allocations
       description: >-
         Returns whole weeks (Monday through Sunday) containing the inclusive dates,
         up to 52 weeks. Reads committed daily allocations, with current work-day
@@ -2590,7 +2504,7 @@ paths:
       summary: Atomically select new estimated leaves into the requirement plan
       description: >-
         Accepts a leaf or a parent. The selected requirement and its ancestors must
-        be open and unarchived in an active project. For a parent, only structural
+        be open and unarchived. For a parent, only structural
         leaves in its open subtree are eligible. Unestimated leaves are skipped as
         unestimated and remain in Backlog; already selected leaves are skipped as
         already_scheduled and keep their allocations. Closed/archived branches are
@@ -2679,13 +2593,12 @@ paths:
     get:
       tags: [Requirements]
       operationId: listRequirementOverview
-      summary: List requirements across projects
+      summary: List requirements
       description: >-
         Defaults to unarchived roots, newest first, with direct unarchived child
-        counts and a project summary on every row, including archived projects.
-        Lists omit document summaries. A parent_id selects direct children
-        without requiring the caller to supply the parent's project. Filters
-        combine before pagination and do not change child counts.
+        counts on every row. Lists omit document summaries. A parent_id selects
+        direct children. Filters combine before pagination and do not change
+        child counts.
       parameters:
         - name: sort
           in: query
@@ -2731,31 +2644,29 @@ paths:
           $ref: "#/components/responses/NotFound"
     post:
       tags: [Requirements]
-      operationId: createRequirementByScope
-      summary: Create a root by project slug or a child by parent ID
+      operationId: createRequirement
+      summary: Create a root or child requirement
       description: >-
-        Supply project_slug for a root or parent_id for a child, not both.
-        Children inherit their parent's project. The project must be active,
-        and the parent and its ancestors must be open and unarchived.
-        Missing or conflicting scope and malformed parent IDs return 400;
-        unknown projects or parents return 404. Closed or archived parents,
-        archived projects and invalid metadata return 422. The system always
-        starts at waiting_analysis; project_id, status and archived_at are not writable.
+        Supply title, and optionally parent_id for a child (omit or null for a root).
+        The parent and its ancestors must be open and unarchived.
+        Malformed parent IDs return 400; unknown parents return 404. Closed or
+        archived parents and invalid metadata return 422. The system always
+        starts at waiting_analysis; status and archived_at are not writable.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RequirementScopedCreateInput"
+              $ref: "#/components/schemas/RequirementCreateInput"
       responses:
         "201":
-          description: Created requirement with project and document summaries
+          description: Created requirement with document summaries
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RequirementResponse"
         "400":
-          description: Invalid creation scope
+          description: Invalid creation parameters
           content:
             application/json:
               schema:
@@ -2770,7 +2681,7 @@ paths:
     get:
       tags: [Requirements]
       operationId: listRequirementLabelCandidates
-      summary: List selectable K/V pairs across projects
+      summary: List selectable K/V pairs
       description: >-
         Includes only pairs bound to an unarchived requirement in the requested
         parent scope, independent of list filters and pagination. One item per
@@ -3090,7 +3001,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "409":
-          description: Archived requirement or project
+          description: Archived requirement
           content:
             application/json:
               schema:
@@ -3114,11 +3025,10 @@ paths:
       operationId: getRequirementById
       summary: Read a requirement by ID, including its document summaries
       description: >-
-        Includes project, description, hierarchy, lifecycle tracking, Multica issue references
-        and every directly associated unarchived document's summary. No project slug is
-        required. Document bodies, ancestors' documents and descendants' documents are not
-        included. Read a document through GET /documents/{id}. Archived requirements
-        remain readable.
+        Includes description, hierarchy, lifecycle tracking, Multica issue references
+        and every directly associated unarchived document's summary. Document bodies,
+        ancestors' documents and descendants' documents are not included. Read a
+        document through GET /documents/{id}. Archived requirements remain readable.
       responses:
         "200":
           description: Requirement detail
@@ -3141,8 +3051,8 @@ paths:
       operationId: updateRequirementById
       summary: Edit requirement metadata by ID
       description: >-
-        Updates only supplied metadata fields in an open, non-archived requirement of an active project.
-        Project and parent assignment are immutable. Status writes on this endpoint return 422;
+        Updates only supplied metadata fields in an open, non-archived requirement.
+        Parent assignment is immutable. Status writes on this endpoint return 422;
         use POST /requirements/{id}/transitions instead.
       requestBody:
         required: true
@@ -3169,184 +3079,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
-  /projects/{slug}/requirements:
-    parameters:
-      - $ref: "#/components/parameters/ProjectSlug"
-    get:
-      tags: [Requirements]
-      operationId: listRequirements
-      summary: List unarchived requirements in a project
-      description: >-
-        Newest first by default; supports updated and priority sorting.
-        Defaults to roots only. Archived projects remain readable. Filters
-        combine before pagination and do not change child counts.
-      parameters:
-        - name: sort
-          in: query
-          description: Created or updated newest first, or priority highest first (1 before 5). Ties use creation time descending, then ID descending.
-          schema:
-            type: string
-            enum: [created, updated, priority]
-            default: created
-        - name: parent_id
-          in: query
-          description: Omit or use none for roots; use a requirement UUID for direct children, or all for every level. Unknown or cross-project parents return 404.
-          schema:
-            oneOf:
-              - type: string
-                format: uuid
-              - type: string
-                enum: [none, all]
-        - $ref: "#/components/parameters/RequirementFilterName"
-        - $ref: "#/components/parameters/RequirementFilterPriority"
-        - $ref: "#/components/parameters/RequirementFilterStatus"
-        - $ref: "#/components/parameters/RequirementFilterLabels"
-        - $ref: "#/components/parameters/RequirementFilterLabelMatch"
-        - $ref: "#/components/parameters/RequirementFilterLimit"
-        - $ref: "#/components/parameters/RequirementFilterOffset"
-        - $ref: "#/components/parameters/RequirementScheduledFrom"
-        - $ref: "#/components/parameters/RequirementScheduledTo"
-      responses:
-        "400":
-          description: Invalid filter, sort or pagination
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-        "200":
-          description: Requirement list
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RequirementListResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    post:
-      tags: [Requirements]
-      operationId: createRequirement
-      summary: Create a requirement in waiting_analysis
-      description: >-
-        The project comes from the path and must be active. Status always starts as waiting_analysis. Supplying
-        project_id, status or archived_at in the body returns 422. An optional
-        parent_id creates a child under an open, unarchived requirement with open ancestry
-        in the same project. Unknown, closed or cross-project parents return 422.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RequirementCreateInput"
-      responses:
-        "201":
-          description: Created requirement
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RequirementResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  /projects/{slug}/requirements/label-candidates:
-    get:
-      tags: [Requirements]
-      operationId: listProjectRequirementLabelCandidates
-      summary: List selectable K/V pairs in the given project
-      description: >-
-        Includes only pairs bound to an unarchived requirement in the requested
-        parent scope, independent of list filters and pagination. One item per
-        pair in key/value order. Read-only.
-      parameters:
-        - $ref: "#/components/parameters/ProjectSlug"
-        - $ref: "#/components/parameters/RequirementCandidateParent"
-      responses:
-        "200": {$ref: "#/components/responses/RequirementLabelList"}
-        "400": {$ref: "#/components/responses/InvalidRequirementLabelRequest"}
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-  /projects/{slug}/requirements/{id}:
-    parameters:
-      - $ref: "#/components/parameters/ProjectSlug"
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-        description: Requirement UUIDv7. A requirement in another project returns 404.
-    get:
-      tags: [Requirements]
-      operationId: getRequirement
-      summary: Read a requirement, including archived history
-      responses:
-        "200":
-          description: Requirement
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RequirementResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    patch:
-      tags: [Requirements]
-      operationId: updateRequirement
-      summary: Edit requirement metadata
-      description: >-
-        Updates only supplied metadata fields in a non-archived requirement of an active project.
-        Project and parent assignment are immutable. Status writes on this endpoint return 422;
-        use POST /requirements/{id}/transitions instead.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RequirementUpdateInput"
-      responses:
-        "200":
-          description: Updated requirement
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RequirementResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    put:
-      tags: [Requirements]
-      operationId: replaceRequirementMetadata
-      summary: Edit requirement metadata
-      description: >-
-        Updates only supplied metadata fields in a non-archived requirement of an active project.
-        Project and parent assignment are immutable. Status writes on this endpoint return 422;
-        use POST /requirements/{id}/transitions instead.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RequirementUpdateInput"
-      responses:
-        "200":
-          description: Updated requirement
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RequirementResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
     delete:
       tags: [Requirements]
       operationId: archiveRequirement
@@ -3365,82 +3097,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
-  "/projects/{slug}/tasks":
-    parameters:
-    - "$ref": "#/components/parameters/ProjectSlug"
-    get:
-      tags:
-      - Tasks
-      operationId: listTasks
-      summary: List a project's tasks
-      description: List executable tasks oldest first by default. Supports status, owner,
-        document, live, overdue, priority, scheduled and sort filters. kind
-        and parent_id filters are rejected with 400.
-      parameters:
-      - "$ref": "#/components/parameters/TaskStatusFilter"
-      - "$ref": "#/components/parameters/TaskAssigneeFilter"
-      - "$ref": "#/components/parameters/TaskDocumentFilter"
-      - "$ref": "#/components/parameters/TaskLiveFilter"
-      - "$ref": "#/components/parameters/TaskOverdueFilter"
-      - "$ref": "#/components/parameters/TaskPriorityFilter"
-      - "$ref": "#/components/parameters/TaskScheduledFilter"
-      - "$ref": "#/components/parameters/TaskSortFilter"
-      responses:
-        '200':
-          description: Task list
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/TaskListResponse"
-        '400':
-          "$ref": "#/components/responses/BadRequest"
-        '404':
-          "$ref": "#/components/responses/NotFound"
-    post:
-      tags:
-      - Tasks
-      operationId: createTask
-      summary: File a task under a project
-      description: Create an open executable task in an open leaf requirement
-        belonging to this project. kind and parent_id are rejected with 422.
-      requestBody:
-        "$ref": "#/components/requestBodies/TaskCreate"
-      responses:
-        '201':
-          description: Task created
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/TaskResponse"
-        '404':
-          "$ref": "#/components/responses/NotFound"
-        '409':
-          description: Task dependencies conflict with the requested change.
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/APIError"
-        '422':
-          "$ref": "#/components/responses/TaskInvalidInput"
-  "/projects/{slug}/tasks/stats":
-    parameters:
-    - "$ref": "#/components/parameters/ProjectSlug"
-    get:
-      tags:
-      - Tasks
-      operationId: getTaskStats
-      summary: Count a project's work by status and by assignee
-      description: Counts tasks by status and assignee, with total and remaining estimates
-        and missing measurement counts.
-      responses:
-        '200':
-          description: Task counts and estimate totals
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/TaskStatsResponse"
-        '404':
-          "$ref": "#/components/responses/NotFound"
   /documents/library:
     get:
       tags: [Documents]
@@ -3448,7 +3104,7 @@ paths:
       summary: Filter, sort and page the independent document library
       description: >-
         Uses the existing owner-only Web API. Includes only non-archived independent
-        documents. Project and requirement scope parameters do not change this view.
+        documents. Requirement scope parameters do not change this view.
         All supplied filters intersect. Selected labels match direct bindings only.
         Pins are always first, even with ascending sorts. Sorts use the latest
         revision timestamp or case-insensitive title, then document ID ascending.
@@ -3563,23 +3219,13 @@ paths:
           description: Filter document purpose.
           schema:
             $ref: "#/components/schemas/DocumentKind"
-        - name: project_id
-          in: query
-          required: false
-          description: Filter by project UUIDv7 id. Use `none` for unassigned documents; omit for all projects within the selected requirement scope.
-          schema:
-            oneOf:
-              - type: string
-                format: uuid
-              - type: string
-                enum: [none]
         - name: status
           in: query
           required: false
           description: >-
             Filter by how far along the document is. Omit to list every state --
             every document is created `draft`, so filtering those out by default
-            would hide nearly the whole corpus. Combines with `project_id`.
+            would hide nearly the whole corpus.
           schema:
             type: string
             enum: [draft, formal, applied]
@@ -3591,7 +3237,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/DocumentListResponse"
         "400":
-          description: Invalid project, status, kind or requirement filter
+          description: Invalid status, kind or requirement filter
           content:
             application/json:
               schema:
@@ -3772,14 +3418,7 @@ paths:
             proposal is reached through the document it is proposed against.
           schema:
             type: string
-            enum: [block, document, annotation, task, project]
-        - name: project_id
-          in: query
-          required: false
-          description: Narrow to one project. Scope filters before distance does.
-          schema:
-            type: string
-            format: uuid
+            enum: [block, document, annotation, task]
         - name: include_archived
           in: query
           required: false
@@ -4124,8 +3763,8 @@ paths:
       summary: Change document purpose or requirement ownership
       description: >-
         Changes metadata without creating a revision or changing references or annotations.
-        Documents must be unarchived. Requirement ownership must remain in the same
-        project. Kind does not change adoption status. Omitted fields are preserved.
+        Documents must be unarchived. Kind does not change adoption status. Omitted fields
+        are preserved.
       requestBody:
         required: true
         content:
@@ -4222,69 +3861,6 @@ paths:
                 $ref: "#/components/schemas/DocumentResponse"
         "404":
           $ref: "#/components/responses/NotFound"
-  /documents/{document_id}/refile:
-    parameters:
-      - $ref: "#/components/parameters/DocumentId"
-    post:
-      tags: [Documents]
-      operationId: refileDocument
-      summary: Move a document to another project
-      description: >
-        Corrects which project a document is filed under. What it is for is a
-        document that landed in the wrong place and is fixed shortly after --
-        for example one created in the default project. Like `formalize`, this
-        is a person's action.
-
-
-        **Meant for documents just written.** Independent documents are
-        accepted, `applied` ones included, but tasks filed from a
-        breakdown took a copy of the project id at the moment they were filed
-        and do not follow the document -- there is no way to move them
-        afterwards. Moving a document something else has already acted on
-        leaves the two disagreeing, silently.
-
-
-        A document linked to a requirement cannot move to another project.
-        Detach it through the metadata endpoint first; mismatched ownership
-        is rejected with `422`.
-
-
-        Nothing else has to be brought back into line. No copy of the project
-        id is kept anywhere: search and every listing filter by joining the
-        document row, so one write puts everything downstream in the right
-        project at once.
-
-
-        `project_id` is required and must name a project that exists. A body
-        without one is `400` and an unknown project is `422`; neither is
-        defaulted to anything. There is no way to file a document under nothing
-        -- a document filed nowhere is one nothing lists, which is why creation
-        reaches for the default project in the first place.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [project_id]
-              properties:
-                project_id:
-                  type: string
-                  format: uuid
-                  description: The project to file this document under.
-      responses:
-        "200":
-          description: Document with its latest revision and blocks, now in the new project
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DocumentResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
   /documents/{document_id}/tasks/sync:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -4294,9 +3870,9 @@ paths:
       summary: Synchronize structured tasks from an adopted task document
       description: >-
         Requires an unarchived kind=task, status=formal document owned by an open
-        leaf requirement in an active project. The request supplies the exact
-        revision read and structured tasks; Markdown is not parsed. Project and
-        requirement are inherited from the document. Stable keys are scoped to
+        leaf requirement. The request supplies the exact
+        revision read and structured tasks; Markdown is not parsed. Requirement
+        ownership is inherited from the document. Stable keys are scoped to
         this document and must not be renumbered. New keys create work tasks;
         unchanged keys reuse task IDs. Changed title and description
         update open work only when they do not conflict with manual edits.
@@ -4336,7 +3912,7 @@ paths:
       - Documents
       - Tasks
       operationId: fileDocumentBreakdown
-      summary: File an adopted task document as the project's work breakdown
+      summary: File an adopted task document as executable tasks
       description: File a formal task document as executable tasks and mark it applied
         atomically. A section with child headings contributes those tasks; a section
         without children contributes one task. No container tasks are created. Task
@@ -5030,10 +4606,10 @@ paths:
       tags:
       - Tasks
       operationId: listAllTasks
-      summary: List every project's tasks as one pool
-      description: List executable tasks across projects, with the same filters as the
-        project task list. Use assignee_id=none&live=true&sort=plan for the claimable
-        pool, or live=true&scheduled=false for backlog. kind and parent_id are rejected
+      summary: List executable tasks
+      description: List executable tasks oldest first by default. Use
+        assignee_id=none&live=true&sort=plan for the claimable pool, or
+        live=true&scheduled=false for backlog. kind and parent_id are rejected
         with 400.
       parameters:
       - "$ref": "#/components/parameters/TaskStatusFilter"
@@ -5053,6 +4629,49 @@ paths:
                 "$ref": "#/components/schemas/TaskListResponse"
         '400':
           "$ref": "#/components/responses/BadRequest"
+    post:
+      tags:
+      - Tasks
+      operationId: createTask
+      summary: Create a task
+      description: Create an open executable task in an open leaf requirement.
+        kind and parent_id are rejected with 422.
+      requestBody:
+        "$ref": "#/components/requestBodies/TaskCreate"
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TaskResponse"
+        '404':
+          "$ref": "#/components/responses/NotFound"
+        '409':
+          description: Task dependencies conflict with the requested change.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        '422':
+          "$ref": "#/components/responses/TaskInvalidInput"
+  "/tasks/stats":
+    get:
+      tags:
+      - Tasks
+      operationId: getTaskStats
+      summary: Count work by status and by assignee
+      description: Counts tasks by status and assignee, with total and remaining estimates
+        and missing measurement counts.
+      responses:
+        '200':
+          description: Task counts and estimate totals
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/TaskStatsResponse"
+        '404':
+          "$ref": "#/components/responses/NotFound"
   "/tasks/schema":
     get:
       tags:
@@ -5077,10 +4696,7 @@ paths:
       - Tasks
       operationId: getTask
       summary: Get a task
-      description: 'Not nested under its project: a task id is enough to name one, and
-        an agent that pulled a task out of the pool holds the id, not the slug.
-
-  '
+      description: Get a task by ID.
       responses:
         '200':
           description: Task details
@@ -5283,8 +4899,8 @@ paths:
       - Tasks
       operationId: addTaskDependency
       summary: Record that this task cannot start until another is done
-      description: Add a dependency on another task, including across projects. Rejects
-        cycles with dependency_cycle and invalid scheduling with dependency_out_of_order.
+      description: Add a dependency on another task. Rejects cycles with
+        dependency_cycle and invalid scheduling with dependency_out_of_order.
         Missing tasks return task_not_found.
       requestBody:
         required: true
@@ -5373,9 +4989,7 @@ paths:
         A task is a candidate when `planned_start_on` falls in that week or
         earlier, it is `work`, still live, and carries an estimate. Nothing is
         filtered by assignee: there is one capacity pool, and `assignee_id`
-        records who is handling a task, not whose hours it spends. Nothing is
-        filtered by project either -- a per-project view filters these results,
-        because packing one project alone would hand it the whole week.
+        records who is handling a task, not whose hours it spends.
       parameters:
         - name: from
           in: query
@@ -5437,11 +5051,6 @@ paths:
         Ordered by `started_on`, oldest first, and flat rather than grouped by
         week: a task's work often spans weeks, and filing it under one of them
         would make a client reassemble the bar.
-
-
-        Unlike `/schedule`, this one *can* be scoped to a project. That refusal
-        is about arithmetic -- packing one project alone would hand it the
-        whole week -- and nothing about the past is computed that way.
       parameters:
         - name: from
           in: query
@@ -5457,13 +5066,6 @@ paths:
             type: string
             format: date
           description: Last day of the window. Defaults to today.
-        - name: project_id
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-          description: Only this project's work.
       responses:
         "200":
           description: One entry per task worked in the window, oldest start first
@@ -5490,25 +5092,9 @@ paths:
         already has.
 
 
-        With `project_id`, every edge with **either** end in that project, not
-        only the ones with both -- dependencies are not scoped to a project,
-        and an edge reaching outside is a real constraint on the work being
-        drawn. Hiding it would present the chart as unconstrained while the
-        task waits on something. A client that does not recognise one of the
-        ids can say so, which is the honest rendering.
-
-
         Every edge is here, including ones whose prerequisite is already `done`
         or `cancelled`: the edge is still a true statement about the work, and
         the client can see from the task's own status that it holds nothing up.
-      parameters:
-        - name: project_id
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-          description: Only edges with at least one end in this project.
       responses:
         "200":
           description: Edges, oldest first
@@ -5579,13 +5165,6 @@ paths:
             type: string
             format: date
           description: End of the window. Defaults to today.
-        - name: project_id
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uuid
-          description: Only this project's finished work.
       responses:
         "200":
           description: Finished work by week, and by story point
@@ -5972,7 +5551,7 @@ paths:
               allOf:
                 - $ref: "#/components/schemas/PublishWebhookRuleInput"
                 - type: object
-                  required: [name, scope, destination_url]
+                  required: [name, destination_url]
       responses:
         "201":
           $ref: "#/components/responses/PublishWebhookRule"
@@ -6118,18 +5697,6 @@ components:
         the query string, would end up in access logs and in the shell history
         of anyone who copied the URL.
   requestBodies:
-    ProjectCreate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ProjectCreateInput"
-    ProjectUpdate:
-      required: true
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ProjectUpdateInput"
     TaskCreate:
       required: true
       content:
@@ -6214,9 +5781,7 @@ components:
       in: "query"
       required: false
       schema: {"type": "boolean"}
-    # The task filters are shared by `GET /tasks` and
-    # `GET /projects/{project_slug}/tasks`: the two lists differ only in what
-    # they read, and a filter that existed on one of them would be a trap.
+    # The task query filters for `GET /tasks`.
     TaskStatusFilter:
       name: status
       in: query
@@ -6376,14 +5941,6 @@ components:
       in: path
       required: true
       schema: {type: string, format: uuid}
-    ProjectSlug:
-      name: slug
-      in: path
-      required: true
-      description: Unique project slug.
-      schema:
-        type: string
-        pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
     DocumentId:
       name: document_id
       in: path
@@ -6696,14 +6253,6 @@ components:
       properties:
         name: {type: string, minLength: 1, maxLength: 120}
         enabled: {type: boolean, default: false}
-        scope:
-          type: string
-          enum: [all, project]
-        project_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: Required for project scope. Send null when switching from project scope to all.
         destination_url:
           type: string
           format: uri
@@ -6712,13 +6261,11 @@ components:
           description: The HTTP(S) address. Rule responses expose only its host.
     PublishWebhookRule:
       type: object
-      required: [id, name, enabled, scope, project_id, destination_host, inserted_at, updated_at]
+      required: [id, name, enabled, destination_host, inserted_at, updated_at]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
         enabled: {type: boolean}
-        scope: {type: string, enum: [all, project]}
-        project_id: {type: string, format: uuid, nullable: true}
         destination_host: {type: string}
         inserted_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
@@ -6727,7 +6274,7 @@ components:
       enum: [queued, sending, succeeded, failed]
     PublishWebhookDelivery:
       type: object
-      required: [id, rule_id, rule_name, event_id, test, project_id, document_id, revision_id, status, attempt_count, inserted_at, finished_at]
+      required: [id, rule_id, rule_name, event_id, test, document_id, revision_id, status, attempt_count, inserted_at, finished_at]
       properties:
         id: {type: string, format: uuid}
         rule_id: {type: string, format: uuid}
@@ -6736,7 +6283,6 @@ components:
           description: Rule name at enqueue time
         event_id: {type: string, format: uuid}
         test: {type: boolean}
-        project_id: {type: string, format: uuid, nullable: true}
         document_id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
         status:
@@ -6795,14 +6341,13 @@ components:
         Receivers can filter on test=false and deduplicate by Idempotency-Key.
         Only real publications carry resource links. They identify the document,
         while revision_id still identifies the version published by this event.
-      required: [schema_version, event, event_id, occurred_at, test, project_id, document_id, revision_id, accepted_proposal_ids]
+      required: [schema_version, event, event_id, occurred_at, test, document_id, revision_id, accepted_proposal_ids]
       properties:
         schema_version: {type: integer, enum: [1]}
         event: {type: string, enum: [document.published]}
         event_id: {type: string, format: uuid}
         occurred_at: {type: string, format: date-time}
         test: {type: boolean}
-        project_id: {type: string, format: uuid, nullable: true}
         document_id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
         uri: {type: string, description: Canonical internal document URI}
@@ -8078,7 +7623,6 @@ components:
               annotation,
               task,
               requirement,
-              project,
               attachment,
               proposal,
               null,
@@ -8124,7 +7668,7 @@ components:
         resource_type:
           type: string
           nullable: true
-          enum: [document, block, annotation, task, requirement, project, attachment, proposal, null]
+          enum: [document, block, annotation, task, requirement, attachment, proposal, null]
         label:
           type: string
         icon:
@@ -8325,7 +7869,7 @@ components:
       properties:
         week: {type: string, format: date, description: Monday of this week.}
         capacity: {type: integer, minimum: 0, description: Available minutes after leave.}
-        allocated: {type: integer, minimum: 0, description: Allocated minutes across all projects.}
+        allocated: {type: integer, minimum: 0, description: Allocated minutes.}
         conflict_minutes: {type: integer, minimum: 0, description: Sum of overbooked minutes on individual days.}
         calendar_known: {type: boolean, description: Whether holiday data was imported for every day.}
         days:
@@ -8511,7 +8055,7 @@ components:
       additionalProperties: false
     Requirement:
       type: object
-      required: [id, project_id, parent_id, child_count, priority, workload, title, description, status, status_sequence, tracking, stage, archived_at, planned_start_on, inserted_at, updated_at]
+      required: [id, parent_id, child_count, priority, workload, title, description, status, status_sequence, tracking, stage, archived_at, planned_start_on, inserted_at, updated_at]
       properties:
         workload:
           $ref: "#/components/schemas/RequirementWorkload"
@@ -8523,26 +8067,6 @@ components:
         id:
           type: string
           format: uuid
-        project_id:
-          type: string
-          format: uuid
-        project:
-          type: object
-          readOnly: true
-          description: Included in global lists and all requirement detail or create/update responses, including archived projects. Omitted from project-scoped lists.
-          required: [id, slug, name, status]
-          properties:
-            id:
-              type: string
-              format: uuid
-            slug:
-              type: string
-            name:
-              type: string
-            status:
-              type: string
-              enum: [active, archived]
-          additionalProperties: false
         documents:
           type: array
           readOnly: true
@@ -8575,7 +8099,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Parent in the same project, or null for a root. Immutable after creation.
+          description: Parent requirement ID, or null for a root. Immutable after creation.
         planned_start_on:
           type: string
           format: date
@@ -8630,47 +8154,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Requirement"
         - type: object
-          required: [project, documents, multica_issues]
-    RequirementScopedCreateInput:
-      type: object
-      required: [title]
-      properties:
-        priority:
-          type: integer
-          enum: [1, 2, 3, 4, 5]
-          default: 3
-          description: 1 highest, 3 normal. All tasks inherit their requirement's current priority.
-        project_slug:
-          type: string
-          minLength: 1
-          description: Required for a root; omit when supplying parent_id.
-        parent_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: For a child, its project is inherited from this open parent. Omit project_slug. Null means a root.
-        title:
-          type: string
-          minLength: 1
-          maxLength: 255
-        description:
-          type: string
-          default: ""
-      oneOf:
-        - required: [project_slug]
-          properties:
-            parent_id:
-              nullable: true
-              enum: [null]
-        - required: [parent_id]
-          properties:
-            parent_id:
-              type: string
-              format: uuid
-              nullable: false
-          not:
-            required: [project_slug]
-      additionalProperties: false
+          required: [documents, multica_issues]
     RequirementCreateInput:
       type: object
       required: [title]
@@ -8684,7 +8168,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Omit or null for a root. A child must name an open parent with open ancestry in the same project. Legacy tasks do not prevent splitting.
+          description: Omit or null for a root. A child must name an open parent with open ancestry. Legacy tasks do not prevent splitting.
         title:
           type: string
           minLength: 1
@@ -8725,107 +8209,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Requirement"
-      additionalProperties: false
-    ProjectStatus:
-      type: string
-      enum: [active, archived]
-    ProjectSummary:
-      type: object
-      required: [id, name, slug, description, status]
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: UUIDv7 identifier.
-        name:
-          type: string
-        slug:
-          type: string
-          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-        description:
-          type: string
-        status:
-          $ref: "#/components/schemas/ProjectStatus"
-        inserted_at:
-          type: string
-          format: date-time
-          nullable: true
-        updated_at:
-          type: string
-          format: date-time
-          nullable: true
-      additionalProperties: false
-    Project:
-      type: object
-      required: [id, name, slug, description, status]
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: UUIDv7 identifier.
-        name:
-          type: string
-        slug:
-          type: string
-          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-        description:
-          type: string
-        status:
-          $ref: "#/components/schemas/ProjectStatus"
-        inserted_at:
-          type: string
-          format: date-time
-          nullable: true
-        updated_at:
-          type: string
-          format: date-time
-          nullable: true
-      additionalProperties: false
-    ProjectCreateInput:
-      type: object
-      required: [name, slug, description]
-      properties:
-        name:
-          type: string
-        slug:
-          type: string
-          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-        description:
-          type: string
-      additionalProperties: false
-    ProjectUpdateInput:
-      type: object
-      description: >-
-        Project status is not writable. Use DELETE to archive.
-
-
-        Neither is `slug`, which is fixed when the project is created: document
-        and task bodies address a project as `rinto://project/{slug}`, carrying
-        the slug as written, so a rename would break every reference already
-        written and nothing could repair them. Sending the slug the project
-        already has is accepted and does nothing; sending a different one is a
-        422 rather than a silently ignored field.
-      properties:
-        name:
-          type: string
-        description:
-          type: string
-      additionalProperties: false
-    ProjectResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/Project"
-      additionalProperties: false
-    ProjectListResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/ProjectSummary"
       additionalProperties: false
     InsertAfterBlockOperation:
       type: object
@@ -8922,7 +8305,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Attach to an unarchived requirement in the same project; null detaches. Omission preserves ownership.
+          description: Attach to an unarchived requirement; null detaches. Omission preserves ownership.
       additionalProperties: false
     DocumentCreateInput:
       type: object
@@ -8934,23 +8317,7 @@ components:
           type: string
           format: uuid
           nullable: true
-        project_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: >
-            Optional. Omitting it, or sending null, files the document in the
-            project reserved as the default (slug `personal`) rather than
-            leaving it belonging to nothing -- most notes are not written with
-            a project in mind, and a document filed nowhere is one nothing
-            lists. With requirement_id, the project is derived from that requirement;
-            an explicitly supplied project must match. An unknown or archived
-            requirement is rejected. Kind defaults to general.
-
-
-            `422 default_project_missing` when that project does not exist,
-            which means the reserved slug has been renamed or
-            `mix rinto.actors.setup_human` was never run.
+          description: Optional. Attaches the document to an unarchived requirement. Kind defaults to general.
         title:
           type: string
           minLength: 1
@@ -9149,7 +8516,7 @@ components:
           nullable: true
           description: >
             The addressed type, or `null` when the URI did not parse. One of
-            `project`, `document`, `block`, `annotation`, `proposal`, `task`, `requirement`, `draft_book`,
+            `document`, `block`, `annotation`, `proposal`, `task`, `requirement`, `draft_book`,
             `attachment` -- or a type this build does not know,
             which is reported rather than refused.
           example: task
@@ -9201,10 +8568,6 @@ components:
           type: string
           nullable: true
           description: The title of that document.
-        project_slug:
-          type: string
-          nullable: true
-          description: Legacy response field; not used for requirement detail navigation.
         archived:
           type: boolean
           description: >
@@ -9313,7 +8676,7 @@ components:
       additionalProperties: false
     DocumentSummary:
       type: object
-      required: [id, project_id, kind, requirement_id, archived_at, status, pin, latest_revision, inserted_at, updated_at]
+      required: [id, kind, requirement_id, archived_at, status, pin, latest_revision, inserted_at, updated_at]
       properties:
         kind:
           $ref: "#/components/schemas/DocumentKind"
@@ -9324,10 +8687,6 @@ components:
         id:
           type: string
           format: uuid
-        project_id:
-          type: string
-          format: uuid
-          nullable: true
         archived_at:
           type: string
           format: date-time
@@ -9362,7 +8721,7 @@ components:
       additionalProperties: false
     Document:
       type: object
-      required: [id, project_id, kind, requirement_id, archived_at, status, pin, latest_revision, inserted_at, updated_at]
+      required: [id, kind, requirement_id, archived_at, status, pin, latest_revision, inserted_at, updated_at]
       properties:
         kind:
           $ref: "#/components/schemas/DocumentKind"
@@ -9373,10 +8732,6 @@ components:
         id:
           type: string
           format: uuid
-        project_id:
-          type: string
-          format: uuid
-          nullable: true
         archived_at:
           type: string
           format: date-time
@@ -9454,7 +8809,6 @@ components:
       type: object
       required:
       - id
-      - project_id
       - requirement_id
       - title
       - status
@@ -9463,14 +8817,11 @@ components:
         requirement_id:
           type: string
           format: uuid
-          description: An open leaf requirement in this project. Immutable after creation.
+          description: An open leaf requirement. Immutable after creation.
         id:
           type: string
           format: uuid
           description: UUIDv7 identifier.
-        project_id:
-          type: string
-          format: uuid
         document_id:
           type: string
           format: uuid
@@ -9647,7 +8998,7 @@ components:
         requirement_id:
           type: string
           format: uuid
-          description: An open leaf requirement in this project. Immutable after creation.
+          description: An open leaf requirement. Immutable after creation.
         title:
           type: string
           minLength: 1
@@ -10364,8 +9715,8 @@ components:
             - $ref: "#/components/schemas/TaskEstimate"
           nullable: true
           description: >
-            What the project was ever thought to be worth. Null when nothing
-            was estimated -- zero would say the project is free.
+            What the work was ever thought to be worth. Null when nothing
+            was estimated -- zero would say the work is free.
         remaining:
           allOf:
             - $ref: "#/components/schemas/TaskEstimate"
@@ -10393,7 +9744,7 @@ components:
           nullable: true
           description: >
             Sum of recorded `actual_minutes` on work items. Null when nothing
-            has been measured -- zero would say the project took no time.
+            has been measured -- zero would say the work took no time.
         unmeasured_tasks:
           type: integer
           minimum: 0
@@ -10440,7 +9791,7 @@ components:
           properties:
             create:
               type: object
-              description: The shape of `POST /projects/{project_slug}/tasks`.
+              description: The shape of `POST /tasks`.
             update:
               type: object
               description: The shape of `PATCH /tasks/{id}`.
@@ -11058,7 +10409,6 @@ components:
       - duplicate_document
       - invalid_block_op
       - invalid_markdown
-      - default_project_missing
       - invalid_estimate
       - invalid_difficulty
       - invalid_actual

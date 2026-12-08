@@ -109,28 +109,26 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     assert {_, 3} = page(conn, %{kind: "task"})
   end
 
-  test "pin and unpin update the matching set, not just the order; project ownership is preserved",
+  test "pin and unpin update the matching set, not just the order",
        %{conn: conn} do
     rev = fixture("Library document", 1)
     id = rev.document_id
-    project_id = rev.document.project_id
-    other_project = insert(:project)
-    assert page(conn, %{pin: "false", project: other_project.id}) == {[id], 1}
+    assert page(conn, %{pin: "false"}) == {[id], 1}
     assert page(conn, %{pin: "true"}) == {[], 0}
 
-    assert %{"data" => %{"pin" => true, "project_id" => ^project_id}} =
+    assert %{"data" => %{"pin" => true}} =
              conn |> post(~p"/api/v1/documents/#{id}/pin") |> json_response(200)
 
     assert page(conn, %{pin: "false"}) == {[], 0}
     assert page(conn, %{pin: "true"}) == {[id], 1}
 
-    assert %{"data" => %{"pin" => false, "project_id" => ^project_id}} =
+    assert %{"data" => %{"pin" => false}} =
              conn |> post(~p"/api/v1/documents/#{id}/unpin") |> json_response(200)
 
     assert page(conn, %{pin: "false"}) == {[id], 1}
   end
 
-  test "candidates use only active independent bindings and allow no project or requirement override",
+  test "candidates use only active independent bindings and allow no requirement override",
        %{conn: conn} do
     api = label("API")
     ui = label("UI")
@@ -154,7 +152,6 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
 
     params = %{
       requirement_id: "all",
-      project_id: archived.document.project_id,
       name: "no match",
       limit: 1
     }
@@ -164,7 +161,7 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     for label <- [archived_only, requirement_only, requirement_label, unused],
         do: assert(page(conn, %{label_ids: label.id, requirement_id: "all"}) == {[], 0})
 
-    assert {ids, 2} = page(conn, %{requirement_id: requirement.id, project_id: params.project_id})
+    assert {ids, 2} = page(conn, %{requirement_id: requirement.id})
     assert Enum.sort(ids) == Enum.sort([api_doc.document_id, ui_doc.document_id])
 
     for id <- [archived.document_id, artifact.document_id, UUIDv7.generate()] do
@@ -255,7 +252,7 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
   end
 
   defp move_to_requirement(document) do
-    requirement = insert(:requirement, project: document.project)
+    requirement = insert(:requirement)
     document |> Ecto.Changeset.change(requirement_id: requirement.id) |> Repo.update!()
     requirement
   end

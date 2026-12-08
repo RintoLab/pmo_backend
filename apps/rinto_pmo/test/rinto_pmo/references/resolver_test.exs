@@ -32,8 +32,7 @@ defmodule RintoPMO.References.ResolverTest do
                subtitle: "open",
                excerpt: "收集证据与验证方案",
                archived: false,
-               document_id: nil,
-               project_slug: nil
+               document_id: nil
              } = resolve_one(target)
 
       assert :ok = Resolver.validate("见 [工作集](#{target})")
@@ -63,11 +62,9 @@ defmodule RintoPMO.References.ResolverTest do
     end
 
     test "resolves requirements by their own identity and archived state" do
-      project = insert(:project, name: "产品", slug: "product")
-      requirement = insert(:requirement, project: project, title: "登录", description: "支持短信登录")
-      archived = insert(:requirement, project: project, archived_at: DateTime.utc_now())
-      archived_project = insert(:project, status: :archived)
-      inherited = insert(:requirement, project: archived_project)
+      requirement = insert(:requirement, title: "登录", description: "支持短信登录")
+      archived = insert(:requirement, archived_at: DateTime.utc_now())
+
       target = uri("requirement", requirement.id)
 
       assert %{
@@ -75,17 +72,16 @@ defmodule RintoPMO.References.ResolverTest do
                type: "requirement",
                title: "登录",
                subtitle: "waiting_analysis",
-               project_slug: nil,
                excerpt: "支持短信登录",
                archived: false
              } = resolve_one(target)
 
       assert %{state: :ok, archived: true} = resolve_one(uri("requirement", archived.id))
-      assert %{state: :ok, archived: false} = resolve_one(uri("requirement", inherited.id))
+
       assert :ok = Resolver.validate("见 [需求](#{target})")
 
       missing = uri("requirement", UUIDv7.generate())
-      assert %{state: :broken, project_slug: nil} = resolve_one(missing)
+      assert %{state: :broken} = resolve_one(missing)
       assert {:error, [^missing]} = Resolver.validate("见 [需求](#{missing})")
       assert %{state: :invalid} = resolve_one("rinto://requirement/not-a-uuid")
     end
@@ -118,13 +114,8 @@ defmodule RintoPMO.References.ResolverTest do
   end
 
   describe "resolve/1 per type" do
-    test "project is addressed by slug" do
-      project = insert(:project, name: "基础设施", slug: "infra", description: "机器与部署")
-
-      assert %{state: :ok, title: "基础设施", excerpt: "机器与部署"} =
-               resolve_one(uri("project", project.slug))
-
-      assert %{state: :broken} = resolve_one(uri("project", "no-such-slug"))
+    test "the removed address type is unsupported" do
+      assert %{state: :unknown_type} = resolve_one("rinto://project/infra")
     end
 
     test "document takes its title from the latest revision" do
@@ -220,12 +211,6 @@ defmodule RintoPMO.References.ResolverTest do
       block = insert(:document_block, revision: revision)
 
       assert %{state: :ok, archived: true} = resolve_one(uri("block", block.block_id))
-    end
-
-    test "an archived project is flagged" do
-      project = insert(:project, status: :archived)
-
-      assert %{state: :ok, archived: true} = resolve_one(uri("project", project.slug))
     end
   end
 

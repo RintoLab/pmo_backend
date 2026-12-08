@@ -14,7 +14,6 @@ defmodule RintoPMO.RequirementEstimateConcurrencyTest do
     on_exit(fn ->
       db(fn ->
         Repo.delete!(requirement)
-        Repo.delete!(requirement.project)
       end)
     end)
 

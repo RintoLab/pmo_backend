@@ -37,8 +37,6 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             "drafts.",
         input_schema:
           Schema.object(%{
-            "project_id" =>
-              Schema.string("A project id, or the word none for unassigned documents"),
             "status" => Schema.enum("Only this state", @statuses),
             "kind" => Schema.enum("Only this purpose", @kinds),
             "requirement_id" => Schema.string("A requirement id, or the words none and all")
@@ -57,8 +55,6 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
             %{
               "title" => Schema.string("The document's title"),
               "body" => Schema.string("The document as Markdown"),
-              "project_id" =>
-                Schema.uuid("The project to file it under; default project if absent"),
               "kind" => Schema.enum("The document's purpose", @kinds),
               "requirement_id" => Schema.uuid("The requirement it belongs to"),
               "change_summary" => Schema.string("What this records, for the revision log"),
@@ -205,7 +201,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
     attribution
     |> Map.put("title", args["title"])
     |> Map.put("markdown", args["body"])
-    |> Map.merge(Map.take(args, ["project_id", "kind", "requirement_id", "change_summary"]))
+    |> Map.merge(Map.take(args, ["kind", "requirement_id", "change_summary"]))
   end
 
   @doc false
@@ -325,7 +321,6 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
       "title" => get_in(document, ["latest_revision", "title"]),
       "kind" => document["kind"],
       "status" => document["status"],
-      "project_id" => document["project_id"],
       "requirement_id" => document["requirement_id"],
       "updated_at" => document["updated_at"]
     }

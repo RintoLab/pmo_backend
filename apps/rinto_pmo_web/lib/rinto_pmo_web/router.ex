@@ -145,17 +145,14 @@ defmodule RintoPMOWeb.Router do
     # Puts a preset's prompt back to what the last deployment wrote. An action
     # rather than a field: see the controller.
     post "/prompt_shortcuts/:id/reset", PromptShortcutController, :reset
-    # What each week holds and what did not fit. Not nested under a project:
-    # a week's minutes are shared across every project, so packing one project
-    # alone would hand it the whole week. A per-project view filters this.
+    # What each week holds and what did not fit.
     get "/schedule", ScheduleController, :index
     get "/requirement-schedule", RequirementScheduleController, :index
 
     # The same subject read backwards: not a forecast but what the clocks
     # recorded. A separate endpoint rather than a flag, because a client that
     # could ask for both at once would get one shape carrying two kinds of
-    # claim. This one *can* be scoped to a project -- the refusal above is
-    # about arithmetic, and nothing about the past is computed that way.
+    # claim.
     get "/history", ScheduleController, :history
 
     # The same record read as arithmetic: what the estimates turned out to be
@@ -177,9 +174,9 @@ defmodule RintoPMOWeb.Router do
     put "/calendar/days/:day/leave", CalendarController, :put_leave
     delete "/calendar/days/:day/leave", CalendarController, :delete_leave
 
-    get "/requirements", RequirementController, :overview
+    get "/requirements", RequirementController, :index
     get "/requirements/label-candidates", RequirementLabelController, :candidates
-    post "/requirements", RequirementController, :create_unscoped
+    post "/requirements", RequirementController, :create
     get "/requirements/:id/labels", RequirementLabelController, :index
     get "/requirements/:id/document-references", RequirementController, :document_references
     put "/requirements/:id/labels/:label_id", RequirementLabelController, :bind
@@ -192,24 +189,10 @@ defmodule RintoPMOWeb.Router do
     get "/requirements/:id/tracking", RequirementTrackingController, :summary
     put "/requirements/:id/estimate", RequirementTrackingController, :replace_estimate
 
-    get "/requirements/:id", RequirementController, :show_by_id
-    patch "/requirements/:id", RequirementController, :update_by_id
+    get "/requirements/:id", RequirementController, :show
+    patch "/requirements/:id", RequirementController, :update
 
-    resources "/projects", ProjectController,
-      only: [:index, :show, :create, :update, :delete],
-      param: "slug" do
-      get "/requirements/label-candidates", RequirementLabelController, :project_candidates
-
-      resources "/requirements", RequirementController,
-        only: [:index, :show, :create, :update, :delete]
-
-      # The backlog is a property of a project, so filing and browsing happen
-      # here. Everything done *to* one task lives at `/tasks/:id` -- an agent
-      # that pulled a task out of the pool holds its id and not the slug it
-      # came from.
-      get "/tasks/stats", TaskController, :stats
-      resources "/tasks", TaskController, only: [:index, :create]
-    end
+    delete "/requirements/:id", RequirementController, :delete
 
     # How a Markdown body would be cut into blocks, without creating anything.
     # The split happens here, so this is where an author checks it.
@@ -246,13 +229,6 @@ defmodule RintoPMOWeb.Router do
     # and not something an author (or a model) gets to decide on the way past.
     post "/documents/:id/pin", DocumentController, :pin
     post "/documents/:id/unpin", DocumentController, :unpin
-
-    # Correcting which project a document was filed under -- meant for one just
-    # written into the wrong place, usually the default project an AI landed in
-    # by not naming one. A person's action for the same reason `formalize` is,
-    # and the only write to a document that is not a revision: the project is a
-    # property of the document itself, not of anything it says.
-    post "/documents/:id/refile", DocumentController, :refile
 
     # Filing an adopted task document is a person's action. It becomes
     # `applied` and cannot be filed a second time.
@@ -311,15 +287,13 @@ defmodule RintoPMOWeb.Router do
     post "/chat/sessions/:id/messages", ChatController, :send_message
 
     # What a write has to look like: the shapes `create`, `update` and `split`
-    # read. It belongs to no project and no task, and it sits ahead of
+    # read. It describes no individual task, and it sits ahead of
     # `resources` so that `schema` is not read as an id.
     get "/tasks/schema", TaskController, :schema
 
-    # The pool, across every project. Capacity is one person's and spans all of
-    # them -- `/schedule` says so by refusing to filter by project -- so "what
-    # is there to pick up" is not a per-project question, and answering it by
-    # walking the projects would leave the client to invent the merge order.
+    get "/tasks/stats", TaskController, :stats
     get "/tasks", TaskController, :index
+    post "/tasks", TaskController, :create
 
     # Delete is not the opposite of create here -- `cancel` is what records
     # that work was dropped. This is for rows that should never have existed,

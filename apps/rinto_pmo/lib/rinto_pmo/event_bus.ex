@@ -25,14 +25,13 @@ defmodule RintoPMO.EventBus do
 
   @type admission :: {:ok, %{receipt_id: Ecto.UUID.t(), duplicate: boolean()}} | {:error, atom()}
 
-  @spec project_created(Ecto.UUID.t()) :: admission()
-  def project_created(project_id) do
-    admit("pmo", project_id, "project.created", %{"project_id" => project_id})
-  end
-
   # Knowledge writes already own the outer transaction; the receipt and job
   # are an outbox for that commit, not a second best-effort submission.
-  @knowledge_types ~w(habit.created habit.updated habit.exploration_requested fact.created fact.updated fact.exploration_requested skill.created skill.updated skill.source_review_needed)
+  @knowledge_types ~w(
+    habit.revision_proposed habit.revision_decided habit.updated habit.exploration_requested
+    fact.revision_proposed fact.revision_decided fact.updated fact.exploration_requested
+    skill.created skill.updated skill.source_review_needed
+  )
 
   @resource_exploration_types ~w(fact.resource_exploration_requested habit.resource_exploration_requested)
 

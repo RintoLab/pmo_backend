@@ -1,16 +1,16 @@
 # RINTO-222 · MCP 工具退役对账
 
-依据 RINTO-222 描述 v1.1（修订 1）和附件《RINTO-222-逐名清单-v1.md》。历史基线为 RINTO-132 在 `edc5a240` 的发布手册索引，实施基线为后端 `main@1fef5308f085fa715f503b4cbce81b88f57c393b`。以下是代码及隔离环境对账，不代表线上观察。
+依据 RINTO-222 描述 v1.1（修订 1）和附件《RINTO-222-逐名清单-v1.md》。历史基线为 RINTO-132 在 `edc5a240` 的发布手册索引。原实施基线 `main@1fef5308f085fa715f503b4cbce81b88f57c393b` 确认 86 个待退役名；PR #79 同步后以 `main@02b8c20343cba214355c994aa9481ebfbdfb4984` 重做对账。RINTO-225 已从主线移除 `project_list`、`project_show`，本 PR 删除余下 84 个。以下是代码及隔离环境对账，不代表线上观察。
 
 | 集合 | 清理前 → 清理后 | 实测差集 |
 |---|---|---|
-| `Server.definition/2` 工具 / `Toolsets.names(:all)` | 146 → 60 | 仅减去附件列明的 86 项，无新增 |
+| `Server.definition/2` 工具 / `Toolsets.names(:all)` | 144 → 60 | 移除附件 86 项中的 84 项（另 2 项主线已移除），无新增 |
 | `Server.build/2` 发布注册 | 60 个 Tools、2 个 Prompts、9 个模板、0 个静态 Resource → 相同 | 增 0／减 0；比较了完整公开工具 schema、描述、注解，以及 Prompt/模板声明；仅更新下文的提示正文，不改 Prompt 参数 |
 | 签发目录（`Capabilities.catalog/1`） | 71 项 → 71 项 | 增 0／减 0；完整目录及授权键相等，工具 `aliases` 均为空 |
 
 保留有效的 **13 个**异名工具键：七个 `tool:workset_*`（list、create、update、archive、restore、document_create、document_update）、五个 `tool:requirement_*`（list、create、update、transition、set_estimate）及 `tool:attachment_download_url`。它们只授权现行协议名，不是旧名别名。不迁移或重写已存授权。
 
-隔离协议用例为 86 个本次删除名、19 个基线已无旧名及 14 个基线后已无的名称，分别以其历史同名 grant 校验不能发现、不能直调。以仍有效的旧键签发可访问对应现行工具。版本/工作稿索引、resolver 的目标详情工具授权、资源的规范 URI / 本站 HTTPS、当前/历史和同会话撤权均有回归覆盖。
+隔离协议用例共 119 个旧名：84 个由 PR 删除、2 个由 RINTO-225 删除、19 个原历史清单里已无及 14 个基线后已无的名称。逐名以其历史同名 grant 校验不能发现、不能直调。以仍有效的旧键签发可访问对应现行工具。版本/工作稿索引、resolver 的目标详情工具授权、资源的规范 URI / 本站 HTTPS、当前/历史和同会话撤权均有回归覆盖。
 
 ## 四个公开 show 的结论
 
@@ -25,7 +25,7 @@
 
 ## 104 个历史名称
 
-1 项同名公开，19 项旧注册在实施前已无，84 项隐藏于本次移除。关联公开能力不是兼容别名，也不意味着输入输出等价。
+1 项同名公开，21 项旧注册在新主线已无（原 19 项 + RINTO-225 两项），82 项隐藏注册由本 PR 移除；其余 2 个本 PR 删除名在「基线后增加过的非公开名」中。关联公开能力不是兼容别名，也不意味着输入输出等价。
 
 | 基线协议名 | 对账结果 | 相关公开能力（非授权映射） | 保留边界 |
 |---|---|---|---|
@@ -33,8 +33,8 @@
 | `actor_list` | 本次移除隐藏注册 | — | 保留 actor 身份与认证 |
 | `attachment_download_url` | 旧注册已无 | attachment-get_download_url | 保留 `tool:attachment_download_url` → `attachment-get_download_url` |
 | `attachment_upload` | 旧注册已无 | attachment-prepare_upload | 不恢复旧入口；不动现行领域 |
-| `project_list` | 本次移除隐藏注册 | — | 保留项目领域/网页 |
-| `project_show` | 本次移除隐藏注册 | — | 保留项目领域/网页 |
+| `project_list` | 新主线已无（RINTO-225） | — | 不恢复 Project 领域或接口 |
+| `project_show` | 新主线已无（RINTO-225） | — | 不恢复 Project 领域或接口 |
 | `bind_requirement_issue` | 公开，保留 | — | 同名授权保持 |
 | `requirement_create` | 旧注册已无 | requirement-create | 保留 `tool:requirement_create` → `requirement-create` |
 | `requirement_list` | 旧注册已无 | requirement-list | 保留 `tool:requirement_list` → `requirement-list` |
@@ -154,6 +154,8 @@
 | `requirement_estimate_retry` | 合入的开发分支历史曾定义，未见于此区间 main 第一父链的工具表；现无注册，不再删。 |
 
 ## 保留的实现边界
+
+- 同步保留 RINTO-225 移除 Project 后的契约：需求、文档和校准不再按 Project 筛选或写入，需求资源不再输出 `project_id`。RINTO-186 拆分的 Fact/Habit 修订提案与审批结果事件保持新主线行为。
 
 - `ReferenceTools` 只保留 resolver；`Resources` / `ResourceDetails` 仍由各领域读取并单独授权，不通过旧 read 或 resolver 借权。需求与草稿本模板 grant 仍不授权 resolver。
 - `KnowledgeAPI` 留下 REST 操作及现行工具/模板仍使用的 schema、标签目录与响应预算。Fact、Habit、Skill、标签、索引和审计领域实现保持原样。

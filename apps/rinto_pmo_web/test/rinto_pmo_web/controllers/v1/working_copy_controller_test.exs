@@ -9,13 +9,11 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
   test "owner publishes only the title of an agent's unified title and body edit", c do
     stub_with(DocumentsMock, Documents)
     stub_with(AnnotationsMock, Annotations)
-    project = insert(:project)
 
     {:ok, doc} =
       Documents.create_document(%{
         title: "Guide",
         markdown: "Original",
-        project_id: project.id,
         actor_id: c.human_actor.id
       })
 

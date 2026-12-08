@@ -30,7 +30,7 @@ defmodule RintoPMO.Requirements.Estimates do
   end
 
   defp replace_locked(id, estimate) do
-    Lifecycle.lock_project_for(id)
+    Lifecycle.lock_tree()
     requirement = Repo.get!(Requirement, id)
 
     estimate = with_expected(estimate)
@@ -91,7 +91,7 @@ defmodule RintoPMO.Requirements.Estimates do
   def clear_parent(nil), do: :ok
 
   def clear_parent(id) do
-    # Called under the same project lock as replace/2. A former leaf's value is
+    # Called under the same tree lock as replace/2. A former leaf's value is
     # not a parent estimate and there is no historical estimate to preserve.
     if Repo.exists?(from r in Requirement, where: r.id == ^id and not is_nil(r.planned_start_on)),
       do: Reservations.clear([id])

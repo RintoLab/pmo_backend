@@ -25,7 +25,6 @@ defmodule RintoPMOWeb.V1.DocumentJSON do
   def summary(%Document{} = document) do
     %{
       id: document.id,
-      project_id: document.project_id,
       requirement_id: document.requirement_id,
       kind: document.kind,
       archived_at: document.archived_at,

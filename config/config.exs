@@ -21,7 +21,6 @@ config :rinto_pmo,
     annotations: RintoPMO.Annotations,
     attachments: RintoPMO.Attachments,
     documents: RintoPMO.Documents,
-    projects: RintoPMO.Projects,
     tasks: RintoPMO.Tasks,
     os_process: RintoPMO.OSProcess,
     # Reading what a `rinto://` reference points at. Only the read side is
@@ -93,7 +92,7 @@ config :rinto_pmo, :ai,
   # is not what this is. Worth fixing when the reranker is worth tuning: at
   # 0.6B it scores 5.41 on FollowIR, so it barely follows one.
   query_instruction:
-    "Given a search query, retrieve relevant passages from a project's documents, tasks and discussions",
+    "Given a search query, retrieve relevant passages from documents, tasks and discussions",
   # Wall clock for one call. These are single-shot transformations, not a model
   # thinking, so a slow one is a service in trouble rather than one working.
   timeout: 30_000,

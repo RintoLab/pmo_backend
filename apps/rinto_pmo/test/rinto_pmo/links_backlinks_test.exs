@@ -21,7 +21,6 @@ defmodule RintoPMO.LinksBacklinksTest do
       Documents.create_document(%{
         title: "上线流程",
         actor_id: actor.id,
-        project_id: insert(:project).id,
         markdown: markdown
       })
 
@@ -66,7 +65,7 @@ defmodule RintoPMO.LinksBacklinksTest do
       Annotations.create_reply(annotation, %{actor_id: actor.id, content: "见 [丙](#{target})"})
 
     {:ok, _task} =
-      create_task(insert(:project), %{title: "甲", description: "见 [丁](#{target})"})
+      create_task(%{title: "甲", description: "见 [丁](#{target})"})
 
     found = backlinks(target)
 
@@ -85,12 +84,9 @@ defmodule RintoPMO.LinksBacklinksTest do
   # The transcript stays out of it, the same way a conversation is linkable but
   # never expandable.
 
-  test "a project is found by slug" do
-    insert(:project, slug: "infra")
+  test "old project URIs have no backlinks" do
     document_citing("归 [基础设施](rinto://project/infra) 管")
-
-    assert [entry] = backlinks("rinto://project/infra")
-    assert entry.label == "基础设施"
+    assert backlinks("rinto://project/infra") == []
   end
 
   # The row outlives its target. That is the whole reason there are no foreign
@@ -109,7 +105,7 @@ defmodule RintoPMO.LinksBacklinksTest do
     target = insert(:task)
 
     {:ok, task} =
-      create_task(insert(:project), %{
+      create_task(%{
         title: "甲",
         description: "见 [x](#{uri("task", target.id)})"
       })
@@ -126,7 +122,7 @@ defmodule RintoPMO.LinksBacklinksTest do
     target = uri("task", task.id)
 
     {:ok, _task} =
-      create_task(insert(:project), %{
+      create_task(%{
         title: "甲",
         description: "[头一次](#{target}) 和 [第二次](#{target})"
       })
@@ -156,7 +152,7 @@ defmodule RintoPMO.LinksBacklinksTest do
     block = insert(:document_block, revision: revision)
 
     {:ok, _task} =
-      create_task(insert(:project), %{
+      create_task(%{
         title: "甲",
         description: "见 [那一块](#{uri("block", block.block_id)})"
       })
@@ -166,11 +162,10 @@ defmodule RintoPMO.LinksBacklinksTest do
     assert entry.label == "那一块"
   end
 
-  defp create_task(project, attrs) do
+  defp create_task(attrs) do
     Tasks.create_task(
-      project,
       attrs
-      |> Map.put_new(:requirement_id, task_requirement(project).id)
+      |> Map.put_new(:requirement_id, task_requirement().id)
     )
   end
 end

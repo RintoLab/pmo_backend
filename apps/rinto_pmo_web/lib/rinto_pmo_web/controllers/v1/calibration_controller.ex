@@ -19,12 +19,11 @@ defmodule RintoPMOWeb.V1.CalibrationController do
   def index(conn, params) do
     with {:ok, to} <- ScheduleParams.date(params, "to", Date.utc_today()),
          {:ok, from} <- ScheduleParams.date(params, "from", Date.add(to, -7 * 12)),
-         {:ok, project_id} <- ScheduleParams.project(params),
          :ok <- ScheduleParams.validate_order(from, to),
          :ok <- ScheduleParams.validate_span(from, to, ScheduleParams.max_weeks(:calibration)) do
       render(conn, :index,
-        weeks: Calibration.weeks(from, to, project_id),
-        difficulty: Calibration.by_difficulty(from, to, project_id)
+        weeks: Calibration.weeks(from, to),
+        difficulty: Calibration.by_difficulty(from, to)
       )
     end
   end

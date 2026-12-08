@@ -12,11 +12,10 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
 
   test "binding a Multica issue leaves the lifecycle unchanged; both contracts share detail" do
     rest = authenticate(build_conn())
-    project = insert(:project)
 
     assert %{"data" => %{"id" => id, "multica_issues" => []}} =
              rest
-             |> post(~p"/api/v1/requirements", %{project_slug: project.slug, title: "Linked"})
+             |> post(~p"/api/v1/requirements", %{title: "Linked"})
              |> json_response(201)
 
     issue_id = Ecto.UUID.generate()
@@ -67,11 +66,10 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
 
   test "MCP writers and REST share only the last complete estimate", ctx do
     rest = authenticate(build_conn())
-    project = insert(:project)
 
     assert %{"data" => %{"id" => id}} =
              rest
-             |> post(~p"/api/v1/requirements", %{project_slug: project.slug, title: "No tasks"})
+             |> post(~p"/api/v1/requirements", %{title: "No tasks"})
              |> json_response(201)
 
     first = %{

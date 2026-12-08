@@ -15,7 +15,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   alias RintoPMOWeb.V1.{RequirementFilter, RequirementJSON, RequirementScheduleParams}
 
   @statuses Enum.map(Requirement.statuses(), &Atom.to_string/1)
-  @summary_fields ~w(id project_id parent_id title status status_sequence priority child_count updated_at
+  @summary_fields ~w(id parent_id title status status_sequence priority child_count updated_at
                      tracking planned_start_on allocations)
 
   @doc false
@@ -37,13 +37,11 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
       Tool.new("requirement-create", &__MODULE__.requirement_create/2,
         title: "Create a requirement",
         description:
-          "Creates a requirement in waiting_analysis, as a project's root or under an open parent. " <>
-            "Pass exactly one of `project_slug` and `parent_id`; a child inherits its " <>
-            "parent's project. `priority` is 1 (highest) to 5.",
+          "Creates a requirement in waiting_analysis, either a root or under an open parent. " <>
+            "`priority` is 1 (highest) to 5.",
         input_schema:
           Schema.object(
             %{
-              "project_slug" => Schema.string("The project to create a root in"),
               "parent_id" => Schema.uuid("The open requirement to create a child under"),
               "title" => Schema.string("What the requirement is"),
               "description" => Schema.string("The requirement as Markdown"),
@@ -106,7 +104,6 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
 
   defp list_properties do
     %{
-      "project_slug" => Schema.string("Only this project's requirements"),
       "parent_id" => Schema.string("Direct parent UUID, none for roots, all levels by default"),
       "name" => Schema.string("Case-insensitive substring of the title"),
       "status" => status_schema(),
@@ -147,11 +144,9 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   @doc false
   def requirement_list(args, _ctx) do
     Reply.run(fn ->
-      project = scoped_project(args)
-
-      with {:ok, filters} <- RequirementFilter.parse_mcp_list(project, list_params(args)),
+      with {:ok, filters} <- RequirementFilter.parse_mcp_list(list_params(args)),
            {:ok, window} <- RequirementScheduleParams.list_window(args) do
-        {:ok, %{requirements: summary_rows(project, filters, window)}}
+        {:ok, %{requirements: summary_rows(filters, window)}}
       end
     end)
   end
@@ -166,20 +161,19 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
     |> Map.new()
   end
 
-  defp summary_rows(project, filters, window) do
+  defp summary_rows(filters, window) do
     {filters, allocations} = schedule_filter(filters, window)
-    requirements = Requirements.search_requirements(project, filters)
+    requirements = Requirements.search_requirements(filters)
 
     %{data: rows} = RequirementJSON.index(%{requirements: requirements, allocations: allocations})
 
     Enum.map(rows, fn row ->
       reference = %Reference{type: "requirement", key: row.id}
-      slug = if project == :all, do: row.project.slug, else: project.slug
 
       row
       |> Reply.as_json()
       |> Map.take(@summary_fields)
-      |> Map.merge(%{"uri" => References.to_uri(reference), "project_slug" => slug})
+      |> Map.put("uri", References.to_uri(reference))
     end)
   end
 
@@ -201,20 +195,20 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   end
 
   defp create(args, actor_id) do
-    with {:ok, project} <- creation_project(args),
-         {:ok, requirement} <- create_requirement(project, args, actor_id) do
+    with :ok <- RequirementFilter.validate_creation_parent(args["parent_id"]),
+         {:ok, requirement} <- create_requirement(args, actor_id) do
       {:ok, detail(requirement.id)}
     end
   end
 
-  defp create_requirement(project, args, actor_id) do
+  defp create_requirement(args, actor_id) do
     attrs =
       args
       |> Map.take(["title", "description", "priority", "parent_id"])
       |> Enum.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.new()
 
-    Requirements.create_requirement(project, attrs, actor_id, :mcp)
+    Requirements.create_requirement(attrs, actor_id, :mcp)
   end
 
   @doc false
@@ -265,35 +259,5 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
       )
 
     requirement
-  end
-
-  defp scoped_project(%{"project_slug" => slug}),
-    do: Utils.module(:projects).get_project_by_slug!(slug)
-
-  defp scoped_project(_args), do: :all
-
-  defp creation_project(args) do
-    case args do
-      %{"project_slug" => _, "parent_id" => _} ->
-        Reply.input_error("supply project_slug or parent_id, not both")
-
-      %{"project_slug" => slug} when is_binary(slug) and slug != "" ->
-        {:ok, Utils.module(:projects).get_project_by_slug!(slug)}
-
-      %{"parent_id" => parent} ->
-        with {:ok, id} <- cast_uuid(parent, "parent_id") do
-          {:ok, Requirements.get_requirement!(id).project}
-        end
-
-      _ ->
-        Reply.input_error("supply project_slug or parent_id")
-    end
-  end
-
-  defp cast_uuid(value, field) do
-    case UUIDv7.cast(value) do
-      {:ok, id} -> {:ok, id}
-      :error -> {:error, :bad_request, %{field => ["is invalid"]}}
-    end
   end
 end

@@ -83,11 +83,11 @@ defmodule RintoPMO.Calibration do
 
   Every week between `from` and `to` appears, empty ones included.
   """
-  @spec weeks(Date.t(), Date.t(), UUIDv7.t() | nil) :: [week_row()]
-  def weeks(%Date{} = from, %Date{} = to, project_id \\ nil) do
+  @spec weeks(Date.t(), Date.t()) :: [week_row()]
+  def weeks(%Date{} = from, %Date{} = to) do
     by_week =
       from
-      |> completed_between(to, project_id)
+      |> completed_between(to)
       |> Enum.group_by(&Calendar.monday_of(DateTime.to_date(&1.completed_at)))
 
     from
@@ -101,11 +101,11 @@ defmodule RintoPMO.Calibration do
 
   All seven rungs, in order, whether or not anything reached them.
   """
-  @spec by_difficulty(Date.t(), Date.t(), UUIDv7.t() | nil) :: [difficulty_row()]
-  def by_difficulty(%Date{} = from, %Date{} = to, project_id \\ nil) do
+  @spec by_difficulty(Date.t(), Date.t()) :: [difficulty_row()]
+  def by_difficulty(%Date{} = from, %Date{} = to) do
     rated =
       from
-      |> completed_between(to, project_id)
+      |> completed_between(to)
       |> Enum.filter(& &1.difficulty)
       |> Enum.group_by(& &1.difficulty)
 
@@ -120,7 +120,7 @@ defmodule RintoPMO.Calibration do
   # Covers are excluded rather than filtered later: their estimate and their
   # actual are sums over the children, and counting both would count the same
   # work twice.
-  defp completed_between(from, to, project_id) do
+  defp completed_between(from, to) do
     finished_before = DateTime.new!(Date.add(to, 1), ~T[00:00:00.000000])
     finished_after = DateTime.new!(from, ~T[00:00:00.000000])
 
@@ -128,9 +128,6 @@ defmodule RintoPMO.Calibration do
     |> where([task], not is_nil(task.completed_at))
     |> where([task], task.completed_at >= ^finished_after)
     |> where([task], task.completed_at < ^finished_before)
-    |> then(fn query ->
-      if project_id, do: where(query, [task], task.project_id == ^project_id), else: query
-    end)
     |> Repo.all()
   end
 

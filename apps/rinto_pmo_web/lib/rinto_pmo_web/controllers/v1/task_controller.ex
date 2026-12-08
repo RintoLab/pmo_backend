@@ -11,37 +11,14 @@ defmodule RintoPMOWeb.V1.TaskController do
   # transitions the domain does not have, and would put completing a task in
   # the same request as fixing its typo.
 
-  def index(conn, %{"project_slug" => project_slug} = params) do
-    project = get_project!(project_slug)
-
-    with {:ok, filter} <- TaskFilter.parse(params) do
-      tasks = tasks_context().list_tasks(project, filter)
-      render(conn, :index, tasks: tasks)
-    end
-  end
-
-  @doc """
-  The same list, across every project.
-
-  A person's capacity is one pool spanning everything they work on -- which is
-  why `RintoPMO.Schedule` refuses to filter by project -- so "what is there to
-  pick up" is not a question about one. Answering it by listing each project in
-  turn would leave the client to merge and sort the union, inventing an order
-  the system already has one of.
-
-  Same filters as the project-scoped list, and the same rendering.
-  """
   def index(conn, params) do
     with {:ok, filter} <- TaskFilter.parse(params) do
       render(conn, :index, tasks: tasks_context().list_tasks(filter))
     end
   end
 
-  def create(conn, %{"project_slug" => project_slug} = params) do
-    project = get_project!(project_slug)
-    attrs = Map.delete(params, "project_slug")
-
-    with {:ok, task} <- tasks_context().create_task(project, attrs) do
+  def create(conn, _params) do
+    with {:ok, task} <- tasks_context().create_task(conn.body_params) do
       conn
       |> put_status(:created)
       |> render(:show, task: task)
@@ -51,8 +28,7 @@ defmodule RintoPMOWeb.V1.TaskController do
   @doc """
   What a task write has to look like.
 
-  It describes the API rather than any row, which is why it takes neither a
-  project nor an id and touches no context. It is served instead of being
+  It describes the API rather than any row and touches no context. It is served instead of being
   written into the client because the enums and the estimate ceiling come off
   `RintoPMO.Tasks.Task` as the request is answered: a client carrying its own
   copy updates on its own schedule and would go on teaching last release's
@@ -64,13 +40,8 @@ defmodule RintoPMOWeb.V1.TaskController do
     |> render(:show)
   end
 
-  @doc """
-  Counts for one project's board.
-  """
-  def stats(conn, %{"project_slug" => project_slug}) do
-    project = get_project!(project_slug)
-
-    render(conn, :stats, stats: tasks_context().project_stats(project))
+  def stats(conn, _params) do
+    render(conn, :stats, stats: tasks_context().stats())
   end
 
   def show(conn, %{"id" => id}) do
@@ -111,26 +82,9 @@ defmodule RintoPMOWeb.V1.TaskController do
   is drawn beside, and repeating them here would double the payload to say
   what the client already has.
 
-  With `project_id`, every edge with either end in that project -- not only
-  the ones with both. An edge reaching outside is a real constraint on the
-  work being drawn, and hiding it would show a chart as unconstrained while
-  the task waits on something.
   """
-  def edges(conn, params) do
-    with {:ok, project_id} <- edge_project(params) do
-      render(conn, :edges, edges: tasks_context().list_edges(project_id))
-    end
-  end
-
-  defp edge_project(params) do
-    case Map.get(params, "project_id") do
-      nil ->
-        {:ok, nil}
-
-      value ->
-        with {:ok, filter} <- TaskFilter.uuid_filter(value, %{}, :id, "project_id"),
-             do: {:ok, filter.id}
-    end
+  def edges(conn, _params) do
+    render(conn, :edges, edges: tasks_context().list_edges())
   end
 
   def add_dependency(conn, %{"id" => id} = params) do
@@ -249,9 +203,6 @@ defmodule RintoPMOWeb.V1.TaskController do
       render(conn, :show, task: task)
     end
   end
-
-  defp get_project!(project_slug),
-    do: Utils.module(:projects).get_active_project_by_slug!(project_slug)
 
   defp tasks_context, do: Utils.module(:tasks)
 end

@@ -10,7 +10,6 @@ defmodule RintoPMO.RequirementLifecycleTest do
 
   setup do
     %{
-      project: insert(:project),
       owner: insert(:human_profile),
       reviewer: insert(:multica_agent)
     }
@@ -376,7 +375,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
   end
 
   defp requirement(ctx, attrs) do
-    {:ok, r} = Requirements.create_requirement(ctx.project, attrs, ctx.owner.id, :rest)
+    {:ok, r} = Requirements.create_requirement(attrs, ctx.owner.id, :rest)
     r
   end
 

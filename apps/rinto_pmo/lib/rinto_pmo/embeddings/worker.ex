@@ -65,7 +65,6 @@ defmodule RintoPMO.Embeddings.Worker do
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Knowledge.{FactIndex, HabitIndex}
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Tasks.Task
   alias RintoPMO.Utils
@@ -76,7 +75,6 @@ defmodule RintoPMO.Embeddings.Worker do
   @sources [
     {DocumentBlock, [:content]},
     {Task, [:title, :description]},
-    {Project, [:name, :description]},
     {Annotation, [:content]},
     {AnnotationReply, [:content]}
   ]

@@ -20,12 +20,13 @@ The script creates a disposable Postgres container (no published DB port), migra
 
 | PMO body `type` | PMO `payload.change` | Multica filter `event` / `actions` | Work |
 |---|---|---|---|
-| `fact.created` | `created` | `fact` / `created` | Open the target revision for review |
-| `fact.updated` | `corrected` | `fact` / `updated` | Review the new candidate, including evidence-only returns |
-| `fact.updated` | `label_bound`, `label_unbound`, `rejected`, `confirmed`, `archived` | no matching condition | None |
+| `fact.revision_proposed` | `created` | `fact` / `revision_proposed` | Open the target revision for review |
+| `fact.revision_proposed` | `corrected` | `fact` / `revision_proposed` | Review the new candidate, including evidence-only returns |
+| `fact.revision_decided` | `rejected`, `confirmed` | not selected | None |
+| `fact.updated` | `label_bound`, `label_unbound`, `archived` | not selected | None |
 | `fact.exploration_requested` | `exploration_requested` | `fact` / `exploration_requested` | Investigate that revision and question |
 
-PMO sets no event header. Multica infers the normalized name from the JSON **body `type`**; for this non-provider dotted name its filter matcher splits on the first dot. **Do not put `fact.updated` in the filter's `event` column.** `review.filters.json` and `explore.filters.json` are separate `--event-filters-file` inputs. The condition path is `payload.change`, relative to the whole PMO body. Agent-side reads instead use `trigger.eventPayload.payload`. Neither filtering nor idempotency depends on the investigation question or free text.
+PMO sets no event header. Multica infers the normalized name from the JSON **body `type`**; for this non-provider dotted name its filter matcher splits on the first dot. **Do not put `fact.revision_proposed` in the filter's `event` column.** `review.filters.json` and `explore.filters.json` are separate `--event-filters-file` inputs. Agent-side reads instead use `trigger.eventPayload.payload`. Neither filtering nor idempotency depends on the investigation question or free text.
 
 `Idempotency-Key` is PMO's delivery UUID, stable across attempts to one target/trigger. `event_id` is the source mutation UUID across deliveries; `exploration_request_id` fences the evidence write. The test returns a synthetic 503 **after actual dispatch** for corrections and explorations; another attempt must resolve to the original run ID. Two different trigger URLs are not one dedupe scope.
 

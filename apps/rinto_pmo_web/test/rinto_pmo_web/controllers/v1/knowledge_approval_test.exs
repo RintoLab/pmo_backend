@@ -1,5 +1,6 @@
 defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   use RintoPMOWeb.MCPHelpers, async: false
+  import Ecto.Query
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.{ApprovalSidecar, EventBus, Notify, Repo}
@@ -67,7 +68,10 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       })
 
     {:ok, %{id: target}} = Targets.register(%{"channel" => "feishu", "bot_id" => bot.id})
-    events = ~w(habit.created habit.updated fact.created fact.updated skill.created skill.updated)
+
+    events =
+      ~w(habit.revision_proposed habit.updated fact.revision_proposed fact.updated skill.created skill.updated)
+
     for event <- events, do: assert(%{type: event, source: "pmo"} in Routing.events())
 
     {:ok, _rule} =
@@ -744,7 +748,12 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
                mcp_audit(context.current_actor)
              )
 
-    b = Repo.get_by!(Receipt, type: "habit.updated").payload["revision_id"]
+    b =
+      Repo.one!(
+        from(r in Receipt,
+          where: r.type == "habit.revision_proposed" and r.payload["change"] == "edited"
+        )
+      ).payload["revision_id"]
 
     for action <- [confirm, reject, explore],
         do:
@@ -1205,7 +1214,15 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   end
 
   defp drain, do: Oban.drain_queue(queue: :default, with_recursion: true)
-  defp get_created(kind), do: Repo.get_by!(Receipt, type: "#{kind}.created")
+  defp get_created(:skill), do: Repo.get_by!(Receipt, type: "skill.created")
+
+  defp get_created(kind) do
+    Repo.one!(
+      from(r in Receipt,
+        where: r.type == ^"#{kind}.revision_proposed" and r.payload["change"] == "created"
+      )
+    )
+  end
 
   defp action(card) do
     Enum.find_value(card["elements"] || [], fn element ->

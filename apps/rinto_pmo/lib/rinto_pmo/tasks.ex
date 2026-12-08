@@ -7,7 +7,6 @@ defmodule RintoPMO.Tasks do
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.Document
   alias RintoPMO.Links
-  alias RintoPMO.Projects.Project
   alias RintoPMO.References
   alias RintoPMO.References.Guard
   alias RintoPMO.References.Reference
@@ -29,14 +28,6 @@ defmodule RintoPMO.Tasks do
   @behaviour Behaviour
 
   @impl true
-  def list_tasks(%Project{} = project, filter) when is_map(filter) do
-    project.id
-    |> project_tasks()
-    |> filter_tasks(filter)
-    |> sort_tasks(filter)
-  end
-
-  @impl true
   def list_tasks(filter) when is_map(filter) do
     all_tasks()
     |> filter_tasks(filter)
@@ -46,21 +37,19 @@ defmodule RintoPMO.Tasks do
   @doc """
   Fetches a task by id, raising when it does not exist.
 
-  Not scoped through a project: a task id is enough to name one, and the client
-  that picked a task out of the pool has the id and not the project slug.
   """
   @impl true
   def get_task!(id), do: Repo.get!(Task.with_priority(), id)
 
   @doc "Creates an open executable task under a leaf requirement."
   @impl true
-  def create_task(%Project{} = project, attrs) do
+  def create_task(attrs) do
     attrs = Web.normalize_fields(attrs, [:description])
 
     with {:ok, attrs} <- put_estimate(attrs),
          {:ok, attrs} <- put_difficulty(attrs),
          {:ok, attrs} <- put_actual(attrs) do
-      chset = Task.creation_changeset(%Task{project_id: project.id}, attrs)
+      chset = Task.creation_changeset(%Task{}, attrs)
       Guard.save([description_of(attrs)], &insert_task(&1, chset))
     end
   end
@@ -418,7 +407,6 @@ defmodule RintoPMO.Tasks do
 
   defp insert_node(node, %Document{} = breakdown, spec, repo) do
     %Task{
-      project_id: breakdown.project_id,
       requirement_id: breakdown.requirement_id
     }
     |> Task.creation_changeset(%{
@@ -439,10 +427,9 @@ defmodule RintoPMO.Tasks do
 
   @doc "Counts tasks by status and assignee, with estimates and actual durations."
   @impl true
-  def project_stats(%Project{} = project) do
+  def stats do
     rows =
-      project
-      |> work_tasks()
+      Task
       |> group_by([task], [task.status, task.assignee_id])
       |> select([task], %{
         status: task.status,
@@ -460,7 +447,7 @@ defmodule RintoPMO.Tasks do
     %{
       total: Enum.sum_by(rows, & &1.count),
       unassigned: rows |> Enum.filter(&is_nil(&1.assignee_id)) |> Enum.sum_by(& &1.count),
-      overdue: count_overdue(project),
+      overdue: count_overdue(),
       by_status: by_status(rows),
       by_assignee: by_assignee(rows),
       estimate: estimate_stats(rows),
@@ -469,7 +456,7 @@ defmodule RintoPMO.Tasks do
   end
 
   # Two totals, because they answer different questions: `total` is what the
-  # project was ever thought to be worth, `remaining` is what is left. Both
+  # work was ever thought to be worth, `remaining` is what is left. Both
   # ship with a count of the tasks they had to leave out -- a sum over half
   # the backlog reads exactly like a sum over all of it, and only the count
   # tells them apart. The count is of *tasks*, hence the name: everything else
@@ -539,24 +526,14 @@ defmodule RintoPMO.Tasks do
   # Overdue is a property of work still outstanding. A task delivered late was
   # late; it is not still late, and counting it forever would make the number
   # only ever grow.
-  defp count_overdue(%Project{} = project) do
+  defp count_overdue do
     live_statuses = Task.live_statuses()
     today = Date.utc_today()
 
-    project
-    |> work_tasks()
+    Task
     |> where([task], task.status in ^live_statuses)
     |> where([task], not is_nil(task.due_on) and task.due_on < ^today)
     |> Repo.aggregate(:count, :id)
-  end
-
-  defp work_tasks(%Project{} = project) do
-    Task
-    |> where([task], task.project_id == ^project.id)
-  end
-
-  defp project_tasks(project_id) do
-    Task |> where([task], task.project_id == ^project_id) |> read_tasks()
   end
 
   defp all_tasks, do: read_tasks(Task)
@@ -727,31 +704,12 @@ defmodule RintoPMO.Tasks do
   is a request per bar. The edges are two ids each; there is no reason for the
   round trips.
 
-  Scoped to a project, this answers every edge with **either** end in it, not
-  only the ones with both. A dependency reaching outside the project is a real
-  constraint on the work being drawn, and leaving it out would produce a chart
-  that looks unconstrained while the task waits on something. The client can
-  see which id it does not have, and say so.
-
   Ordered by the edge's own id, so a repeated call draws the same picture.
   """
-  @spec list_edges(UUIDv7.t() | nil) :: [%{task_id: UUIDv7.t(), depends_on_id: UUIDv7.t()}]
+  @spec list_edges() :: [%{task_id: UUIDv7.t(), depends_on_id: UUIDv7.t()}]
   @impl Behaviour
-  def list_edges(project_id \\ nil) do
+  def list_edges do
     Dependency
-    |> join(:inner, [edge], waiting in Task, on: waiting.id == edge.task_id)
-    |> join(:inner, [edge], prerequisite in Task, on: prerequisite.id == edge.depends_on_id)
-    |> then(fn query ->
-      if project_id do
-        where(
-          query,
-          [_edge, waiting, prerequisite],
-          waiting.project_id == ^project_id or prerequisite.project_id == ^project_id
-        )
-      else
-        query
-      end
-    end)
     |> order_by([edge], asc: edge.id)
     |> select([edge], %{task_id: edge.task_id, depends_on_id: edge.depends_on_id})
     |> Repo.all()
@@ -939,13 +897,12 @@ defmodule RintoPMO.Tasks do
 
   defp validate_requirement(chset) do
     id = Changeset.get_field(chset, :requirement_id)
-    project_id = Changeset.get_field(chset, :project_id)
 
     requirement =
       Repo.one(from requirement in Requirement, where: requirement.id == ^id, lock: "FOR UPDATE")
 
     case requirement do
-      %Requirement{project_id: ^project_id, archived_at: nil, status: status}
+      %Requirement{archived_at: nil, status: status}
       when status not in [:completed, :cancelled] ->
         if Repo.exists?(
              from child in Requirement,
@@ -957,7 +914,7 @@ defmodule RintoPMO.Tasks do
         end
 
       _other ->
-        Changeset.add_error(chset, :requirement_id, "must be an open requirement in this project")
+        Changeset.add_error(chset, :requirement_id, "must be an open requirement")
     end
   end
 

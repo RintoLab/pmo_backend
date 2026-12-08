@@ -43,7 +43,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
       tool(
         "create",
         &create/2,
-        "Create a draft book. No project is required. Defaults to open and not archived.",
+        "Create a draft book. Defaults to open and not archived.",
         fields,
         ["title"]
       ),

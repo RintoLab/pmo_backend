@@ -2,7 +2,7 @@
 
 ## 当前行为
 
-`/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。RINTO-132 全隐藏后，当前主分支已恢复 [Fact v2 九项工具](mcp-fact-v2.md)与 RINTO-159 的三项标签目录工具，每项需要同名的显式 grant；后续放行见下文。未放行的资源、模板、Prompt 和工具仍不可发现或调用。RINTO-222 已移除 86 个隐藏工具定义及兼容名；现行发布与签发目录不变，见[逐名对账](mcp-tool-retirement.md)。知道旧名称或 URI（包括缓存的定义）也不能执行。空目录不代表 token 失效；不要自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
+`/mcp` 保留现代 `server/discover`、旧版 `initialize`、会话握手和原 Bearer 校验。RINTO-132 全隐藏后，当前主分支已恢复 [Fact v2 九项工具](mcp-fact-v2.md)与 RINTO-159 的三项标签目录工具，每项需要同名的显式 grant；后续放行见下文。未放行的资源、模板、Prompt 和工具仍不可发现或调用。RINTO-222 移除剩余 84 个隐藏工具定义及兼容名；原清单中的另外两项已由 RINTO-225 移除。相对新主线，发布与签发目录不变，见[逐名对账](mcp-tool-retirement.md)。知道旧名称或 URI（包括缓存的定义）也不能执行。空目录不代表 token 失效；不要自动切换到网页凭据。Rinto 正常网页及非 MCP REST 不受发布策略控制。
 
 凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布能力对应的授权键。未被显式保留的历史键不可签发；既有凭据及存储授权原样保留，历史范围不会自动迁移到新键。
 
@@ -65,8 +65,8 @@
 
 | 协议工具名 | 签发与校验使用的 grant | 行为 |
 |---|---|---|
-| `requirement-list` | `tool:requirement_list` | 按项目、层级、名称、状态、优先级、标签和实际排期日查摘要及规范 URI |
-| `requirement-create` | `tool:requirement_create` | 指定项目建根项，或指定父需求建子项；二者只能选一个 |
+| `requirement-list` | `tool:requirement_list` | 按层级、名称、状态、优先级、标签和实际排期日查摘要及规范 URI；不接收 `project_slug` |
+| `requirement-create` | `tool:requirement_create` | 省略 `parent_id` 创建根需求；指定开放父需求则创建子需求 |
 | `requirement-update` | `tool:requirement_update` | 仅编辑标题、描述和优先级；含状态字段的请求整笔拒绝 |
 | `requirement-transition` | `tool:requirement_transition` | 显式流转，按命令 UUID 和期望状态序号重试 |
 | `requirement-schedule` | `tool:requirement-schedule` | 用 RINTO-131 的共享容量为已估开放叶子入排，不建 Task、不推进状态 |

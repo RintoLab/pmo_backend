@@ -13,7 +13,7 @@ defmodule RintoPMO.Embeddings.WorkerTest do
   alias RintoPMO.Annotations.AnnotationReply
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Embeddings.Worker
-  alias RintoPMO.Projects.Project
+
   alias RintoPMO.Tasks.Task
 
   setup :verify_on_exit!
@@ -31,8 +31,7 @@ defmodule RintoPMO.Embeddings.WorkerTest do
 
   defp run, do: Worker.perform(%Oban.Job{args: %{}})
 
-  # A task cannot exist without a project, so inserting one leaves two sources
-  # outstanding. Settling the rest is how a test says which source it is about.
+  # Settle all other sources to isolate the one being exercised.
   defp settle(schema) do
     schema
     |> where([row], is_nil(row.embedding))
@@ -43,7 +42,6 @@ defmodule RintoPMO.Embeddings.WorkerTest do
     for {other, _fields} <- [
           {DocumentBlock, nil},
           {Task, nil},
-          {Project, nil},
           {Annotation, nil},
           {AnnotationReply, nil}
         ],
@@ -168,8 +166,7 @@ defmodule RintoPMO.Embeddings.WorkerTest do
     # draining that fifteen seconds at a time would be needlessly slow.
     test "a full batch comes straight back rather than waiting out the interval" do
       batch = Application.fetch_env!(:rinto_pmo, Worker)[:batch_size]
-      project = insert(:project)
-      for _ <- 1..batch, do: insert(:task, project: project)
+      for _ <- 1..batch, do: insert(:task)
       settle_all_but(Task)
 
       expect_embedding(fn texts -> assert length(texts) == batch end)
@@ -201,7 +198,7 @@ defmodule RintoPMO.Embeddings.WorkerTest do
 
       # One call per source that had rows, not one per row: block, task, the
       # project the task brought with it, and the conversation.
-      expect(AIMock, :embed_documents, 3, fn texts ->
+      expect(AIMock, :embed_documents, 2, fn texts ->
         {:ok, Enum.map(texts, fn _ -> vector() end)}
       end)
 

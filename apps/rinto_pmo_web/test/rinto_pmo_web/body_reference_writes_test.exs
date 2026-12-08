@@ -3,18 +3,15 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
   import RintoPMOWeb.MCPHelpers
 
-  alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock, Projects, ProjectsMock}
+  alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock}
   alias RintoPMO.Knowledge.{Facts, HabitManagement, Skills}
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
 
   setup %{human_actor: human} do
-    project = insert(:project)
-
     {:ok, doc} =
       Documents.create_document(%{
-        project_id: project.id,
         actor_id: human.id,
         title: "D",
         markdown: "The exact block B"
@@ -27,7 +24,6 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
     {:ok,
      doc: doc,
-     project: project,
      stable: stable,
      current: current,
      stable_body: body(stable, stable),
@@ -208,12 +204,11 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
   test "requirement description is normalized from both REST and MCP", t do
     expected = t.expected
-    stub(ProjectsMock, :get_project_by_slug!, &Projects.get_project_by_slug!/1)
     stub(DocumentsMock, :list_documents, &Documents.list_documents/1)
 
     assert %{"data" => %{"id" => parent, "description" => ^expected}} =
              t.web
-             |> post("/api/v1/projects/#{t.project.slug}/requirements", %{
+             |> post("/api/v1/requirements", %{
                title: "Parent",
                description: t.stable_body
              })

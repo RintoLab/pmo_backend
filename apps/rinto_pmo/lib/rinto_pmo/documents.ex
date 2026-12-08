@@ -36,7 +36,7 @@ defmodule RintoPMO.Documents do
   person's bookmark, not a filter -- an absent key still returns both, because
   a list that hid unpinned documents would hide nearly everything.
 
-  `filter` accepts `:project`, `:status`, `:kind` and `:requirement_id`. Without
+  `filter` accepts `:status`, `:kind` and `:requirement_id`. Without
   a requirement scope, only independent documents are listed. A requirement id
   lists its direct documents; `"all"` includes every scope. Status and kind do
   not infer ownership or adoption, and absent status includes drafts too.
@@ -57,7 +57,7 @@ defmodule RintoPMO.Documents do
   Lists one page of the independent document library and its full match count.
 
   The count and page use the same filtered scope and database snapshot. The
-  library cannot opt into project or requirement scopes.
+  library cannot opt into requirement scopes.
   """
   @spec list_library(map()) :: %{documents: [Document.t()], total: non_neg_integer()}
   def list_library(%{sort: sort, limit: limit, offset: offset} = filters) do
@@ -222,7 +222,7 @@ defmodule RintoPMO.Documents do
   @doc """
   Creates a document, its initial revision, and its blocks atomically.
 
-  `attrs` takes `title`, an optional `project_id` and `change_summary`, and the
+  `attrs` takes `title`, an optional `change_summary`, and the
   body as `markdown` plus the `actor_id` to credit it to. The body is cut into
   blocks by `RintoPMO.Documents.Markdown` -- callers hand over a Markdown
   document, not a block list, because the grain is this layer's decision and a
@@ -234,18 +234,6 @@ defmodule RintoPMO.Documents do
   Every document is created `:draft`, and `attrs` has no say in it -- see
   `RintoPMO.Documents.Document`. Only `formalize_document/1` clears the flag.
 
-  ## No `project_id` means the default project
-
-  When `requirement_id` is present, its project is used and a conflicting
-  explicit project is rejected. Otherwise, omitting it files the document in
-  the project reserved as the default (see
-  `RintoPMO.Projects`) rather than leaving it belonging to nothing. Most notes
-  are not written with a project in mind, and asking for one before anything
-  can be written down is a question at exactly the wrong moment -- but a
-  document filed nowhere is one nothing lists, which is how a note is lost.
-
-  Sending `project_id` explicitly still wins, including a client that has
-  always sent one.
   """
   @impl true
   def create_document(attrs) do
@@ -259,9 +247,7 @@ defmodule RintoPMO.Documents do
   end
 
   defp create_document_record(repo, attrs) do
-    with {:ok, attrs} <- put_requirement_project(attrs),
-         {:ok, attrs} <- put_default_project(attrs),
-         {:ok, attrs} <- split_markdown(attrs, attr(attrs, :actor_id, nil)) do
+    with {:ok, attrs} <- split_markdown(attrs, attr(attrs, :actor_id, nil)) do
       insert_document(repo, attrs)
     end
   end
@@ -274,6 +260,7 @@ defmodule RintoPMO.Documents do
   defp insert_document(repo, attrs) do
     %Document{}
     |> Document.creation_changeset(attrs)
+    |> validate_requirement()
     |> repo.insert()
     |> case do
       {:ok, %Document{revisions: [revision]} = document} ->
@@ -302,59 +289,11 @@ defmodule RintoPMO.Documents do
     with :ok <- Guard.check_preview(markdown), do: Markdown.split(markdown)
   end
 
-  @doc """
-  Moves a document to another project.
-
-  ## What this is for
-
-  A document that landed in the wrong project, corrected shortly after it was
-  written. For example, omitting `project_id` files a document in the default
-  project (see `create_document/1`) rather than the intended project.
-
-  **It is not a general re-filing tool, and there is deliberately no check
-  stopping it from behaving as one.** An `:applied` document has already been
-  filed as a work breakdown, and the tasks that came out of it took a copy of
-  the project id at that moment (`RintoPMO.Tasks.file_breakdown/1`) -- moving
-  the document afterwards leaves the work where it was, with no way to move it
-  after the fact. Refusing the call would be the stricter answer; the honest
-  one is that this is a single-operator system and the rule is a habit, not a
-  guard. Move documents that were just written, not documents something else
-  has already acted on.
-
-  ## A person's action
-
-  A human action over HTTP -- the same
-  rule `formalize_document/1` follows. Which project a document belongs to is
-  the judgement an author got wrong, so an author is not the one who gets to
-  correct it.
-
-  Nothing else has to move with it. No copy of `project_id` is kept anywhere:
-  search filters by joining the document row (`RintoPMO.Search`), and the
-  earlier attempt to denormalise it onto blocks was removed for exactly the
-  reason this function would have broken it. One column, and everything
-  downstream is in line the moment it is written.
-
-  A `project_id` that names nothing comes back as a changeset error, and so
-  does a missing one: a document filed nowhere is one nothing lists, which is
-  what `create_document/1` reaches for the default project to avoid.
-  """
-  @impl true
-  def refile_document(%Document{} = document, project_id) do
-    Repo.transact(fn repo ->
-      current = repo.one!(from d in Document, where: d.id == ^document.id, lock: "FOR UPDATE")
-
-      current
-      |> Document.refile_changeset(project_id)
-      |> validate_requirement(false)
-      |> repo.update()
-    end)
-  end
-
   @impl true
   def update_document_metadata(%Document{} = document, attrs) do
     Repo.transact(fn repo ->
       current = repo.one!(from d in Document, where: d.id == ^document.id, lock: "FOR UPDATE")
-      changeset = current |> Document.metadata_changeset(attrs) |> validate_requirement(false)
+      changeset = current |> Document.metadata_changeset(attrs) |> validate_requirement()
 
       changeset =
         if current.archived_at,
@@ -762,87 +701,18 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  # A document with no project of its own goes to the default one. Resolved to
-  # an id here rather than left to the changeset, so that everything downstream
-  # sees a document that belongs somewhere.
-  #
-  # A missing default project is refused rather than quietly filed nowhere: it
-  # means the reserved slug has been renamed or the setup task was never run,
-  # and both are things to fix rather than to work around one document at a
-  # time.
-  defp put_requirement_project(attrs) do
-    changeset =
-      %Document{project_id: attr(attrs, :project_id, nil)}
-      |> Document.metadata_changeset(attrs)
-      |> validate_requirement(true)
-
-    if changeset.valid? do
-      {:ok,
-       attrs
-       |> Map.drop([:project_id, "project_id"])
-       |> Map.put("project_id", Changeset.get_field(changeset, :project_id))}
-    else
-      {:error, changeset}
-    end
-  end
-
-  # Scope is selected explicitly; kind never implies ownership or adoption.
-  # The foreign key checks existence. Creation, metadata updates and refiling
-  # check project ownership here while holding the requirement's row lock.
-  defp validate_requirement(changeset, derive_project?) do
+  # Validate ownership while holding the requirement's row lock.
+  defp validate_requirement(changeset) do
     case Changeset.get_field(changeset, :requirement_id) do
       nil ->
         changeset
 
       id ->
-        validate_requirement_record(
-          changeset,
-          Repo.one(from r in Requirement, where: r.id == ^id, lock: "FOR UPDATE"),
-          derive_project?
-        )
-    end
-  end
-
-  defp validate_requirement_record(changeset, nil, _derive),
-    do: Changeset.add_error(changeset, :requirement_id, "does not exist")
-
-  defp validate_requirement_record(changeset, requirement, derive_project?) do
-    project_id = Changeset.get_field(changeset, :project_id)
-
-    cond do
-      requirement.archived_at != nil ->
-        Changeset.add_error(changeset, :requirement_id, "is archived")
-
-      derive_project? and is_nil(project_id) ->
-        Changeset.put_change(changeset, :project_id, requirement.project_id)
-
-      project_id != requirement.project_id ->
-        Changeset.add_error(changeset, :requirement_id, "must belong to the document's project")
-
-      true ->
-        changeset
-    end
-  end
-
-  defp put_default_project(attrs) do
-    case attr(attrs, :project_id, nil) do
-      nil ->
-        case projects().get_default_project() do
-          nil ->
-            {:error, {:default_project_missing, %{slug: RintoPMO.Projects.default_slug()}}}
-
-          project ->
-            # Both key forms dropped first: `attrs` may carry either, and the
-            # changeset stringifies keys, where two spellings of the same field
-            # would collapse into whichever landed last.
-            attrs
-            |> Map.drop([:project_id, "project_id"])
-            |> Map.put("project_id", project.id)
-            |> then(&{:ok, &1})
+        case Repo.one(from r in Requirement, where: r.id == ^id, lock: "FOR UPDATE") do
+          nil -> Changeset.add_error(changeset, :requirement_id, "does not exist")
+          %Requirement{archived_at: nil} -> changeset
+          %Requirement{} -> Changeset.add_error(changeset, :requirement_id, "is archived")
         end
-
-      _named ->
-        {:ok, attrs}
     end
   end
 
@@ -867,12 +737,6 @@ defmodule RintoPMO.Documents do
     query = Scope.apply(query, filter)
 
     Enum.reduce(filter, query, fn
-      {:project, :unassigned}, query ->
-        where(query, [document], is_nil(document.project_id))
-
-      {:project, project_id}, query ->
-        where(query, [document], document.project_id == ^project_id)
-
       {:status, status}, query ->
         where(query, [document], document.status == ^status)
 
@@ -1167,7 +1031,4 @@ defmodule RintoPMO.Documents do
   defp unwrap_error({:error, code, details}), do: {:error, code, details}
 
   defp annotations, do: Utils.module(:annotations)
-
-  # And which project a document with none of its own belongs to.
-  defp projects, do: Utils.module(:projects)
 end

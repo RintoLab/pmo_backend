@@ -16,7 +16,6 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
         excerpt: nil,
         document_id: nil,
         document_title: nil,
-        project_slug: nil,
         archived: false
       },
       fields
@@ -93,7 +92,6 @@ defmodule RintoPMOWeb.V1.ReferenceControllerTest do
     assert data == repeated
     assert data["id"] == requirement.id
     assert data["type"] == "requirement"
-    assert data["project_slug"] == nil
     assert data["web_url"] == "https://pmo.example.test:8443/r/requirement/#{requirement.id}"
   end
 

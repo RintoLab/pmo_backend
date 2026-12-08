@@ -27,6 +27,23 @@ effective content and inspecting management records.
 For an isolated PostgreSQL-backed Compose instance that a frontend and a private MCP client can
 pair with, see [development pairing](deploy/dev/README.md).
 
+## Frontend cutover routes (RINTO-225)
+
+PMO projects and project-scoped routes have been removed. Use the flat routes below:
+
+| Area | Removed | Use instead |
+|---|---|---|
+| Projects | `GET/POST /api/v1/projects`, `GET/PATCH/PUT/DELETE /api/v1/projects/:slug` | Removed (no project entity) |
+| Requirements | `/api/v1/projects/:slug/requirements`, `/label-candidates`, `/:id` | `GET/POST /api/v1/requirements`, `GET /api/v1/requirements/label-candidates`, `GET/PATCH/DELETE /api/v1/requirements/:id` |
+| Tasks | `/api/v1/projects/:slug/tasks`, `/api/v1/projects/:slug/tasks/stats` | `GET/POST /api/v1/tasks`, `GET /api/v1/tasks/stats` |
+| Documents | `POST /api/v1/documents/:id/refile` | Removed |
+| Filters & payloads | `project_id`, `project_slug`, `project`, `scope` (webhooks), `type=project` (search), `rinto://project/*` | Omit project fields/params; `rinto://project/*` is `unknown_type` |
+
+Before upgrading to `20261208102019`, back up the database and stop old PMO
+nodes and workers. This cutover assumes no legacy data needs migration.
+Project ownership and webhook scope are dropped rather than backfilled. To
+roll back, restore the pre-cutover backup and prior application versions.
+
 ## Upgrade: repository retirement
 
 Before applying migration `20261201190530`, back up the database and stop all old PMO nodes and workers. Deploy the matching frontend and backend together. This migration removes Git credentials, registrations and task mappings; there is no compatibility period. Rollback requires restoring the backup and the prior application versions. Task and document history is preserved. Remote repositories and old on-disk working copies are not touched.
@@ -60,8 +77,8 @@ for named HTML blocks in a draft book document. See [Draft books and Sketchbook
 via MCP](deploy/mcp-draft-books.md) for the tool mapping and a worked example.
 
 Worksets organize temporary documents around a purpose for people and agents,
-such as planning, investigation, review or execution preparation. They have no
-project ownership. They own free-form Markdown documents in separate tables. They do
+such as planning, investigation, review or execution preparation. They own
+free-form Markdown documents in separate tables. They do
 not appear in the ordinary document library or use document
 proposals, adoption, or task execution. Saving takes effect immediately and
 retains an immutable snapshot. Updates require the `base_version` returned by

@@ -37,16 +37,24 @@ defmodule RintoPMO.Knowledge.Change do
         }
       ])
 
-    suffix = event_suffix(action)
+    suffix = event_suffix(type, action)
     payload = %{"resource_id" => id, "change" => action}
     payload = if type in [:fact, :habit], do: Map.merge(version, payload), else: payload
     payload = if confirmation, do: Map.put(payload, "confirmation", confirmation), else: payload
     EventBus.record_knowledge(event_id, "#{type}.#{suffix}", payload)
   end
 
-  defp event_suffix("created"), do: "created"
-  defp event_suffix("exploration_requested"), do: "exploration_requested"
-  defp event_suffix(_action), do: "updated"
+  defp event_suffix(type, action)
+       when type in [:fact, :habit] and action in ["created", "corrected", "edited"],
+       do: "revision_proposed"
+
+  defp event_suffix(type, action)
+       when type in [:fact, :habit] and action in ["confirmed", "rejected"],
+       do: "revision_decided"
+
+  defp event_suffix(:skill, "created"), do: "created"
+  defp event_suffix(_type, "exploration_requested"), do: "exploration_requested"
+  defp event_suffix(_type, _action), do: "updated"
 
   def list(type, resource_id) do
     wire_id = Ecto.UUID.dump!(resource_id)

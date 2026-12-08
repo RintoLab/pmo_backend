@@ -99,10 +99,6 @@ defmodule RintoPMO.Schedule do
   results over each other, a day being 480 minutes times however many people
   are in the picture.
 
-  For the same reason nothing here filters by project. A week's minutes are
-  shared across every project, so a per-project view has to pack everything and
-  filter the *result* -- packing only one project's tasks would hand that
-  project the whole week and quietly overstate what fits.
   """
 
   use RintoPMO, :context
@@ -222,14 +218,14 @@ defmodule RintoPMO.Schedule do
   duration nobody recorded. Two nils are not a match, they are a gap, and the
   count of them is what tells a reader how much of this to believe.
   """
-  @spec history(Date.t(), Date.t(), UUIDv7.t() | nil) :: [history_entry()]
-  def history(%Date{} = from, %Date{} = to, project_id \\ nil) do
+  @spec history(Date.t(), Date.t()) :: [history_entry()]
+  def history(%Date{} = from, %Date{} = to) do
     from
-    |> worked_between(to, project_id)
+    |> worked_between(to)
     |> Enum.map(&record/1)
   end
 
-  defp worked_between(from, to, project_id) do
+  defp worked_between(from, to) do
     started_by = DateTime.new!(Date.add(to, 1), ~T[00:00:00.000000])
     finished_after = DateTime.new!(from, ~T[00:00:00.000000])
 
@@ -237,9 +233,6 @@ defmodule RintoPMO.Schedule do
     |> where([task], not is_nil(task.started_at))
     |> where([task], task.started_at < ^started_by)
     |> where([task], is_nil(task.completed_at) or task.completed_at >= ^finished_after)
-    |> then(fn query ->
-      if project_id, do: where(query, [task], task.project_id == ^project_id), else: query
-    end)
     |> order_by([task], asc: task.started_at)
     |> Task.with_priority()
     |> Repo.all()

@@ -44,8 +44,8 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
              Enum.sort_by(results, & &1.status)
 
     db(fn ->
-      assert [%{type: "habit.updated", payload: %{"change" => "confirmed"}, job_id: job}] =
-               Repo.all(from r in receipts, where: r.type == "habit.updated")
+      assert [%{type: "habit.revision_decided", payload: %{"change" => "confirmed"}, job_id: job}] =
+               Repo.all(from r in receipts, where: r.type == "habit.revision_decided")
 
       assert Repo.get!(Oban.Job, job)
 
@@ -120,7 +120,7 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
       assert [^status] =
                Repo.all(
                  from r in receipts,
-                   where: r.type == "fact.updated",
+                   where: r.type == "fact.revision_decided",
                    select: fragment("?->>'change'", r.payload)
                )
 

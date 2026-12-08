@@ -3,17 +3,13 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
 
   alias RintoPMO.Documents
   alias RintoPMO.DocumentsMock
-  alias RintoPMO.Projects
-  alias RintoPMO.ProjectsMock
+
   alias RintoPMO.Requirements
 
   setup do
     stub_with(DocumentsMock, Documents)
-    stub_with(ProjectsMock, Projects)
-    insert(:default_project)
-    project = insert(:project)
-    {:ok, requirement} = Requirements.create_requirement(project, %{title: "Login"})
-    %{project: project, requirement: requirement}
+    {:ok, requirement} = Requirements.create_requirement(%{title: "Login"})
+    %{requirement: requirement}
   end
 
   test "existing creation defaults to general and never guesses from the title", %{conn: conn} do
@@ -22,7 +18,7 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     assert data["kind"] == "general"
     assert data["requirement_id"] == nil
     assert data["status"] == "draft"
-    assert data["project_id"] == Projects.get_default_project().id
+    refute Map.has_key?(data, "project_id")
   end
 
   test "five kinds are independent of scope and status", %{conn: conn} do
@@ -41,9 +37,8 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     end
   end
 
-  test "requirement creation derives project and rejects invalid ownership", %{
+  test "document creation validates its optional requirement", %{
     conn: conn,
-    project: project,
     requirement: requirement
   } do
     data =
@@ -55,7 +50,6 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
       })
       |> json_response(201)
 
-    assert data["data"]["project_id"] == project.id
     assert data["data"]["requirement_id"] == requirement.id
 
     for id <- ["not-a-uuid", UUIDv7.generate()] do
@@ -66,19 +60,6 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
 
       assert response["details"]["requirement_id"]
     end
-
-    foreign_project = insert(:project)
-
-    response =
-      conn
-      |> post(~p"/api/v1/documents", %{
-        title: "Wrong project",
-        project_id: foreign_project.id,
-        requirement_id: requirement.id
-      })
-      |> json_response(422)
-
-    assert response["details"]["requirement_id"]
 
     conn
     |> post(~p"/api/v1/requirements/#{requirement.id}/transitions", %{
@@ -99,9 +80,9 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
   end
 
   test "list defaults to independent documents, even for pins, and supports explicit scope and kind",
-       %{conn: conn, project: project, requirement: requirement} do
+       %{conn: conn, requirement: requirement} do
     {:ok, public} =
-      Documents.create_document(%{title: "RFC", kind: "rfc", project_id: project.id})
+      Documents.create_document(%{title: "RFC", kind: "rfc"})
 
     {:ok, spec} =
       Documents.create_document(%{title: "Spec", kind: "spec", requirement_id: requirement.id})
@@ -109,7 +90,7 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     {:ok, _} = Documents.pin_document(spec)
 
     {:ok, child} =
-      Requirements.create_requirement(project, %{title: "Child", parent_id: requirement.id})
+      Requirements.create_requirement(%{title: "Child", parent_id: requirement.id})
 
     {:ok, child_doc} =
       Documents.create_document(%{title: "Child spec", kind: "spec", requirement_id: child.id})
@@ -123,10 +104,6 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
 
     assert ids(get(conn, ~p"/api/v1/documents?requirement_id=#{requirement.id}&kind=plan")) == []
 
-    assert ids(
-             get(conn, ~p"/api/v1/documents?requirement_id=all&project_id=#{UUIDv7.generate()}")
-           ) == []
-
     {:ok, _} = Documents.archive_document(spec)
     assert ids(get(conn, ~p"/api/v1/documents?requirement_id=#{requirement.id}")) == []
 
@@ -137,14 +114,12 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
 
   test "metadata edits retain content, revision, pin and adoption; null explicitly unlinks", %{
     conn: conn,
-    project: project,
     requirement: requirement,
     current_actor: actor
   } do
     {:ok, document} =
       Documents.create_document(%{
         title: "A note",
-        project_id: project.id,
         actor_id: actor.id,
         markdown: "## Scope\n\nKeep this content"
       })
@@ -183,25 +158,19 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     assert length(Documents.list_revisions(document)) == 1
   end
 
-  test "metadata and refile cannot break ownership or modify archived documents", %{
+  test "metadata rejects absent requirements and cannot modify archived documents", %{
     conn: conn,
-    project: project,
     requirement: requirement
   } do
-    other_project = insert(:project)
-    {:ok, other} = Requirements.create_requirement(other_project, %{title: "Elsewhere"})
-
     {:ok, document} =
       Documents.create_document(%{title: "Spec", kind: "spec", requirement_id: requirement.id})
 
     response =
       conn
-      |> patch(~p"/api/v1/documents/#{document.id}", %{requirement_id: other.id})
+      |> patch(~p"/api/v1/documents/#{document.id}", %{requirement_id: UUIDv7.generate()})
       |> json_response(422)
 
     assert response["details"]["requirement_id"]
-    assert {:error, _} = Documents.refile_document(document, other_project.id)
-    assert Documents.get_document!(document.id).project_id == project.id
     {:ok, _} = Documents.archive_document(document)
 
     response =

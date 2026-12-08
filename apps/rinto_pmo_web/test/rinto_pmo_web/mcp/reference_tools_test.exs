@@ -22,8 +22,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     stub_with(RintoPMO.DocumentsMock, Documents)
     stub_with(RintoPMO.AnnotationsMock, Annotations)
 
-    project = insert(:project)
-    document = create_document(project.id, actor.id, "## Exact block\n\nThe block body")
+    document = create_document(actor.id, "## Exact block\n\nThe block body")
     revision = document.latest_revision
     [block] = revision.blocks
     annotation = insert(:annotation, document: document, content: "Exact annotation")
@@ -40,7 +39,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
         }
       )
 
-    requirement = insert(:requirement, project: project, description: "Exact requirement")
+    requirement = insert(:requirement, description: "Exact requirement")
     {:ok, book} = Reviews.create_review(%{title: "草稿本"})
 
     {:ok, _} =
@@ -53,7 +52,6 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       proposal: proposal,
       requirement: requirement,
       book: book,
-      project: project,
       server: All
     }
   end
@@ -92,7 +90,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
 
         assert_body.(read!(ctx.server, input))
 
-        source = create_document(ctx.project.id, ctx.human_actor.id, "[作者标签](#{input} \"提示\")")
+        source = create_document(ctx.human_actor.id, "[作者标签](#{input} \"提示\")")
         assert [saved] = source.latest_revision.blocks
         assert saved.content == "[作者标签](#{uri} \"提示\")"
       end
@@ -102,7 +100,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     end
   end
 
-  test "reading a requirement reference includes its Multica bindings without loading project data",
+  test "reading a requirement reference includes its Multica bindings without embedding unrelated data",
        %{requirement: requirement, server: server} do
     issue_id = Ecto.UUID.generate()
 
@@ -136,7 +134,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       ![img][r]
       """
 
-      source = create_document(ctx.project.id, ctx.human_actor.id, "Before revision")
+      source = create_document(ctx.human_actor.id, "Before revision")
       [block] = source.latest_revision.blocks
       block_id = block.block_id
       base_revision_id = source.latest_revision.id
@@ -203,7 +201,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
           "rinto://workset/#{ctx.book.id}",
           "#{@origin}/r/attachment/#{UUIDv7.generate()}",
           "#{@origin}/r/task/#{UUIDv7.generate()}",
-          "#{@origin}/r/project/#{ctx.project.id}",
+          "#{@origin}/r/project/infra",
           "https://s3.example.test/attachments/object"
         ] do
       assert refusal(ctx.server, "reference-resolve", input) =~ "(not_convertible)"
@@ -259,7 +257,6 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
                Documents.create_document(%{
                  title: "Source",
                  markdown: markdown,
-                 project_id: ctx.project.id,
                  actor_id: ctx.human_actor.id
                })
     end
@@ -361,10 +358,9 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     node
   end
 
-  defp create_document(project, actor, markdown) do
+  defp create_document(actor, markdown) do
     {:ok, document} =
       Documents.create_document(%{
-        project_id: project,
         actor_id: actor,
         title: "Reference specimen",
         markdown: markdown
