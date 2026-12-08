@@ -84,13 +84,13 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 | `requirement-transition` | `tool:requirement_transition` | 显式流转，按命令 UUID 和期望状态序号重试 |
 | `requirement-schedule` | `tool:requirement-schedule` | 用 RINTO-131 的共享容量为已估开放叶子入排，不建 Task、不推进状态 |
 | `requirement-set_estimate` | `tool:requirement_set_estimate` | 最后一次成功提交覆盖整组：乐观、最可能、悲观、难度和复杂度 |
-| `bind_requirement_issue` | `tool:bind_requirement_issue` | 沿用 RINTO-129，只登记已知 issue；同一对 ID 重试不新增、不改工作区 |
+| `requirement-bind_multica_issue` | `tool:bind_requirement_issue` | 沿用 RINTO-129，只登记已知 issue；同一对 ID 重试不新增、不改工作区 |
 
 清单默认查各层级，`parent_id: "none"` 只查根项，指定父 ID 只查直接子项。`label_ids` 接逗号分隔的标签 UUID；`label_match` 可取 `any` 或 `all`。例如 `{"name":"安全","status":"waiting_analysis","sort":"priority","limit":3,"scheduled_from":"2026-10-19","scheduled_to":"2026-10-19"}` 只取该日实际排入且符合条件的前三项。`status` 可传单个状态或非空数组，例如 `["waiting_analysis","analyzing"]`；数组内任一状态命中即满足状态条件，与其余条件取交集。未知状态或空数组拒绝，不改变 REST 的单值契约。日期范围为闭区间，两端须同时传；跨日分配只列同一需求一次，不传范围则也包含 Backlog。`planned_start_on` 是最早起排日，实际落日看所查询范围内的 `allocations`。
 
 `requirement-schedule` 可传 `planned_start_on`，省略时从 PMO 业务当天（上海日期）找位置。看 `added_count` 和 `skipped` 区分真实新增与已排、未估、无容量；不修改已有排期。估时使用主线五字段契约（含 `complexity` 1–5），详见 [需求生命周期](requirement-lifecycle.md)。
 
-五项改名工具保留历史授权键，不发布旧协议名或兼容别名；RINTO-129 的绑定名和授权不变。本组不恢复详情、跟踪、状态日志或 `reference_read` 工具。清单的 `rinto://requirement/<UUID>` 可在另有 RINTO-204 需求模板 grant 时读详情。
+改名工具保留历史授权键，不发布旧协议名或兼容别名。RINTO-240 将 RINTO-129 的绑定工具改名为 `requirement-bind_multica_issue`，调用时仍须提供 `requirement_id`、`issue_id`、`workspace_slug`，已有 `tool:bind_requirement_issue` 的凭据无需重签。本组不恢复详情、跟踪、状态日志或 `reference_read` 工具。清单的 `rinto://requirement/<UUID>` 可在另有 RINTO-204 需求模板 grant 时读详情。
 
 ## RINTO-135 附件
 

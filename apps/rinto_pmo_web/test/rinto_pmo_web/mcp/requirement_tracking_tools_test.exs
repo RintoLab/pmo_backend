@@ -27,7 +27,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
     }
 
     assert {:ok, %{requirement_id: ^id, issue_id: ^issue_id}} =
-             call(All, "bind_requirement_issue", binding)
+             call(All, "requirement-bind_multica_issue", binding)
 
     path = ~p"/api/v1/requirements/#{id}"
 

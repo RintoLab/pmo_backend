@@ -10,6 +10,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @server All
+  @bind_tool "requirement-bind_multica_issue"
 
   describe "requirement-list" do
     test "lists roots" do
@@ -50,7 +51,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
     end
   end
 
-  describe "bind_requirement_issue" do
+  describe @bind_tool do
     test "reads the same multi-workspace links across details and uses the current web origin" do
       previous = Application.fetch_env(:rinto_pmo_web, :multica_web_origin)
 
@@ -76,7 +77,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
           ] do
         args = bind_args(String.upcase(requirement.id), String.upcase(issue_id), slug)
 
-        assert call(@server, "bind_requirement_issue", args) ==
+        assert call(@server, @bind_tool, args) ==
                  {:ok, %{requirement_id: requirement.id, issue_id: issue_id}}
       end
 
@@ -106,22 +107,21 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
       for field <- Map.keys(args) do
         assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-                 call(@server, "bind_requirement_issue", Map.delete(args, field))
+                 call(@server, @bind_tool, Map.delete(args, field))
       end
 
       for field <- ["requirement_id", "issue_id"] do
-        assert refusal!(call(@server, "bind_requirement_issue", %{args | field => "RINTO-129"})) =~
+        assert refusal!(call(@server, @bind_tool, %{args | field => "RINTO-129"})) =~
                  "400 (bad_request): The request is invalid.\n  #{field}: is invalid"
       end
 
       for invalid <- ["", "https://example.test", "example.test", "a/b", "..", "a%2Fb", "a\n"] do
-        assert refusal!(
-                 call(@server, "bind_requirement_issue", %{args | "workspace_slug" => invalid})
-               ) =~ "400 (bad_request): The request is invalid.\n  workspace_slug: is invalid"
+        assert refusal!(call(@server, @bind_tool, %{args | "workspace_slug" => invalid})) =~
+                 "400 (bad_request): The request is invalid.\n  workspace_slug: is invalid"
       end
 
       assert refusal!(
-               call(@server, "bind_requirement_issue", %{
+               call(@server, @bind_tool, %{
                  args
                  | "requirement_id" => UUIDv7.generate()
                })
@@ -130,7 +130,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert Requirements.list_multica_issues(requirement) == []
     end
 
-    test "a credential without the new capability cannot register a binding", ctx do
+    test "a credential without the binding grant cannot register a binding", ctx do
       requirement = insert(:requirement)
       issue_id = Ecto.UUID.generate()
 
@@ -142,7 +142,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert {:error, %FastestMCP.Error{code: :filtered}} =
                call(
                  @server,
-                 "bind_requirement_issue",
+                 @bind_tool,
                  bind_args(requirement.id, issue_id),
                  %{"authorization" => "Bearer #{token}"}
                )
@@ -154,7 +154,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       {:ok, requirement} = Requirements.create_requirement(%{title: "Binding history"})
       issue_id = Ecto.UUID.generate()
       args = bind_args(requirement.id, issue_id)
-      assert {:ok, binding} = call(@server, "bind_requirement_issue", args)
+      assert {:ok, binding} = call(@server, @bind_tool, args)
 
       assert {:ok, _} =
                Lifecycle.transition(requirement.id, ctx.human_actor, :rest, %{
@@ -166,13 +166,13 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert {:ok, _} = Requirements.archive_requirement(requirement)
 
       assert {:ok, ^binding} =
-               call(@server, "bind_requirement_issue", %{args | "workspace_slug" => "not-a-key"})
+               call(@server, @bind_tool, %{args | "workspace_slug" => "not-a-key"})
 
       assert [%{issue_id: ^issue_id, workspace_slug: "test-workspace"}] =
                Requirements.list_multica_issues(requirement)
 
       assert refusal!(
-               call(@server, "bind_requirement_issue", %{
+               call(@server, @bind_tool, %{
                  args
                  | "issue_id" => Ecto.UUID.generate()
                })

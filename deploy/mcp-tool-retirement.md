@@ -35,7 +35,7 @@
 | `attachment_upload` | 旧注册已无 | attachment-prepare_upload | 不恢复旧入口；不动现行领域 |
 | `project_list` | 新主线已无（RINTO-225） | — | 不恢复 Project 领域或接口 |
 | `project_show` | 新主线已无（RINTO-225） | — | 不恢复 Project 领域或接口 |
-| `bind_requirement_issue` | 公开，保留 | — | 同名授权保持 |
+| `bind_requirement_issue` | RINTO-222 时公开保留；RINTO-240 后旧协议名不可调用 | requirement-bind_multica_issue | 保留 `tool:bind_requirement_issue` → `requirement-bind_multica_issue` |
 | `requirement_create` | 旧注册已无 | requirement-create | 保留 `tool:requirement_create` → `requirement-create` |
 | `requirement_list` | 旧注册已无 | requirement-list | 保留 `tool:requirement_list` → `requirement-list` |
 | `requirement_show` | 本次移除隐藏注册 | — | 保留 Requirements、Tracking 等在用逻辑 |

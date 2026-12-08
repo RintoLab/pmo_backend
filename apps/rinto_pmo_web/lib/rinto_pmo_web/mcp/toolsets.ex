@@ -14,7 +14,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
 
   @common ~w(
     attachment-prepare_upload attachment-get_download_url
-    requirement-list bind_requirement_issue
+    requirement-list requirement-bind_multica_issue
     draft_book-list draft_book-create draft_book-update draft_book-archive draft_book-restore
     draft_book-document_create draft_book-document_update
     draft_book-prototype_create draft_book-prototype_append_files
