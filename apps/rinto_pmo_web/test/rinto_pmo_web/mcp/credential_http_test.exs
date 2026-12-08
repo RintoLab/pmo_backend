@@ -67,9 +67,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @prompt_grant "prompt:planning-estimate_requirement"
   @calibration_grant "tool:#{@calibration}"
   @s3_endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
+  @document_label_tools ~w(document-bind_label document-list_label_candidates document-list_labels document-unbind_label)
   @published_names Enum.sort([
                      @download,
-                     @prepare | ~w(fact-list fact-show fact-list_candidates fact-register
+                     @prepare
+                     | @document_label_tools ++
+                         ~w(fact-list fact-show fact-list_candidates fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
                            fact-unbind_label
                            habit-list habit-show habit-list_candidates habit-register
@@ -504,6 +507,102 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              value(call(base, token, "label-cleanup", %{id: id, execute: true}))
 
     assert [] = value(call(base, token, "label-list"))
+  end
+
+  test "document label tools manage direct bindings over /mcp without changing the catalogue",
+       %{base: base} do
+    document_id = insert(:document_revision).document_id
+    assert {:ok, %{id: label_id}} = Labels.create("area", "API")
+    assert {:ok, _unused_label} = Labels.create("area", "Unused")
+    args = %{document_id: document_id, label_id: label_id}
+    label = %{"id" => label_id, "name" => "area", "value" => "API"}
+
+    assert %{status: 201, body: %{"token" => token}} =
+             web(base, :post, @management, %{
+               actor_id: insert(:multica_agent).id,
+               capability_keys: Enum.map(@document_label_tools, &"tool:#{&1}")
+             })
+
+    assert names(mcp(base, token, "tools/list")) == @document_label_tools
+    assert %{"labels" => []} == value(call(base, token, "document-list_label_candidates"))
+    catalogue = Labels.list()
+
+    for _ <- 1..2 do
+      assert label == value(call(base, token, "document-bind_label", args))
+    end
+
+    list = %{document_id: document_id}
+    assert %{"labels" => [label]} == value(call(base, token, "document-list_labels", list))
+    assert %{"labels" => [label]} == value(call(base, token, "document-list_label_candidates"))
+    assert %{"unbound" => true} == value(call(base, token, "document-unbind_label", args))
+    assert %{"unbound" => false} == value(call(base, token, "document-unbind_label", args))
+    assert %{"labels" => []} == value(call(base, token, "document-list_labels", list))
+    assert %{"labels" => []} == value(call(base, token, "document-list_label_candidates"))
+    assert Labels.list() == catalogue
+  end
+
+  test "document label tools keep the REST document scope and error semantics", %{base: base} do
+    {_, token} =
+      seed_grant(insert(:multica_agent), Enum.map(@document_label_tools, &"tool:#{&1}"))
+
+    assert {:ok, %{id: label_id}} = Labels.create("area", "Restricted")
+
+    archived = insert(:document_revision).document
+    artifact = insert(:document_revision).document
+    assert {:ok, _} = Labels.bind(:document, archived.id, {:id, label_id})
+    assert {:ok, _} = Labels.bind(:document, artifact.id, {:id, label_id})
+    assert {:ok, _} = Documents.archive_document(archived)
+    artifact |> Ecto.Changeset.change(requirement_id: insert(:requirement).id) |> Repo.update!()
+
+    assert %{"labels" => []} == value(call(base, token, "document-list_label_candidates"))
+
+    for id <- [archived.id, artifact.id, UUIDv7.generate()] do
+      args = %{document_id: id, label_id: label_id}
+
+      assert tool_error(call(base, token, "document-list_labels", %{document_id: id})) =~
+               "404 (not_found)"
+
+      for name <- ~w(document-bind_label document-unbind_label) do
+        assert tool_error(call(base, token, name, args)) =~ "404 (not_found)"
+      end
+    end
+
+    id = insert(:document_revision).document_id
+    missing_label = %{document_id: id, label_id: UUIDv7.generate()}
+    invalid_label = %{document_id: id, label_id: "0123456789abcdef"}
+
+    assert tool_error(call(base, token, "document-bind_label", missing_label)) =~
+             "404 (not_found)"
+
+    assert tool_error(call(base, token, "document-bind_label", invalid_label)) =~
+             "400 (bad_request)"
+
+    assert tool_error(call(base, token, "document-list_labels", %{document_id: "bad"})) =~
+             "400 (bad_request)"
+  end
+
+  test "a document label read grant cannot discover or call other label tools", %{base: base} do
+    {credential_id, token} = seed_grant(insert(:multica_agent), ["tool:document-list_labels"])
+    document_id = insert(:document_revision).document_id
+    assert {:ok, %{id: label_id}} = Labels.create("area", "Not writable")
+    args = %{document_id: document_id, label_id: label_id}
+
+    assert names(mcp(base, token, "tools/list")) == ["document-list_labels"]
+    unavailable = rejection(call(base, token, "unregistered_tool"))
+
+    assert rejection(call(base, token, "document-list_label_candidates")) == unavailable
+
+    for name <- ~w(document-bind_label document-unbind_label) do
+      assert rejection(call(base, token, name, args)) == unavailable
+    end
+
+    assert %{"labels" => []} ==
+             value(call(base, token, "document-list_labels", %{document_id: document_id}))
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> credential_id)
+
+    assert %{status: 401} =
+             call(base, token, "document-list_labels", %{document_id: document_id})
   end
 
   test "public reference resolution uses the new grant and returns only identity and links",
