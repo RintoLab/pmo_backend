@@ -3,10 +3,10 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
 
   import RintoPMOWeb.MCPHelpers
 
-  alias RintoPMO.DocumentsMock
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.MCPCredentials
   alias RintoPMO.Repo
+  alias RintoPMO.Requirements.Tracking
   alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCP.Reply
 
@@ -55,15 +55,14 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
            } =
              rest |> get(path) |> json_response(200)
 
-    expect(DocumentsMock, :list_documents, fn %{requirement_id: ^id} -> [] end)
-
     assert {:ok,
             %{
               "status" => "analyzing",
               "tracking" => %{"kind" => "leaf"},
               "multica_issues" => ^refs
             }} =
-             call(All, "requirement_show", %{"id" => id})
+             FastestMCP.read_resource(All, "rinto://requirement/#{id}", auth_input: caller())
+             |> resource_json()
   end
 
   test "MCP writers and REST share only the last complete estimate", ctx do
@@ -112,7 +111,9 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
     end
 
     assert {:ok, _, read_token} =
-             MCPCredentials.issue(ctx.human_actor, second_writer.id, ["tool:requirement_tracking"])
+             MCPCredentials.issue(ctx.human_actor, second_writer.id, [
+               "resource_template:rinto://requirement/{id}"
+             ])
 
     assert {:error, %{code: :filtered}} =
              call(All, tool, Map.put(first, "id", id), %{
@@ -141,11 +142,13 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
     assert %{"data" => ^expected} =
              rest |> put(~p"/api/v1/requirements/#{id}/estimate", last) |> json_response(200)
 
-    assert {:ok, %{estimate: ^latest}} = call(All, "requirement_tracking", %{"id" => id})
+    assert {:ok, %{estimate: ^latest}} = Tracking.summary(id)
 
     assert {:ok, %{entries: [%{sequence: 1}]}} =
-             call(All, "requirement_status_log", %{"id" => id})
+             Tracking.status_log(id)
 
     refute Repo.exists?(Receipt)
   end
+
+  defp resource_json({:ok, %{contents: [%{content: text}]}}), do: JSON.decode(text)
 end

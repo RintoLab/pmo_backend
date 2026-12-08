@@ -16,7 +16,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Repo,
     Requirements,
     Reviews,
-    Tasks,
     WorksetPrototypes
   }
 
@@ -39,7 +38,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
-  alias RintoPMOWeb.MCP.{FixtureEndpoint, ResourceReleaseFixtureServer}
+  alias RintoPMOWeb.MCP.{Capabilities, FixtureEndpoint, ResourceReleaseFixtureServer, Server}
   alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.V1.AnnotationJSON
 
@@ -121,25 +120,64 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     listen({FixtureEndpoint, server: ResourceReleaseFixtureServer})
   end
 
-  test "stored Habit grants do not expose hidden tools on the public endpoint", %{base: base} do
-    tools = ~w(habit_archive habit_confirm habit_label_bind habit_label_list habit_label_unbind
-               habit_list habit_register habit_search habit_show habit_skill_read habit_update)
-    {_id, token} = seed_grant(insert(:multica_agent), Enum.map(tools, &"tool:#{&1}"))
+  # Fixed v1 audit inventory, not derived from the post-cleanup registry.
+  @removed_names ~w(
+    actor_list calibration fact_archive fact_confirm fact_label_bind fact_label_list
+    fact_label_unbind fact_list fact_propose_correction fact_register fact_retry_embedding
+    fact_search fact_show fact_skill_read guide habit_archive habit_confirm habit_label_bind
+    habit_label_list habit_label_unbind habit_list habit_register habit_search habit_show
+    habit_skill_read habit_update history job_show label_cleanup label_create label_list
+    project_list project_show reference_read requirement_show requirement_status_log
+    requirement_tracking review_archive review_create review_document_create review_document_list
+    review_document_revision review_document_revisions review_document_show review_document_update
+    review_list review_restore review_show review_update schedule search skill_confirm
+    skill_label_bind skill_label_list skill_label_unbind skill_list skill_review_source skill_show
+    skill_submit skill_update task_assign task_cancel task_claim task_complete task_create
+    task_delete task_list task_release task_reopen task_show task_start task_stats task_sync
+    task_update workset_archive workset_create workset_document_create workset_document_list
+    workset_document_revision workset_document_revisions workset_document_show
+    workset_document_update workset_list workset_restore workset_show workset_update
+  )
+  @previously_absent_names ~w(
+    attachment_download_url attachment_upload doc_annotate doc_annotation doc_annotation_reply
+    doc_annotations doc_backlinks doc_classify doc_contentions doc_create doc_list
+    doc_pin_proposal doc_proposal doc_proposals doc_propose doc_publish_draft doc_revision
+    doc_revisions doc_save_working_copy doc_show doc_working_changes doc_working_copy
+    reference_resolve requirement_create requirement_estimate_history requirement_estimate_request
+    requirement_estimate_request_show requirement_estimate_resolve requirement_estimate_retry
+    requirement_list requirement_set_estimate requirement_transition requirement_update
+  )
+
+  test "retired names are absent from definition, discovery, dispatch and issuance", %{base: base} do
+    retired = @removed_names ++ @previously_absent_names
+    assert length(@removed_names) == 86
+    assert length(Enum.uniq(retired)) == 119
+    assert length(retired) == 119
+
+    internal = Server.definition(All, []).tools
+    assert Enum.sort(Enum.map(internal, & &1.name)) == @all_published_names
+
+    assert %{status: 200, body: %{"tools" => tools}} = web(base, :get, @management <> "/catalog")
+    assert Enum.sort(Enum.map(tools, & &1["name"])) == @all_published_names
+    assert Enum.all?(tools, &(&1["aliases"] == []))
+
+    legacy_keys = Enum.map(retired, &"tool:#{&1}")
+    current_keys = Enum.map(tools, & &1["key"])
+    {_id, token} = seed_grant(insert(:multica_agent), legacy_keys)
+
+    # Stored keys for renamed tools are still usable, but not as protocol names.
+    expected = for %{"name" => name, "key" => key} <- tools, key in legacy_keys, do: name
+    assert names(mcp(base, token, "tools/list")) == Enum.sort(expected)
+
     unavailable = rejection(call(base, token, "unregistered_tool"))
 
-    assert names(mcp(base, token, "tools/list")) == []
-
-    for name <- tools do
-      assert rejection(call(base, token, name)) == unavailable
+    for name <- retired do
+      assert rejection(call(base, token, name)) == unavailable, name
     end
 
-    assert rejection(
-             call(base, token, "habit_update", %{
-               "id" => UUIDv7.generate(),
-               "expected_content_seq" => 1,
-               "body" => "Should not reach the edit adapter"
-             })
-           ) == unavailable
+    for key <- legacy_keys -- current_keys do
+      assert {:error, :invalid_capability_keys} = Capabilities.validate([key])
+    end
   end
 
   test "Skill discovery, exact-source revisions and stable label bindings over /mcp", %{
@@ -341,6 +379,20 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     for revision <- [fr, hr, missing], do: assert(instructions =~ revision)
     assert instructions =~ "不能以当前版或其他版代替"
     assert instructions =~ "不自动保存或打标"
+    assert instructions =~ "rinto://fact/{id}?include_revisions=true"
+    assert instructions =~ "rinto://habit/{id}?include_revisions=true"
+    assert instructions =~ "fact-show 或 habit-show"
+    refute instructions =~ "Habit 读取仍未开放"
+
+    for {type, id, revision} <- [{"fact", fact, fr}, {"habit", habit, hr}] do
+      uri = "rinto://#{type}/#{id}?include_revisions=true"
+      assert resource_error(base, token, uri) == {-31_000, "Resource unavailable"}
+      {_, reader} = seed_grant(agent, [resource_grant(type)])
+
+      assert %{"revisions" => [%{"revision_id" => ^revision}]} =
+               resource_value(base, reader, uri, uri)
+    end
+
     refute instructions =~ "private Fact fixture"
     refute instructions =~ "private Habit fixture"
     assert Repo.aggregate(Skill, :count) == 0
@@ -1004,6 +1056,64 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  for {type, domain} <- [{"fact", Facts}, {"habit", Habits}] do
+    test "#{type}-show full is not a resource projection, even with history", %{base: base} do
+      type = unquote(type)
+      domain = unquote(domain)
+      agent = insert(:multica_agent)
+      audit = %{actor_id: agent.id, channel: "mcp"}
+      key = type <> "_id"
+      evidence = "Evidence outside the essential projection"
+
+      assert {:ok, %{^key => id, "pending_revision_id" => revision}} =
+               domain.register(
+                 %{
+                   subject: "Fixture",
+                   statement: "Current",
+                   evidence: evidence,
+                   request_id: "show-full"
+                 },
+                 audit
+               )
+
+      assert {:ok, _} =
+               domain.confirm(
+                 %{id: id, revision_id: revision, expected_current_revision_id: nil},
+                 audit
+               )
+
+      {:ok, label} = Labels.create("topic", "test full projection")
+      assert {:ok, _} = domain.bind_label(id, {:id, label.id}, audit)
+
+      {_id, tool_token} = seed_grant(agent, ["tool:#{type}-show"])
+      {_id, resource_token} = seed_grant(agent, [resource_grant(type)])
+
+      full = value(call(base, tool_token, "#{type}-show", %{id: id, view: "full"}))
+
+      assert %{
+               "evidence" => ^evidence,
+               "labels" => [%{"id" => label_id}],
+               "registered_via" => %{"channel" => "mcp"}
+             } = full
+
+      assert label_id == label.id
+
+      for history? <- [false, true] do
+        [canonical | _] = inputs = knowledge_uris(type, id, history?)
+
+        for uri <- inputs do
+          data = resource_value(base, resource_token, uri, canonical)
+          for field <- ~w(evidence labels registered_via), do: refute(Map.has_key?(data, field))
+          refute JSON.encode!(data) =~ evidence
+          assert resource_error(base, tool_token, uri) == {-31_000, "Resource unavailable"}
+        end
+      end
+
+      assert rejection(call(base, resource_token, "#{type}-show", %{id: id, view: "full"})) ==
+               rejection(call(base, resource_token, "unregistered_tool"))
+    end
+  end
+
   test "hidden templates and post-cutover tool names are unavailable even with stored grants",
        %{base: base, current_actor: human} do
     agent = insert(:multica_agent)
@@ -1597,10 +1707,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     refute Repo.exists?(RintoPMO.EventBus.Receipt)
   end
 
-  @tag :fixture
   test "R41-04 keeps estimated and unestimated completed leaves in the same parent scope",
        %{base: base} do
-    {_id, token} = seed_grant(insert(:multica_agent), ["tool:requirement_tracking"])
+    {_id, token} = seed_grant(insert(:multica_agent), [resource_grant("requirement")])
     project = insert(:project)
     # Pin the observation to a single instant with the last log entry in the
     # future. The accepting and completed entries have the same timestamp.
@@ -2096,7 +2205,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              web(base, :get, "/api/v1/requirements?parent_id=all")
 
     assert %{"tracking" => ^tracking} = Enum.find(list, &(&1["id"] == id))
-    assert value(call(base, token, "requirement_tracking", %{"id" => id})) == tracking
+    uri = "rinto://requirement/#{id}"
+    assert %{"tracking" => ^tracking} = resource_value(base, token, uri, uri)
     tracking
   end
 
@@ -2198,38 +2308,34 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 401} = call(base, token, "fact-list")
   end
 
-  @tag :fixture
   test "two credentials on one URL have independent discovery and dispatch; revoke invalidates the original session",
        %{base: base} do
     a = insert(:multica_agent)
     b = insert(:multica_agent)
-    projects = [insert(:project), insert(:project)]
-    expect(RintoPMO.ProjectsMock, :list_projects, fn -> Projects.list_projects() end)
+    requirements = [insert(:requirement), insert(:requirement)]
 
-    {a_id, a_token} = seed_grant(a, ["tool:project_list"])
+    {a_id, a_token} = seed_grant(a, ["tool:requirement_list"])
     {_b_id, b_token} = seed_grant(b, ["tool:workset_list"])
     {_other_id, other_token} = seed_grant(a, ["tool:workset_list"])
     {_empty_id, empty_token} = seed_grant(a, [])
 
-    assert names(mcp(base, a_token, "tools/list")) == ["project_list"]
-    workset_read_names = ~w(draft_book-list review_list workset_list)
+    assert names(mcp(base, a_token, "tools/list")) == ["requirement-list"]
+    workset_read_names = ["draft_book-list"]
     assert names(mcp(base, b_token, "tools/list")) == workset_read_names
     assert names(mcp(base, other_token, "tools/list")) == workset_read_names
     assert names(mcp(base, empty_token, "tools/list")) == []
 
     assert %{status: 200, body: %{"result" => discovery}} = mcp(base, a_token, "server/discover")
     refute Map.has_key?(discovery["capabilities"], "resources")
-    assert discovery["instructions"] =~ "Your credential decides"
 
-    assert %{"projects" => found} = value(call(base, a_token, "project_list"))
-    assert Enum.sort(Enum.map(found, & &1["id"])) == Enum.sort(Enum.map(projects, & &1.id))
-    assert %{"worksets" => rows} = value(call(base, b_token, "workset_list"))
-    assert %{"reviews" => ^rows} = value(call(base, b_token, "review_list"))
+    assert %{"requirements" => found} = value(call(base, a_token, "requirement-list"))
+    assert Enum.sort(Enum.map(found, & &1["id"])) == Enum.sort(Enum.map(requirements, & &1.id))
+    assert %{"draft_books" => []} = value(call(base, b_token, "draft_book-list"))
 
     unavailable = rejection(call(base, a_token, "unregistered_tool"))
-    assert rejection(call(base, a_token, "workset_list")) == unavailable
+    assert rejection(call(base, a_token, "draft_book-list")) == unavailable
     assert rejection(call(base, a_token, "review_list")) == unavailable
-    assert rejection(call(base, b_token, "project_list")) == unavailable
+    assert rejection(call(base, b_token, "requirement-list")) == unavailable
     assert rejection(call(base, a_token, "mcp_token_issue")) == unavailable
 
     writes = Repo.aggregate(Review, :count)
@@ -2260,7 +2366,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              )
 
     assert names(mcp(base, a_token, "tools/list", %{}, version: @legacy, session: session)) == [
-             "project_list"
+             "requirement-list"
            ]
 
     refute mcp(base, other_token, "tools/list", %{}, version: @legacy, session: session).status ==
@@ -2596,18 +2702,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  @tag :fixture
   test "MCP-saved Sketchbook designs reach the web reader and the previous draft remains readable",
        %{
          base: base,
          current_actor: human
        } do
-    keys = ~w(workset_create workset_document_create workset_document_show
-              workset_document_update workset_document_revisions workset_document_revision)
+    keys = ~w(workset_create workset_document_create workset_document_update)
 
     {_id, token} = seed_grant(human, Enum.map(keys, &"tool:#{&1}"))
 
-    %{"id" => book} = value(call(base, token, "workset_create", %{title: "Prototype review"}))
+    %{"id" => book} = value(call(base, token, "draft_book-create", %{title: "Prototype review"}))
 
     original = """
     # Workspace
@@ -2621,37 +2725,38 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     ```
     """
 
-    assert %{"id" => doc, "version" => 1, "markdown" => ^original} =
+    assert %{"id" => doc, "version" => 1} =
              value(
-               call(base, token, "workset_document_create", %{
-                 workset_id: book,
+               call(base, token, "draft_book-document_create", %{
+                 draft_book_id: book,
                  title: "Today's workspace",
                  markdown: original
                })
              )
 
-    ids = %{workset_id: book, document_id: doc}
-    assert %{"version" => 1} = value(call(base, token, "workset_document_show", ids))
+    ids = %{draft_book_id: book, document_id: doc}
+    path = "/api/v1/worksets/#{book}/documents/#{doc}"
+
+    assert %{status: 200, body: %{"data" => %{"version" => 1, "markdown" => ^original}}} =
+             web(base, :get, path)
 
     edited = String.replace(original, "Review copy", "Review text")
     update = Map.merge(ids, %{base_version: 1, markdown: edited})
-    assert %{"version" => 2} = value(call(base, token, "workset_document_update", update))
+    assert %{"version" => 2} = value(call(base, token, "draft_book-document_update", update))
 
     assert %{body: %{"result" => %{"isError" => true, "content" => [%{"text" => error}]}}} =
-             call(base, token, "workset_document_update", %{update | markdown: "stale write"})
+             call(base, token, "draft_book-document_update", %{update | markdown: "stale write"})
 
     assert error =~ "stale_review_document"
 
     assert %{status: 200, body: %{"data" => %{"version" => 2, "markdown" => ^edited}}} =
              web(base, :get, "/api/v1/worksets/#{book}/documents/#{doc}")
 
-    assert %{"revisions" => [%{"version" => 2}, %{"version" => 1, "id" => rev}]} =
-             value(call(base, token, "workset_document_revisions", ids))
+    assert %{status: 200, body: %{"data" => [%{"version" => 2}, %{"version" => 1, "id" => rev}]}} =
+             web(base, :get, path <> "/revisions")
 
-    assert %{"version" => 1, "markdown" => ^original} =
-             value(
-               call(base, token, "workset_document_revision", Map.put(ids, :revision_id, rev))
-             )
+    assert %{status: 200, body: %{"data" => %{"version" => 1, "markdown" => ^original}}} =
+             web(base, :get, path <> "/revisions/#{rev}")
   end
 
   test "management is human-only, strict, one-time, and private in storage and app logs", %{
@@ -2932,26 +3037,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 401} = mcp(base, token, "tools/list")
   end
 
-  @tag :fixture
-  test "a tool grant does not bypass task ownership",
-       %{base: base} do
+  test "a stored task grant does not reach a retired state-changing handler", %{base: base} do
     holder = insert(:multica_agent)
-    other = insert(:multica_agent)
     task = insert(:task, assignee_id: holder.id)
-    keys = ["tool:task_start"]
-    {_, holder_token} = seed_grant(holder, keys)
-    {_, other_token} = seed_grant(other, keys)
+    {_, token} = seed_grant(holder, ["tool:task_start"])
 
-    expect(RintoPMO.TasksMock, :get_task!, 2, &Tasks.get_task!/1)
-    expect(RintoPMO.TasksMock, :transition_task, 2, &Tasks.transition_task/4)
-    args = %{"task_id" => task.id}
-
-    assert %{body: %{"result" => %{"isError" => true}}} =
-             call(base, other_token, "task_start", args)
+    assert rejection(call(base, token, "task_start", %{"task_id" => task.id})) ==
+             rejection(call(base, token, "unregistered_tool"))
 
     assert Repo.get!(Task, task.id).status == :open
-    assert value(call(base, holder_token, "task_start", args))["status"] == "in_progress"
-    assert Repo.get!(Task, task.id).status == :in_progress
   end
 
   test "public MCP exposes only explicit document grants and dispatches draft/formal updates",

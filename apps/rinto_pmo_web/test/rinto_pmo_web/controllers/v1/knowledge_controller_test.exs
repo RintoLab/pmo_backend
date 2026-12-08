@@ -5,12 +5,12 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
-  alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts}
+  alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Skills}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
-  test "MCP registration is idempotent and Web projects the independent archive and confirmation axes",
+  test "Habit registration is idempotent and Web projects the independent archive and confirmation axes",
        %{current_actor: agent} do
     input = %{
       body: "Attach acceptance evidence to PRs.",
@@ -19,16 +19,18 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       request_id: "h1"
     }
 
-    assert %{"habit_id" => id, "confirmed" => false, "archived" => false} = register_habit(input)
-    assert %{"habit_id" => ^id} = register_habit(input)
+    assert %{"habit_id" => id, "confirmed" => false, "archived" => false} =
+             register_habit(agent, input)
 
-    assert refusal!(call(All, "habit_register", stringify(%{input | body: "Other words"}))) =~
-             "request_id_conflict"
+    assert %{"habit_id" => ^id} = register_habit(agent, input)
 
-    assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-             call(All, "habit_register", stringify(Map.put(input, :confirmed_by, agent.id)))
+    assert {:error, :request_id_conflict} =
+             HabitManagement.register(
+               Map.put_new(%{input | body: "Other words"}, :reference, nil),
+               audit(agent)
+             )
 
-    assert [%{"id" => ^id, "confirmed" => false}] = archive_habits([id, id])
+    assert [%{"id" => ^id, "confirmed" => false}] = archive_habits(agent, [id, id])
 
     creator = agent.id
 
@@ -50,12 +52,13 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   end
 
   test "all three Web confirmations require authenticated, explicit versions", %{
-    human_actor: human
+    human_actor: human,
+    current_actor: agent
   } do
     human_id = human.id
-    %{"habit_id" => habit} = register_habit(%{body: "规则", request_id: "http-confirm"})
+    %{"habit_id" => habit} = register_habit(agent, %{body: "规则", request_id: "http-confirm"})
     {fact, revision} = register_fact("http-confirm")
-    skill = submit_skill([], "Web confirmation")
+    skill = submit_skill(agent, [], "Web confirmation")
 
     actions = [
       {"/api/v1/habits/#{habit}/confirm", %{expected_content_seq: 1}},
@@ -166,15 +169,19 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     end
   end
 
-  test "habit consumption follows confirmation order and excludes archived entries" do
-    %{"habit_id" => first} = register_habit(%{body: "first", request_id: "h1"})
-    %{"habit_id" => second} = register_habit(%{body: "second\nwith \"quotes\"", request_id: "h2"})
+  test "habit consumption follows confirmation order and excludes archived entries", %{
+    current_actor: agent
+  } do
+    %{"habit_id" => first} = register_habit(agent, %{body: "first", request_id: "h1"})
+
+    %{"habit_id" => second} =
+      register_habit(agent, %{body: "second\nwith \"quotes\"", request_id: "h2"})
 
     confirm_habit(second)
     confirm_habit(first)
     assert %{"markdown" => "second\nwith \"quotes\"\n\nfirst", "count" => 2} = skill()
 
-    archive_habits([second])
+    archive_habits(agent, [second])
     assert %{"markdown" => "first", "count" => 1} = skill()
 
     assert %{"detail" => %{"archived" => true, "body" => "second\nwith \"quotes\""}} =
@@ -184,70 +191,62 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"markdown" => "first"} = skill()
   end
 
-  test "fixed UTF-8 habit limits accept exact boundaries and reject one extra byte" do
-    input = %{
-      body: String.duplicate("é", 4_096),
-      reference: String.duplicate("é", 16_384),
-      request_id: "exact"
-    }
-
-    assert %{"habit_id" => _} = register_habit(input)
-
-    for field <- [:body, :reference] do
-      invalid =
-        input |> Map.update!(field, &(&1 <> "x")) |> Map.put(:request_id, to_string(field))
-
-      assert refusal!(call(All, "habit_register", stringify(invalid))) =~ "validation_error"
-    end
-  end
-
-  test "MCP prompt accepts an exact encoded budget and never truncates subsequent results" do
+  test "Habit reads accept an exact encoded budget and never truncates subsequent results", %{
+    current_actor: agent
+  } do
     for index <- 1..3 do
       %{"habit_id" => id} =
-        register_habit(%{body: String.duplicate("x", 8_192), request_id: "b#{index}"})
+        register_habit(agent, %{body: String.duplicate("x", 8_192), request_id: "b#{index}"})
 
       confirm_habit(id)
     end
 
-    assert {:ok, %{count: 3, markdown: body, byte_length: length} = result} =
-             call(All, "habit_skill_read", %{})
-
-    assert length == byte_size(body)
+    assert {:ok, [_, _, _] = result} = call(All, "habit-list", %{})
     budget = result |> Serializer.tool_result() |> JSON.encode_to_iodata!() |> IO.iodata_length()
 
     config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
     put_config(:rinto_pmo_web, KnowledgeAPI, Keyword.put(config, :skill_client_bytes, budget))
-    assert {:ok, ^result} = call(All, "habit_skill_read", %{})
+    assert {:ok, ^result} = call(All, "habit-list", %{})
 
-    %{"habit_id" => overflow} = register_habit(%{body: "x", request_id: "overflow"})
+    %{"habit_id" => overflow} = register_habit(agent, %{body: "x", request_id: "overflow"})
     confirm_habit(overflow)
-    error = refusal!(call(All, "habit_skill_read", %{}))
-    assert error =~ "skill_too_large"
+    error = refusal!(call(All, "habit-list", %{}))
+    assert error =~ "knowledge_result_too_large"
     assert error =~ "available_bytes: #{budget}"
   end
 
-  test "batch archiving requires approved, complete coverage and keeps provenance" do
-    %{"habit_id" => habit} = register_habit(%{body: "one", reference: "source", request_id: "s1"})
-    %{"habit_id" => other} = register_habit(%{body: "two", request_id: "s2"})
+  test "batch archiving requires approved, complete coverage and keeps provenance", %{
+    current_actor: agent
+  } do
+    %{"habit_id" => habit} =
+      register_habit(agent, %{body: "one", reference: "source", request_id: "s1"})
+
+    %{"habit_id" => other} = register_habit(agent, %{body: "two", request_id: "s2"})
     confirm_habit(habit)
     confirm_habit(other)
-    skill = submit_skill([%{habit_id: habit, content_seq: 1, fully_covered: true}], "Coverage")
+
+    skill =
+      submit_skill(agent, [%{habit_id: habit, content_seq: 1, fully_covered: true}], "Coverage")
 
     assert ^skill =
-             submit_skill([%{habit_id: habit, content_seq: 1, fully_covered: true}], "Coverage")
+             submit_skill(
+               agent,
+               [%{habit_id: habit, content_seq: 1, fully_covered: true}],
+               "Coverage"
+             )
 
-    assert refusal!(call(All, "habit_archive", %{"ids" => [habit], "skill_id" => skill})) =~
-             "skill_source_conflict"
+    assert {:error, :skill_source_conflict} =
+             HabitManagement.archive(%{ids: [habit], skill_id: skill}, audit(agent))
 
     assert %{"status" => "confirmed"} =
              post(shared(), "/api/v1/skills/#{skill}/confirm", %{expected_content_seq: 1})
              |> json_response(200)
 
-    assert refusal!(call(All, "habit_archive", %{"ids" => [habit, other], "skill_id" => skill})) =~
-             "skill_source_conflict"
+    assert {:error, :skill_source_conflict} =
+             HabitManagement.archive(%{ids: [habit, other], skill_id: skill}, audit(agent))
 
     assert %{"count" => 2} = skill()
-    assert [%{"id" => ^habit}] = archive_habits([habit], skill)
+    assert [%{"id" => ^habit}] = archive_habits(agent, [habit], skill)
     assert %{"count" => 1} = skill()
 
     assert %{"detail" => %{"approved" => true, "sources" => [%{"habit_id" => ^habit}]}} =
@@ -257,15 +256,20 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              get(shared(), library("habit", id: habit)) |> json_response(200)
   end
 
-  test "fact library filters only by direct labels and validates selectors" do
+  test "fact library filters only by direct labels and validates selectors", %{
+    current_actor: agent
+  } do
     {unbound, _} = register_fact("unbound")
     {bound, _} = register_fact("bound")
     label = label("project", "release")
-    %{"habit_id" => habit} = register_habit(%{body: "Habit only", request_id: "habit-only"})
+
+    %{"habit_id" => habit} =
+      register_habit(agent, %{body: "Habit only", request_id: "habit-only"})
+
     habit_label = label("topic", "habit only")
 
-    mcp_result("habit_label_bind", %{id: habit, label_id: habit_label})
-    mcp_result("fact_label_bind", %{id: bound, label_id: label})
+    mcp_result("habit-bind_label", %{id: habit, label_id: habit_label})
+    mcp_result("fact-bind_label", %{id: bound, label_id: label})
 
     {unbound_view, bound_view} = {fact(unbound), fact(bound)}
     expected = Enum.sort_by([unbound_view, bound_view], & &1["id"])
@@ -287,20 +291,20 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     end
   end
 
-  test "archived facts keep direct labels and protect them from cleanup" do
+  test "archived facts keep direct labels and protect them from cleanup", %{current_actor: agent} do
     {id, _} = register_fact("archived-labelled")
     label = label("topic", "archived fact only")
     unused = label("topic", "unbound")
-    mcp_result("fact_label_bind", %{id: id, label_id: label})
-    assert [%{"id" => ^id}] = mcp_result("fact_archive", %{ids: [id]})
+    mcp_result("fact-bind_label", %{id: id, label_id: label})
+    assert [%{"id" => ^id}] = archive_facts(agent, [id])
 
     archived = fact(id)
 
     assert %{"records" => [^archived]} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
 
-    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label_cleanup", %{})
-    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label_cleanup", %{execute: true})
+    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label-cleanup", %{})
+    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label-cleanup", %{execute: true})
 
     assert %{"records" => [^archived]} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
@@ -312,7 +316,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     {unbound, b} = register_fact("unbound")
     confirm_fact(unbound, b, nil)
     seed_vector(b, vector(1))
-    mcp_result("fact_label_bind", %{id: bound, label_id: label})
+    mcp_result("fact-bind_label", %{id: bound, label_id: label})
     assert [] = search("who", label)
 
     confirm_fact(bound, a, nil)
@@ -341,7 +345,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert ^b = correction(id, a, "B")
 
     assert refusal!(
-             call(All, "fact_propose_correction", %{
+             call(All, "fact-propose_correction", %{
                "id" => id,
                "base_revision_id" => a,
                "statement" => "other",
@@ -395,9 +399,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       Keyword.replace!(Application.fetch_env!(:rinto_pmo, FactIndex), :sync_rows, 0)
     )
 
-    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
+    assert {:error, :fact_index_updating} = Facts.search(%{q: "who", limit: 10, label_id: nil})
     seed_vector(a, vector(2))
-    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
+    assert {:error, :fact_index_updating} = Facts.search(%{q: "who", limit: 10, label_id: nil})
 
     expect(AIMock, :embed_documents, fn ["Merge approver\n\nrelease 0.8.5\n\nC"] ->
       {:ok, [vector(1)]}
@@ -416,16 +420,16 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     seed_vector(a, vector(1))
     b = correction(id, a, "B")
 
-    assert refusal!(call(All, "fact_archive", %{"ids" => [id, UUIDv7.generate()]})) =~ "not_found"
+    assert {:error, :not_found} = Facts.archive(%{ids: [id, UUIDv7.generate()]}, audit(agent))
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
     assert [%{"revision_id" => ^a}] = search("who")
 
     actor = agent.id
 
     assert [%{"id" => ^id, "archived_by" => ^actor, "archived_at" => at}] =
-             mcp_result("fact_archive", %{ids: [id, id]})
+             archive_facts(agent, [id, id])
 
-    assert [%{"archived_at" => ^at}] = mcp_result("fact_archive", %{ids: [id]})
+    assert [%{"archived_at" => ^at}] = archive_facts(agent, [id])
     assert [] = search("who")
 
     assert %{"current" => %{"id" => ^a}, "history" => [%{"id" => ^b}], "archived_by" => ^actor} =
@@ -444,7 +448,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     confirm_fact(id, a, nil)
 
     expect(AIMock, :embed_documents, fn [_text] -> {:error, :not_configured} end)
-    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "ai_unavailable"
+
+    assert {:error, :ai_unavailable, %{stage: :fact_embedding}} =
+             Facts.search(%{q: "who", limit: 10, label_id: nil})
 
     assert %{
              "current" => %{
@@ -456,10 +462,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert {:ok, retry_at, 0} = DateTime.from_iso8601(time)
     assert DateTime.diff(retry_at, DateTime.utc_now(), :second) in 28..30
     assert :empty = FactIndex.fill()
-    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "ai_unavailable"
 
-    assert %{"state" => "pending"} =
-             mcp_result("fact_retry_embedding", %{id: id, revision_id: a})
+    assert {:error, :ai_unavailable, %{stage: :fact_embedding}} =
+             Facts.search(%{q: "who", limit: 10, label_id: nil})
+
+    assert {:ok, %{state: "pending"}} = Facts.retry_embedding(%{id: id, revision_id: a})
 
     expect(AIMock, :embed_documents, fn [_text] -> {:ok, [vector(1)]} end)
     expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
@@ -496,7 +503,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       end
 
     # No inference mock should be touched with three missing rows.
-    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
+    assert {:error, :fact_index_updating} = Facts.search(%{q: "who", limit: 10, label_id: nil})
     seed_vector(hd(revisions), vector(1))
 
     expect(AIMock, :embed_documents, 2, fn [_] -> {:ok, [vector(1)]} end)
@@ -561,37 +568,61 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
       end
     end)
 
-    assert refusal!(call(All, "fact_search", %{"q" => "who"})) =~ "fact_index_updating"
+    assert {:error, :fact_index_updating} = Facts.search(%{q: "who", limit: 10, label_id: nil})
     assert %{"current" => %{"index" => %{"state" => "pending"}}} = fact(id)
   end
 
-  defp register_habit(input), do: mcp_result("habit_register", input)
-  defp skill, do: mcp_result("habit_skill_read", %{})
+  defp audit(agent), do: %{actor_id: agent.id, channel: "mcp"}
 
-  defp archive_habits(ids, skill_id \\ nil),
-    do: mcp_result("habit_archive", %{ids: ids, skill_id: skill_id})
+  defp register_habit(agent, input) do
+    assert {:ok, habit} =
+             HabitManagement.register(
+               Map.merge(%{reference: nil, source: nil}, input),
+               audit(agent)
+             )
+
+    habit
+  end
+
+  defp skill do
+    assert {:ok, result} = HabitManagement.temporary_skill(nil, nil)
+    stringify(result)
+  end
+
+  defp archive_habits(agent, ids, skill_id \\ nil) do
+    assert {:ok, rows} =
+             HabitManagement.archive(%{ids: Enum.uniq(ids), skill_id: skill_id}, audit(agent))
+
+    stringify(rows)
+  end
+
+  defp archive_facts(agent, ids) do
+    assert {:ok, rows} = Facts.archive(%{ids: Enum.uniq(ids)}, audit(agent))
+    stringify(rows)
+  end
 
   defp confirm_habit(id) do
     post(shared(), "/api/v1/habits/#{id}/confirm", %{expected_content_seq: 1})
     |> json_response(200)
   end
 
-  defp submit_skill(sources, name) do
-    mcp_result("skill_submit", %{
-      name: name,
-      body: "Confirm exact coverage",
-      sources: sources,
-      request_id: name
-    })["skill_id"]
+  defp submit_skill(agent, sources, name) do
+    assert {:ok, %{"skill_id" => id}} =
+             Skills.submit(
+               %{name: name, body: "Confirm exact coverage", sources: sources, request_id: name},
+               audit(agent)
+             )
+
+    id
   end
 
-  defp label(name, value), do: mcp_result("label_create", %{name: name, value: value})["id"]
+  defp label(name, value), do: mcp_result("label-create", %{name: name, value: value})["id"]
   defp fact_confirmation(id), do: "/api/v1/facts/#{id}/confirm"
   defp fact(id), do: (get(shared(), library("fact", id: id)) |> json_response(200))["detail"]
 
   defp register_fact(request_id, statement \\ "A") do
     %{"fact_id" => fact, "pending_revision_id" => revision} =
-      mcp_result("fact_register", %{
+      mcp_result("fact-register", %{
         subject: "Merge approver",
         applies_to: "release 0.8.5",
         statement: statement,
@@ -603,7 +634,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   end
 
   defp correction(id, base, statement) do
-    mcp_result("fact_propose_correction", %{
+    mcp_result("fact-propose_correction", %{
       id: id,
       base_revision_id: base,
       statement: statement,
@@ -620,7 +651,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     |> json_response(200)
   end
 
-  defp search(query, label \\ nil), do: mcp_result("fact_search", %{q: query, label_id: label})
+  defp search(query, label \\ nil) do
+    assert {:ok, rows} = Facts.search(%{q: query, label_id: label, limit: 10})
+    stringify(rows)
+  end
 
   defp mcp_result(tool, params) do
     assert {:ok, result} = call(All, tool, stringify(params))

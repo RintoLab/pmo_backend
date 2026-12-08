@@ -7,29 +7,20 @@ defmodule RintoPMOWeb.MCP.Server do
   Changes to publication or definitions require a restart.
   """
 
-  alias RintoPMOWeb.MCP.ActorTools
   alias RintoPMOWeb.MCP.AttachmentTools
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.DraftBookTools
-  alias RintoPMOWeb.MCP.Guides
   alias RintoPMOWeb.MCP.HabitPrompts
-  alias RintoPMOWeb.MCP.JobTools
   alias RintoPMOWeb.MCP.KnowledgeTools
   alias RintoPMOWeb.MCP.Planning
-  alias RintoPMOWeb.MCP.ProjectTools
   alias RintoPMOWeb.MCP.ReferenceTools
   alias RintoPMOWeb.MCP.RequirementTools
   alias RintoPMOWeb.MCP.Resources
-  alias RintoPMOWeb.MCP.ReviewTools
   alias RintoPMOWeb.MCP.RevisionTools
-  alias RintoPMOWeb.MCP.ScheduleTools
-  alias RintoPMOWeb.MCP.SearchTools
   alias RintoPMOWeb.MCP.SkillPrompts
   alias RintoPMOWeb.MCP.SkillTools
-  alias RintoPMOWeb.MCP.TaskTools
-  alias RintoPMOWeb.MCP.WorksetTools
 
   # Exact protocol identities (not canonical token grant aliases). New definitions
   # stay private until an approved release explicitly adds their identities here.
@@ -79,8 +70,6 @@ defmodule RintoPMOWeb.MCP.Server do
   @doc false
   @spec definition(module(), keyword()) :: FastestMCP.Server.t()
   def definition(module, opts) do
-    aliases = ReviewTools.aliases()
-
     opts
     |> Keyword.put_new(:metadata, %{
       title: "Rinto PMO",
@@ -92,27 +81,18 @@ defmodule RintoPMOWeb.MCP.Server do
     |> Keyword.put_new(:mask_error_details, true)
     |> module.base_server()
     |> FastestMCP.add_auth(&Caller.authenticate/2)
-    |> FastestMCP.add_transform(&Capabilities.filter(&1, &2, aliases))
-    |> FastestMCP.add_middleware(&Capabilities.describe_registry(&1, &2, aliases))
+    |> FastestMCP.add_transform(&Capabilities.filter/2)
+    |> FastestMCP.add_middleware(&Capabilities.describe_registry/2)
     |> FastestMCP.add_middleware(&Resources.route_read/2)
     |> Resources.register()
-    |> Guides.register()
     |> HabitPrompts.register()
     |> SkillPrompts.register()
-    |> ActorTools.register()
     |> AttachmentTools.register()
-    |> ProjectTools.register()
     |> RequirementTools.register()
     |> DraftBookTools.register()
-    |> WorksetTools.register()
-    |> ReviewTools.register()
-    |> TaskTools.register()
     |> DocumentTools.register()
     |> ReferenceTools.register()
-    |> SearchTools.register()
-    |> ScheduleTools.register()
     |> Planning.register()
-    |> JobTools.register()
     |> KnowledgeTools.register()
     |> RevisionTools.register()
     |> SkillTools.register()

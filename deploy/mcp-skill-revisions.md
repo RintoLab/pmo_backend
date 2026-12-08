@@ -12,7 +12,7 @@
 
 写入来源格式为 `{"source_id":"<条目 UUID>","source_revision_id":"<修订 UUID>"}`。详情从条目读取 `type`（`fact` 或 `habit`）；不会返回来源正文。来源修订必须属于该条目；错误时不保留 Skill、修订、来源或当前指针的部分更新。指针在 Skill 行锁下检查、更新。写入沿用旧创建入口的身份条件（已授权且有效的 Multica agent）。新建和改版均直接生效，不发送审批卡。名称、摘要、正文使用非空 UTF-8，分别最多 512、2048、8192 字节。
 
-Prompt 授权通过现有凭据目录/API 单独签发；没有工具或来源读取的附带权限。旧下划线工具、Skill review、Habit 工具与 Habit review Prompt 继续隐藏，不映射旧授权。其余已发布能力及授权不变。
+Prompt 授权通过现有凭据目录/API 单独签发；没有工具或来源读取的附带权限。旧 Skill/Habit 下划线工具已移除；Habit review Prompt 继续隐藏，不映射旧授权。现行连字符 `habit-*` 工具另见 [RINTO-221](mcp-publication.md#rinto-221-习惯修订)。可持独立模板授权通过历史 URI 核对指定来源修订；没有模板授权时可使用仍有效的相应 show 工具授权。其余已发布能力及授权不变。
 
 ## 数据迁移
 

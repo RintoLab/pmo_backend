@@ -51,16 +51,14 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
     end
   end
 
-  describe "requirement_show" do
+  describe "REST requirement detail" do
     test "shows the requirement with its documents" do
       requirement = insert(:requirement, title: "Export")
 
-      expect(DocumentsMock, :list_documents, fn filter ->
-        assert filter == %{requirement_id: requirement.id}
-        []
-      end)
-
-      assert {:ok, shown} = call(@server, "requirement_show", %{"id" => requirement.id})
+      assert %{"data" => shown} =
+               authenticate(build_conn())
+               |> get(~p"/api/v1/requirements/#{requirement.id}")
+               |> json_response(200)
 
       assert shown["id"] == requirement.id
       assert shown["title"] == "Export"
@@ -207,10 +205,13 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
                  })
                ) =~ "422 (validation_error)"
 
-        expect(DocumentsMock, :list_documents, fn _ -> [] end)
+        assert {:ok, %{contents: [%{content: body}]}} =
+                 FastestMCP.read_resource(@server, "rinto://requirement/#{requirement.id}",
+                   auth_input: caller()
+                 )
 
-        assert {:ok, %{"multica_issues" => [%{"issue_id" => ^issue_id, "url" => nil}]}} =
-                 call(@server, "requirement_show", %{"id" => requirement.id})
+        assert %{"multica_issues" => [%{"issue_id" => ^issue_id, "url" => nil}]} =
+                 JSON.decode!(body)
       end
     end
   end
@@ -224,14 +225,6 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   end
 
   defp assert_details(requirement, expected) do
-    expect(DocumentsMock, :list_documents, fn args ->
-      assert args == %{requirement_id: requirement.id}
-      []
-    end)
-
-    assert {:ok, %{"multica_issues" => ^expected}} =
-             call(@server, "requirement_show", %{"id" => requirement.id})
-
     for path <- [
           ~p"/api/v1/requirements/#{requirement.id}",
           ~p"/api/v1/projects/#{requirement.project.slug}/requirements/#{requirement.id}"

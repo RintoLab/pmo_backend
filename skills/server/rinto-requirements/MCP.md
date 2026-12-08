@@ -1,3 +1,5 @@
+> 历史指南（RINTO-222）：原 `guide` 入口已退役，本文不作为当前 MCP 操作指引。
+
 # 在 MCP 中完善需求
 
 Requirement 的 description 保存背景、目标和验收描述，不另建同内容 PRD。Project 是业务系统；需求可拆成同项目下的子需求。按明确指令编写 spec 或 plan 时先读 `guide` 的 rinto-spec-workflow。

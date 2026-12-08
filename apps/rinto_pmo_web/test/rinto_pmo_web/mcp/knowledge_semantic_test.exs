@@ -4,32 +4,44 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.AIMock
-  alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, HabitIndex, HabitLabel, Label}
+
+  alias RintoPMO.Knowledge.{
+    Fact,
+    FactIndex,
+    FactLabel,
+    FactRevision,
+    HabitIndex,
+    HabitLabel,
+    HabitManagement,
+    Habits,
+    Label
+  }
+
   alias RintoPMO.Repo
-  alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
-  for kind <- [:fact, :habit] do
+  for {kind, index} <- [fact: FactIndex, habit: HabitManagement] do
     @kind kind
-    test "#{kind} prompt keeps all qualified semantic results including the second rerank batch" do
+    @index index
+    test "#{kind} assembly and effective reads keep all qualified results, not just the first rerank batch" do
       label = Repo.insert!(%Label{name: "topic", value: "target"}).id
       for index <- 1..51, do: stored(@kind, "good #{index}", label, vector())
-      stored(@kind, "threshold-match", label, vector())
+      edge = stored(@kind, "threshold-match", label, vector())
       stored(@kind, "weak score", label, vector())
       stored(@kind, "cosine-excluded", label, vector(0.0, 1.0))
       stored(@kind, "unbound outside label", nil, nil)
-      tool = "#{@kind}_skill_read"
 
-      assert {:ok, %{count: 54}} = call(All, tool, %{"label_id" => label})
+      assert {:ok, %{count: 54}} = @index.temporary_skill(label, nil)
+      assert {:ok, plain} = @index.list_effective(label, nil)
 
-      for invalid <- [%{"limit" => 50}, %{"confirmed" => false}, %{"archived" => true}] do
-        assert {:error, %FastestMCP.Error{code: :invalid_params}} = call(All, tool, invalid)
-      end
+      assert Enum.map(plain, &record_text/1) ==
+               Enum.map(1..51, &"good #{&1}") ++
+                 ["threshold-match", "weak score", "cosine-excluded"]
 
       expect_rank(2)
 
       assert {:ok, %{markdown: markdown, count: 52, byte_length: length}} =
-               call(All, tool, %{"label_id" => label, "q" => "check"})
+               @index.temporary_skill(label, "check")
 
       assert byte_size(markdown) == length
       assert markdown =~ "threshold-match"
@@ -38,89 +50,24 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
       refute markdown =~ "cosine-excluded"
       refute markdown =~ "unbound outside label"
 
-      # If any batch fails, even successful preceding batches cannot leak into a partial result.
-      expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
-      expect(AIMock, :rerank, fn "check", batch -> scores(batch) end)
-      expect(AIMock, :rerank, fn "check", _batch -> {:error, {:http, 503, "fixture"}} end)
-      assert refusal!(call(All, tool, %{"label_id" => label, "q" => "check"})) =~ "ai_unavailable"
-
-      config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
-      on_exit(fn -> Application.put_env(:rinto_pmo_web, KnowledgeAPI, config) end)
-
-      Application.put_env(
-        :rinto_pmo_web,
-        KnowledgeAPI,
-        Keyword.put(config, :skill_client_bytes, 100)
-      )
-
       expect_rank(2)
-      error = refusal!(call(All, tool, %{"label_id" => label, "q" => "check"}))
-      assert error =~ "skill_too_large"
-      assert error =~ "available_bytes: 100"
-    end
-  end
-
-  for kind <- [:fact, :habit] do
-    @kind kind
-    test "#{kind}_list returns every qualified record in the effective view" do
-      label = Repo.insert!(%Label{name: "topic", value: "target"}).id
-      for i <- 1..51, do: stored(@kind, "good #{i}", label, vector())
-      edge = stored(@kind, "threshold-match", label, vector())
-      stored(@kind, "weak score", label, vector())
-      stored(@kind, "cosine-excluded", label, vector(0.0, 1.0))
-      stored(@kind, "unbound outside label", nil, nil)
-
-      tool = "#{@kind}_list"
-      no_query = %{"label_id" => label, "view" => "effective"}
-      with_query = %{"label_id" => label, "q" => "check"}
-      assert {:ok, %{records: plain}} = call(All, tool, no_query)
-      assert length(plain) == 54
-
-      assert Enum.map(plain, &record_text/1) ==
-               Enum.map(1..51, &"good #{&1}") ++
-                 ["threshold-match", "weak score", "cosine-excluded"]
-
-      for invalid <- [
-            Map.put(with_query, "view", "management"),
-            Map.put(no_query, "confirmed", false),
-            Map.put(with_query, "archived", true)
-          ] do
-        assert refusal!(call(All, tool, invalid)) =~ "validation_error"
-      end
-
-      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-               call(All, tool, Map.put(with_query, "limit", 50))
-
-      expect_rank(2)
-      assert {:ok, %{records: ranked}} = call(All, tool, with_query)
+      assert {:ok, ranked} = @index.list_effective(label, "check")
       assert length(ranked) == 52
       assert List.last(ranked).id == edge.id
-      expected = plain |> Enum.take(51) |> Enum.sort_by(& &1.id)
-      assert ranked == expected ++ [Enum.at(plain, 51)]
+      assert ranked == Enum.sort_by(Enum.take(plain, 51), & &1.id) ++ [Enum.at(plain, 51)]
 
-      expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
-      expect(AIMock, :rerank, fn "check", batch -> scores(batch) end)
-      expect(AIMock, :rerank, fn "check", _batch -> {:error, {:http, 503, "fixture"}} end)
-      assert refusal!(call(All, tool, with_query)) =~ "ai_unavailable"
-
-      config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
-      on_exit(fn -> Application.put_env(:rinto_pmo_web, KnowledgeAPI, config) end)
-
-      Application.put_env(
-        :rinto_pmo_web,
-        KnowledgeAPI,
-        Keyword.put(config, :skill_client_bytes, 100)
-      )
-
-      error = refusal!(call(All, tool, no_query))
-      assert error =~ "knowledge_result_too_large"
-      assert error =~ "available_bytes: 100"
+      for read <- [&@index.temporary_skill/2, &@index.list_effective/2] do
+        expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
+        expect(AIMock, :rerank, fn "check", batch -> scores(batch) end)
+        expect(AIMock, :rerank, fn "check", _batch -> {:error, {:http, 503, "fixture"}} end)
+        assert {:error, :ai_unavailable, %{stage: :rerank}} = read.(label, "check")
+      end
     end
   end
 
-  test "a stale or unindexed candidate is reported, not silently dropped" do
+  test "a stale or unindexed candidate is reported, not silently dropped", %{current_actor: agent} do
     %{id: id} = stored(:habit, "current", nil, nil)
-    assert refusal!(call(All, "habit_list", %{"q" => "check"})) =~ "habit_index_updating"
+    assert {:error, :habit_index_updating} = HabitManagement.list_effective(nil, "check")
 
     id
     |> current_revision()
@@ -129,49 +76,50 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
 
     expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
 
-    auth = caller()
-
     expect(AIMock, :rerank, fn "check", ["current"] = batch ->
-      assert {:ok, [%{archived: true}]} = call(All, "habit_archive", %{"ids" => [id]}, auth)
+      assert {:ok, [%{archived_at: %DateTime{}}]} =
+               Habits.archive(%{ids: [id]}, %{actor_id: agent.id, channel: "mcp"})
+
       scores(batch)
     end)
 
-    assert refusal!(call(All, "habit_list", %{"q" => "check"})) =~ "habit_index_updating"
+    assert {:error, :habit_index_updating} = HabitManagement.list_effective(nil, "check")
   end
 
-  test "a late habit index job cannot attach a former generation's vector" do
+  test "a late habit index job cannot attach a former generation's vector", %{
+    current_actor: agent
+  } do
     %{id: id} = stored(:habit, "H1", nil, nil)
-    auth = caller()
+    audit = %{actor_id: agent.id, channel: "mcp"}
 
     expect(AIMock, :embed_documents, fn ["H1"] ->
-      assert {:ok, %{content_seq: 2}} =
-               call(
-                 All,
-                 "habit_update",
-                 %{
-                   "id" => id,
-                   "body" => "H2",
-                   "expected_content_seq" => 1
-                 },
-                 auth
+      current = current_revision(id).id
+
+      assert {:ok, %{"revision_id" => revision}} =
+               Habits.propose(
+                 %{id: id, base_revision_id: current, statement: "H2", request_id: "h2"},
+                 audit
                )
 
-      assert {:ok, %{confirmed: true}} =
-               call(All, "habit_confirm", %{"id" => id, "expected_content_seq" => 2}, auth)
+      assert {:ok, _} =
+               Habits.confirm(
+                 %{id: id, revision_id: revision, expected_current_revision_id: current},
+                 audit
+               )
 
       {:ok, [vector()]}
     end)
 
     assert :done = HabitIndex.fill()
     assert %{habit_content_seq: 2, embedding: nil} = current_revision(id)
-    assert refusal!(call(All, "habit_search", %{"q" => "check"})) =~ "habit_index_updating"
+    assert refusal!(call(All, "habit-list", %{"q" => "check"})) =~ "habit_index_updating"
 
     expect(AIMock, :embed_documents, fn ["H2"] -> {:ok, [vector()]} end)
     assert :done = HabitIndex.fill()
     expect_rank(1)
 
-    assert {:ok, [%{habit_id: ^id, content_seq: 2, body: "H2"}]} =
-             call(All, "habit_search", %{"q" => "check"})
+    assert {:ok, [%{habit_id: ^id, content_seq: 2, statement: "H2"}]} =
+             call(All, "habit-list", %{"q" => "check"})
   end
 
   defp record_text(%{body: body}), do: body

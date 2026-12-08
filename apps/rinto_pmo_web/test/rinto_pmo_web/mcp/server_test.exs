@@ -6,7 +6,6 @@ defmodule RintoPMOWeb.MCP.ServerTest do
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.FixtureEndpoint
   alias RintoPMOWeb.MCP.FixtureServer, as: All
-  alias RintoPMOWeb.MCP.Guides
   alias RintoPMOWeb.MCP.Toolsets
 
   describe "authentication" do
@@ -14,15 +13,15 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert {:error, %FastestMCP.Error{code: :unauthorized}} =
                call(
                  All,
-                 "task_show",
-                 %{"task_id" => UUIDv7.generate()},
+                 "document-show",
+                 %{"id" => UUIDv7.generate()},
                  %{"headers" => %{}}
                )
     end
 
     test "refuses a wrong token" do
       assert {:error, %FastestMCP.Error{code: :unauthorized}} =
-               call(All, "task_show", %{"task_id" => UUIDv7.generate()}, %{
+               call(All, "document-show", %{"id" => UUIDv7.generate()}, %{
                  "authorization" => "Bearer not-the-token"
                })
     end
@@ -40,9 +39,9 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                ~w(attachment-get_download_url attachment-prepare_upload)
 
       assert Enum.filter(names, &String.starts_with?(&1, ["reference-", "reference_"])) ==
-               ~w(reference-resolve reference_read)
+               ~w(reference-resolve)
 
-      for tool <- ~w(bind_requirement_issue requirement-transition requirement_tracking
+      for tool <- ~w(bind_requirement_issue requirement-transition
                       requirement-set_estimate requirement-schedule) do
         assert tool in names
       end
@@ -52,17 +51,15 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       refute "topic_create" in names
     end
 
-    test "publishing a canonical tool does not publish or advertise its old alias" do
+    test "the registry publishes protocol names, not stored grant keys" do
       definition = All.server([])
-      server = Capabilities.publish(definition, ["tool:workset_list"])
+      assert Capabilities.publish(definition, ["tool:workset_list"]).tools == []
 
-      assert [%{name: "workset_list"}] = server.tools
-      assert %{tools: [%{key: "tool:workset_list", aliases: []}]} = Capabilities.catalog(server)
+      server = Capabilities.publish(definition, ["tool:draft_book-list"])
+      assert [%{name: "draft_book-list"}] = server.tools
 
-      both = Capabilities.publish(definition, ["tool:workset_list", "tool:review_list"])
-
-      assert %{tools: [%{key: "tool:workset_list", aliases: ["review_list"]}]} =
-               Capabilities.catalog(both)
+      assert %{tools: [%{name: "draft_book-list", key: "tool:workset_list", aliases: []}]} =
+               Capabilities.catalog(server)
     end
 
     test "retains the toolset classifications" do
@@ -70,79 +67,14 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       refute "document-update_content" in Toolsets.names(:dev)
 
       for toolset <- Toolsets.toolsets() do
-        assert "actor_list" in Toolsets.names(toolset)
+        assert "requirement-list" in Toolsets.names(toolset)
       end
-    end
-  end
-
-  describe "guide" do
-    test "serves native MCP workflow text for the tools this server has" do
-      assert {:ok, guide} =
-               call(All, "guide", %{"name" => "rinto-task-execution"})
-
-      assert guide =~ "`task_claim`"
-      assert guide =~ "# 执行 Rinto 任务与查阅依据"
-      assert guide =~ "`actor_list`"
-      refute guide =~ "description: "
-      refute guide =~ "rinto-pmo "
-      refute guide =~ "`document-update_content`"
-      refute guide =~ "`job_show`"
-    end
-
-    test "serves native document guidance with topic creation and human review boundaries" do
-      assert {:ok, guide} =
-               call(All, "guide", %{"name" => "rinto-document-authoring"})
-
-      assert guide =~ "# 在 MCP 中写文档"
-      assert guide =~ "`document-create`"
-      refute guide =~ "`topic_create`"
-      assert guide =~ "`document-update_content`"
-      assert guide =~ "`document-get_content`"
-      assert guide =~ "只有安装所有者可明确选择改动并发版"
-      refute guide =~ "rinto-pmo "
-    end
-
-    test "code guidance directs source access outside PMO" do
-      assert {:ok, guide} =
-               call(All, "guide", %{"name" => "rinto-code-reference"})
-
-      assert guide =~ "# 通过 MCP 确认代码依据"
-      assert guide =~ "`project_show`"
-      assert guide =~ "不提供仓库检出、文件读取、代码搜索或远端文件系统访问"
-      refute guide =~ "rinto-pmo "
-    end
-
-    test "an unknown guide fails schema validation" do
-      assert {:error, %FastestMCP.Error{code: :invalid_params}} =
-               call(All, "guide", %{"name" => "not-a-registered-guide"})
     end
   end
 
   # Through FastestMCP's HTTP transport on the isolated fixture server.
   describe "over HTTP" do
-    test "serves the combined registry and all guides at /mcp", %{conn: conn} do
-      first = conn |> mcp_request("/mcp", "tools/list") |> json_response(200)
-      assert %{"result" => %{"tools" => tools, "nextCursor" => cursor}} = first
-
-      second =
-        build_conn()
-        |> mcp_authenticate()
-        |> mcp_request("/mcp", "tools/list", %{"cursor" => cursor})
-        |> json_response(200)
-
-      assert %{"result" => %{"tools" => remaining} = page} = second
-      refute Map.has_key?(page, "nextCursor")
-      assert Enum.sort(Enum.map(tools ++ remaining, & &1["name"])) == Toolsets.names(:all)
-
-      conn = build_conn() |> mcp_authenticate() |> mcp_request("/mcp", "server/discover")
-      assert %{"result" => %{"instructions" => instructions}} = json_response(conn, 200)
-
-      for name <- Guides.all_names() do
-        assert instructions =~ "- #{name}: "
-      end
-    end
-
-    test "advertises and serves both habit prompts and the lifecycle guide", %{conn: conn} do
+    test "advertises and serves the retained prompts on the isolated fixture", %{conn: conn} do
       path = "/mcp"
 
       assert %{"result" => %{"capabilities" => %{"prompts" => %{}}}} =
@@ -175,21 +107,6 @@ defmodule RintoPMOWeb.MCP.ServerTest do
         assert text =~ instruction
         assert text =~ boundary
       end
-
-      assert {:ok, guide} =
-               call(All, "guide", %{"name" => "habit-lifecycle"})
-
-      assert guide =~ "review_habit_candidates"
-      assert guide =~ "skill-prepare"
-      assert guide =~ "`habit_skill_read`"
-      assert guide =~ "`skill_submit`"
-      assert guide =~ "`fact_skill_read`"
-      assert guide =~ "`habit_archive`"
-
-      server = All
-      assert {:ok, []} = call(server, "habit_list", %{})
-      assert {:ok, []} = call(server, "skill_list", %{})
-      assert {:ok, []} = call(server, "label_list", %{})
     end
 
     test "habit prompt retrieval requires authentication and validates arguments", %{conn: conn} do

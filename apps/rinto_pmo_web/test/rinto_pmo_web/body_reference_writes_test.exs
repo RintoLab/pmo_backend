@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock, Projects, ProjectsMock}
+  alias RintoPMO.Knowledge.{Facts, HabitManagement, Skills}
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
@@ -41,7 +42,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     second = "Revised\n\n" <> t.expected
 
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
-             call(All, "fact_register", %{
+             call(All, "fact-register", %{
                "subject" => "Deployment",
                "statement" => t.stable_body,
                "evidence" => t.current_body,
@@ -49,7 +50,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              })
 
     assert {:ok, %{current: nil, pending: [%{statement: ^first, evidence: ^first}]}} =
-             call(All, "fact_show", %{"id" => id})
+             Facts.management_show(%{id: id})
 
     assert %{"status" => "confirmed"} =
              t.web
@@ -67,13 +68,13 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
       "request_id" => "correction"
     }
 
-    assert {:ok, %{"revision_id" => next}} = call(All, "fact_propose_correction", correction)
+    assert {:ok, %{"revision_id" => next}} = call(All, "fact-propose_correction", correction)
 
     assert {:ok,
             %{
               current: %{id: ^revision, statement: ^first},
               pending: [%{id: ^next, statement: ^second, evidence: ^second}]
-            }} = call(All, "fact_show", %{"id" => id})
+            }} = Facts.management_show(%{id: id})
 
     equivalent = %{
       correction
@@ -83,63 +84,65 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     }
 
     assert {:ok, %{"revision_id" => ^next, "status" => "unchanged"}} =
-             call(All, "fact_propose_correction", equivalent)
+             call(All, "fact-propose_correction", equivalent)
   end
 
   test "Habit normalizes its body, not the original source/reference URL", t do
+    audit = %{actor_id: t.current_actor.id, channel: "mcp"}
     expected = t.expected
     raw_url = t.stable
 
     assert {:ok, %{"habit_id" => id}} =
-             call(All, "habit_register", %{
-               "body" => t.stable_body,
-               "reference" => raw_url,
-               "request_id" => "habit"
-             })
+             HabitManagement.register(
+               %{
+                 body: t.stable_body,
+                 reference: raw_url,
+                 source: nil,
+                 request_id: "habit"
+               },
+               audit
+             )
 
     assert {:ok, %{body: ^expected, reference: ^raw_url, content_seq: 1}} =
-             call(All, "habit_show", %{"id" => id})
+             HabitManagement.show(id, :latest)
 
     assert {:ok, %{status: "confirmed"}} =
-             call(All, "habit_confirm", %{"id" => id, "expected_content_seq" => 1})
+             HabitManagement.confirm(%{id: id, expected_content_seq: 1}, audit)
 
     angle_body = String.replace(t.current_body, "Pasted: #{t.current}", "Pasted: <#{t.current}>")
-    args = %{"id" => id, "expected_content_seq" => 1, "body" => angle_body}
-    assert {:ok, %{content_seq: 1, confirmed: true}} = call(All, "habit_update", args)
+    args = %{id: id, expected_content_seq: 1, body: angle_body}
+    assert {:ok, %{content_seq: 1, confirmed: true}} = HabitManagement.update(args, audit)
 
     updated = "Updated\n\n" <> expected
 
     assert {:ok, %{content_seq: 2}} =
-             call(All, "habit_update", %{args | "body" => "Updated\n\n" <> t.current_body})
+             HabitManagement.update(%{args | body: "Updated\n\n" <> t.current_body}, audit)
 
     assert {:ok, %{body: ^updated, reference: ^raw_url, content_seq: 2}} =
-             call(All, "habit_show", %{"id" => id})
+             HabitManagement.show(id, :latest)
   end
 
   test "Skill uses the stored body for artifact identity on submit and update", t do
+    audit = %{actor_id: t.current_actor.id, channel: "mcp"}
     expected = t.expected
     raw_update = "Updated\n\n" <> t.current_body
     expected_update = "Updated\n\n" <> expected
-    body = %{"name" => "Checks", "body" => t.stable_body, "sources" => []}
+    body = %{name: "Checks", body: t.stable_body, sources: []}
 
     assert {:ok, %{"skill_id" => id}} =
-             call(All, "skill_submit", Map.put(body, "request_id", "skill"))
+             Skills.submit(Map.put(body, :request_id, "skill"), audit)
 
     assert {:ok, %{"skill_id" => ^id}} =
-             call(
-               All,
-               "skill_submit",
-               Map.merge(body, %{"request_id" => "same", "body" => t.current_body})
-             )
+             Skills.submit(Map.merge(body, %{request_id: "same", body: t.current_body}), audit)
 
     assert {:ok, %{body: ^expected}} =
-             call(All, "skill_show", %{"id" => id, "include_pending" => true})
+             Skills.show(id, true)
 
-    body = Map.merge(body, %{"id" => id, "expected_content_seq" => 1, "body" => raw_update})
-    assert {:ok, %{content_seq: 2}} = call(All, "skill_update", body)
+    body = Map.merge(body, %{id: id, expected_content_seq: 1, body: raw_update})
+    assert {:ok, %{content_seq: 2}} = Skills.update(body, audit)
 
     assert {:ok, %{body: ^expected_update}} =
-             call(All, "skill_show", %{"id" => id, "include_pending" => true})
+             Skills.show(id, true)
   end
 
   test "draft-book snapshots have the same Markdown whether saved through REST or MCP", t do
@@ -155,8 +158,8 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     assert %{"data" => %{"description" => ^expected}} = t.web |> get(path) |> json_response(200)
 
     assert {:ok, %{"description" => ^edited}} =
-             call(All, "workset_update", %{
-               "workset_id" => book,
+             call(All, "draft_book-update", %{
+               "draft_book_id" => book,
                "description" => "Updated\n\n" <> t.stable_body
              })
 
@@ -166,15 +169,15 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> json_response(201)
 
     assert {:ok, %{"id" => mcp}} =
-             call(All, "workset_document_create", %{
-               "workset_id" => book,
+             call(All, "draft_book-document_create", %{
+               "draft_book_id" => book,
                "title" => "MCP",
                "markdown" => t.current_body
              })
 
     assert {:ok, %{"version" => 2}} =
-             call(All, "workset_document_update", %{
-               "workset_id" => book,
+             call(All, "draft_book-document_update", %{
+               "draft_book_id" => book,
                "document_id" => rest,
                "base_version" => 1,
                "markdown" => "Updated\n\n" <> t.current_body

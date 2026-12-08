@@ -31,7 +31,7 @@ defmodule RintoPMOWeb.MCPHelpers do
   def fixture_keys do
     server = FixtureServer.server([])
     catalog = Capabilities.catalog(server)
-    Enum.map(catalog.tools ++ catalog.prompts, & &1.key)
+    Enum.map(catalog.tools ++ catalog.prompts ++ catalog.resource_templates, & &1.key)
   end
 
   def mcp_authenticate(conn) do

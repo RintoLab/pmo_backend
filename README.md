@@ -64,7 +64,7 @@ proposals, adoption, or task execution. Saving takes effect immediately and
 retains an immutable snapshot. Updates require the `base_version` returned by
 the previous read; `409 stale_review_document` means reread and reconcile.
 Worksets start with `status: open`. Set `status` to `completed` to finish or
-`open` to reopen using the workset update endpoint or MCP `workset_update`.
+`open` to reopen using the workset update endpoint or MCP `draft_book-update`.
 Completion still permits editing. Archiving is separate: archived worksets
 retain their completion status, remain readable, and must be restored before
 further editing or status changes.
@@ -73,7 +73,7 @@ Each workset also has `meta`, an arbitrary JSON value stored as PostgreSQL JSONB
 and returned by both list and detail responses. It defaults to `{}` for new and
 existing worksets. Agents can save stable context such as repository, branch,
 task references or purpose to select the relevant workset in later sessions.
-REST create/update and MCP `workset_create`/`workset_update` accept `meta`:
+REST create/update and MCP `draft_book-create`/`draft_book-update` accept `meta`:
 supplying it replaces the entire value, omitting it preserves the current value,
 and `null` clears it. There are no prescribed keys or server-side selection rules.
 
@@ -84,20 +84,18 @@ REST workset discovery also accepts `status=open|completed`; omitting it lists b
 statuses. The `archived` filter independently selects unarchived or archived
 worksets.
 
-The combined MCP endpoint (`/mcp`) offers `workset_list`, `workset_show`, `workset_create`, `workset_update`,
-`workset_archive`, `workset_restore`, `workset_document_list`,
-`workset_document_show`, `workset_document_create`, `workset_document_update`,
-`workset_document_revisions`, and `workset_document_revision`. They require a
-[scoped MCP credential](deploy/mcp-credentials.md) and no topic header. To restore historical
-content, read the snapshot and save it against the current document version.
-MCP `workset_list` defaults to `status=open`; use `status=completed` for finished
-worksets or `status=all` for both statuses. The `archived` filter remains independent
-and defaults to `false`, including when `status=all`.
+The combined MCP endpoint (`/mcp`) exposes the [`draft_book-*` tools](deploy/mcp-draft-books.md)
+with a [scoped MCP credential](deploy/mcp-credentials.md), no topic header.
+`draft_book-list` defaults to `status=open`; use `status=completed` for finished
+worksets or `status=all` for both statuses. The `archived` filter independently
+defaults to `false`. With an independent template grant, `resources/read`
+can read the directory at `rinto://draft_book/<id>`, but not document bodies or history.
+Use REST for historical snapshots; to restore one, save it against the current version.
 
-The UI rename does not change tool names, storage or history and needs no data migration.
-The legacy `/api/v1/reviews` endpoints and `review_*` MCP tools remain compatible,
-including their `review_id` field and error codes. New clients use `/api/v1/worksets`,
-`workset_*` tools and `workset_id`.
+The legacy `/api/v1/reviews` endpoints retain their existing behavior and
+`review_id` fields. The `review_*` and `workset_*` MCP tool names are not
+callable. Use the `draft_book-*` protocol names and `draft_book_id` for tools;
+existing grants for the seven renamed actions remain valid.
 
 For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
 
