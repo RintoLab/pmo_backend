@@ -1,15 +1,12 @@
 defmodule Mix.Tasks.Rinto.Actors.SetupHuman do
-  @shortdoc "Creates the human actor and the default project"
+  @shortdoc "Creates the human actor"
 
   @moduledoc """
   Sets this installation up for the one person who operates it.
 
       mix rinto.actors.setup_human [--name NAME]
 
-  Does two things, both idempotent:
-
-    * creates the human actor if there is not one
-    * creates the default project, `personal`, if it is not there
+  Creates the human actor if there is not one.
 
   ## It issues nothing
 
@@ -23,14 +20,6 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHuman do
   What this task does is the other half of being set up. The token says a
   request may be answered; the human actor is who it is answered *as*, and
   without one the server refuses every call with `human_actor_missing`.
-
-  ## Why the project is set up here too
-
-  A document created without a project is filed in `personal` rather than left
-  belonging to nothing (see `RintoPMO.Documents.create_document/1`), so an
-  installation without that project cannot take the most ordinary write there
-  is. That makes it part of what "set up" means, not a separate errand -- and
-  the person who has just been created is who it belongs to.
 
   ## Running it twice changes nothing
 
@@ -53,9 +42,6 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHuman do
 
     Mix.Task.run("app.start")
 
-    # The project first, so that a database this cannot pick a person in still
-    # ends up with somewhere to put documents.
-    report(Setup.ensure_default_project())
     report(Setup.ensure_human(opts[:name]))
     report_token()
   end

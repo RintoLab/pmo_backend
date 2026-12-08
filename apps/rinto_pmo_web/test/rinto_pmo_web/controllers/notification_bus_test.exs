@@ -894,8 +894,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     hook = register(%{channel: "webhook", name: "Relay", destination_url: receiver()})
     bot = register(%{channel: "feishu", bot_id: bot("A").id})
     rule([hook, bot], ["document.created", "document.published"])
-    project = insert(:project)
-    attrs = %{title: "Draft", actor_id: actor.id, project_id: project.id, kind: :general}
+    attrs = %{title: "Draft", actor_id: actor.id, kind: :general}
     {:ok, empty} = Documents.create_document(attrs)
     {:ok, doc} = Documents.create_document(Map.put(attrs, :markdown, "## One\n\nText"))
     drain()
@@ -1242,8 +1241,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     rule([target], ["requirement.status_changed"])
 
-    project = insert(:project)
-    {:ok, root} = Requirements.create_requirement(project, %{title: "Root"})
+    {:ok, root} = Requirements.create_requirement(%{title: "Root"})
     refute Repo.exists?(Receipt)
 
     command = %{command_id: Ecto.UUID.generate(), expected_sequence: 1, to_status: "analyzing"}
@@ -1252,7 +1250,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert conn |> post(path, command) |> json_response(200) |> Map.fetch!("data") == event
 
     {:ok, _child} =
-      Requirements.create_requirement(project, %{title: "Child", parent_id: root.id})
+      Requirements.create_requirement(%{title: "Child", parent_id: root.id})
 
     receipt = Repo.one!(Receipt)
     assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, receipt.job_id))

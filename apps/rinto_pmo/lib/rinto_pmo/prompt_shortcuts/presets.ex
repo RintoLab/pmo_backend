@@ -129,7 +129,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       icon: "file-text",
       prompt: """
       请用 `guide` 读取 rinto-spec-workflow 指南，对当前引用的 Requirement 执行「明确需求」阶段。
-      先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
+      先运行 `requirement_show(id)` 读取最新需求和相关文档。
       生成或修订 spec，先明确用户场景、范围、可测试要求和验收标准。
       可标明独立场景的交付批次，保留完整目标和剩余范围；不省略后续 plan / task。
       只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
@@ -143,7 +143,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       icon: "message-circle-question",
       prompt: """
       请用 `guide` 读取 rinto-spec-workflow 指南，对当前引用的 Requirement 执行「澄清需求」阶段。
-      先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
+      先运行 `requirement_show(id)` 读取最新需求和相关文档。
       检查现有 spec 的关键歧义，按技能集中提出阻断问题和推荐答案，已有决定不重复询问。
       合并本轮回答后局部提案，按影响范围复查；共享规则变化或基线不明时扩大检查。
       只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
@@ -157,7 +157,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       icon: "workflow",
       prompt: """
       请用 `guide` 读取 rinto-spec-workflow 指南，对当前引用的 Requirement 执行「设计方案」阶段。
-      先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
+      先运行 `requirement_show(id)` 读取最新需求和相关文档。
       基于已采纳 spec 和相关 Repo 的现状，生成或修订 plan，明确分仓库改动和共享契约。
       详细设计前定位直接相关需求的共享接口、实体和状态，引用唯一规则来源，冲突集中提出。
       按可独立验收和部署的场景安排交付，保留必要依赖、兼容性及发布顺序，不扫描无关需求。
@@ -172,7 +172,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       icon: "list-tree",
       prompt: """
       请用 `guide` 读取 rinto-spec-workflow 指南，对当前引用的 Requirement 执行「拆分任务」阶段。
-      先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
+      先运行 `requirement_show(id)` 读取最新需求和相关文档。
       基于已采纳 spec / plan，生成或修订 kind=task 清单，提供稳定编号和每项的 Repo。
       每批覆盖完整用户路径和必要依赖，明确剩余范围及最终验收；未决范围不编成可执行任务。
       部分交付不等于整个需求完成；检查聚焦影响实现和验收的问题，不因措辞或格式阻断。
@@ -203,7 +203,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       icon: "list-checks",
       prompt: """
       请用 `guide` 读取 rinto-spec-workflow 指南，对当前引用的 Requirement 执行「同步任务」阶段。
-      先运行 `requirement_show(id)` 读取最新需求、所属 Project 和相关文档。
+      先运行 `requirement_show(id)` 读取最新需求和相关文档。
       读取本需求已采纳的 task 文档，按 task_sync 的输入 schema 提交结构化任务。
       按文档中明确的执行条目同步，不把剩余范围或待决问题转换成任务，不把本批同步当作整个需求完成。
       只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
@@ -240,20 +240,18 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       如果仍是 draft，请提示我先在网页采纳文档；不要代替我采纳。
       如果类型、归属或条目编号不明确，先说明缺少的信息，不要猜测。
 
-      执行 `requirement_show(id)` 读取需求及相关文档，
-      用 `project_show(slug)` 读取已登记的 Repo。
-      一个任务必须归属一个 Repo；跨 Repo 工作分别列出任务，哪怕标题相同。
+      执行 `requirement_show(id)` 读取需求及相关文档，使用已采纳 task 文档中的条目。
 
       读取 `task_sync` 工具的输入 schema。
       每项使用文档中稳定的任务编号作为 key，例如 T001；不要按新顺序重新编号。
       没有编号时，先通过文档提案补充编号，等采纳后再同步。
-      从正文提取标题、说明和验收条件，并将明确的仓库名称映射到实际 repo_id。
+      从正文提取标题、说明和验收条件；如条目注明仓库，保留在说明中。
       不增加文档未要求的工作，不根据复选框设置任务完成状态，不写优先级或估时。
       不把清单顺序或 [P] 标记猜成依赖关系。
       分批交付时按文档中明确的执行条目同步，剩余范围和待决问题不是执行条目；本批同步不代表整个需求完成。
 
       调用 `task_sync`，传入 document_id、刚读到的 base_revision_id，以及结构化的 tasks 数组。
-      不需要再传 project 或 requirement；系统会从文档确定归属。
+      不需要再传 requirement；系统会从文档确定归属。
       相同文档与 key 会沿用同一个任务；遗漏的条目不会删除或取消已有任务。
       人工修改、已开始的工作或同一 revision 下出现不同内容会报告冲突，整个批次不落库。
       遇到冲突就解释具体条目；不要换 key、创建新文档或直接 task_update 绕过保护。
@@ -273,7 +271,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       用 `document-show(document_id)` 获取 requirement_id，再用 `document-get_content(document_id)` 阅读正文；
       用 `requirement_show(id)` 读取需求描述、相关 spec / plan 文档和子需求信息。
       若未关联需求，或仍有子需求，说明需要先确定叶子需求，不要创建无归属的任务文档。
-      用 `project_show(slug)` 读取实际登记的 Repo。
+      从已采纳的 plan 确认相关仓库；不明确时先询问。
       必须以已采纳的 spec 和 plan 为依据，保留三阶段职责；本批关键决策缺失时先指出影响。
       按可独立运行、验收和部署的场景组织任务，保留必要依赖、剩余范围及最终整体验收安排。
       未决范围不编成可执行任务，部分场景交付不能标记整个需求完成。

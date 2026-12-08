@@ -1,10 +1,8 @@
 defmodule RintoPMO.Requirements.Requirement do
   @moduledoc """
-  A requirement belongs to a Project (the business system). Status is a reversible progress marker, not an execution gate.
+  A requirement captures business work. Status is a reversible progress marker, not an execution gate.
   """
   use RintoPMO, :schema
-
-  alias RintoPMO.Projects.Project
 
   @type t :: %__MODULE__{}
   @open_statuses [
@@ -35,7 +33,6 @@ defmodule RintoPMO.Requirements.Requirement do
 
     field :archived_at, :utc_datetime_usec
     field :planned_start_on, :date
-    belongs_to :project, Project
     belongs_to :parent, __MODULE__
     field :child_count, :integer, virtual: true, default: 0
     field :workload, :map, virtual: true
@@ -67,7 +64,6 @@ defmodule RintoPMO.Requirements.Requirement do
     |> validate_length(:title, min: 1, max: 255)
     |> validate_description()
     |> reject_fields(attrs, [
-      :project_id,
       :archived_at,
       :planned_start_on,
       :status_sequence,
@@ -78,7 +74,6 @@ defmodule RintoPMO.Requirements.Requirement do
       :estimate_difficulty,
       :estimate_complexity
     ])
-    |> foreign_key_constraint(:project_id)
     |> foreign_key_constraint(:parent_id)
     |> check_constraint(:parent_id, name: :requirements_parent_not_self)
   end

@@ -52,7 +52,6 @@ defmodule RintoPMOWeb.MCP.SearchTools do
                 "enum" => Search.searchable_types(),
                 "description" => "The one kind of thing to search"
               },
-              "project_id" => Schema.uuid("Only this project's content"),
               "kind" =>
                 Schema.enum("Document purpose, for documents, blocks and annotations", @kinds),
               "requirement_id" => Schema.string("A requirement id, or the words none and all"),

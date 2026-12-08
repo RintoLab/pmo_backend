@@ -31,7 +31,6 @@ defmodule RintoPMO.Documents.BlockEmbeddingTest do
       Documents.create_document(%{
         title: "上线流程",
         actor_id: insert(:actor).id,
-        project_id: insert(:project).id,
         markdown: markdown
       })
 

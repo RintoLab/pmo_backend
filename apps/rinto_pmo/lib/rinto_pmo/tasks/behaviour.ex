@@ -1,7 +1,6 @@
 defmodule RintoPMO.Tasks.Behaviour do
   @moduledoc false
 
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Tasks.Task
 
   @typedoc """
@@ -61,10 +60,9 @@ defmodule RintoPMO.Tasks.Behaviour do
   """
   @type refusal :: {:error, atom()} | {:error, atom(), map()}
 
-  @callback list_tasks(Project.t(), filter()) :: [Task.t()]
   @callback list_tasks(filter()) :: [Task.t()]
   @callback get_task!(UUIDv7.t()) :: Task.t()
-  @callback create_task(Project.t(), map()) ::
+  @callback create_task(map()) ::
               {:ok, Task.t()} | {:error, Ecto.Changeset.t()} | refusal()
   @callback update_task(Task.t(), map()) ::
               {:ok, Task.t()} | {:error, Ecto.Changeset.t()} | refusal()
@@ -90,13 +88,13 @@ defmodule RintoPMO.Tasks.Behaviour do
   @callback delete_task(Task.t()) ::
               {:ok, Task.t()} | {:error, Ecto.Changeset.t()} | refusal()
 
-  @callback project_stats(Project.t()) :: stats()
+  @callback stats() :: stats()
 
   @callback add_dependency(Task.t(), UUIDv7.t()) ::
               {:ok, RintoPMO.Tasks.Dependency.t()} | {:error, Ecto.Changeset.t()} | refusal()
   @callback remove_dependency(Task.t(), UUIDv7.t()) :: :ok
   @callback list_dependencies(Task.t()) :: [Task.t()]
   @callback list_dependents(Task.t()) :: [Task.t()]
-  @callback list_edges(UUIDv7.t() | nil) ::
+  @callback list_edges() ::
               [%{task_id: UUIDv7.t(), depends_on_id: UUIDv7.t()}]
 end

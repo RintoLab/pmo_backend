@@ -1,5 +1,4 @@
 defmodule RintoPMOWeb.V1.RequirementJSON do
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Requirements.{MulticaIssue, Requirement, Tracking}
   alias RintoPMOWeb.V1.DocumentJSON
 
@@ -50,31 +49,21 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
   end
 
   defp data(%Requirement{} = requirement, tracking) do
-    fields =
-      Map.take(requirement, [
-        :id,
-        :project_id,
-        :parent_id,
-        :child_count,
-        :title,
-        :description,
-        :priority,
-        :status,
-        :status_sequence,
-        :stage,
-        :archived_at,
-        :inserted_at,
-        :updated_at
-      ])
-      |> Map.put(:workload, requirement.workload)
-      |> Map.put(:tracking, tracking)
-
-    case requirement.project do
-      %Project{} = project ->
-        Map.put(fields, :project, Map.take(project, [:id, :slug, :name, :status]))
-
-      _not_loaded ->
-        fields
-    end
+    Map.take(requirement, [
+      :id,
+      :parent_id,
+      :child_count,
+      :title,
+      :description,
+      :priority,
+      :status,
+      :status_sequence,
+      :stage,
+      :archived_at,
+      :inserted_at,
+      :updated_at
+    ])
+    |> Map.put(:workload, requirement.workload)
+    |> Map.put(:tracking, tracking)
   end
 end

@@ -12,7 +12,6 @@ defmodule RintoPMO.References.GuardTest do
       Documents.create_document(%{
         title: "上线流程",
         actor_id: insert(:actor).id,
-        project_id: insert(:project).id,
         markdown: markdown
       })
 
@@ -31,7 +30,6 @@ defmodule RintoPMO.References.GuardTest do
                Documents.create_document(%{
                  title: "甲",
                  actor_id: insert(:actor).id,
-                 project_id: insert(:project).id,
                  markdown: "见 [没有的](#{uri})"
                })
     end
@@ -41,7 +39,7 @@ defmodule RintoPMO.References.GuardTest do
       second = absent()
 
       assert {:error, :unresolvable_references, %{uris: uris}} =
-               create_task(insert(:project), %{
+               create_task(%{
                  title: "甲",
                  description: "见 [一](#{first}) 和 [二](#{second})"
                })
@@ -68,7 +66,7 @@ defmodule RintoPMO.References.GuardTest do
                  content: "见 [x](#{absent()})"
                })
 
-      {:ok, task} = create_task(insert(:project), %{title: "甲"})
+      {:ok, task} = create_task(%{title: "甲"})
 
       assert {:error, :unresolvable_references, _} =
                Tasks.update_task(task, %{description: "见 [x](#{absent()})"})
@@ -101,7 +99,6 @@ defmodule RintoPMO.References.GuardTest do
                Documents.create_document(%{
                  title: "甲",
                  actor_id: insert(:actor).id,
-                 project_id: insert(:project).id,
                  markdown: "见 [x](#{absent()})"
                })
 
@@ -117,7 +114,6 @@ defmodule RintoPMO.References.GuardTest do
                Documents.create_document(%{
                  title: "甲",
                  actor_id: insert(:actor).id,
-                 project_id: insert(:project).id,
                  markdown: "见 [接入](rinto://task/#{task.id})"
                })
     end
@@ -127,7 +123,7 @@ defmodule RintoPMO.References.GuardTest do
     # type a breaking change for text already written.
     test "a type this build does not know" do
       assert {:ok, _task} =
-               create_task(insert(:project), %{
+               create_task(%{
                  title: "甲",
                  description: "见 [情报](rinto://intel/whatever)"
                })
@@ -138,7 +134,7 @@ defmodule RintoPMO.References.GuardTest do
     # syntax rather than of references.
     test "a malformed rinto URI" do
       assert {:ok, _task} =
-               create_task(insert(:project), %{
+               create_task(%{
                  title: "甲",
                  description: "见 [坏的](rinto://task/not-a-uuid) 和 [更坏的](rinto://block:xyz)"
                })
@@ -146,19 +142,9 @@ defmodule RintoPMO.References.GuardTest do
 
     test "an address inside a code block, which is content rather than a link" do
       assert {:ok, _task} =
-               create_task(insert(:project), %{
+               create_task(%{
                  title: "甲",
                  description: "```\n[x](#{absent()})\n```"
-               })
-    end
-
-    test "a project by slug" do
-      insert(:project, slug: "infra")
-
-      assert {:ok, _task} =
-               create_task(insert(:project), %{
-                 title: "甲",
-                 description: "归 [基础设施](rinto://project/infra) 管"
                })
     end
 
@@ -175,7 +161,7 @@ defmodule RintoPMO.References.GuardTest do
       uri = "rinto://task/#{task.id}"
 
       {:ok, edited} =
-        create_task(insert(:project), %{title: "甲", description: "见 [x](#{uri})"})
+        create_task(%{title: "甲", description: "见 [x](#{uri})"})
 
       {:ok, _deleted} = Tasks.delete_task(task)
 
@@ -184,11 +170,10 @@ defmodule RintoPMO.References.GuardTest do
     end
   end
 
-  defp create_task(project, attrs) do
+  defp create_task(attrs) do
     Tasks.create_task(
-      project,
       attrs
-      |> Map.put_new(:requirement_id, task_requirement(project).id)
+      |> Map.put_new(:requirement_id, task_requirement().id)
     )
   end
 end

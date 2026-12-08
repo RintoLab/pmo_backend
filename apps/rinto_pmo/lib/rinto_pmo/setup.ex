@@ -2,8 +2,7 @@ defmodule RintoPMO.Setup do
   @moduledoc """
   What "set up" means for a database nobody has used yet.
 
-  Two things, neither of which the token can supply: somebody for requests to be
-  answered as, and somewhere for a document created without a project to go.
+  The token cannot supply somebody for requests to be answered as.
   A server with a configured token but no human refuses requests with
   `human_actor_missing`.
 
@@ -19,41 +18,11 @@ defmodule RintoPMO.Setup do
 
   alias RintoPMO.Actors
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Projects
-  alias RintoPMO.Projects.Project
-
-  @type project_outcome ::
-          {:created, Project.t()} | {:present, Project.t()} | {:error, Ecto.Changeset.t()}
 
   @type human_outcome ::
           {:created, Actor.t()}
           | {:present, Actor.t()}
           | {:error, Ecto.Changeset.t()}
-
-  @doc """
-  Creates the default project, `personal`, unless it is already there.
-
-  Run before the human, so that a database this cannot pick a person in still
-  ends up with somewhere to put documents.
-  """
-  @spec ensure_default_project() :: project_outcome()
-  def ensure_default_project do
-    case Projects.get_default_project() do
-      %Project{} = project ->
-        {:present, project}
-
-      nil ->
-        Projects.create_project(%{
-          name: "Personal",
-          slug: Projects.default_slug(),
-          description: "Notes and documents that belong to no particular project."
-        })
-        |> case do
-          {:ok, project} -> {:created, project}
-          {:error, changeset} -> {:error, changeset}
-        end
-    end
-  end
 
   @doc "Creates the sole human profile unless it already exists."
   @spec ensure_human(String.t() | nil) :: human_outcome()
@@ -81,13 +50,7 @@ defmodule RintoPMO.Setup do
   @doc """
   One line saying what happened, for whichever of the two callers is printing.
   """
-  @spec describe(project_outcome() | human_outcome()) :: String.t()
-  def describe({:present, %Project{name: name, slug: slug}}),
-    do: "default project #{name} (#{slug}) is already there"
-
-  def describe({:created, %Project{name: name, slug: slug}}),
-    do: "created default project #{name} (#{slug})"
-
+  @spec describe(human_outcome()) :: String.t()
   def describe({:present, %Actor{} = human}),
     do: "human actor #{human.name} (#{human.id}) is already there"
 

@@ -81,18 +81,16 @@ defmodule RintoPMO.Links do
   """
   @impl true
   def backlinks(%References.Reference{} = reference) do
-    Link
-    |> where([link], link.target_type == ^reference.type)
-    |> by_key(reference)
-    |> order_by([link], desc: link.id)
-    |> Repo.all()
-    |> describe()
-  end
-
-  defp by_key(query, reference) do
     case References.id(reference) do
-      nil -> where(query, [link], link.target_slug == ^reference.key)
-      id -> where(query, [link], link.target_id == ^id)
+      nil ->
+        []
+
+      id ->
+        Link
+        |> where([link], link.target_type == ^reference.type and link.target_id == ^id)
+        |> order_by([link], desc: link.id)
+        |> Repo.all()
+        |> describe()
     end
   end
 
@@ -397,7 +395,6 @@ defmodule RintoPMO.Links do
         source_document_id: document_id,
         target_type: reference.type,
         target_id: References.id(reference),
-        target_slug: References.slug(reference),
         label: label,
         position: position
       })

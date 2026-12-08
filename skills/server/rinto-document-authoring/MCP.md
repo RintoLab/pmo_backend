@@ -2,9 +2,9 @@
 
 发版规则由 `status` 决定，与 `kind` 或需求归属无关。获授权的调用者可直接发版 draft；formal 的修改保存到自己的工作稿，只有安装所有者可明确选择改动并发版。发版不等于采纳，也不会同步任务。
 
-## 确定项目
+## 确定范围与身份
 
-- 用 `project_list`、`project_show` 确认项目，用 `requirement_show` 找需求及关联文档。已有同范围文档先读再改，不另建“修订版”。
+- 用 `requirement_list`、`requirement_show` 找需求及关联文档。已有同范围文档先读再改，不另建“修订版”。
 - 身份来自 MCP 连接的 token，不要求用户提供凭据或自行传入作者 ID。需要查找人员时用 `actor_list`，即使只有一个 actor，也使用返回的真实记录。
 
 ## 新建文档
@@ -13,7 +13,7 @@
 
 调用 `document-create`，标题传 `title`，Markdown 正文直接传 `body`；不需要临时文件或命令行转义。先用 `dry_run: true` 检查分块，再创建。正文按 `#`、`##`、`###` 划分独立 block，更深标题留在所属块内；一节讲一件可单独评论的事。
 
-需求文档传真实 `requirement_id` 和 `kind`（`general`、`rfc`、`spec`、`plan`、`task`），项目由需求推导。独立文档显式传 `project_id`；省略会进入默认收容项目，不等于当前讨论的项目。创建及批注署名为调用者。
+需求文档传真实 `requirement_id` 和 `kind`（`general`、`rfc`、`spec`、`plan`、`task`）；独立文档不传 `requirement_id`。创建及批注署名为调用者。
 
 `document-classify` 只调整类型或需求归属，不修改正文、不产生正文修订。不要用它绕过审阅。
 
@@ -37,6 +37,6 @@
 - `document-create_annotation` 批注正文时传实际阅读的 `revision_id`，可选 `block_id` 和 UTF-8 字节选区。批注某条 diff 时改传 `proposal_id`，可选 `side: before|after` 和选区；开线程或在正文、回复、PMO 聊天中引用会自动固定该条提案。仅复制到外部位置前显式调用 `document-pin_proposal`。
 - `document-reply_annotation` 在指定批注下回复，每次一条。回复不改正文，也不关闭批注。用户要求回复时把结论写在线程里，不只写在聊天中。
 - 引用使用 Markdown 链接及真实 `rinto://` 地址。`search` 返回的 `uri` 可原样复制；类型一次选一种。需求不在语义搜索类型内，使用 `requirement_list` 和 `requirement_show` 获取真实 ID。
-- 地址形状为 `rinto://document/{id}`、`rinto://block/{id}`、`rinto://task/{id}`、`rinto://requirement/{id}`；项目使用 `rinto://project/{slug}`。不编造 ID、不写嵌套路径。新建内容可能尚未入搜索索引，使用创建返回值。
+- 地址形状为 `rinto://document/{id}`、`rinto://block/{id}`、`rinto://task/{id}`、`rinto://requirement/{id}`。不编造 ID、不写嵌套路径。新建内容可能尚未入搜索索引，使用创建返回值。
 
 写入失败时报告原始业务错误，不自动重试或换工具绕过约束。结果不明确时先读取状态，避免重复创建。拿不准归属或审阅决定时询问，不把猜测写成决定。

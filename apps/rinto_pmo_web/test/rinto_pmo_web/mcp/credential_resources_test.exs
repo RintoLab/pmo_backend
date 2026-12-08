@@ -11,7 +11,7 @@ defmodule RintoPMOWeb.MCP.CredentialResourcesTest do
   test "registered resource and template grants match discovery and reads without granting new tools",
        %{current_actor: human} do
     agent = insert(:multica_agent)
-    {:ok, _, old} = MCPCredentials.issue(human, agent.id, ["tool:project_list"])
+    {:ok, _, old} = MCPCredentials.issue(human, agent.id, ["tool:requirement_list"])
     start_supervised!(ResourceFixtureServer)
 
     assert %{

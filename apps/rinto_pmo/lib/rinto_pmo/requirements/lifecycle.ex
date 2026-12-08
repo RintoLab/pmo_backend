@@ -4,7 +4,6 @@ defmodule RintoPMO.Requirements.Lifecycle do
 
   alias RintoPMO.Actors.Actor
   alias RintoPMO.EventBus
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tree}
   alias RintoPMO.Requirements.Scheduling.Reservations
@@ -18,24 +17,28 @@ defmodule RintoPMO.Requirements.Lifecycle do
   def transition(id, %Actor{} = actor, channel, attrs) do
     with {:ok, command} <- parse(attrs) do
       Repo.transact(fn ->
-        lock_project_for(id)
+        lock_tree()
         current = Repo.get!(Requirement, id)
         apply_command(current, actor, channel, command)
       end)
     end
   end
 
-  # Holding the project row serializes tree/status/scope writes, including a
-  # parent completion racing a descendant reopen, without locking every node.
+  # All hierarchy, lifecycle and planning writers take this transaction lock
+  # before reading the tree or locking individual requirements. Tracking reads
+  # use the shared form so they can assemble a consistent snapshot.
   @doc false
-  def lock_project(project_id) do
-    Repo.one!(from p in Project, where: p.id == ^project_id, lock: "FOR UPDATE")
+  def lock_tree do
+    true = Repo.in_transaction?()
+    Repo.query!("SELECT pg_advisory_xact_lock(131, 2)")
+    :ok
   end
 
   @doc false
-  def lock_project_for(id) do
-    requirement = Repo.get!(Requirement, id)
-    lock_project(requirement.project_id)
+  def lock_tree_for_read do
+    true = Repo.in_transaction?()
+    Repo.query!("SELECT pg_advisory_xact_lock_shared(131, 2)")
+    :ok
   end
 
   @doc false
@@ -118,12 +121,7 @@ defmodule RintoPMO.Requirements.Lifecycle do
     end
   end
 
-  def writable(%Requirement{archived_at: nil, project_id: project_id}) do
-    case Repo.get!(Project, project_id) do
-      %Project{status: :active} -> :ok
-      _ -> {:error, :requirement_read_only}
-    end
-  end
+  def writable(%Requirement{archived_at: nil}), do: :ok
 
   def writable(%Requirement{}), do: {:error, :requirement_read_only}
 
@@ -169,15 +167,13 @@ defmodule RintoPMO.Requirements.Lifecycle do
   defp allowed?(_, _), do: false
 
   defp open_descendant?(current) do
-    [current.project_id]
-    |> Tree.load()
+    Tree.load()
     |> Tree.active_descendants(current.id)
     |> Enum.any?(&Tree.open?/1)
   end
 
   defp open_ancestors?(current) do
-    [current.project_id]
-    |> Tree.load()
+    Tree.load()
     |> Tree.ancestry(current.id)
     |> Enum.reject(&(&1.id == current.id))
     |> Enum.all?(&Tree.open?/1)
@@ -212,9 +208,9 @@ defmodule RintoPMO.Requirements.Lifecycle do
   end
 
   defp clear_closed_schedule(current, status) when status in [:completed, :cancelled] do
-    # The project write lock is also held by Scheduling. Include the node
+    # The tree write lock is also held by Scheduling. Include the node
     # itself and all descendants, even those that are already closed.
-    ids = [current.project_id] |> Tree.load() |> Tree.descendants([current.id])
+    ids = Tree.load() |> Tree.descendants([current.id])
 
     Reservations.clear(ids)
   end

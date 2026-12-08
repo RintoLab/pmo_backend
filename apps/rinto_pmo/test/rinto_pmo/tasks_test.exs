@@ -4,22 +4,18 @@ defmodule RintoPMO.TasksTest do
 
   alias RintoPMO.Documents
   alias RintoPMO.DocumentsMock
-  alias RintoPMO.Projects
-  alias RintoPMO.ProjectsMock
+
   alias RintoPMO.Tasks
   alias RintoPMO.Tasks.Task
 
   describe "create_task/2" do
-    test "creates an open, unassigned task under a project" do
-      project = insert(:project)
-
+    test "creates an open, unassigned task" do
       assert {:ok, %Task{} = task} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Wire the claim endpoint",
                  "description" => "Follow docs/api-frontend-guide.md"
                })
 
-      assert task.project_id == project.id
       assert task.status == :open
       assert task.assignee_id == nil
       assert task.assigned_at == nil
@@ -28,12 +24,11 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "creates a task already pointed at a spec and an owner" do
-      project = insert(:project)
-      document = insert(:document, project: project)
+      document = insert(:document)
       actor = insert(:actor)
 
       assert {:ok, task} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Implement §4",
                  "document_id" => document.id,
                  "assignee_id" => actor.id,
@@ -47,17 +42,13 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "requires a title" do
-      project = insert(:project)
-
-      assert {:error, changeset} = create_task(project, %{})
+      assert {:error, changeset} = create_task(%{})
       assert "can't be blank" in errors_on(changeset).title
     end
 
     test "rejects an unknown assignee" do
-      project = insert(:project)
-
       assert {:error, changeset} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Orphan",
                  "assignee_id" => UUIDv7.generate()
                })
@@ -77,68 +68,62 @@ defmodule RintoPMO.TasksTest do
     end
   end
 
-  describe "list_tasks/2" do
-    test "lists a project's tasks oldest first" do
-      project = insert(:project)
-      first = insert(:task, project: project)
-      second = insert(:task, project: project)
-      insert(:task)
+  describe "list_tasks/1" do
+    test "lists tasks oldest first" do
+      first = insert(:task)
+      second = insert(:task)
+      third = insert(:task)
 
-      assert [first.id, second.id] == ids(Tasks.list_tasks(project, %{}))
+      assert [first.id, second.id, third.id] == ids(Tasks.list_tasks(%{}))
     end
 
     test "filters by status, assignee, document, and liveness" do
-      project = insert(:project)
-      document = insert(:document, project: project)
+      document = insert(:document)
       actor = insert(:actor)
 
-      open = insert(:task, project: project)
-      mine = insert(:task, project: project, assignee: actor, status: :in_progress)
-      spec = insert(:task, project: project, document: document)
-      done = insert(:task, project: project, status: :done)
+      open = insert(:task)
+      mine = insert(:task, assignee: actor, status: :in_progress)
+      spec = insert(:task, document: document)
+      done = insert(:task, status: :done)
 
-      assert [mine.id] == ids(Tasks.list_tasks(project, %{status: :in_progress}))
-      assert [mine.id] == ids(Tasks.list_tasks(project, %{assignee_id: actor.id}))
-      assert [spec.id] == ids(Tasks.list_tasks(project, %{document_id: document.id}))
-      assert [done.id] == ids(Tasks.list_tasks(project, %{live: false}))
+      assert [mine.id] == ids(Tasks.list_tasks(%{status: :in_progress}))
+      assert [mine.id] == ids(Tasks.list_tasks(%{assignee_id: actor.id}))
+      assert [spec.id] == ids(Tasks.list_tasks(%{document_id: document.id}))
+      assert [done.id] == ids(Tasks.list_tasks(%{live: false}))
 
       assert [open.id, spec.id] ==
-               ids(Tasks.list_tasks(project, %{assignee_id: nil, live: true}))
+               ids(Tasks.list_tasks(%{assignee_id: nil, live: true}))
     end
 
     test "overdue counts only unfinished work" do
-      project = insert(:project)
       yesterday = Date.add(Date.utc_today(), -1)
 
-      late = insert(:task, project: project, due_on: yesterday)
-      insert(:task, project: project, due_on: yesterday, status: :done)
-      insert(:task, project: project, due_on: Date.add(Date.utc_today(), 1))
-      insert(:task, project: project)
+      late = insert(:task, due_on: yesterday)
+      insert(:task, due_on: yesterday, status: :done)
+      insert(:task, due_on: Date.add(Date.utc_today(), 1))
+      insert(:task)
 
-      assert [late.id] == ids(Tasks.list_tasks(project, %{overdue: true}))
-      assert length(Tasks.list_tasks(project, %{overdue: false})) == 3
+      assert [late.id] == ids(Tasks.list_tasks(%{overdue: true}))
+      assert length(Tasks.list_tasks(%{overdue: false})) == 3
     end
 
     test "filters by priority and by whether the task is in the backlog" do
-      project = insert(:project)
       monday = ~D[2026-09-07]
 
-      urgent = insert(:task, project: project, priority: 1, planned_start_on: monday)
-      backlog = insert(:task, project: project, priority: 1)
-      insert(:task, project: project, priority: 4, planned_start_on: monday)
+      urgent = insert(:task, priority: 1, planned_start_on: monday)
+      backlog = insert(:task, priority: 1)
+      insert(:task, priority: 4, planned_start_on: monday)
 
-      assert [urgent.id, backlog.id] == ids(Tasks.list_tasks(project, %{priority: 1}))
-      assert [backlog.id] == ids(Tasks.list_tasks(project, %{scheduled: false}))
+      assert [urgent.id, backlog.id] == ids(Tasks.list_tasks(%{priority: 1}))
+      assert [backlog.id] == ids(Tasks.list_tasks(%{scheduled: false}))
 
       assert [urgent.id] ==
-               ids(Tasks.list_tasks(project, %{scheduled: true, priority: 1}))
+               ids(Tasks.list_tasks(%{scheduled: true, priority: 1}))
     end
 
     # The point of the option: it is the packer's rule, not a second one that
     # happens to agree on the easy cases.
     test "sorting by plan is the order the board fills a week in" do
-      project = insert(:project)
-
       # UUIDv7 random bits need not increase within one millisecond. Give the
       # fixtures a known ID order instead of relying on insertion timing.
       [later_id, sooner_id, first_id, backlog_id] =
@@ -147,7 +132,6 @@ defmodule RintoPMO.TasksTest do
       later =
         insert(:task,
           id: later_id,
-          project: project,
           priority: 2,
           planned_start_on: ~D[2026-09-09]
         )
@@ -155,7 +139,6 @@ defmodule RintoPMO.TasksTest do
       sooner =
         insert(:task,
           id: sooner_id,
-          project: project,
           priority: 2,
           planned_start_on: ~D[2026-09-07]
         )
@@ -163,26 +146,23 @@ defmodule RintoPMO.TasksTest do
       first =
         insert(:task,
           id: first_id,
-          project: project,
           priority: 1,
           planned_start_on: ~D[2026-09-11]
         )
 
-      backlog = insert(:task, id: backlog_id, project: project, priority: 3)
+      backlog = insert(:task, id: backlog_id, priority: 3)
 
-      assert [later.id, sooner.id, first.id, backlog.id] == ids(Tasks.list_tasks(project, %{}))
+      assert [later.id, sooner.id, first.id, backlog.id] == ids(Tasks.list_tasks(%{}))
 
       assert [first.id, sooner.id, later.id, backlog.id] ==
-               ids(Tasks.list_tasks(project, %{sort: :plan}))
+               ids(Tasks.list_tasks(%{sort: :plan}))
     end
   end
 
-  describe "list_tasks/1" do
-    test "reads every project's tasks as one pool" do
-      first = insert(:project)
-      second = insert(:project)
-      here = insert(:task, project: first)
-      there = insert(:task, project: second)
+  describe "the work pool" do
+    test "reads all tasks as one pool" do
+      here = insert(:task)
+      there = insert(:task)
 
       assert [here.id, there.id] == ids(Tasks.list_tasks(%{}))
     end
@@ -190,24 +170,19 @@ defmodule RintoPMO.TasksTest do
     # The question the endpoint exists for: what is there to pick up, in the
     # order the plan would reach it, across everything being worked on.
     test "answers the claimable pool in plan order" do
-      first = insert(:project)
-      second = insert(:project)
       actor = insert(:actor)
 
-      insert(:task, project: first, assignee: actor)
-      insert(:task, project: first, status: :done)
-      normal = insert(:task, project: first, priority: 3, planned_start_on: ~D[2026-09-07])
-      urgent = insert(:task, project: second, priority: 1, planned_start_on: ~D[2026-09-09])
+      insert(:task, assignee: actor)
+      insert(:task, status: :done)
+      normal = insert(:task, priority: 3, planned_start_on: ~D[2026-09-07])
+      urgent = insert(:task, priority: 1, planned_start_on: ~D[2026-09-09])
 
       assert [urgent.id, normal.id] ==
                ids(Tasks.list_tasks(%{assignee_id: nil, live: true, sort: :plan}))
     end
-
-    # A cover's status is rolled up from children, and the whole table is read
-    # at once, so a summary must not lose its rollup by crossing a project.
   end
 
-  describe "list_edges/1" do
+  describe "list_edges/0" do
     test "answers every edge as a pair of ids" do
       first = insert(:task)
       second = insert(:task)
@@ -220,26 +195,6 @@ defmodule RintoPMO.TasksTest do
         [one, two] |> Enum.sort_by(& &1.id) |> Enum.map(&Map.take(&1, [:task_id, :depends_on_id]))
 
       assert Tasks.list_edges() == expected
-    end
-
-    # An edge reaching out of the project is a real constraint on the work
-    # being drawn, so it is answered rather than hidden.
-    test "a project's edges include the ones with only one end in it" do
-      mine = insert(:project)
-      inside = insert(:task, project: mine)
-      also_inside = insert(:task, project: mine)
-      outside = insert(:task, project: insert(:project))
-      elsewhere = insert(:task, project: insert(:project))
-
-      {:ok, _} = Tasks.add_dependency(also_inside, inside.id)
-      {:ok, _} = Tasks.add_dependency(inside, outside.id)
-      {:ok, _} = Tasks.add_dependency(elsewhere, outside.id)
-
-      edges = Tasks.list_edges(mine.id)
-
-      assert length(edges) == 2
-      assert %{task_id: inside.id, depends_on_id: outside.id} in edges
-      refute %{task_id: elsewhere.id, depends_on_id: outside.id} in edges
     end
   end
 
@@ -476,10 +431,8 @@ defmodule RintoPMO.TasksTest do
 
   describe "estimates" do
     test "takes a whole three-point estimate and computes its expected value" do
-      project = insert(:project)
-
       assert {:ok, task} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Estimated",
                  "estimate" => %{"optimistic" => 120, "likely" => 240, "pessimistic" => 480}
                })
@@ -492,10 +445,8 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "refuses a partial, unordered, or malformed estimate" do
-      project = insert(:project)
-
       assert {:error, :invalid_estimate, %{field: "pessimistic", reason: reason}} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Half",
                  "estimate" => %{"optimistic" => 1, "likely" => 2}
                })
@@ -503,32 +454,30 @@ defmodule RintoPMO.TasksTest do
       assert reason =~ "must be given with"
 
       assert {:error, :invalid_estimate, %{field: "likely", reason: "must be ordered"}} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Backwards",
                  "estimate" => %{"optimistic" => 480, "likely" => 240, "pessimistic" => 600}
                })
 
       assert {:error, :invalid_estimate, %{field: "pessimistic", reason: "must be ordered"}} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Backwards",
                  "estimate" => %{"optimistic" => 1, "likely" => 240, "pessimistic" => 2}
                })
 
       assert {:error, :invalid_estimate, %{field: "optimistic"}} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Negative",
                  "estimate" => %{"optimistic" => -1, "likely" => 2, "pessimistic" => 3}
                })
 
       assert {:error, :invalid_estimate, %{field: "estimate"}} =
-               create_task(project, %{"title" => "Wrong shape", "estimate" => 240})
+               create_task(%{"title" => "Wrong shape", "estimate" => 240})
     end
 
     test "the raw columns are not writable, only the estimate object is" do
-      project = insert(:project)
-
       assert {:ok, task} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Sneaky",
                  "estimate_likely" => 240
                })
@@ -552,38 +501,33 @@ defmodule RintoPMO.TasksTest do
 
   describe "delete_task/1 and automatic demotion" do
     test "deleting a root touches nothing else" do
-      project = insert(:project)
-      task = insert(:task, project: project)
-      other = insert(:task, project: project)
+      task = insert(:task)
+      other = insert(:task)
 
       assert {:ok, _deleted} = Tasks.delete_task(task)
-      assert [other.id] == ids(Tasks.list_tasks(project, %{}))
+      assert [other.id] == ids(Tasks.list_tasks(%{}))
     end
   end
 
-  describe "project_stats/1 estimates" do
-    test "reports what the project was worth and what is left" do
-      project = insert(:project)
-
+  describe "stats/0 estimates" do
+    test "reports the total estimate and what is left" do
       insert(:task,
-        project: project,
         estimate_optimistic: 60,
         estimate_likely: 120,
         estimate_pessimistic: 240
       )
 
       insert(:task,
-        project: project,
         status: :done,
         estimate_optimistic: 30,
         estimate_likely: 60,
         estimate_pessimistic: 90
       )
 
-      insert(:task, project: project)
-      insert(:task, project: project, status: :done)
+      insert(:task)
+      insert(:task, status: :done)
 
-      %{estimate: estimate} = Tasks.project_stats(project)
+      %{estimate: estimate} = Tasks.stats()
 
       assert estimate.total == %{
                optimistic: 90,
@@ -604,10 +548,9 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "reports no estimate rather than zero when nobody estimated anything" do
-      project = insert(:project)
-      insert(:task, project: project)
+      insert(:task)
 
-      %{estimate: estimate} = Tasks.project_stats(project)
+      %{estimate: estimate} = Tasks.stats()
 
       assert estimate.total == nil
       assert estimate.remaining == nil
@@ -615,25 +558,24 @@ defmodule RintoPMO.TasksTest do
     end
   end
 
-  describe "project_stats/1" do
-    test "counts by status and by assignee, and ignores other projects" do
-      project = insert(:project)
+  describe "stats/0" do
+    test "counts all tasks by status and assignee" do
       first = insert(:actor)
       second = insert(:actor)
 
-      insert(:task, project: project)
-      insert(:task, project: project)
-      insert(:task, project: project, assignee: first, status: :in_progress)
-      insert(:task, project: project, assignee: first, status: :done)
-      insert(:task, project: project, assignee: second, status: :in_progress)
+      insert(:task)
+      insert(:task)
+      insert(:task, assignee: first, status: :in_progress)
+      insert(:task, assignee: first, status: :done)
+      insert(:task, assignee: second, status: :in_progress)
       insert(:task, status: :done)
 
-      stats = Tasks.project_stats(project)
+      stats = Tasks.stats()
 
-      assert stats.total == 5
-      assert stats.unassigned == 2
+      assert stats.total == 6
+      assert stats.unassigned == 3
 
-      assert stats.by_status == %{open: 2, in_progress: 2, done: 1, cancelled: 0}
+      assert stats.by_status == %{open: 2, in_progress: 2, done: 2, cancelled: 0}
 
       by_assignee = Map.new(stats.by_assignee, &{&1.actor_id, &1.counts})
       assert map_size(by_assignee) == 2
@@ -644,20 +586,19 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "counts only unfinished work as overdue" do
-      project = insert(:project)
       yesterday = Date.add(Date.utc_today(), -1)
 
-      insert(:task, project: project, due_on: yesterday)
-      insert(:task, project: project, due_on: yesterday, status: :in_progress)
-      insert(:task, project: project, due_on: yesterday, status: :done)
-      insert(:task, project: project, due_on: yesterday, status: :cancelled)
-      insert(:task, project: project)
+      insert(:task, due_on: yesterday)
+      insert(:task, due_on: yesterday, status: :in_progress)
+      insert(:task, due_on: yesterday, status: :done)
+      insert(:task, due_on: yesterday, status: :cancelled)
+      insert(:task)
 
-      assert Tasks.project_stats(project).overdue == 2
+      assert Tasks.stats().overdue == 2
     end
 
-    test "reports zeroes for an empty project" do
-      stats = Tasks.project_stats(insert(:project))
+    test "reports zeroes for an empty pool" do
+      stats = Tasks.stats()
 
       assert stats.total == 0
       assert stats.unassigned == 0
@@ -674,16 +615,12 @@ defmodule RintoPMO.TasksTest do
   describe "file_breakdown/1" do
     setup do
       stub_with(DocumentsMock, Documents)
-      stub_with(ProjectsMock, Projects)
-      insert(:default_project)
       :ok
     end
 
     test "files only executable tasks from grouped and standalone document sections" do
-      project = insert(:project)
-
       breakdown =
-        adopted(project, """
+        adopted("""
         ## 灰度发布
 
         分两步走。
@@ -712,7 +649,6 @@ defmodule RintoPMO.TasksTest do
       # A chunk nobody broke down further is one job, not a cover over one job.
       assert standalone.description == "现在要手动改配置。"
 
-      assert Enum.all?(filed, &(&1.project_id == project.id))
       assert Enum.all?(filed, &(&1.status == :open))
       assert Enum.all?(filed, &(&1.assignee_id == nil))
       assert Enum.all?(filed, &(&1.estimate_optimistic == nil))
@@ -722,18 +658,15 @@ defmodule RintoPMO.TasksTest do
     # not the list of work it produced -- and the breakdown says which that was
     # in its own preamble, which is the line the breakdown prompt writes.
     test "points the tasks at the document named in the preamble" do
-      project = insert(:project)
-
       {:ok, source} =
         Documents.create_document(%{
           title: "上线方案",
-          project_id: project.id,
           actor_id: insert(:actor).id,
           markdown: "## 灰度\n\n先接十分之一。"
         })
 
       breakdown =
-        adopted(project, """
+        adopted("""
         从 [上线方案](rinto://document/#{source.id}) 拆出。
 
         ## 灰度发布
@@ -751,18 +684,15 @@ defmodule RintoPMO.TasksTest do
     # A link in a task's body is somebody citing a document, not saying where
     # the breakdown came from. Only the preamble is provenance.
     test "ignores a reference that is not in the preamble" do
-      project = insert(:project)
-
       {:ok, cited} =
         Documents.create_document(%{
           title: "接口约定",
-          project_id: project.id,
           actor_id: insert(:actor).id,
           markdown: "## 约定\n\n照这个来。"
         })
 
       breakdown =
-        adopted(project, """
+        adopted("""
         ## 接上游
 
         照 [接口约定](rinto://document/#{cited.id}) 做。
@@ -776,11 +706,10 @@ defmodule RintoPMO.TasksTest do
     # Only a document can be a spec, so anything else reads as no spec at all
     # rather than as a task pointing at a task.
     test "ignores a preamble reference that is not a document" do
-      project = insert(:project)
-      cited = insert(:task, project: project)
+      cited = insert(:task)
 
       breakdown =
-        adopted(project, """
+        adopted("""
         接着 [上一件活](rinto://task/#{cited.id}) 拆的。
 
         ## 一件活
@@ -793,14 +722,14 @@ defmodule RintoPMO.TasksTest do
     # Written by hand rather than generated: no preamble, no source, and no
     # less fileable.
     test "leaves the spec pointer empty when the document names no source" do
-      breakdown = adopted(insert(:project), "## 一件活\n")
+      breakdown = adopted("## 一件活\n")
 
       assert {:ok, [task]} = Tasks.file_breakdown(breakdown)
       assert task.document_id == nil
     end
 
     test "spends the document, so it cannot be filed twice" do
-      breakdown = adopted(insert(:project), "## 一件活\n")
+      breakdown = adopted("## 一件活\n")
 
       assert {:ok, _filed} = Tasks.file_breakdown(breakdown)
       assert Documents.get_document!(breakdown.id).status == :applied
@@ -810,35 +739,31 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "refuses a document nobody has adopted" do
-      project = insert(:project)
-
       {:ok, draft} =
         Documents.create_document(%{
           title: "半成品",
-          project_id: project.id,
           actor_id: insert(:actor).id,
           markdown: "## 一件活\n"
         })
 
       assert {:error, :document_not_formal, %{status: :draft}} = Tasks.file_breakdown(draft)
-      assert Tasks.list_tasks(project, %{}) == []
+      assert Tasks.list_tasks(%{}) == []
     end
 
     test "relays what the parser refused" do
-      breakdown = adopted(insert(:project), "### 无家可归\n\n## 组\n")
+      breakdown = adopted("### 无家可归\n\n## 组\n")
 
       assert {:error, :task_before_chunk, %{}} = Tasks.file_breakdown(breakdown)
     end
 
     # Either the work exists and the document is spent, or neither happened.
     test "files nothing and spends nothing when one task is refused" do
-      project = insert(:project)
-      breakdown = adopted(project, "## 组\n\n### #{String.duplicate("长", 300)}\n")
+      breakdown = adopted("## 组\n\n### #{String.duplicate("长", 300)}\n")
 
       assert {:error, :validation_error, details} = Tasks.file_breakdown(breakdown)
       assert details["chunk"] == "组"
 
-      assert Tasks.list_tasks(project, %{}) == []
+      assert Tasks.list_tasks(%{}) == []
       assert Documents.get_document!(breakdown.id).status == :formal
     end
 
@@ -847,10 +772,8 @@ defmodule RintoPMO.TasksTest do
     # mostly lists, acceptance written as prose rather than marked up. Hand
     # written Markdown would have tested the parser against my typing.
     test "files what the model actually produced" do
-      project = insert(:project)
-
       breakdown =
-        adopted(project, """
+        adopted("""
         ## 数据模型
 
         ### 建 annotations 表
@@ -900,12 +823,11 @@ defmodule RintoPMO.TasksTest do
     end
   end
 
-  defp adopted(project, markdown) do
+  defp adopted(markdown) do
     {:ok, document} =
       Documents.create_document(%{
         title: "任务文档",
-        project_id: project.id,
-        requirement_id: task_requirement(project).id,
+        requirement_id: task_requirement().id,
         actor_id: insert(:actor).id,
         markdown: markdown
       })
@@ -916,22 +838,20 @@ defmodule RintoPMO.TasksTest do
 
   describe "difficulty" do
     test "accepts a Fibonacci story point and refuses anything else" do
-      project = insert(:project)
-
-      assert {:ok, task} = create_task(project, %{"title" => "Rated", "difficulty" => 5})
+      assert {:ok, task} = create_task(%{"title" => "Rated", "difficulty" => 5})
       assert task.difficulty == 5
 
-      assert {:ok, big} = create_task(project, %{"title" => "Huge", "difficulty" => 21})
+      assert {:ok, big} = create_task(%{"title" => "Huge", "difficulty" => 21})
       assert big.difficulty == 21
 
       assert {:error, :invalid_difficulty, %{field: "difficulty"}} =
-               create_task(project, %{"title" => "Off-scale", "difficulty" => 4})
+               create_task(%{"title" => "Off-scale", "difficulty" => 4})
 
       assert {:error, :invalid_difficulty, %{field: "difficulty"}} =
-               create_task(project, %{"title" => "Past the ceiling", "difficulty" => 34})
+               create_task(%{"title" => "Past the ceiling", "difficulty" => 34})
 
       assert {:error, :invalid_difficulty, %{field: "difficulty"}} =
-               create_task(project, %{"title" => "Zero", "difficulty" => 0})
+               create_task(%{"title" => "Zero", "difficulty" => 0})
     end
 
     test "an explicit null clears the rating" do
@@ -944,15 +864,13 @@ defmodule RintoPMO.TasksTest do
 
   describe "actual_minutes" do
     test "records a non-negative duration and refuses negative values" do
-      project = insert(:project)
-
       assert {:ok, task} =
-               create_task(project, %{"title" => "Timed", "actual_minutes" => 90})
+               create_task(%{"title" => "Timed", "actual_minutes" => 90})
 
       assert task.actual_minutes == 90
 
       assert {:error, :invalid_actual, %{field: "actual_minutes"}} =
-               create_task(project, %{"title" => "Negative", "actual_minutes" => -1})
+               create_task(%{"title" => "Negative", "actual_minutes" => -1})
     end
 
     test "complete can override an existing duration" do
@@ -1021,10 +939,8 @@ defmodule RintoPMO.TasksTest do
 
   describe "estimates beyond one day" do
     test "creates and updates estimates without a one-day ceiling" do
-      project = insert(:project)
-
       assert {:ok, task} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Several days of work",
                  "estimate" => %{"optimistic" => 600, "likely" => 960, "pessimistic" => 1800}
                })
@@ -1044,10 +960,9 @@ defmodule RintoPMO.TasksTest do
 
   describe "scheduling" do
     test "planned_start_on is an ordinary edit, and null is the backlog" do
-      project = insert(:project)
       day = ~D[2026-09-07]
 
-      assert {:ok, task} = create_task(project, %{"title" => "Planned"})
+      assert {:ok, task} = create_task(%{"title" => "Planned"})
       assert task.planned_start_on == nil
       assert task.priority == 3
 
@@ -1062,9 +977,7 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "the first plan is recorded once and survives every reschedule" do
-      project = insert(:project)
-
-      assert {:ok, task} = create_task(project, %{"title" => "Planned"})
+      assert {:ok, task} = create_task(%{"title" => "Planned"})
       assert task.first_planned_on == nil
 
       assert {:ok, task} =
@@ -1090,10 +1003,8 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "a task created already planned is baselined at creation" do
-      project = insert(:project)
-
       assert {:ok, task} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Planned",
                  "planned_start_on" => ~D[2026-09-07]
                })
@@ -1103,10 +1014,8 @@ defmodule RintoPMO.TasksTest do
 
     # A client that could write it could report any slip it liked.
     test "the baseline is not settable" do
-      project = insert(:project)
-
       assert {:ok, task} =
-               create_task(project, %{
+               create_task(%{
                  "title" => "Planned",
                  "planned_start_on" => ~D[2026-09-07],
                  "first_planned_on" => ~D[2020-01-01]
@@ -1119,20 +1028,17 @@ defmodule RintoPMO.TasksTest do
     # rollup has to carry both, or a chunk would report as never slipped.
 
     test "refuses independently assigned task priority" do
-      project = insert(:project)
-
-      assert {:error, changeset} = create_task(project, %{"title" => "X", "priority" => 6})
+      assert {:error, changeset} = create_task(%{"title" => "X", "priority" => 6})
       assert %{priority: ["is inherited from the requirement"]} = errors_on(changeset)
     end
   end
 
   defp ids(tasks), do: Enum.map(tasks, & &1.id)
 
-  defp create_task(project, attrs) do
-    requirement = task_requirement(project)
+  defp create_task(attrs) do
+    requirement = task_requirement()
 
     RintoPMO.Tasks.create_task(
-      project,
       attrs
       |> Map.put_new("requirement_id", requirement.id)
     )

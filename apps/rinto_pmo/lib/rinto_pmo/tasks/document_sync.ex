@@ -11,10 +11,9 @@ defmodule RintoPMO.Tasks.DocumentSync do
   alias Ecto.Changeset
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.Revisions
-  alias RintoPMO.Projects.Project
   alias RintoPMO.References.Web
   alias RintoPMO.Repo
-  alias RintoPMO.Requirements.Requirement
+  alias RintoPMO.Requirements.{Lifecycle, Requirement}
   alias RintoPMO.Tasks
   alias RintoPMO.Tasks.DocumentEntry
   alias RintoPMO.Tasks.SyncInput
@@ -32,9 +31,9 @@ defmodule RintoPMO.Tasks.DocumentSync do
   defp sync_locked(id, input) do
     document = Repo.one!(from d in Document, where: d.id == ^id, lock: "FOR UPDATE")
 
-    with {:ok, project} <- validate_scope(document),
+    with :ok <- validate_scope(document),
          :ok <- validate_revision(document, input.base_revision_id),
-         {:ok, results} <- sync_items(document, project, input) do
+         {:ok, results} <- sync_items(document, input) do
       {:ok, %{document_id: id, revision_id: input.base_revision_id, items: results}}
     else
       {:error, code, details} -> {:error, {code, details}}
@@ -46,21 +45,18 @@ defmodule RintoPMO.Tasks.DocumentSync do
          %Document{kind: :task, archived_at: nil, status: :formal, requirement_id: id} = document
        )
        when is_binary(id) do
-    project = Repo.one!(from p in Project, where: p.id == ^document.project_id, lock: "FOR SHARE")
+    Lifecycle.lock_tree_for_read()
 
     requirement =
       Repo.one(from r in Requirement, where: r.id == ^document.requirement_id, lock: "FOR UPDATE")
 
     cond do
-      project.status != :active ->
-        invalid(:project_id, "must belong to an active project")
-
       is_nil(requirement) ->
         invalid(:requirement_id, "must belong to an open leaf requirement")
 
-      requirement.project_id != project.id or requirement.archived_at != nil or
+      requirement.archived_at != nil or
           requirement.status in [:completed, :cancelled] ->
-        invalid(:requirement_id, "must belong to an open leaf requirement in this project")
+        invalid(:requirement_id, "must belong to an open leaf requirement")
 
       Repo.exists?(
         from r in Requirement, where: r.parent_id == ^requirement.id and is_nil(r.archived_at)
@@ -68,7 +64,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
         invalid(:requirement_id, "must be a leaf requirement")
 
       true ->
-        {:ok, project}
+        :ok
     end
   end
 
@@ -88,9 +84,9 @@ defmodule RintoPMO.Tasks.DocumentSync do
         {:error, :stale_document, %{base_revision_id: revision_id, latest_revision_id: current}}
   end
 
-  defp sync_items(document, project, input) do
+  defp sync_items(document, input) do
     Enum.reduce_while(input.tasks, {:ok, []}, fn item, {:ok, results} ->
-      case sync_item(document, project, input.base_revision_id, item) do
+      case sync_item(document, input.base_revision_id, item) do
         {:ok, result} ->
           {:cont, {:ok, [result | results]}}
 
@@ -111,7 +107,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
   defp changeset_errors(changeset),
     do: Changeset.traverse_errors(changeset, fn {message, _opts} -> message end)
 
-  defp sync_item(document, project, revision_id, item) do
+  defp sync_item(document, revision_id, item) do
     desired =
       @fields
       |> Map.new(fn key -> {key, Map.fetch!(item, String.to_existing_atom(key))} end)
@@ -120,19 +116,19 @@ defmodule RintoPMO.Tasks.DocumentSync do
     entry = Repo.get_by(DocumentEntry, document_id: document.id, key: item.key)
 
     case entry do
-      nil -> create_item(document, project, revision_id, item.key, desired)
+      nil -> create_item(document, revision_id, item.key, desired)
       entry -> update_item(document, revision_id, entry, desired)
     end
   end
 
-  defp create_item(document, project, revision_id, key, desired) do
+  defp create_item(document, revision_id, key, desired) do
     attrs =
       Map.merge(desired, %{
         "requirement_id" => document.requirement_id,
         "document_id" => document.id
       })
 
-    with {:ok, task} <- Tasks.create_task(project, attrs),
+    with {:ok, task} <- Tasks.create_task(attrs),
          {:ok, _entry} <-
            Repo.insert(%DocumentEntry{
              document_id: document.id,

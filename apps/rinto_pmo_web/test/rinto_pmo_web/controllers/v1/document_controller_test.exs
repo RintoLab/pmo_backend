@@ -22,34 +22,13 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
     refute Map.has_key?(data["latest_revision"], "blocks")
   end
 
-  test "GET /api/v1/documents filters by project id", %{conn: conn} do
-    project = insert(:project)
-
-    expect(DocumentsMock, :list_documents, fn %{project: project_id} ->
-      assert project_id == project.id
-      []
-    end)
-
-    conn = get(conn, ~p"/api/v1/documents?project_id=#{project.id}")
-    assert json_response(conn, 200)["data"] == []
-  end
-
-  test "GET /api/v1/documents filters unassigned documents", %{conn: conn} do
-    expect(DocumentsMock, :list_documents, fn %{project: :unassigned} -> [] end)
-
-    conn = get(conn, ~p"/api/v1/documents?project_id=none")
-    assert json_response(conn, 200)["data"] == []
-  end
-
-  test "GET /api/v1/documents filters on status, alongside the project", %{conn: conn} do
-    project = insert(:project)
-
+  test "GET /api/v1/documents filters on status", %{conn: conn} do
     expect(DocumentsMock, :list_documents, fn filter ->
-      assert filter == %{project: project.id, status: :draft}
+      assert filter == %{status: :draft}
       []
     end)
 
-    conn = get(conn, ~p"/api/v1/documents?project_id=#{project.id}&status=draft")
+    conn = get(conn, ~p"/api/v1/documents?status=draft")
     assert json_response(conn, 200)["data"] == []
 
     expect(DocumentsMock, :list_documents, fn filter ->
@@ -67,15 +46,6 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
     assert %{
              "error" => "bad_request",
              "details" => %{"status" => ["is invalid"]}
-           } = json_response(conn, 400)
-  end
-
-  test "GET /api/v1/documents rejects an invalid project id", %{conn: conn} do
-    conn = get(conn, ~p"/api/v1/documents?project_id=invalid")
-
-    assert %{
-             "error" => "bad_request",
-             "details" => %{"project_id" => ["is invalid"]}
            } = json_response(conn, 400)
   end
 
@@ -104,7 +74,7 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
     conn: conn,
     current_actor: current_actor
   } do
-    document = insert(:document, project: nil)
+    document = insert(:document)
     revision = insert(:document_revision, document: document, title: "Draft")
     revision = %{revision | blocks: []}
     document = %{document | latest_revision: revision}
@@ -117,7 +87,6 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
     conn = post(conn, ~p"/api/v1/documents", %{"title" => "Draft"})
 
     assert %{
-             "project_id" => nil,
              "latest_revision" => %{"title" => "Draft", "blocks" => []}
            } = json_response(conn, 201)["data"]
   end
@@ -235,38 +204,7 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
     assert json_response(conn, 200)["data"]["pin"] == false
   end
 
-  test "POST /api/v1/documents/:id/refile moves it to the project named", %{conn: conn} do
-    document = document_with_revision()
-    project = insert(:project)
-    moved = %{document | project_id: project.id}
-
-    expect(DocumentsMock, :get_document!, fn id ->
-      assert id == document.id
-      document
-    end)
-
-    expect(DocumentsMock, :refile_document, fn ^document, project_id ->
-      assert project_id == project.id
-      {:ok, moved}
-    end)
-
-    conn = post(conn, ~p"/api/v1/documents/#{document.id}/refile", %{project_id: project.id})
-
-    assert json_response(conn, 200)["data"]["project_id"] == project.id
-  end
-
   # Not defaulted to anything, and refused before the document is even read.
-  # Filing a document nowhere is what creation reaches for the default project
-  # to avoid, and doing it here by omission would undo that quietly.
-  test "POST /api/v1/documents/:id/refile without a project is a bad request", %{conn: conn} do
-    document = document_with_revision()
-
-    conn = post(conn, ~p"/api/v1/documents/#{document.id}/refile", %{})
-
-    assert %{"error" => "bad_request", "details" => %{"project_id" => ["can't be blank"]}} =
-             json_response(conn, 400)
-  end
-
   test "DELETE /api/v1/documents/:id archives idempotently", %{conn: conn} do
     document = document_with_revision()
     archived = %{document | archived_at: DateTime.utc_now()}
@@ -284,7 +222,7 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
   end
 
   # 201 and every task created, flat with `parent_id` on each -- the same shape
-  # the project's task list gives, so a client builds the tree the way it does.
+  # the task list gives, so a client builds the tree the way it does.
   test "POST /api/v1/documents/:id/file_breakdown answers with what it made", %{conn: conn} do
     document = document_with_revision()
     summary = insert(:task, title: "灰度发布")
@@ -324,8 +262,6 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
       stub_with(DocumentsMock, RintoPMO.Documents)
       # A document posted without a project is filed in the default one, which
       # therefore has to exist.
-      stub_with(RintoPMO.ProjectsMock, RintoPMO.Projects)
-      insert(:default_project)
       :ok
     end
 

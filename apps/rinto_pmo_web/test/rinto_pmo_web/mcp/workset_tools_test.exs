@@ -62,7 +62,6 @@ defmodule RintoPMOWeb.MCP.WorksetToolsTest do
 
     refute Map.has_key?(review, "project")
     refute Map.has_key?(review, "project_id")
-    assert RintoPMO.Repo.aggregate("projects", :count) == 0
 
     assert {:ok, %{"status" => "completed"}} =
              call(server, "workset_update", %{"workset_id" => id, "status" => "completed"})

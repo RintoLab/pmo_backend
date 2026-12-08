@@ -65,7 +65,6 @@ defmodule RintoPMO.References.Resolver do
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.WorkingCopies
-  alias RintoPMO.Projects.Project
   alias RintoPMO.References
   alias RintoPMO.References.Reference
   alias RintoPMO.Requirements.Requirement
@@ -84,7 +83,6 @@ defmodule RintoPMO.References.Resolver do
           excerpt: String.t() | nil,
           document_id: UUIDv7.t() | nil,
           document_title: String.t() | nil,
-          project_slug: String.t() | nil,
           archived: boolean()
         }
 
@@ -127,8 +125,7 @@ defmodule RintoPMO.References.Resolver do
 
   A **known type with no such row**. That is a mistyped identifier, and there is
   no legitimate reading of it: an address is a UUID handed out by search or by
-  the call that created the thing, and the one exception -- a project's slug --
-  cannot change once the project exists. So an address that was good when it was
+  the call that created the thing. So an address that was good when it was
   written stays good, and there is no equivalent of a wiki's link to a page
   nobody has written yet.
 
@@ -227,7 +224,6 @@ defmodule RintoPMO.References.Resolver do
       excerpt: nil,
       document_id: nil,
       document_title: nil,
-      project_slug: nil,
       archived: false
     }
   end
@@ -240,7 +236,6 @@ defmodule RintoPMO.References.Resolver do
         excerpt: nil,
         document_id: nil,
         document_title: nil,
-        project_slug: nil,
         archived: false
       },
       fields
@@ -261,20 +256,6 @@ defmodule RintoPMO.References.Resolver do
          subtitle: to_string(workset.status),
          excerpt: excerpt(workset.description),
          archived: not is_nil(workset.archived_at)
-       })}
-    end)
-  end
-
-  defp load("project", slugs) do
-    Project
-    |> where([project], project.slug in ^slugs)
-    |> Repo.all()
-    |> Map.new(fn project ->
-      {project.slug,
-       projection(%{
-         title: project.name,
-         excerpt: excerpt(project.description),
-         archived: project.status == :archived
        })}
     end)
   end

@@ -6,7 +6,6 @@ defmodule RintoPMO.Tasks.Task do
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.Document
   alias RintoPMO.Embeddings
-  alias RintoPMO.Projects.Project
 
   @type t :: %__MODULE__{}
   @type status :: :open | :in_progress | :done | :cancelled
@@ -73,7 +72,6 @@ defmodule RintoPMO.Tasks.Task do
     # the title and description it was made from. See `RintoPMO.Embeddings`.
     field :embedding, Pgvector.Ecto.Vector
 
-    belongs_to :project, Project
     belongs_to :requirement, RintoPMO.Requirements.Requirement
     belongs_to :document, Document
     belongs_to :assignee, Actor
@@ -179,7 +177,6 @@ defmodule RintoPMO.Tasks.Task do
     |> reject_input(attrs, :priority, "is inherited from the requirement")
     |> put_first_planned_on()
     |> put_assigned_at()
-    |> foreign_key_constraint(:project_id)
     |> foreign_key_constraint(:requirement_id)
     |> foreign_key_constraint(:document_id)
     |> foreign_key_constraint(:assignee_id)

@@ -66,7 +66,6 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     objects: objects
   } do
     actor = insert(:actor)
-    project = insert(:project)
 
     assert {:ok, upload} =
              Attachments.prepare_upload(%{
@@ -83,9 +82,9 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     stage(objects, upload)
 
     assert {:error, :unresolvable_references, %{reason: :attachment_not_found, uris: [^wrong]}} =
-             create_document(actor, project, "[file](#{wrong})")
+             create_document(actor, "[file](#{wrong})")
 
-    assert {:ok, _document} = create_document(actor, project, "[file](#{upload.uri})")
+    assert {:ok, _document} = create_document(actor, "[file](#{upload.uri})")
     assert {:ok, _, 300} = Attachments.download_url(upload.uri)
     assert %Attachment{id: ^id} = Attachments.get_attachment!(upload.res_key)
     assert %Attachment{id: ^id} = Attachments.get_attachment!(id)
@@ -100,7 +99,6 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     objects: objects
   } do
     actor = insert(:actor)
-    project = insert(:project)
 
     for {type, extension} <- [
           {"application/vnd.api+json", "json-api"},
@@ -118,7 +116,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
 
       stage(objects, upload, "file", type)
 
-      assert {:ok, _document} = create_document(actor, project, "[file](#{upload.uri})")
+      assert {:ok, _document} = create_document(actor, "[file](#{upload.uri})")
       assert %Attachment{extension: ^extension} = Repo.get!(Attachment, id)
       assert {:ok, signed_get, 300} = Attachments.download_url(upload.uri)
       assert URI.parse(signed_get).path == "/test-bucket/attachments/#{expected_key}"
@@ -162,9 +160,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     stage(objects, link)
     stage(objects, image, "<svg/>", "image/svg+xml")
 
-    project = insert(:project)
     markdown = "[file](#{link.uri})\n\n![image](#{image.uri})"
-    assert {:ok, doc} = create_document(actor, project, markdown)
+    assert {:ok, doc} = create_document(actor, markdown)
     assert Repo.get!(Attachment, Key.id(link.res_key)).byte_size == byte_size(@pdf)
 
     assert %Attachment{width: nil, height: nil, checksum: nil} =
@@ -183,7 +180,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert params["X-Amz-Expires"] == "300"
     assert {:error, :bad_request, _} = Attachments.download_url("rinto://document/#{doc.id}")
 
-    assert {:ok, _another} = create_document(actor, project, "[same file](#{link.uri})")
+    assert {:ok, _another} = create_document(actor, "[same file](#{link.uri})")
     {:ok, image_reference} = References.parse(image.uri)
     assert [_] = Links.backlinks(image_reference)
     [%{block_id: block_id}] = doc.latest_revision.blocks
@@ -212,19 +209,18 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     objects: objects
   } do
     actor = insert(:actor)
-    project = insert(:project)
     upload = application(actor)
     markdown = "![image](#{upload.uri})"
 
     assert {:ok, [_]} = Documents.preview_blocks(markdown)
 
     assert {:error, :unresolvable_references, %{reason: :object_missing}} =
-             create_document(actor, project, markdown)
+             create_document(actor, markdown)
 
     stage(objects, upload, @pdf, "image/jpeg")
 
     assert {:error, :unresolvable_references, %{reason: :content_type_mismatch}} =
-             create_document(actor, project, markdown)
+             create_document(actor, markdown)
 
     stage(objects, upload)
     Req.Test.expect(Storage, &object_request(&1, objects))
@@ -235,9 +231,9 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     end)
 
     assert {:error, :unresolvable_references, %{reason: :storage_failed}} =
-             create_document(actor, project, markdown)
+             create_document(actor, markdown)
 
-    assert {:error, %Ecto.Changeset{}} = create_document(actor, project, markdown, "")
+    assert {:error, %Ecto.Changeset{}} = create_document(actor, markdown, "")
     assert Repo.aggregate(Document, :count) == 0
     assert Repo.get(Upload, Key.id(upload.res_key))
     refute Repo.get(Attachment, Key.id(upload.res_key))
@@ -246,10 +242,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     stage(objects, upload, "another file")
 
     assert {:error, :unresolvable_references, %{reason: :object_changed}} =
-             create_document(actor, project, markdown)
+             create_document(actor, markdown)
 
     stage(objects, upload)
-    assert {:ok, _doc} = create_document(actor, project, markdown)
+    assert {:ok, _doc} = create_document(actor, markdown)
   end
 
   test "Fact saves bind new uploads while leaving existing snapshot references alone", %{
@@ -327,11 +323,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
 
   test "a document edit may keep or remove a dangling legacy attachment, but cannot reintroduce it" do
     actor = insert(:actor)
-    project = insert(:project)
     old = insert(:attachment)
     old_uri = "rinto://attachment/#{old.id}"
     markdown = "![old image](#{old_uri})"
-    assert {:ok, doc} = create_document(actor, project, markdown)
+    assert {:ok, doc} = create_document(actor, markdown)
     Repo.delete!(old)
 
     assert {:ok, retained} = revise(doc, doc.latest_revision, actor, "fixed typo\n\n" <> markdown)
@@ -391,7 +386,6 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   test "daily worker rejects expired saves, removes only expired applications and retries S3 failure",
        %{objects: objects} do
     actor = insert(:actor)
-    project = insert(:project)
     empty = application(actor)
     uploaded = application(actor)
     fresh = application(actor)
@@ -399,14 +393,14 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     stage(objects, uploaded)
     stage(objects, fresh)
     stage(objects, bound)
-    assert {:ok, _} = create_document(actor, project, "[bound](#{bound.uri})")
+    assert {:ok, _} = create_document(actor, "[bound](#{bound.uri})")
 
     cutoff = DateTime.utc_now()
     expire(empty, cutoff)
     expire(uploaded, cutoff)
 
     assert {:error, :unresolvable_references, %{reason: :binding_expired}} =
-             create_document(actor, project, "[late](#{uploaded.uri})")
+             create_document(actor, "[late](#{uploaded.uri})")
 
     # The first deletion succeeds; the second is denied by storage.
     # The whole pending record must survive for retry.
@@ -526,10 +520,9 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     |> Repo.update!()
   end
 
-  defp create_document(actor, project, markdown, title \\ "with attachment") do
+  defp create_document(actor, markdown, title \\ "with attachment") do
     Documents.create_document(%{
       actor_id: actor.id,
-      project_id: project.id,
       title: title,
       markdown: markdown
     })

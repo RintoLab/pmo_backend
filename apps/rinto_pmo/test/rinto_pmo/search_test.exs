@@ -15,10 +15,9 @@ defmodule RintoPMO.SearchTest do
   setup :verify_on_exit!
 
   test "document, block and annotation search exclude requirement content unless scoped" do
-    project = insert(:project)
-    {:ok, requirement} = Requirements.create_requirement(project, %{title: "Feature"})
-    public = document_with("## Public\n\nShared knowledge", project_id: project.id)
-    scoped = document_with("## Spec\n\nFeature details", project_id: project.id)
+    {:ok, requirement} = Requirements.create_requirement(%{title: "Feature"})
+    public = document_with("## Public\n\nShared knowledge")
+    scoped = document_with("## Spec\n\nFeature details")
 
     {:ok, _} =
       Documents.update_document_metadata(scoped, %{kind: "spec", requirement_id: requirement.id})
@@ -62,7 +61,7 @@ defmodule RintoPMO.SearchTest do
   end
 
   defp embed_everything do
-    for schema <- [DocumentBlock, Tasks.Task, RintoPMO.Projects.Project, Annotations.Annotation] do
+    for schema <- [DocumentBlock, Tasks.Task, Annotations.Annotation] do
       schema
       |> where([row], is_nil(row.embedding))
       |> Repo.update_all(set: [embedding: Pgvector.new(vector())])
@@ -74,7 +73,6 @@ defmodule RintoPMO.SearchTest do
       Documents.create_document(%{
         title: Keyword.get(opts, :title, "上线流程"),
         actor_id: insert(:actor).id,
-        project_id: Keyword.get_lazy(opts, :project_id, fn -> insert(:project).id end),
         markdown: markdown
       })
 
@@ -164,19 +162,6 @@ defmodule RintoPMO.SearchTest do
   end
 
   describe "scope" do
-    test "project_id narrows before distance does" do
-      wanted = insert(:project)
-      other = insert(:project)
-
-      document_with("## 部署\n\n要找的", project_id: wanted.id)
-      document_with("## 部署\n\n不要的", project_id: other.id)
-      embed_everything()
-      expect_pipeline()
-
-      assert {:ok, [result]} = Search.search("部署", type: "block", project_id: wanted.id)
-      assert result.excerpt =~ "要找的"
-    end
-
     # Unlike backlinks, which must answer completely: this question is "find me
     # something to use", and archived means "not in use".
     test "archived content is left out unless asked for" do

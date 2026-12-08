@@ -2,7 +2,6 @@ defmodule RintoPMO.Requirements.Scheduling do
   @moduledoc "Reserves stable daily capacity for each leaf and keeps its earliest requested date."
 
   alias RintoPMO.Calendar
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.{Estimates, Lifecycle, Requirement, Tree}
   alias RintoPMO.Requirements.Scheduling.{Placement, Plan, Reservations}
@@ -102,28 +101,22 @@ defmodule RintoPMO.Requirements.Scheduling do
   defp unwrap_error(result), do: result
 
   defp locked_command(id, command) do
+    Lifecycle.lock_tree()
+
     case Repo.get(Requirement, id) do
       nil ->
         {:error, :not_found}
 
-      requirement ->
-        # The same project lock serializes hierarchy changes, lifecycle writes
-        # and estimates, as well as competing single-leaf and subtree drags.
-        project = Lifecycle.lock_project(requirement.project_id)
-        tree = Tree.load([project.id])
+      %Requirement{} ->
+        tree = Tree.load()
 
-        if open_hierarchy?(project, tree, id) do
+        if Enum.all?(Tree.ancestry(tree, id), &Tree.open?/1) do
           command.(id, tree)
         else
-          invalid(:id, "must belong to an open hierarchy in an active project")
+          invalid(:id, "must belong to an open hierarchy")
         end
     end
   end
-
-  defp open_hierarchy?(%Project{status: :active}, tree, id),
-    do: Enum.all?(Tree.ancestry(tree, id), &Tree.open?/1)
-
-  defp open_hierarchy?(_project, _tree, _id), do: false
 
   defp validate_scope(:subtree, _tree, _id), do: :ok
 

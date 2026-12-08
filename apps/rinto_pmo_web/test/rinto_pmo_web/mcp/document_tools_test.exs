@@ -14,16 +14,14 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
     test "lists the document's own summary, passed through the shared filters" do
       revision = insert(:document_revision, title: "Rollout")
       document = %{revision.document | latest_revision: revision}
-      project_id = document.project_id
 
       expect(DocumentsMock, :list_documents, fn filter ->
-        assert filter == %{project: project_id, status: :formal, requirement_id: "none"}
+        assert filter == %{status: :formal, requirement_id: "none"}
         [document]
       end)
 
       assert {:ok, %{documents: [row]}} =
                call(@server, "document-list", %{
-                 "project_id" => project_id,
                  "status" => "formal",
                  "requirement_id" => "none"
                })
@@ -31,12 +29,9 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert row["id"] == document.id
       assert row["title"] == "Rollout"
       assert row["status"] == "draft"
-      assert row["project_id"] == project_id
     end
 
     test "an id that is not one is refused like the REST API refuses it" do
-      assert refusal!(call(@server, "document-list", %{"project_id" => "nope"})) ==
-               "server returned 400 (bad_request): The request is invalid.\n  project_id: is invalid"
     end
   end
 

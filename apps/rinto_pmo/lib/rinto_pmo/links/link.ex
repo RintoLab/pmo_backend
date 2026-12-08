@@ -56,7 +56,6 @@ defmodule RintoPMO.Links.Link do
 
     field :target_type, :string
     field :target_id, UUIDv7
-    field :target_slug, :string
 
     field :label, :string
     field :position, :integer
@@ -70,7 +69,6 @@ defmodule RintoPMO.Links.Link do
     :source_document_id,
     :target_type,
     :target_id,
-    :target_slug,
     :label,
     :position
   ]

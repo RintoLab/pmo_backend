@@ -2,14 +2,12 @@ defmodule RintoPMOWeb.V1.TaskWbsRemovalTest do
   use RintoPMOWeb.ConnCase, async: true
 
   setup do
-    stub_with(RintoPMO.ProjectsMock, RintoPMO.Projects)
     stub_with(RintoPMO.TasksMock, RintoPMO.Tasks)
     :ok
   end
 
   test "task writes and list routes reject retired hierarchy inputs", %{conn: conn} do
     task = insert(:task)
-    project = RintoPMO.Repo.get!(RintoPMO.Projects.Project, task.project_id)
 
     attrs = %{
       title: "Executable task",
@@ -20,7 +18,7 @@ defmodule RintoPMOWeb.V1.TaskWbsRemovalTest do
       body = Map.put(attrs, field, value)
 
       created =
-        conn |> post(~p"/api/v1/projects/#{project.slug}/tasks", body) |> json_response(422)
+        conn |> post(~p"/api/v1/tasks", body) |> json_response(422)
 
       assert created["details"][Atom.to_string(field)]
 
@@ -29,7 +27,7 @@ defmodule RintoPMOWeb.V1.TaskWbsRemovalTest do
 
       assert updated["details"][Atom.to_string(field)]
 
-      for url <- [~p"/api/v1/tasks", ~p"/api/v1/projects/#{project.slug}/tasks"] do
+      for url <- [~p"/api/v1/tasks", ~p"/api/v1/tasks"] do
         response = conn |> get(url, %{field => value}) |> json_response(400)
         assert response["details"][Atom.to_string(field)] == ["is no longer supported"]
       end

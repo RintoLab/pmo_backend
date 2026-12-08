@@ -1,13 +1,12 @@
 defmodule RintoPMO.Requirements do
   @moduledoc """
-  Project-scoped requirements, with editable drafts and retained archive history.
+  Hierarchical requirements, with editable drafts and retained archive history.
   """
   use RintoPMO, :context
 
   alias RintoPMO.Documents
   alias RintoPMO.Documents.Document
   alias RintoPMO.Knowledge.{Label, Labels}
-  alias RintoPMO.Projects.Project
   alias RintoPMO.References.{Guard, Web}
 
   alias RintoPMO.Requirements.{
@@ -24,34 +23,32 @@ defmodule RintoPMO.Requirements do
   @workspace_slug_pattern ~r/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
 
   @spec list_requirements(
-          Project.t() | :all,
           UUIDv7.t() | nil | :all,
           :created | :updated | :priority
         ) ::
           [Requirement.t()]
-  def list_requirements(project, parent_id \\ nil, sort \\ :created) do
-    search_requirements(project, %{parent_id: parent_id, sort: sort})
+  def list_requirements(parent_id \\ nil, sort \\ :created) do
+    search_requirements(%{parent_id: parent_id, sort: sort})
   end
 
   @doc "Lists only matching requirements, applying pagination after all filters and sorting."
-  @spec search_requirements(Project.t() | :all, map()) :: [Requirement.t()]
-  def search_requirements(project, %{parent_id: parent_id, sort: sort} = filters) do
-    project
-    |> list_scope(parent_id)
+  @spec search_requirements(map()) :: [Requirement.t()]
+  def search_requirements(%{parent_id: parent_id, sort: sort} = filters) do
+    parent_id
+    |> list_scope()
     |> filter_requirements(filters)
     |> sort_requirements(sort)
     |> paginate_requirements(filters)
     |> with_child_counts()
     |> with_stages()
-    |> preload_list_project(project)
     |> Repo.all()
     |> Workload.load()
   end
 
   @doc "Lists catalogue K/V pairs bound to unarchived requirements in the requested list scope."
-  @spec list_label_candidates(Project.t() | :all, UUIDv7.t() | nil | :all) :: [Labels.label()]
-  def list_label_candidates(project, parent_id) do
-    scope = list_scope(project, parent_id) |> select([r], r.id)
+  @spec list_label_candidates(UUIDv7.t() | nil | :all) :: [Labels.label()]
+  def list_label_candidates(parent_id) do
+    scope = list_scope(parent_id) |> select([r], r.id)
 
     Repo.all(
       from label in Label,
@@ -100,41 +97,19 @@ defmodule RintoPMO.Requirements do
   end
 
   defp lock_editable_requirement(requirement) do
-    project = Lifecycle.lock_project(requirement.project_id)
+    Lifecycle.lock_tree_for_read()
     current = lock_requirement!(requirement)
 
     changeset =
       current
       |> Ecto.Changeset.change()
-      |> validate_project(project)
       |> validate_editable(current)
 
     if changeset.valid?, do: :ok, else: {:error, changeset}
   end
 
-  @spec get_requirement!(Project.t(), UUIDv7.t()) :: Requirement.t()
-  def get_requirement!(%Project{id: project_id}, id) do
-    Requirement
-    |> with_child_counts()
-    |> with_stages()
-    |> preload(:project)
-    |> Repo.get_by!(id: id, project_id: project_id)
-    |> Workload.load()
-  end
-
   @spec get_requirement!(UUIDv7.t()) :: Requirement.t()
   def get_requirement!(id) do
-    Requirement
-    |> with_child_counts()
-    |> with_stages()
-    |> preload(:project)
-    |> Repo.get!(id)
-    |> Workload.load()
-  end
-
-  @doc "Reads the ID-only detail without looking up a project."
-  @spec get_requirement_detail!(UUIDv7.t()) :: Requirement.t()
-  def get_requirement_detail!(id) do
     Requirement
     |> with_child_counts()
     |> with_stages()
@@ -183,21 +158,20 @@ defmodule RintoPMO.Requirements do
     end
   end
 
-  @spec create_requirement(Project.t(), map()) ::
+  @spec create_requirement(map()) ::
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
-  def create_requirement(%Project{} = project, attrs),
-    do: create_requirement(project, attrs, nil, :internal)
+  def create_requirement(attrs),
+    do: create_requirement(attrs, nil, :internal)
 
-  def create_requirement(%Project{} = project, attrs, actor_id, channel) do
+  def create_requirement(attrs, actor_id, channel) do
     attrs = Web.normalize_fields(attrs, [:description])
 
     Repo.transact(fn repo ->
-      current_project = Lifecycle.lock_project(project.id)
+      Lifecycle.lock_tree()
 
       with {:ok, requirement} <-
-             %Requirement{project_id: project.id}
+             %Requirement{}
              |> Requirement.creation_changeset(attrs)
-             |> validate_project(current_project)
              |> put_parent(attrs)
              |> repo.insert(),
            :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])),
@@ -215,17 +189,16 @@ defmodule RintoPMO.Requirements do
     attrs = Web.normalize_fields(attrs, [:description])
 
     Repo.transact(fn repo ->
-      project = Lifecycle.lock_project(requirement.project_id)
+      Lifecycle.lock_tree()
       current = lock_requirement!(requirement)
 
       with {:ok, updated} <-
              current
              |> Requirement.changeset(attrs)
-             |> validate_project(project)
              |> validate_editable(current)
              |> repo.update(),
            :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)) do
-        {:ok, get_requirement!(project, updated.id)}
+        {:ok, get_requirement!(updated.id)}
       end
     end)
     |> Guard.unwrap_error()
@@ -235,12 +208,11 @@ defmodule RintoPMO.Requirements do
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t()}
   def archive_requirement(%Requirement{} = requirement) do
     Repo.transact(fn ->
-      project = Lifecycle.lock_project(requirement.project_id)
+      Lifecycle.lock_tree()
       current = lock_requirement!(requirement)
 
       current
       |> Ecto.Changeset.change(archived_at: current.archived_at || DateTime.utc_now())
-      |> validate_project(project)
       |> validate_archivable(current)
       |> Repo.update()
     end)
@@ -258,7 +230,7 @@ defmodule RintoPMO.Requirements do
       nil ->
         {:error, :not_found}
 
-      {nil, :active} ->
+      %Requirement{archived_at: nil} ->
         Repo.insert_all(MulticaIssue, [Map.put(binding, :workspace_slug, workspace_slug)],
           conflict_target: [:requirement_id, :issue_id],
           on_conflict: :nothing
@@ -266,30 +238,21 @@ defmodule RintoPMO.Requirements do
 
         {:ok, binding}
 
-      {archived_at, _project_status} ->
-        field = if archived_at, do: :requirement_id, else: :project_id
-        retry_archived_binding(binding, field)
+      %Requirement{} ->
+        retry_archived_binding(binding)
     end
   end
 
-  # Match lifecycle writers' project-before-requirement lock order. Bindings
-  # use shared locks; concurrent retries still arbitrate on the composite key.
+  # Concurrent bindings use shared row locks and arbitrate on the composite
+  # key. Archival takes an exclusive lock on the same row.
   defp binding_lifecycle(id) do
-    with %Requirement{project_id: project_id} <- Repo.get(Requirement, id),
-         %Project{status: status} <-
-           Repo.one(from project in Project, where: project.id == ^project_id, lock: "FOR SHARE"),
-         %Requirement{archived_at: archived_at} <-
-           Repo.one(
-             from requirement in Requirement, where: requirement.id == ^id, lock: "FOR SHARE"
-           ) do
-      {archived_at, status}
-    end
+    Repo.one(from requirement in Requirement, where: requirement.id == ^id, lock: "FOR SHARE")
   end
 
-  defp retry_archived_binding(binding, field) do
+  defp retry_archived_binding(binding) do
     if Repo.exists?(where(MulticaIssue, ^Map.to_list(binding))),
       do: {:ok, binding},
-      else: {:error, {:archived, field}}
+      else: {:error, {:archived, :requirement_id}}
   end
 
   defp cast_binding_id(value, field) do
@@ -308,9 +271,8 @@ defmodule RintoPMO.Requirements do
       else: {:error, :bad_request, %{workspace_slug: ["is invalid"]}}
   end
 
-  defp list_scope(project, parent_id) do
+  defp list_scope(parent_id) do
     Requirement
-    |> project_scope(project)
     |> where([requirement], is_nil(requirement.archived_at))
     |> parent_scope(parent_id)
   end
@@ -354,14 +316,6 @@ defmodule RintoPMO.Requirements do
 
   defp sort_requirements(query, :priority),
     do: order_by(query, [r], asc: r.priority, desc: r.inserted_at, desc: r.id)
-
-  defp preload_list_project(query, :all), do: preload(query, :project)
-  defp preload_list_project(query, %Project{}), do: query
-
-  defp project_scope(query, :all), do: query
-
-  defp project_scope(query, %Project{id: project_id}),
-    do: where(query, [requirement], requirement.project_id == ^project_id)
 
   defp parent_scope(query, :all), do: query
   defp parent_scope(query, nil), do: where(query, [requirement], is_nil(requirement.parent_id))
@@ -420,12 +374,10 @@ defmodule RintoPMO.Requirements do
     do: Ecto.Changeset.add_error(changeset, :parent_id, "is invalid")
 
   defp resolve_parent(changeset, {:ok, id}) do
-    project_id = Ecto.Changeset.get_field(changeset, :project_id)
-
     parent =
       Repo.one(
         from requirement in Requirement,
-          where: requirement.id == ^id and requirement.project_id == ^project_id,
+          where: requirement.id == ^id,
           lock: "FOR UPDATE"
       )
 
@@ -439,7 +391,7 @@ defmodule RintoPMO.Requirements do
       Ecto.Changeset.add_error(
         changeset,
         :parent_id,
-        "must have an open ancestry in this project"
+        "must have an open ancestry"
       )
     end
   end
@@ -447,8 +399,7 @@ defmodule RintoPMO.Requirements do
   defp open_parent?(nil), do: false
 
   defp open_parent?(parent) do
-    [parent.project_id]
-    |> Tree.load()
+    Tree.load()
     |> Tree.ancestry(parent.id)
     |> Enum.all?(&Tree.open?/1)
   end
@@ -481,12 +432,6 @@ defmodule RintoPMO.Requirements do
     |> where([current], current.id == ^requirement.id)
     |> lock("FOR UPDATE")
     |> Repo.one!()
-  end
-
-  defp validate_project(changeset, %Project{status: :active}), do: changeset
-
-  defp validate_project(changeset, %Project{}) do
-    Ecto.Changeset.add_error(changeset, :project_id, "is archived")
   end
 
   defp validate_editable(changeset, %Requirement{archived_at: nil, status: status})

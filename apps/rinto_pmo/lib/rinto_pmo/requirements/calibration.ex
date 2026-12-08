@@ -44,7 +44,6 @@ defmodule RintoPMO.Requirements.Calibration do
           map(entry, [:sequence, :from_status, :to_status, :occurred_at, :leaf_at_transition])
         }
       )
-      |> for_project(filters.project_id)
       |> RequirementLabel.filter_requirements(filters.label_ids, filters.label_match)
       |> Repo.all()
       |> Enum.chunk_by(fn {r, _entry} -> r.id end)
@@ -54,9 +53,6 @@ defmodule RintoPMO.Requirements.Calibration do
     |> summarize(filters.split_on)
     |> Map.put(:filters, filters)
   end
-
-  defp for_project(query, nil), do: query
-  defp for_project(query, id), do: where(query, [r], r.project_id == ^id)
 
   defp sample([{requirement, _} | _] = rows) do
     entries = Enum.map(rows, &elem(&1, 1))

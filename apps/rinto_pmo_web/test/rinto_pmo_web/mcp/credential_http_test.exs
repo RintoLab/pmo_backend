@@ -12,7 +12,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Documents,
     ImageFixtures,
     MCPCredentials,
-    Projects,
     Repo,
     Requirements,
     Reviews,
@@ -398,7 +397,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   test "retired and unknown MCP subpaths return 404 even with a valid token", %{base: base} do
     agent = insert(:multica_agent)
-    {_id, token} = seed_grant(agent, ["tool:project_list"])
+    {_id, token} = seed_grant(agent, ["tool:task_list"])
 
     for path <- ~w(/mcp/all /mcp/architect /mcp/pm /mcp/dev /mcp/unknown) do
       assert %{status: 404} = mcp(base, token, "tools/list", %{}, path: path)
@@ -476,7 +475,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
        %{base: base} do
     agent = insert(:multica_agent)
     revision = insert(:document_revision, title: "Ungranted document")
-    requirement = insert(:requirement, project: insert(:project), title: "Hidden requirement")
+    requirement = insert(:requirement, title: "Hidden requirement")
     {:ok, book} = RintoPMO.Reviews.create_review(%{title: "Hidden draft book"})
 
     {_, token} = seed_grant(agent, [@resolve_grant, "tool:requirement_show", "tool:workset_show"])
@@ -855,16 +854,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  test "requirement templates read cross-project details without leaking descendants or state logs",
+  test "requirement templates read requirement details without leaking descendants or state logs",
        %{base: base} do
     {_, token} = seed_grant(insert(:multica_agent), [resource_grant("requirement")])
     parent = insert(:requirement, title: "Parent")
-    insert(:requirement, parent: parent, project_id: parent.project_id, project: parent.project)
+    insert(:requirement, parent: parent)
     archived = insert(:requirement, archived_at: DateTime.utc_now())
     parent_uri = "rinto://requirement/#{parent.id}"
     archived_uri = "rinto://requirement/#{archived.id}"
 
-    assert parent.project_id != archived.project_id
     parent_view = resource_value(base, token, parent_uri, parent_uri)
 
     assert %{"tracking" => %{"kind" => "aggregate", "total_leaves" => 1}, "multica_issues" => []} =
@@ -1187,16 +1185,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     grants =
       ~w(tool:label_list tool:label_create tool:label_cleanup tool:guide tool:workset_show
-         tool:project_list tool:reference_read tool:requirement_show tool:requirement_tracking
+         tool:task_list tool:reference_read tool:requirement_show tool:requirement_tracking
          tool:requirement_status_log tool:schedule tool:history tool:calibration
          prompt:review_habit_candidates) ++
         Enum.map(@legacy_fact_names, &"tool:#{&1}")
 
     {id, token} = seed_grant(agent, grants)
     {_id, empty} = seed_grant(agent, [])
-    project = insert(:project)
-    requirement = insert(:requirement, project: project)
-    uri = "rinto://project/#{project.id}"
+    requirement = insert(:requirement)
+    uri = "rinto://requirement/#{requirement.id}"
 
     binding = %{
       "requirement_id" => requirement.id,
@@ -1233,6 +1230,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           {"history", %{}},
           {"calibration", %{}},
           {"guide", %{"name" => "rinto-task-execution"}},
+          {"task_list", %{}},
           {"project_list", %{}},
           {"reference_read", %{"uri" => uri}},
           {"workset_create", %{"title" => "Not created"}},
@@ -1318,27 +1316,21 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base
   } do
     {_, token} = seed_grant(insert(:multica_agent), Enum.map(@requirement_grants, &elem(&1, 1)))
-    project = insert(:project)
-    stub(RintoPMO.ProjectsMock, :get_project_by_slug!, &Projects.get_project_by_slug!/1)
     stub(RintoPMO.DocumentsMock, :list_documents, fn _ -> [] end)
 
     assert %{"id" => root, "status" => "waiting_analysis"} =
              value(
                call(base, token, "requirement-create", %{
-                 title: "Root",
-                 project_slug: project.slug
+                 title: "Root"
                })
              )
 
     assert %{
              "id" => child,
              "status_sequence" => 1,
-             "parent_id" => ^root,
-             "project_id" => project_id
+             "parent_id" => ^root
            } =
              value(call(base, token, "requirement-create", %{title: "Leaf", parent_id: root}))
-
-    assert project_id == project.id
 
     assert {200, -32_602} =
              rejection(
@@ -1397,10 +1389,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   test "MCP status arrays match any listed status before sorting and pagination", %{base: base} do
     {_, token} = seed_grant(insert(:multica_agent), ["tool:requirement_list"])
-    project = insert(:project)
 
     seed = fn title, status, priority ->
-      insert(:requirement, project: project, title: title, status: status, priority: priority).id
+      insert(:requirement, title: title, status: status, priority: priority).id
     end
 
     first = seed.("Status filter A", :analyzing, 2)
@@ -1441,9 +1432,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base
   } do
     {_, token} = seed_grant(insert(:multica_agent), Enum.map(@requirement_grants, &elem(&1, 1)))
-    project = insert(:project)
-    root = insert(:requirement, project: project)
-    attrs = [project: project, parent_id: root.id]
+    root = insert(:requirement)
+    attrs = [parent_id: root.id]
     leaf = insert(:requirement, attrs ++ [title: "Security export", priority: 2])
     backlog = insert(:requirement, attrs ++ [title: "Security follow-up", priority: 2])
     other = insert(:requirement, attrs ++ [title: "Security review", priority: 1])
@@ -1558,11 +1548,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     tool = "requirement-set_estimate"
     {_id, first} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
     {_id, second} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
-    project = insert(:project)
 
     assert %{status: 201, body: %{"data" => %{"id" => id, "updated_at" => initial_updated_at}}} =
              web(base, :post, "/api/v1/requirements", %{
-               project_slug: project.slug,
                title: "No task"
              })
 
@@ -1601,13 +1589,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   test "R41-04 keeps estimated and unestimated completed leaves in the same parent scope",
        %{base: base} do
     {_id, token} = seed_grant(insert(:multica_agent), ["tool:requirement_tracking"])
-    project = insert(:project)
     # Pin the observation to a single instant with the last log entry in the
     # future. The accepting and completed entries have the same timestamp.
     start = DateTime.add(DateTime.utc_now(), 1, :day)
 
     for {estimated?, expected, missing} <- [{true, 100, 0}, {false, 40, 1}] do
-      parent = create_requirement_http(base, %{project_slug: project.slug, title: "P"})
+      parent = create_requirement_http(base, %{title: "P"})
       branch = create_requirement_http(base, %{parent_id: parent, title: "Intermediate"})
       a = create_requirement_http(base, %{parent_id: branch, title: "A"})
       b = create_requirement_http(base, %{parent_id: parent, title: "B"})
@@ -1725,23 +1712,21 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base
   } do
     {_id, token} = seed_grant(insert(:multica_agent), [@calibration_grant])
-    project = insert(:project)
-    other_project = insert(:project)
     {:ok, api} = Labels.create("area", "API")
     {:ok, ui} = Labels.create("area", "UI")
     day = Date.add(Date.utc_today(), 2)
     start = DateTime.new!(Date.add(day, -1), ~T[15:00:00.000000])
     accepting = DateTime.new!(day, ~T[08:00:00.000000])
-    parent = create_requirement_http(base, %{project_slug: project.slug, title: "Grouped"})
+    parent = create_requirement_http(base, %{title: "Grouped"})
     a = create_requirement_http(base, %{parent_id: parent, title: "Small"})
     b = create_requirement_http(base, %{parent_id: parent, title: "Large"})
-    c = create_requirement_http(base, %{project_slug: project.slug, title: "Overnight"})
-    archived = create_requirement_http(base, %{project_slug: project.slug, title: "Archived"})
-    cancelled = create_requirement_http(base, %{project_slug: project.slug, title: "Cancelled"})
-    other = create_requirement_http(base, %{project_slug: other_project.slug, title: "Other"})
-    filters = %{from: Date.to_iso8601(day), to: Date.to_iso8601(day), project_id: project.id}
+    c = create_requirement_http(base, %{title: "Overnight"})
+    archived = create_requirement_http(base, %{title: "Archived"})
+    cancelled = create_requirement_http(base, %{title: "Cancelled"})
+    other = create_requirement_http(base, %{title: "Other"})
+    filters = %{from: Date.to_iso8601(day), to: Date.to_iso8601(day)}
 
-    insert(:task, project_id: project.id, requirement_id: a, status: :done)
+    insert(:task, requirement_id: a, status: :done)
     set_estimate_http(base, a, 100, 3, 5)
     set_estimate_http(base, a, 20, 3, 1)
     set_estimate_http(base, b, 40, 3, 4)
@@ -1772,6 +1757,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       |> Repo.update!()
     end
 
+    assert %{"overall" => %{"total" => 3, "missing_estimate" => 1}} =
+             value(call(base, token, @calibration, filters))
+
     assert %{
              "overall" => %{
                "total" => 2,
@@ -1787,7 +1775,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                %{"difficulty" => 3, "complexity" => 4, "total" => 1}
              ],
              "backtest" => %{"split_on" => nil, "computable" => false}
-           } = value(call(base, token, @calibration, filters))
+           } = value(call(base, token, @calibration, Map.put(filters, :label_ids, [api.id])))
 
     for {mode, total} <- [{"all", 1}, {"any", 2}] do
       filtered = Map.merge(filters, %{label_match: mode, label_ids: [api.id, ui.id, api.id]})
@@ -1803,16 +1791,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     complete_for_calibration(base, c, start, accepting, {15, 60, 15})
     before_query = {Repo.all(Requirement), Repo.all(StatusEntry)}
 
-    assert %{"overall" => %{"total" => 3, "actual_minutes" => 150.0}} =
+    assert %{"overall" => %{"total" => 4, "actual_minutes" => 150.0, "missing_estimate" => 1}} =
              value(call(base, token, @calibration, filters))
 
     assert before_query == {Repo.all(Requirement), Repo.all(StatusEntry)}
 
-    # Reopen a different project leaf. A previous completion is not a sample.
+    # Reopen a different leaf. A previous completion is not a sample.
     transition_at(base, other, 7, "executing", DateTime.add(accepting, 30, :minute))
 
     assert %{"overall" => %{"total" => 3}} =
-             value(call(base, token, @calibration, Map.delete(filters, :project_id)))
+             value(call(base, token, @calibration, filters))
 
     # Complete again on the next UTC day. The first completion remains out
     # of the original window and the new window includes the rework.
@@ -1823,10 +1811,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     transition_at(base, other, 10, "completed", next_day)
 
     assert %{"overall" => %{"total" => 3}} =
-             value(call(base, token, @calibration, Map.delete(filters, :project_id)))
+             value(call(base, token, @calibration, filters))
 
     next_date = next_day |> DateTime.to_date() |> Date.to_iso8601()
-    later = %{from: next_date, to: next_date, project_id: other_project.id}
+    later = %{from: next_date, to: next_date}
 
     assert %{"overall" => %{"total" => 1, "expected_minutes" => 40, "actual_minutes" => 40.0}} =
              value(call(base, token, @calibration, later))
@@ -1849,12 +1837,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base
   } do
     {_id, token} = seed_grant(insert(:multica_agent), [@calibration_grant])
-    project = insert(:project)
-    early = create_requirement_http(base, %{project_slug: project.slug, title: "Fit"})
-    late = create_requirement_http(base, %{project_slug: project.slug, title: "Compare"})
+    early = create_requirement_http(base, %{title: "Fit"})
+    late = create_requirement_http(base, %{title: "Compare"})
 
     unestimated =
-      create_requirement_http(base, %{project_slug: project.slug, title: "No estimate"})
+      create_requirement_http(base, %{title: "No estimate"})
 
     assert leaf_estimate_http(base, unestimated) == nil
 
@@ -1913,8 +1900,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     filters = %{
       from: Date.to_iso8601(early_date),
       to: split,
-      split_on: split,
-      project_id: project.id
+      split_on: split
     }
 
     report = value(call(base, token, @calibration, filters))
@@ -1991,7 +1977,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                match?(%{"result" => %{"isError" => true}}, body)
     end
 
-    args = %{to: "2026-03-31", label_ids: [], project_id: Ecto.UUID.generate()}
+    args = %{to: "2026-03-31", label_ids: []}
 
     assert %{
              "filters" => %{"from" => "2026-01-07", "to" => "2026-03-31", "label_ids" => []},
@@ -2114,7 +2100,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
        %{
          base: base
        } do
-    {id, token} = seed_grant(insert(:multica_agent), ["tool:project_list"])
+    {id, token} = seed_grant(insert(:multica_agent), ["tool:task_list"])
 
     assert %{
              status: 200,
@@ -2203,15 +2189,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
        %{base: base} do
     a = insert(:multica_agent)
     b = insert(:multica_agent)
-    projects = [insert(:project), insert(:project)]
-    expect(RintoPMO.ProjectsMock, :list_projects, fn -> Projects.list_projects() end)
+    tasks = [insert(:task), insert(:task)]
+    expect(RintoPMO.TasksMock, :list_tasks, fn %{} -> tasks end)
 
-    {a_id, a_token} = seed_grant(a, ["tool:project_list"])
+    {a_id, a_token} = seed_grant(a, ["tool:task_list"])
     {_b_id, b_token} = seed_grant(b, ["tool:workset_list"])
     {_other_id, other_token} = seed_grant(a, ["tool:workset_list"])
     {_empty_id, empty_token} = seed_grant(a, [])
 
-    assert names(mcp(base, a_token, "tools/list")) == ["project_list"]
+    assert names(mcp(base, a_token, "tools/list")) == ["task_list"]
     workset_read_names = ~w(draft_book-list review_list workset_list)
     assert names(mcp(base, b_token, "tools/list")) == workset_read_names
     assert names(mcp(base, other_token, "tools/list")) == workset_read_names
@@ -2221,15 +2207,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     refute Map.has_key?(discovery["capabilities"], "resources")
     assert discovery["instructions"] =~ "Your credential decides"
 
-    assert %{"projects" => found} = value(call(base, a_token, "project_list"))
-    assert Enum.sort(Enum.map(found, & &1["id"])) == Enum.sort(Enum.map(projects, & &1.id))
+    assert %{"tasks" => found} = value(call(base, a_token, "task_list"))
+    assert Enum.sort(Enum.map(found, & &1["id"])) == Enum.sort(Enum.map(tasks, & &1.id))
     assert %{"worksets" => rows} = value(call(base, b_token, "workset_list"))
     assert %{"reviews" => ^rows} = value(call(base, b_token, "review_list"))
 
     unavailable = rejection(call(base, a_token, "unregistered_tool"))
     assert rejection(call(base, a_token, "workset_list")) == unavailable
     assert rejection(call(base, a_token, "review_list")) == unavailable
-    assert rejection(call(base, b_token, "project_list")) == unavailable
+    assert rejection(call(base, b_token, "task_list")) == unavailable
     assert rejection(call(base, a_token, "mcp_token_issue")) == unavailable
 
     writes = Repo.aggregate(Review, :count)
@@ -2260,7 +2246,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              )
 
     assert names(mcp(base, a_token, "tools/list", %{}, version: @legacy, session: session)) == [
-             "project_list"
+             "task_list"
            ]
 
     refute mcp(base, other_token, "tools/list", %{}, version: @legacy, session: session).status ==
@@ -2469,13 +2455,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %Upload{actor_id: actor_id} = Repo.get!(Upload, Key.id(key))
     assert actor_id == actor.id
 
-    project = insert(:project)
     expect(RintoPMO.DocumentsMock, :create_document, &Documents.create_document/1)
 
     assert %{status: 201} =
              web(base, :post, "/api/v1/documents", %{
                title: "MCP attachment integration",
-               project_id: project.id,
                markdown: "[Artifact](#{uri})"
              })
 
@@ -2587,7 +2571,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         "\r\n"
       )
 
-    for path <- ["/api/v1/projects", "/mcp"] do
+    for path <- ["/api/v1/requirements", "/mcp"] do
       assert_error_sent 413, fn ->
         build_conn()
         |> put_req_header("content-type", "multipart/form-data; boundary=boundary")
@@ -3108,7 +3092,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base,
     current_actor: human
   } do
-    {id, token} = seed_grant(human, ["tool:project_list"])
+    {id, token} = seed_grant(human, ["tool:task_list"])
     assert names(mcp(base, token, "tools/list")) == []
     human |> Ecto.Changeset.change(enabled: false) |> Repo.update!()
 
@@ -3126,7 +3110,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   test "empty, stale, ambiguous and old shared credentials receive no handshake", %{base: base} do
     agent = insert(:multica_agent)
-    {_id, token} = seed_grant(agent, ["tool:project_list"])
+    {_id, token} = seed_grant(agent, ["tool:task_list"])
 
     for invalid <- [nil, "invalid", Actors.configured_token(), "#{token}, #{token}"] do
       assert %{status: 401, headers: %{"www-authenticate" => [_]}} =
@@ -3186,9 +3170,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     requirement_detail =
       requirement
-      |> Map.take(
-        ~w(id project_id parent_id title description priority status status_sequence archived_at)a
-      )
+      |> Map.take(~w(id parent_id title description priority status status_sequence archived_at)a)
       |> Map.merge(%{tracking: tracking, multica_issues: [%{issue_id: issue, url: nil}]})
 
     assert {:ok, book} = Reviews.create_review(%{title: "Book", description: "Directory only"})

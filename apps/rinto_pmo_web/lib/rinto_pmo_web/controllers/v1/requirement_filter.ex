@@ -2,32 +2,27 @@ defmodule RintoPMOWeb.V1.RequirementFilter do
   @moduledoc """
   Parses requirement list parameters.
 
-  Ordering and parent scope are shared by the REST and MCP requirement lists. `parent_id` is a requirement id, `none` for roots, or `all` for every
-  level; `sort` is `created`, `updated` or `priority`. Which requirement ids
-  belong to the chosen project is resolved here, so a parent outside it is a
-  `404` on both channels rather than an empty list on one.
+  Ordering and parent scope are shared by the REST and MCP requirement lists. `parent_id` is a requirement id, `none` for roots, or `all` for every level. `sort` is `created`, `updated` or `priority`.
   """
 
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.Requirement
 
   @statuses Map.new(Requirement.statuses(), &{Atom.to_string(&1), &1})
   @max_label_ids_bytes 50 * 37 - 1
-  @type project :: Project.t() | :all
   @type invalid :: {:error, :bad_request, map()}
 
-  @spec parse(project(), map()) :: {:ok, map()} | invalid()
-  def parse(project, params) do
+  @spec parse(map()) :: {:ok, map()} | invalid()
+  def parse(params) do
     with {:ok, sort} <- sort(params["sort"]),
-         {:ok, parent_id} <- parent(project, params["parent_id"]) do
+         {:ok, parent_id} <- parent(params["parent_id"]) do
       {:ok, %{sort: sort, parent_id: parent_id}}
     end
   end
 
-  @spec parse_list(project(), map()) :: {:ok, map()} | invalid()
-  def parse_list(project, params) do
-    with {:ok, scope} <- parse(project, params),
+  @spec parse_list(map()) :: {:ok, map()} | invalid()
+  def parse_list(params) do
+    with {:ok, scope} <- parse(params),
          {:ok, fields} <- fields(params),
          {:ok, labels} <- labels(params),
          {:ok, page} <- pagination(params) do
@@ -36,19 +31,27 @@ defmodule RintoPMOWeb.V1.RequirementFilter do
   end
 
   @doc "Parses the MCP filters, which also accept a list of statuses. REST stays single-valued."
-  @spec parse_mcp_list(project(), map()) :: {:ok, map()} | invalid()
-  def parse_mcp_list(project, %{"status" => values} = params) when is_list(values) do
+  @spec parse_mcp_list(map()) :: {:ok, map()} | invalid()
+  def parse_mcp_list(%{"status" => values} = params) when is_list(values) do
     with {:ok, statuses} <- status_list(values),
-         {:ok, filters} <- parse_list(project, Map.delete(params, "status")) do
+         {:ok, filters} <- parse_list(Map.delete(params, "status")) do
       {:ok, %{filters | status: statuses}}
     end
   end
 
-  def parse_mcp_list(project, params), do: parse_list(project, params)
+  def parse_mcp_list(params), do: parse_list(params)
 
-  @spec parse_candidate_scope(project(), map()) :: {:ok, Ecto.UUID.t() | nil | :all} | invalid()
-  def parse_candidate_scope(project, params),
-    do: parent(project, Map.get(params, "parent_id", "all"))
+  @spec parse_candidate_scope(map()) :: {:ok, Ecto.UUID.t() | nil | :all} | invalid()
+  def parse_candidate_scope(params),
+    do: parent(Map.get(params, "parent_id", "all"))
+
+  @doc "Checks the parent identifier on create; lifecycle eligibility is checked under lock."
+  @spec validate_creation_parent(nil | String.t()) :: :ok | invalid()
+  def validate_creation_parent(nil), do: :ok
+
+  def validate_creation_parent(value) do
+    with {:ok, _id} <- fetch_parent(value), do: :ok
+  end
 
   defp fields(params) do
     with {:ok, name} <- name(params["name"]),
@@ -153,19 +156,14 @@ defmodule RintoPMOWeb.V1.RequirementFilter do
   defp sort("priority"), do: {:ok, :priority}
   defp sort(_value), do: {:error, :bad_request, %{sort: ["is invalid"]}}
 
-  defp parent(_project, value) when value in [nil, "none"], do: {:ok, nil}
-  defp parent(_project, "all"), do: {:ok, :all}
+  defp parent(value) when value in [nil, "none"], do: {:ok, nil}
+  defp parent("all"), do: {:ok, :all}
 
-  defp parent(:all, value) do
+  defp parent(value), do: fetch_parent(value)
+
+  defp fetch_parent(value) do
     with {:ok, id} <- requirement_id(value, :parent_id) do
       {:ok, Requirements.get_requirement!(id).id}
-    end
-  end
-
-  defp parent(project, value) do
-    case Ecto.UUID.cast(value) do
-      {:ok, id} -> {:ok, Requirements.get_requirement!(project, id).id}
-      :error -> {:error, :bad_request, %{parent_id: ["is invalid"]}}
     end
   end
 

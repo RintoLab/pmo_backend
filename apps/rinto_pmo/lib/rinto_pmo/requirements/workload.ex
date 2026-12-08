@@ -8,10 +8,9 @@ defmodule RintoPMO.Requirements.Workload do
   def load([]), do: []
 
   def load(requirements) when is_list(requirements) do
-    project_ids = requirements |> Enum.map(& &1.project_id) |> Enum.uniq()
-    tree = Tree.load(project_ids)
+    tree = Tree.load()
     leaves = Tree.leaf_ids(tree)
-    rows = rows(project_ids)
+    rows = rows()
 
     Enum.map(requirements, fn requirement ->
       ids = MapSet.new(Tree.descendants(tree, [requirement.id]))
@@ -31,10 +30,9 @@ defmodule RintoPMO.Requirements.Workload do
 
   def load(requirement), do: [requirement] |> load() |> hd()
 
-  defp rows(project_ids) do
+  defp rows do
     Repo.all(
       from task in Task,
-        where: task.project_id in ^project_ids,
         group_by: [task.requirement_id, task.status],
         select: %{
           requirement_id: task.requirement_id,

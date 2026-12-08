@@ -70,7 +70,6 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
 
   test "a bucket ignoring signed Range cannot bind or expose the attachment" do
     actor = insert(:actor)
-    project = insert(:project)
 
     upload =
       Repo.insert!(%Upload{
@@ -95,7 +94,6 @@ defmodule RintoPMO.Attachments.StorageCompatibilityTest do
             %{uris: [^uri], reason: {:unsupported_capability, :ranged_object_inspection}}} =
              Documents.create_document(%{
                actor_id: actor.id,
-               project_id: project.id,
                title: "Pending upload on the locked SDK",
                markdown: "[file](#{uri})"
              })

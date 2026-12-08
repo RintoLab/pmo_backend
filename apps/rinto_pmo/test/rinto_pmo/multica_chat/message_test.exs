@@ -22,11 +22,11 @@ defmodule RintoPMO.MulticaChat.MessageTest do
 
   test "includes the page ref even if it has no inline mention" do
     assert {:ok, text} =
-             Message.content("Summarize", [%{"type" => "project", "slug" => "my-work"}])
+             Message.content("Summarize", [%{"type" => "task", "id" => @plan}])
 
-    assert text == "Summarize\n\n<rinto://project/my-work>"
+    assert text == "Summarize\n\n<rinto://task/#{@plan}>"
     assert {:ok, [%{reference: ref}]} = References.extract(text)
-    assert References.slug(ref) == "my-work"
+    assert References.id(ref) == @plan
   end
 
   test "refuses broken links and empty messages rather than losing the page context" do

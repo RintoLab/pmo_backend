@@ -61,13 +61,12 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
   test "cancelling a parent clears its subtree but keeps a sibling's date and child histories",
        ctx do
     conn = ctx.conn
-    project = insert(:project)
-    grandparent = create_requirement(ctx, project)
-    parent = create_requirement(ctx, project, %{parent_id: grandparent.id})
-    branch = create_requirement(ctx, project, %{parent_id: parent.id})
-    first = create_requirement(ctx, project, %{parent_id: branch.id})
-    second = create_requirement(ctx, project, %{parent_id: parent.id})
-    sibling = create_requirement(ctx, project, %{parent_id: grandparent.id})
+    grandparent = create_requirement(ctx)
+    parent = create_requirement(ctx, %{parent_id: grandparent.id})
+    branch = create_requirement(ctx, %{parent_id: parent.id})
+    first = create_requirement(ctx, %{parent_id: branch.id})
+    second = create_requirement(ctx, %{parent_id: parent.id})
+    sibling = create_requirement(ctx, %{parent_id: grandparent.id})
 
     for r <- [first, second, sibling], do: estimate(r, {10, 10, 10})
 
@@ -98,9 +97,8 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
   test "a completed and reopened subtree stays in Backlog until explicitly scheduled again",
        ctx do
     conn = ctx.conn
-    project = insert(:project)
-    parent = create_requirement(ctx, project)
-    child = create_requirement(ctx, project, %{parent_id: parent.id})
+    parent = create_requirement(ctx)
+    child = create_requirement(ctx, %{parent_id: parent.id})
     estimate(child, {10, 10, 10})
     child_id = child.id
     path = ~p"/api/v1/requirements/#{child_id}/schedule"
@@ -144,7 +142,7 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
     refute Repo.exists?(Task)
   end
 
-  test "project and other filters run after global allocation and before pagination", ctx do
+  test "list filters run after global allocation and before pagination", ctx do
     {:ok, _} = Calendar.put_leave(Date.from_iso8601!(@friday), 460)
     high = leaf(ctx, {20, 20, 20}, priority: 1)
     low = leaf(ctx, {45, 45, 45}, priority: 2)
@@ -157,11 +155,19 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
       |> json_response(200)
     end
 
-    path = ~p"/api/v1/projects/#{low.project.slug}/requirements"
-    query = [parent_id: "all", limit: 1, scheduled_from: @friday, scheduled_to: @friday]
+    path = ~p"/api/v1/requirements"
+
+    query = [
+      parent_id: "all",
+      limit: 1,
+      priority: 2,
+      scheduled_from: @friday,
+      scheduled_to: @friday
+    ]
+
     assert %{"data" => []} = conn |> get(path, query) |> json_response(200)
 
-    query = Keyword.merge(query, scheduled_to: @monday, priority: 2)
+    query = Keyword.put(query, :scheduled_to, @monday)
 
     assert %{"data" => [%{"id" => ^low_id, "allocations" => [allocation]}]} =
              conn |> get(path, query) |> json_response(200)
@@ -201,7 +207,7 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
     assert Repo.reload!(r).planned_start_on == Date.from_iso8601!(@friday)
 
     parent = insert(:requirement)
-    _child = insert(:requirement, project: parent.project, parent_id: parent.id)
+    _child = insert(:requirement, parent_id: parent.id)
     parent_path = ~p"/api/v1/requirements/#{parent.id}/schedule"
     assert conn |> patch(parent_path, %{planned_start_on: @monday}) |> json_response(400)
     assert conn |> delete(parent_path) |> json_response(400)
@@ -342,20 +348,19 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
     }
   end
 
-  defp create_requirement(ctx, project, attrs \\ %{}) do
+  defp create_requirement(ctx, attrs \\ %{}) do
     assert {:ok, r} =
              Requirements.create_requirement(
-               project,
                Map.put_new(attrs, :title, "Scheduled requirement"),
                ctx.current_actor.id,
                :rest
              )
 
-    %{r | project: project}
+    r
   end
 
   defp leaf(ctx, minutes, attrs \\ []) do
-    r = create_requirement(ctx, insert(:project), Map.new(attrs))
+    r = create_requirement(ctx, Map.new(attrs))
     estimate(r, minutes)
     r
   end

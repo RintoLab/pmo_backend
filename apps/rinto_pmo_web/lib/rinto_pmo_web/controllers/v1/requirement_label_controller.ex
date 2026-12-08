@@ -1,18 +1,12 @@
 defmodule RintoPMOWeb.V1.RequirementLabelController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Projects
   alias RintoPMO.Requirements
   alias RintoPMOWeb.V1.RequirementFilter
 
-  def candidates(conn, params), do: render_candidates(conn, :all, params)
-
-  def project_candidates(conn, %{"project_slug" => slug} = params),
-    do: render_candidates(conn, Projects.get_project_by_slug!(slug), params)
-
-  defp render_candidates(conn, project, params) do
-    with {:ok, parent_id} <- RequirementFilter.parse_candidate_scope(project, params) do
-      json(conn, %{data: Requirements.list_label_candidates(project, parent_id)})
+  def candidates(conn, params) do
+    with {:ok, parent_id} <- RequirementFilter.parse_candidate_scope(params) do
+      json(conn, %{data: Requirements.list_label_candidates(parent_id)})
     end
   end
 

@@ -11,7 +11,6 @@ defmodule RintoPMO.Factory do
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Tasks.Task
 
@@ -26,26 +25,8 @@ defmodule RintoPMO.Factory do
 
   def multica_agent_factory, do: %{actor_factory() | kind: :agent, source: :multica}
 
-  def project_factory do
-    %Project{
-      name: sequence(:project_name, &"Project #{&1}"),
-      slug: sequence(:project_slug, &"project-#{&1}"),
-      description: "A project"
-    }
-  end
-
-  # The project a document with none of its own is filed in. Its slug is the
-  # reserved one, so there can only ever be one of these per test.
-  def default_project_factory do
-    %Project{
-      name: "Personal",
-      slug: RintoPMO.Projects.default_slug(),
-      description: "Notes and documents that belong to no particular project."
-    }
-  end
-
   def document_factory do
-    %Document{project: build(:project)}
+    %Document{}
   end
 
   def document_revision_factory do
@@ -131,49 +112,39 @@ defmodule RintoPMO.Factory do
 
   def requirement_factory do
     %Requirement{
-      project: build(:project),
       title: sequence(:requirement_title, &"Requirement #{&1}")
     }
   end
 
-  # Task fixtures in one project/priority share a leaf requirement by default.
+  # Task fixtures of one priority share a leaf requirement by default.
   # Tests for ownership boundaries pass an explicit requirement instead.
-  def task_requirement(project, priority \\ 3) do
+  def task_requirement(priority \\ 3) do
     RintoPMO.Repo.get_by(Requirement,
-      project_id: project.id,
       title: "Task fixture requirement",
       priority: priority
     ) ||
       insert(:requirement,
-        project: project,
         title: "Task fixture requirement",
         priority: priority
       )
   end
 
   def task_factory(attrs) do
-    project = task_project(attrs)
-    requirement = task_owner(attrs, project)
+    requirement = task_owner(attrs)
 
     %Task{
-      project_id: project.id,
       requirement_id: requirement.id,
       priority: requirement.priority,
       title: sequence(:task_title, &"Task #{&1}"),
       status: :open
     }
-    |> merge_attributes(Map.drop(attrs, [:project, :requirement, :priority, :repo]))
+    |> merge_attributes(Map.drop(attrs, [:requirement, :priority, :repo]))
     |> evaluate_lazy_attributes()
   end
 
-  defp task_project(attrs) do
-    Map.get(attrs, :project) || fixture_row(Project, attrs[:project_id]) ||
-      insert(:project)
-  end
-
-  defp task_owner(attrs, project) do
+  defp task_owner(attrs) do
     Map.get(attrs, :requirement) || fixture_row(Requirement, attrs[:requirement_id]) ||
-      task_requirement(project, Map.get(attrs, :priority, 3))
+      task_requirement(Map.get(attrs, :priority, 3))
   end
 
   defp fixture_row(_schema, nil), do: nil

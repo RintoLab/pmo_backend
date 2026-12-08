@@ -54,7 +54,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     ineligible_exploration_actor: {422, "Select an active Multica agent for exploration."},
     requirement_version_conflict:
       {409, "Read the current requirement status sequence before retrying."},
-    requirement_read_only: {409, "Archived requirements and projects are read-only."},
+    requirement_read_only: {409, "Archived requirements are read-only."},
     requirement_open_descendants:
       {409, "Finish or cancel open descendants before completing the parent."},
     requirement_actor_forbidden: {403, "This operation requires a different kind of actor."},
@@ -117,10 +117,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     review_round_open: {422, "The document already has an open review round."},
     invalid_block_op: {422, "The block operation is invalid."},
     invalid_markdown: {422, "The Markdown body could not be parsed."},
-    # A document with no project of its own has nowhere to go. The reserved
-    # slug has been renamed, or the setup task was never run.
-    default_project_missing:
-      {422, "The default project does not exist. Run `mix rinto.actors.setup_human`."},
     duplicate_proposal: {422, "A proposal is named more than once in this publish."},
     # Two selected proposals that cannot both be true. Refused rather than
     # ordered: picking one of them is the decision this system leaves to a

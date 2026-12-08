@@ -41,7 +41,7 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
       "$schema" => @dialect,
       title: "TaskCreateInput",
       description: """
-      The body of `POST /projects/{slug}/tasks`. `title` and `requirement_id` are required. Priority is inherited from that leaf requirement.
+      The body of `POST /tasks`. `title` and `requirement_id` are required. Priority is inherited from that leaf requirement.
       """,
       type: "object",
       required: ["title", "requirement_id"],
@@ -51,7 +51,7 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSON do
           requirement_id: %{
             type: "string",
             format: "uuid",
-            description: "An open leaf requirement in this project. Immutable after creation."
+            description: "An open leaf requirement. Immutable after creation."
           }
         }),
       examples: [

@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.DocumentsMock
-  alias RintoPMO.ProjectsMock
+
   alias RintoPMO.TasksMock
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -57,19 +57,6 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
                "pass mine or assignee_id, not both"
     end
 
-    test "scopes to a project by slug" do
-      project = insert(:project)
-
-      expect(ProjectsMock, :get_active_project_by_slug!, fn slug ->
-        assert slug == project.slug
-        project
-      end)
-
-      expect(TasksMock, :list_tasks, fn ^project, %{} -> [] end)
-
-      assert {:ok, %{tasks: []}} = call(@server, "task_list", %{"project_slug" => project.slug})
-    end
-
     test "an invalid document id is refused as REST refuses it" do
       assert refusal!(call(@server, "task_list", %{"document_id" => "nope"})) =~
                "document_id: is invalid"
@@ -101,13 +88,10 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
   end
 
   describe "task_stats" do
-    test "renders the project's counts as the REST view does" do
-      project = insert(:project)
+    test "renders the pool's counts as the REST view does" do
       actor_id = insert(:actor).id
 
-      expect(ProjectsMock, :get_active_project_by_slug!, fn _slug -> project end)
-
-      expect(TasksMock, :project_stats, fn ^project ->
+      expect(TasksMock, :stats, fn ->
         %{
           total: 3,
           unassigned: 1,
@@ -124,7 +108,7 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
         }
       end)
 
-      assert {:ok, stats} = call(@server, "task_stats", %{"project_slug" => project.slug})
+      assert {:ok, stats} = call(@server, "task_stats", %{})
       assert stats["total"] == 3
       assert stats["by_status"] == %{"open" => 2, "done" => 1}
       assert [%{"actor_id" => ^actor_id}] = stats["by_assignee"]
@@ -132,14 +116,11 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
   end
 
   describe "task_create" do
-    test "creates the task in the project it names" do
-      project = insert(:project)
-      requirement = insert(:requirement, project: project)
-      task = insert(:task, project: project, requirement: requirement)
+    test "creates a task under the named requirement" do
+      requirement = insert(:requirement)
+      task = insert(:task, requirement: requirement)
 
-      expect(ProjectsMock, :get_active_project_by_slug!, fn _slug -> project end)
-
-      expect(TasksMock, :create_task, fn ^project, attrs ->
+      expect(TasksMock, :create_task, fn attrs ->
         assert attrs == %{
                  "title" => "Wire the estimator",
                  "requirement_id" => requirement.id,
@@ -151,7 +132,6 @@ defmodule RintoPMOWeb.MCP.TaskToolsTest do
 
       assert {:ok, created} =
                call(@server, "task_create", %{
-                 "project_slug" => project.slug,
                  "title" => "Wire the estimator",
                  "requirement_id" => requirement.id,
                  "difficulty" => 5

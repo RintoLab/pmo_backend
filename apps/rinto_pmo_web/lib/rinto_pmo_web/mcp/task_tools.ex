@@ -103,8 +103,7 @@ defmodule RintoPMOWeb.MCP.TaskTools do
       Tool.new("task_list", &__MODULE__.task_list/2,
         title: "List tasks",
         description:
-          "Lists tasks, across every project unless `project_slug` names one: capacity is " <>
-            "one pool, so the unscoped list is usually the right question. " <>
+          "Lists tasks in the work pool. " <>
             "`sort: \"plan\"` is the board's order (priority, then the day selected for, " <>
             "then age), so the first row is what the plan would reach next. " <>
             "`scheduled: false` is the backlog. `assignee_id: \"none\"` is unclaimed work; " <>
@@ -112,7 +111,6 @@ defmodule RintoPMOWeb.MCP.TaskTools do
         input_schema: %{
           "type" => "object",
           "properties" => %{
-            "project_slug" => %{"type" => "string", "description" => "Only this project's tasks"},
             "status" => %{"type" => "string", "enum" => Enum.sort(TaskFilter.statuses())},
             "assignee_id" => %{
               "type" => "string",
@@ -143,15 +141,11 @@ defmodule RintoPMOWeb.MCP.TaskTools do
         annotations: Tool.read_only()
       ),
       Tool.new("task_stats", &__MODULE__.task_stats/2,
-        title: "Show a project's task counts",
+        title: "Show task counts",
         description:
-          "Counts and estimate totals for one project's board: by status, by assignee, " <>
+          "Counts and estimate totals for the work pool: by status, by assignee, " <>
             "overdue and unestimated.",
-        input_schema:
-          object(
-            %{"project_slug" => %{"type" => "string", "description" => "The project's slug"}},
-            ["project_slug"]
-          ),
+        input_schema: object(%{}, []),
         annotations: Tool.read_only()
       ),
       Tool.new("task_create", &__MODULE__.task_create/2,
@@ -161,12 +155,12 @@ defmodule RintoPMOWeb.MCP.TaskTools do
             "inherited from the requirement and cannot be set here.",
         input_schema:
           object(
-            Map.put(@writable_properties, "project_slug", %{
-              "type" => "string",
-              "description" => "The project the task belongs to"
-            })
-            |> Map.put("requirement_id", Schema.uuid("An open leaf requirement in this project")),
-            ["project_slug", "title", "requirement_id"]
+            Map.put(
+              @writable_properties,
+              "requirement_id",
+              Schema.uuid("An open leaf requirement")
+            ),
+            ["title", "requirement_id"]
           )
       ),
       Tool.new("task_update", &__MODULE__.task_update/2,
@@ -286,20 +280,14 @@ defmodule RintoPMOWeb.MCP.TaskTools do
       with {:ok, args} <- resolve_mine(args, ctx),
            {:ok, filter} <-
              args
-             |> Map.delete("project_slug")
              |> Params.stringify()
              |> TaskFilter.parse() do
-        tasks = list(Map.get(args, "project_slug"), filter)
+        tasks = tasks().list_tasks(filter)
 
         {:ok, %{tasks: Enum.map(tasks, &(&1 |> TaskJSON.data() |> Map.take(@summary_fields)))}}
       end
     end)
   end
-
-  defp list(nil, filter), do: tasks().list_tasks(filter)
-
-  defp list(slug, filter),
-    do: tasks().list_tasks(projects().get_active_project_by_slug!(slug), filter)
 
   @doc false
   def task_show(%{"task_id" => id}, _ctx) do
@@ -307,20 +295,17 @@ defmodule RintoPMOWeb.MCP.TaskTools do
   end
 
   @doc false
-  def task_stats(%{"project_slug" => slug}, _ctx) do
+  def task_stats(_args, _ctx) do
     Reply.run(fn ->
-      project = projects().get_active_project_by_slug!(slug)
-      %{"data" => stats} = Reply.as_json(TaskJSON.stats(%{stats: tasks().project_stats(project)}))
+      %{"data" => stats} = Reply.as_json(TaskJSON.stats(%{stats: tasks().stats()}))
       {:ok, stats}
     end)
   end
 
   @doc false
-  def task_create(%{"project_slug" => slug} = args, _ctx) do
+  def task_create(args, _ctx) do
     Reply.run(fn ->
-      project = projects().get_active_project_by_slug!(slug)
-
-      with {:ok, task} <- tasks().create_task(project, Map.delete(args, "project_slug")) do
+      with {:ok, task} <- tasks().create_task(args) do
         {:ok, TaskJSON.data(task)}
       end
     end)
@@ -445,5 +430,4 @@ defmodule RintoPMOWeb.MCP.TaskTools do
   end
 
   defp tasks, do: Utils.module(:tasks)
-  defp projects, do: Utils.module(:projects)
 end

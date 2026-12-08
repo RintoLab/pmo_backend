@@ -22,7 +22,7 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
 
     for params <- [
           %{type: "task", kind: "spec"},
-          %{type: "project", requirement_id: "all"},
+          %{type: "task", requirement_id: "all"},
           %{type: "document", kind: "prd"},
           %{type: "annotation", requirement_id: "bad"}
         ] do
@@ -66,11 +66,8 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   end
 
   test "GET search passes type, scope and archived through", %{conn: conn} do
-    project_id = UUIDv7.generate()
-
     expect(SearchMock, :search, fn "部署", opts ->
       assert opts[:type] == "document"
-      assert opts[:project_id] == project_id
       assert opts[:include_archived] == true
       {:ok, []}
     end)
@@ -78,7 +75,7 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
     conn =
       get(
         conn,
-        ~p"/api/v1/search?q=部署&type=document&project_id=#{project_id}&include_archived=true"
+        ~p"/api/v1/search?q=部署&type=document&include_archived=true"
       )
 
     assert json_response(conn, 200)["data"] == []

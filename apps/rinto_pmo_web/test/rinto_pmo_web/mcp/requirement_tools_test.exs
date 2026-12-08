@@ -5,8 +5,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
   alias RintoPMO.DocumentsMock
   alias RintoPMO.MCPCredentials
-  alias RintoPMO.Projects
-  alias RintoPMO.ProjectsMock
+
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.Lifecycle
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -14,35 +13,17 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   @server All
 
   describe "requirement-list" do
-    test "lists one project's roots and says which project they belong to" do
-      project = insert(:project, slug: "pmo")
-      requirement = insert(:requirement, project: project, title: "Export")
-
-      expect(ProjectsMock, :get_project_by_slug!, fn slug ->
-        assert slug == "pmo"
-        project
-      end)
+    test "lists roots" do
+      requirement = insert(:requirement, title: "Export")
 
       assert {:ok, %{requirements: [row]}} =
                call(@server, "requirement-list", %{
-                 "project_slug" => "pmo",
                  "parent_id" => "none"
                })
 
       assert row["id"] == requirement.id
       assert row["title"] == "Export"
-      assert row["project_slug"] == "pmo"
       assert row["child_count"] == 0
-    end
-
-    test "lists across projects and takes the project from each row" do
-      requirement = insert(:requirement, title: "Export")
-
-      assert {:ok, %{requirements: rows}} =
-               call(@server, "requirement-list", %{"parent_id" => "all"})
-
-      row = Enum.find(rows, &(&1["id"] == requirement.id))
-      assert row["project_slug"] == requirement.project.slug
     end
 
     test "an id that is not one is refused like the REST API refuses it" do
@@ -64,7 +45,6 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
       assert shown["id"] == requirement.id
       assert shown["title"] == "Export"
-      assert shown["project"]["slug"] == requirement.project.slug
       assert shown["documents"] == []
       assert shown["multica_issues"] == []
       assert shown["child_count"] == 0
@@ -83,7 +63,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       end)
 
       a = insert(:requirement)
-      child = insert(:requirement, project: a.project, parent_id: a.id)
+      child = insert(:requirement, parent_id: a.id)
       b = insert(:requirement)
       x = Ecto.UUID.generate()
       y = Ecto.UUID.generate()
@@ -171,47 +151,38 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert Requirements.list_multica_issues(requirement) == []
     end
 
-    test "rejects new bindings after requirement or project archive but permits retries", ctx do
-      for archive <- [:requirement, :project] do
-        project = insert(:project)
-        {:ok, requirement} = Requirements.create_requirement(project, %{title: "Binding history"})
-        issue_id = Ecto.UUID.generate()
-        args = bind_args(requirement.id, issue_id)
-        assert {:ok, binding} = call(@server, "bind_requirement_issue", args)
+    test "rejects new bindings after requirement archival but permits retries", ctx do
+      {:ok, requirement} = Requirements.create_requirement(%{title: "Binding history"})
+      issue_id = Ecto.UUID.generate()
+      args = bind_args(requirement.id, issue_id)
+      assert {:ok, binding} = call(@server, "bind_requirement_issue", args)
 
-        case archive do
-          :requirement ->
-            assert {:ok, _} =
-                     Lifecycle.transition(requirement.id, ctx.human_actor, :rest, %{
-                       "command_id" => Ecto.UUID.generate(),
-                       "expected_sequence" => 1,
-                       "to_status" => "cancelled"
-                     })
+      assert {:ok, _} =
+               Lifecycle.transition(requirement.id, ctx.human_actor, :rest, %{
+                 "command_id" => Ecto.UUID.generate(),
+                 "expected_sequence" => 1,
+                 "to_status" => "cancelled"
+               })
 
-            assert {:ok, _} = Requirements.archive_requirement(requirement)
+      assert {:ok, _} = Requirements.archive_requirement(requirement)
 
-          :project ->
-            assert {:ok, _} = Projects.archive_project(project)
-        end
+      assert {:ok, ^binding} =
+               call(@server, "bind_requirement_issue", %{args | "workspace_slug" => "not-a-key"})
 
-        assert {:ok, ^binding} =
-                 call(@server, "bind_requirement_issue", %{args | "workspace_slug" => "not-a-key"})
+      assert [%{issue_id: ^issue_id, workspace_slug: "test-workspace"}] =
+               Requirements.list_multica_issues(requirement)
 
-        assert [%{issue_id: ^issue_id, workspace_slug: "test-workspace"}] =
-                 Requirements.list_multica_issues(requirement)
+      assert refusal!(
+               call(@server, "bind_requirement_issue", %{
+                 args
+                 | "issue_id" => Ecto.UUID.generate()
+               })
+             ) =~ "422 (validation_error)"
 
-        assert refusal!(
-                 call(@server, "bind_requirement_issue", %{
-                   args
-                   | "issue_id" => Ecto.UUID.generate()
-                 })
-               ) =~ "422 (validation_error)"
+      expect(DocumentsMock, :list_documents, fn _ -> [] end)
 
-        expect(DocumentsMock, :list_documents, fn _ -> [] end)
-
-        assert {:ok, %{"multica_issues" => [%{"issue_id" => ^issue_id, "url" => nil}]}} =
-                 call(@server, "requirement_show", %{"id" => requirement.id})
-      end
+      assert {:ok, %{"multica_issues" => [%{"issue_id" => ^issue_id, "url" => nil}]}} =
+               call(@server, "requirement_show", %{"id" => requirement.id})
     end
   end
 
@@ -232,25 +203,18 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
     assert {:ok, %{"multica_issues" => ^expected}} =
              call(@server, "requirement_show", %{"id" => requirement.id})
 
-    for path <- [
-          ~p"/api/v1/requirements/#{requirement.id}",
-          ~p"/api/v1/projects/#{requirement.project.slug}/requirements/#{requirement.id}"
-        ] do
-      assert %{"data" => %{"multica_issues" => ^expected}} =
-               build_conn() |> authenticate() |> get(path) |> json_response(200)
-    end
+    path = ~p"/api/v1/requirements/#{requirement.id}"
+
+    assert %{"data" => %{"multica_issues" => ^expected}} =
+             build_conn() |> authenticate() |> get(path) |> json_response(200)
   end
 
   describe "requirement-create" do
-    test "creates a root requirement in a project" do
-      project = insert(:project, slug: "pmo")
-
-      expect(ProjectsMock, :get_project_by_slug!, fn "pmo" -> project end)
+    test "creates a root requirement" do
       expect(DocumentsMock, :list_documents, fn _filter -> [] end)
 
       assert {:ok, shown} =
                call(@server, "requirement-create", %{
-                 "project_slug" => "pmo",
                  "title" => "Export",
                  "priority" => 2,
                  "description" => "Ship the export."
@@ -260,20 +224,6 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       assert shown["priority"] == 2
       assert shown["status"] == "waiting_analysis"
       assert shown["status_sequence"] == 1
-      assert shown["project_id"] == project.id
-    end
-
-    test "needs exactly one of project and parent" do
-      assert refusal!(call(@server, "requirement-create", %{"title" => "Export"})) =~
-               "supply project_slug or parent_id"
-
-      assert refusal!(
-               call(@server, "requirement-create", %{
-                 "title" => "Export",
-                 "project_slug" => "pmo",
-                 "parent_id" => ""
-               })
-             ) =~ "not both"
     end
   end
 

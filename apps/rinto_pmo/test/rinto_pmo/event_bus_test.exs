@@ -60,8 +60,15 @@ defmodule RintoPMO.EventBusTest do
     assert {:ok, %{receipt_id: ^id, processing: %{state: "pending"}, deliveries: []}} =
              EventBus.lookup({"external/ci", "123"})
 
-    project_id = Ecto.UUID.generate()
-    assert {:ok, %{receipt_id: internal_id}} = EventBus.project_created(project_id)
+    event_id = Ecto.UUID.generate()
+
+    assert {:ok, :ok} =
+             Repo.transact(fn ->
+               result = EventBus.record_requirement_status(event_id, %{"sequence" => 2})
+               {:ok, result}
+             end)
+
+    internal_id = Repo.get_by!(Receipt, source: "pmo", event_id: event_id).id
     assert Repo.aggregate(Receipt, :count) == 2
     assert Repo.aggregate(Instance, :count) == 0
     assert Repo.aggregate(Delivery, :count) == 0
@@ -71,14 +78,14 @@ defmodule RintoPMO.EventBusTest do
   end
 
   test "cannot acknowledge a nested admission that the business transaction could still roll back" do
-    key = Ecto.UUID.generate()
+    event = envelope()
 
     assert {:error, :admission_unavailable} =
-             Repo.transact(fn -> EventBus.project_created(key) end)
+             Repo.transact(fn -> EventBus.submit_verified("ci", event) end)
 
     refute Repo.exists?(Receipt)
     refute Repo.exists?(Oban.Job)
-    assert {:ok, %{duplicate: false}} = EventBus.project_created(key)
+    assert {:ok, %{duplicate: false}} = EventBus.submit_verified("ci", event)
     assert Repo.aggregate(Oban.Job, :count) == 1
   end
 

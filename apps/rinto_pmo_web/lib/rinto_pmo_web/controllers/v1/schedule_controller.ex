@@ -14,11 +14,6 @@ defmodule RintoPMOWeb.V1.ScheduleController do
 
   Weeks earlier than the current one are never returned. The plan is a
   forecast; what already happened is on the tasks themselves.
-
-  This is deliberately not scoped to a project. A week's minutes are shared
-  across every project, so a per-project view filters these results rather
-  than asking for a project's own schedule -- packing one project alone would
-  hand it the whole week and overstate what fits in it.
   """
   def index(conn, params) do
     with {:ok, from} <- ScheduleParams.date(params, "from", Date.utc_today()),
@@ -38,17 +33,11 @@ defmodule RintoPMOWeb.V1.ScheduleController do
 
   `from` defaults to the Monday of the current week and `to` to today, so the
   bare endpoint answers "what has happened this week so far".
-
-  Scoped to a project when `project_id` is given, which `index/2` refuses to
-  be. The refusal there is about arithmetic -- packing one project alone would
-  hand it the whole week -- and nothing about the past is computed that way.
-  A record is a record whichever project it belongs to.
   """
   def history(conn, params) do
     with {:ok, from} <- ScheduleParams.date(params, "from", Calendar.current_week()),
-         {:ok, to} <- ScheduleParams.date(params, "to", Date.utc_today()),
-         {:ok, project_id} <- ScheduleParams.project(params) do
-      render(conn, :history, records: Schedule.history(from, to, project_id))
+         {:ok, to} <- ScheduleParams.date(params, "to", Date.utc_today()) do
+      render(conn, :history, records: Schedule.history(from, to))
     end
   end
 end

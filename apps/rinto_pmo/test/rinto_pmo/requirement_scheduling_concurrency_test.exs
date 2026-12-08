@@ -15,7 +15,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
     {root, leaf} =
       db(fn ->
         root = insert(:requirement)
-        leaf = insert(:requirement, parent_id: root.id, project: root.project)
+        leaf = insert(:requirement, parent_id: root.id)
 
         assert {:ok, _} =
                  Estimates.replace(leaf.id, %{
@@ -33,7 +33,6 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
       db(fn ->
         Repo.delete!(leaf)
         Repo.delete!(root)
-        Repo.delete!(root.project)
       end)
     end)
 
@@ -66,7 +65,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
              db(fn -> Scheduling.by_requirement(~D[2026-10-16], ~D[2026-10-20]) end)
   end
 
-  test "different projects cannot reserve the same remaining 70 minutes" do
+  test "independent requirements cannot reserve the same remaining 70 minutes" do
     friday = ~D[2026-10-16]
     monday = ~D[2026-10-19]
 
@@ -94,7 +93,6 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
       db(fn ->
         Enum.each(leaves, fn row ->
           Repo.delete!(row)
-          Repo.delete!(row.project)
         end)
 
         Calendar.delete_leave(friday)
@@ -149,9 +147,9 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
       second = operations[if(@first == :schedule, do: :close, else: :schedule)]
 
       winner =
-        Task.async(fn -> db(fn -> hold_project_lock(root.project_id, caller, first) end) end)
+        Task.async(fn -> db(fn -> hold_tree_lock(caller, first) end) end)
 
-      assert_receive :project_locked, 5_000
+      assert_receive :tree_locked, 5_000
 
       racer =
         Task.async(fn ->
@@ -186,11 +184,11 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
     end
   end
 
-  defp hold_project_lock(project_id, caller, operation) do
+  defp hold_tree_lock(caller, operation) do
     {:ok, outcome} =
       Repo.transact(fn ->
-        Lifecycle.lock_project(project_id)
-        send(caller, :project_locked)
+        Lifecycle.lock_tree()
+        send(caller, :tree_locked)
 
         receive do
           :proceed -> {:ok, operation.()}
@@ -201,17 +199,15 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
   end
 
   defp closing_fixture do
-    {actor, project, root, leaf} =
+    {actor, root, leaf} =
       db(fn ->
         actor = insert(:human_profile)
-        project = insert(:project)
 
         {:ok, root} =
-          Requirements.create_requirement(project, %{title: "Closing"}, actor.id, :rest)
+          Requirements.create_requirement(%{title: "Closing"}, actor.id, :rest)
 
         {:ok, leaf} =
           Requirements.create_requirement(
-            project,
             %{title: "Racing", parent_id: root.id},
             actor.id,
             :rest
@@ -226,7 +222,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
                    "difficulty" => 1
                  })
 
-        {actor, project, root, leaf}
+        {actor, root, leaf}
       end)
 
     on_exit(fn ->
@@ -242,7 +238,6 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
         Repo.delete_all(entries)
         Repo.delete!(leaf)
         Repo.delete!(root)
-        Repo.delete!(project)
         Repo.delete!(actor)
       end)
     end)

@@ -6,18 +6,16 @@ defmodule RintoPMOWeb.V1.RequirementDocumentReferencesTest do
   alias RintoPMO.Repo
 
   setup do
-    project = insert(:project)
-    %{project: project, requirement: insert(:requirement, project: project)}
+    %{requirement: insert(:requirement)}
   end
 
-  test "returns only direct document links, by target ID, including targets in other projects", %{
+  test "returns only direct document links, by target ID", %{
     conn: conn,
     current_actor: actor,
-    project: project,
     requirement: requirement
   } do
     other = insert(:requirement)
-    transitive = create_doc(actor, project_id: project.id)
+    transitive = create_doc(actor)
 
     target =
       create_doc(actor,
@@ -27,14 +25,14 @@ defmodule RintoPMOWeb.V1.RequirementDocumentReferencesTest do
         markdown: cite(transitive)
       )
 
-    same_title = create_doc(actor, project_id: project.id, kind: "plan", title: "Same title")
+    same_title = create_doc(actor, kind: "plan", title: "Same title")
     own = create_doc(actor, requirement_id: requirement.id)
     source = create_doc(actor, requirement_id: requirement.id)
-    block_only = create_doc(actor, project_id: project.id, markdown: "A block")
+    block_only = create_doc(actor, markdown: "A block")
     [block] = block_only.latest_revision.blocks
-    archived = create_doc(actor, project_id: project.id)
-    missing = create_doc(actor, project_id: project.id)
-    code_only = create_doc(actor, project_id: project.id)
+    archived = create_doc(actor)
+    missing = create_doc(actor)
+    code_only = create_doc(actor)
 
     body =
       Enum.map_join([target, target, same_title, own, source, archived, missing], "\n\n", &cite/1) <>
@@ -44,7 +42,6 @@ defmodule RintoPMOWeb.V1.RequirementDocumentReferencesTest do
     assert {:ok, _} = Documents.archive_document(archived)
     Repo.delete!(missing)
 
-    # Cross-project is not a restriction in the single-user REST model.
     expect(DocumentsMock, :get_document!, &Documents.get_document!/1)
     shown = conn |> get(~p"/api/v1/documents/#{target.id}") |> json_response(200)
     assert shown["data"]["requirement_id"] == other.id
@@ -69,11 +66,10 @@ defmodule RintoPMOWeb.V1.RequirementDocumentReferencesTest do
        %{
          conn: conn,
          current_actor: actor,
-         project: project,
          requirement: requirement
        } do
-    target = create_doc(actor, project_id: project.id, title: "Current target")
-    obsolete = create_doc(actor, project_id: project.id)
+    target = create_doc(actor, title: "Current target")
+    obsolete = create_doc(actor)
     a = create_doc(actor, requirement_id: requirement.id, markdown: cite(obsolete))
     b = create_doc(actor, requirement_id: requirement.id, markdown: cite(target))
     assert %{outcome: :published} = put_body(a, actor, cite(target))
@@ -90,19 +86,18 @@ defmodule RintoPMOWeb.V1.RequirementDocumentReferencesTest do
   test "excludes working copies, child documents, archived sources, description and backlinks", %{
     conn: conn,
     current_actor: actor,
-    project: project,
     requirement: requirement
   } do
-    target = create_doc(actor, project_id: project.id)
+    target = create_doc(actor)
     own = create_doc(actor, requirement_id: requirement.id)
     {:ok, formal} = Documents.formalize_document(own)
     assert %{outcome: :working_copy_saved} = put_body(formal, actor, cite(target))
 
     archived = create_doc(actor, requirement_id: requirement.id, markdown: cite(target))
     assert {:ok, _} = Documents.archive_document(archived)
-    child = insert(:requirement, project: project, parent_id: requirement.id)
+    child = insert(:requirement, parent_id: requirement.id)
     create_doc(actor, requirement_id: child.id, markdown: cite(target))
-    create_doc(actor, project_id: project.id, markdown: cite(own))
+    create_doc(actor, markdown: cite(own))
     requirement |> Ecto.Changeset.change(description: cite(target)) |> Repo.update!()
 
     assert references(conn, requirement) == []
@@ -121,7 +116,7 @@ defmodule RintoPMOWeb.V1.RequirementDocumentReferencesTest do
            )
   end
 
-  defp create_doc(actor, attrs) do
+  defp create_doc(actor, attrs \\ []) do
     {:ok, document} =
       attrs
       |> Map.new()

@@ -38,7 +38,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
     skill_label_list: {"List labels bound directly to a skill", true},
     skill_label_bind: {"Bind a catalogue label by ID without creating new labels", false},
     skill_label_unbind: {"Remove only the specified binding, not the label", false},
-    fact_register: {"Register a fact candidate without project ownership", false},
+    fact_register: {"Register a fact candidate", false},
     fact_list:
       {"List fact records, or use view=effective for complete current statements; optional label and semantic q",
        true},

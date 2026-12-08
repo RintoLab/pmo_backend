@@ -42,8 +42,7 @@ defmodule RintoPMO.PublishWebhooks do
   def enqueue_publication(repo, document, revision, [_ | _] = accepted_ids) do
     rules =
       Rule
-      |> where([rule], rule.enabled and rule.scope == :all)
-      |> match_project(document.project_id)
+      |> where([rule], rule.enabled)
       |> order_by([rule], asc: rule.id)
       |> repo.all()
 
@@ -53,7 +52,6 @@ defmodule RintoPMO.PublishWebhooks do
         revision.id,
         revision.inserted_at,
         false,
-        document.project_id,
         document.id,
         revision.id,
         accepted_ids
@@ -71,16 +69,6 @@ defmodule RintoPMO.PublishWebhooks do
     end)
   end
 
-  defp match_project(query, nil), do: query
-
-  defp match_project(query, project_id) do
-    or_where(
-      query,
-      [rule],
-      rule.enabled and rule.scope == :project and rule.project_id == ^project_id
-    )
-  end
-
   @spec test_rule(String.t()) :: {:ok, Delivery.t()} | {:error, :not_found | Changeset.t()}
   def test_rule(id) do
     Repo.transact(fn ->
@@ -90,7 +78,6 @@ defmodule RintoPMO.PublishWebhooks do
             UUIDv7.generate(),
             DateTime.utc_now(),
             true,
-            rule.project_id,
             UUIDv7.generate(),
             UUIDv7.generate(),
             [UUIDv7.generate()]
@@ -319,14 +306,13 @@ defmodule RintoPMO.PublishWebhooks do
     end
   end
 
-  defp payload(event_id, occurred_at, test?, project_id, document_id, revision_id, proposal_ids) do
+  defp payload(event_id, occurred_at, test?, document_id, revision_id, proposal_ids) do
     %{
       schema_version: 1,
       event: "document.published",
       event_id: event_id,
       occurred_at: DateTime.to_iso8601(occurred_at),
       test: test?,
-      project_id: project_id,
       document_id: document_id,
       revision_id: revision_id,
       accepted_proposal_ids: proposal_ids
