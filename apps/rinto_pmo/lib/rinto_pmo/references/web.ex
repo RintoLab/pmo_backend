@@ -105,23 +105,35 @@ defmodule RintoPMO.References.Web do
   end
 
   defp identify(input, origin) do
+    with {:ok, uri} <- local_https(input, origin), do: page_identity(uri)
+  end
+
+  @doc "Checks the configured HTTPS origin without fetching or resolving the URL."
+  @spec local_https(String.t()) :: {:ok, URI.t()} | {:error, error()}
+  def local_https(input) do
+    with {:ok, origin} <- origin(), do: local_https(input, origin)
+  end
+
+  defp local_https(input, origin) do
     with {:ok, %URI{scheme: "https", host: host, port: port, userinfo: nil, fragment: nil} = uri}
          when is_binary(host) and port == origin.port <- URI.new(input),
          true <- String.downcase(host, :ascii) == origin.host do
-      page_identity(uri)
+      {:ok, uri}
     else
       _ -> {:error, :not_convertible}
     end
   end
 
-  defp page_identity(%URI{path: "/r/" <> path, query: nil}) do
+  @doc "Identifies a stable link or exact page path after its origin has been validated."
+  @spec page_identity(URI.t()) :: {:ok, Reference.t(), String.t() | nil} | {:error, error()}
+  def page_identity(%URI{path: "/r/" <> path, query: nil}) do
     case String.split(path, "/") do
       [type, id] -> identify_parts(type, id)
       _ -> {:error, :not_convertible}
     end
   end
 
-  defp page_identity(%URI{path: "/documents/" <> path, query: query}) do
+  def page_identity(%URI{path: "/documents/" <> path, query: query}) do
     case {String.split(path, "/"), query} do
       {[id], nil} -> identify_parts("document", id)
       {[doc], "block=" <> id} -> identify_parts("block", id, doc)
@@ -131,13 +143,13 @@ defmodule RintoPMO.References.Web do
     end
   end
 
-  defp page_identity(%URI{path: "/requirements/" <> id, query: nil}),
+  def page_identity(%URI{path: "/requirements/" <> id, query: nil}),
     do: identify_parts("requirement", id)
 
-  defp page_identity(%URI{path: "/draft-books/" <> id, query: nil}),
+  def page_identity(%URI{path: "/draft-books/" <> id, query: nil}),
     do: identify_parts("draft_book", id)
 
-  defp page_identity(_uri), do: {:error, :not_convertible}
+  def page_identity(_uri), do: {:error, :not_convertible}
 
   defp identify_parts(type, id, parent \\ nil)
 

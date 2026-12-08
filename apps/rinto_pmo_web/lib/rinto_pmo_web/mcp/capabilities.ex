@@ -64,8 +64,24 @@ defmodule RintoPMOWeb.MCP.Capabilities do
             not Enum.any?(components, &(visible?(&1) and filter(&1, operation, aliases) != nil)),
             do: kind
 
-      {:ok, %{done | result: Map.update!(done.result, "capabilities", &Map.drop(&1, empty))}}
+      # PMO publishes read-only resource templates, not subscription/change feeds.
+      capabilities =
+        Map.update!(done.result, "capabilities", fn capabilities ->
+          capabilities
+          |> Map.replace("resources", %{})
+          |> Map.drop(empty)
+        end)
+
+      {:ok, %{done | result: capabilities}}
     end
+  end
+
+  def describe_registry(%{method: "subscriptions/listen"} = operation, next, _aliases) do
+    operation
+    |> next.()
+    |> FastestMCP.Middleware.map_result(fn profile ->
+      %{profile | resource_uris: [], capabilities: Map.delete(profile.capabilities, "resources")}
+    end)
   end
 
   def describe_registry(operation, next, _aliases), do: next.(operation)

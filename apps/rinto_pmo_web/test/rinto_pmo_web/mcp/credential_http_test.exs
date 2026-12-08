@@ -22,7 +22,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
-  alias RintoPMO.Documents.{DocumentRevision, WorkingCopy}
+  alias RintoPMO.Documents.{ChangeCache, ChangeSnapshot, DocumentRevision, WorkingCopy}
   alias RintoPMO.EventBus.{KnowledgeCard, Receipt}
 
   alias RintoPMO.Knowledge.{
@@ -36,13 +36,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   }
 
   alias RintoPMO.MCPCredentials.Credential
-  alias RintoPMO.Requirements.{Requirement, StatusEntry}
+  alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
-  alias RintoPMOWeb.MCP.FixtureEndpoint
+  alias RintoPMOWeb.MCP.{FixtureEndpoint, ResourceReleaseFixtureServer}
   alias RintoPMOWeb.MCP.Servers.All
+  alias RintoPMOWeb.V1.AnnotationJSON
 
   @management "/api/v1/mcp-tokens"
+  @resource_types ~w(annotation block document draft_book fact habit proposal requirement skill)
+  @release_origin "https://pmo.example.test:8443"
+  @knowledge_show_grants ~w(tool:fact-show tool:habit-show tool:skill-show)
   @modern "2026-07-28"
   @legacy "2025-11-25"
   @image_limit 20_000_000
@@ -99,12 +103,22 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   setup tags do
     plug = if tags[:fixture], do: FixtureEndpoint, else: @endpoint
+    {:ok, base: listen(plug)}
+  end
 
+  defp listen(plug) do
     listener =
-      start_supervised!({Bandit, plug: plug, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+      start_supervised!({Bandit, plug: plug, ip: {127, 0, 0, 1}, port: 0, startup_log: false},
+        id: plug
+      )
 
     {:ok, {{127, 0, 0, 1}, port}} = ThousandIsland.listener_info(listener)
-    {:ok, base: "http://localhost:#{port}"}
+    "http://localhost:#{port}"
+  end
+
+  defp release_fixture(unpublished) do
+    start_supervised!({ResourceReleaseFixtureServer, unpublished: unpublished})
+    listen({FixtureEndpoint, server: ResourceReleaseFixtureServer})
   end
 
   test "stored Habit grants do not expose hidden tools on the public endpoint", %{base: base} do
@@ -773,14 +787,385 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   defp file(path, bytes), do: %{path: path, content_base64: Base.encode64(bytes)}
 
+  test "nine resource templates are independent, do not enumerate records, and recheck grants in session",
+       %{base: base, current_actor: human} do
+    agent = insert(:multica_agent)
+    details = resource_fixtures(human)
+    {_, empty} = seed_grant(agent, [])
+    {_, combined} = seed_grant(agent, Enum.map(@resource_types, &resource_grant/1))
+    assert discovered_templates(base, combined) == Enum.map(@resource_types, &resource_template/1)
+
+    for {type, id, pages, expected} <- details do
+      canonical = "rinto://#{type}/#{id}"
+      uris = [canonical | Enum.map(pages, &(@release_origin <> &1))]
+      key = resource_grant(type)
+
+      assert %{
+               status: 201,
+               body: %{"token" => token, "credential" => %{"id" => credential}}
+             } = web(base, :post, @management, %{actor_id: agent.id, capability_keys: [key]})
+
+      assert discovered_templates(base, token) == [resource_template(type)]
+      assert names(mcp(base, token, "tools/list")) == []
+
+      assert %{status: 200, body: %{"result" => %{"resources" => []}}} =
+               mcp(base, token, "resources/list")
+
+      opts = resource_session(base, token)
+
+      assert %{status: 200, body: %{"result" => %{"capabilities" => %{"resources" => _}}}} =
+               mcp(base, token, "server/discover")
+
+      assert {_, -32_601} =
+               rejection(mcp(base, token, "resources/subscribe", %{"uri" => canonical}, opts))
+
+      values = Enum.map(uris, &resource_value(base, token, &1, canonical, opts))
+
+      # The time-dependent summary's as_of can advance while serving separate requests.
+      compare = fn value ->
+        if type == "requirement",
+          do: update_in(value["tracking"], &Map.delete(&1, "as_of")),
+          else: value
+      end
+
+      assert Enum.uniq(Enum.map(values, compare)) == [compare.(expected)]
+
+      for uri <- uris do
+        assert resource_error(base, empty, uri) == {-31_000, "Resource unavailable"}
+      end
+
+      for {other_type, other_id, other_pages, _} <- details, other_type != type do
+        for uri <- [
+              "rinto://#{other_type}/#{other_id}"
+              | Enum.map(other_pages, &(@release_origin <> &1))
+            ] do
+          assert resource_error(base, token, uri) == {-31_000, "Resource unavailable"}
+        end
+      end
+
+      assert {:ok, _} = MCPCredentials.replace_capabilities(human, credential, [])
+      assert discovered_templates(base, token) == []
+
+      for uri <- uris do
+        assert resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"}
+      end
+
+      assert :ok = MCPCredentials.revoke(human, credential)
+      for uri <- uris, do: assert(%{status: 401} = resource_read(base, token, uri, opts))
+    end
+  end
+
+  test "requirement templates read cross-project details without leaking descendants or state logs",
+       %{base: base} do
+    {_, token} = seed_grant(insert(:multica_agent), [resource_grant("requirement")])
+    parent = insert(:requirement, title: "Parent")
+    insert(:requirement, parent: parent, project_id: parent.project_id, project: parent.project)
+    archived = insert(:requirement, archived_at: DateTime.utc_now())
+    parent_uri = "rinto://requirement/#{parent.id}"
+    archived_uri = "rinto://requirement/#{archived.id}"
+
+    assert parent.project_id != archived.project_id
+    parent_view = resource_value(base, token, parent_uri, parent_uri)
+
+    assert %{"tracking" => %{"kind" => "aggregate", "total_leaves" => 1}, "multica_issues" => []} =
+             parent_view
+
+    refute Map.has_key?(parent_view, "children")
+    refute Map.has_key?(parent_view, "status_log")
+
+    assert %{"archived_at" => time} = resource_value(base, token, archived_uri, archived_uri)
+    assert {:ok, _, 0} = DateTime.from_iso8601(time)
+
+    Repo.delete!(archived)
+
+    for input <- [archived_uri, @release_origin <> "/requirements/#{archived.id}"] do
+      assert resource_error(base, token, input) == {-31_000, "Resource unavailable"}
+    end
+  end
+
+  test "Fact, Habit and Skill resources match current and revision tools, including pending-only visibility",
+       %{base: base, current_actor: human} do
+    agent = insert(:multica_agent)
+    audit = %{actor_id: agent.id, channel: "mcp"}
+    {_old, tools} = seed_grant(agent, @knowledge_show_grants)
+    {credential, token} = seed_grant(agent, Enum.map(~w(fact habit skill), &resource_grant/1))
+    opts = resource_session(base, token)
+
+    {fact, old_fact} = skill_source(Facts, audit, "Original Fact")
+    {habit, old_habit} = skill_source(Habits, audit, "Original Habit")
+    fact_head = confirm_resource_revision(Facts, audit, fact, old_fact, "Current Fact")
+    habit_head = confirm_resource_revision(Habits, audit, habit, old_habit, "Current Habit")
+
+    pending_habit = pending_resource_revision(Habits, audit, habit, habit_head, "Pending Habit")
+
+    skill = %{
+      name: "Skill",
+      summary: "Summary",
+      body: "Earlier",
+      sources: [%{source_id: fact, source_revision_id: old_fact}]
+    }
+
+    skill_author = issue_tool(base, agent, "skill-create")
+    first = value(call(base, skill_author, "skill-create", skill))
+    skill_id = first["id"]
+    old_skill = first["revision_id"]
+
+    second =
+      value(
+        call(
+          base,
+          skill_author,
+          "skill-create",
+          %{skill | body: "Later", sources: [%{source_id: habit, source_revision_id: habit_head}]}
+          |> Map.merge(%{skill_id: skill_id, base_revision_id: old_skill})
+        )
+      )
+
+    skill_head = second["revision_id"]
+
+    for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}] do
+      {_, single} = seed_grant(agent, [resource_grant(type)])
+      assert discovered_templates(base, single) == [resource_template(type)]
+
+      for {other, other_id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
+          other != type,
+          history? <- [false, true],
+          uri <- knowledge_uris(other, other_id, history?) do
+        assert resource_error(base, single, uri) == {-31_000, "Resource unavailable"}
+      end
+
+      [canonical | _] = inputs = knowledge_uris(type, id, true)
+
+      for uri <- inputs,
+          do: assert(%{"revisions" => [_ | _]} = resource_value(base, single, uri, canonical))
+    end
+
+    for {type, id, ordered_revisions} <- [
+          {"fact", fact, [fact_head, old_fact]},
+          {"habit", habit, [pending_habit, habit_head, old_habit]},
+          {"skill", skill_id, [skill_head, old_skill]}
+        ],
+        history? <- [false, true] do
+      arguments = if history?, do: %{id: id, include_revisions: true}, else: %{id: id}
+      expected = value(call(base, tools, type <> "-show", arguments))
+      [canonical | _] = inputs = knowledge_uris(type, id, history?)
+
+      if history? do
+        assert Enum.map(expected["revisions"], & &1["revision_id"]) == ordered_revisions
+      else
+        refute Map.has_key?(expected, "revisions")
+      end
+
+      for uri <- inputs do
+        assert resource_value(base, token, uri, canonical, opts) == expected
+        assert resource_error(base, tools, uri) == {-31_000, "Resource unavailable"}
+      end
+    end
+
+    for {type, context, field} <- [{"fact", Facts, "fact_id"}, {"habit", Habits, "habit_id"}] do
+      assert {:ok, %{^field => id, "pending_revision_id" => pending}} =
+               context.register(
+                 %{
+                   subject: "Pending only",
+                   statement: "Not current",
+                   request_id: UUIDv7.generate()
+                 },
+                 audit
+               )
+
+      assert tool_error(call(base, tools, type <> "-show", %{id: id})) =~ "not_found"
+
+      for uri <- knowledge_uris(type, id, false),
+          do: assert(resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"})
+
+      expected = value(call(base, tools, type <> "-show", %{id: id, include_revisions: true}))
+
+      assert %{"revisions" => [%{"revision_id" => ^pending, "statement" => "Not current"}]} =
+               expected
+
+      [canonical | _] = inputs = knowledge_uris(type, id, true)
+      for uri <- inputs, do: assert(resource_value(base, token, uri, canonical, opts) == expected)
+    end
+
+    assert {:ok, _} = MCPCredentials.replace_capabilities(human, credential, [])
+
+    for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
+        history? <- [false, true],
+        uri <- knowledge_uris(type, id, history?) do
+      assert resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"}
+    end
+
+    assert :ok = MCPCredentials.revoke(human, credential)
+
+    for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
+        history? <- [false, true],
+        uri <- knowledge_uris(type, id, history?) do
+      assert %{status: 401} = resource_read(base, token, uri, opts)
+    end
+  end
+
+  test "hidden templates and post-cutover tool names are unavailable even with stored grants",
+       %{base: base, current_actor: human} do
+    agent = insert(:multica_agent)
+    grants = Enum.map(@resource_types, &resource_grant/1)
+    {_, token} = seed_grant(agent, grants ++ @knowledge_show_grants ++ ["tool:document-show"])
+    hidden = release_fixture([resource_grant("document") | @knowledge_show_grants])
+    assert names(mcp(hidden, token, "tools/list")) == ["document-show"]
+
+    assert discovered_templates(hidden, token) ==
+             Enum.map(@resource_types -- ["document"], &resource_template/1)
+
+    unavailable = rejection(call(hidden, token, "unregistered_tool"))
+    audit = %{actor_id: agent.id, channel: "mcp"}
+    {fact, _} = skill_source(Facts, audit, "Migrated Fact")
+    {habit, _} = skill_source(Habits, audit, "Migrated Habit")
+    author = issue_tool(base, agent, "skill-create")
+
+    %{"id" => skill} =
+      value(
+        call(base, author, "skill-create", %{
+          name: "Skill",
+          summary: "Summary",
+          body: "Migrated Skill"
+        })
+      )
+
+    revision = insert(:document_revision)
+    id = revision.document_id
+    stub_with(RintoPMO.DocumentsMock, Documents)
+
+    for {type, entity} <- [{"fact", fact}, {"habit", habit}, {"skill", skill}] do
+      assert rejection(call(hidden, token, type <> "-show", %{id: entity})) == unavailable
+
+      for history? <- [false, true] do
+        [canonical | _] = inputs = knowledge_uris(type, entity, history?)
+
+        expected =
+          value(call(base, token, type <> "-show", %{id: entity, include_revisions: history?}))
+
+        for uri <- inputs, do: assert(resource_value(hidden, token, uri, canonical) == expected)
+      end
+    end
+
+    before = value(call(base, token, "document-show", %{document_id: id}))
+    assert %{"current_revision_id" => _, "revisions" => [_], "working_copies" => []} = before
+    assert value(call(hidden, token, "document-show", %{document_id: id})) == before
+
+    for uri <- ["rinto://document/#{id}", @release_origin <> "/documents/#{id}"] do
+      assert resource_error(hidden, token, uri) == {-31_000, "Resource unavailable"}
+    end
+
+    # Removal of a template is independent of removal of its legacy tool.
+    stop_supervised!({FixtureEndpoint, server: ResourceReleaseFixtureServer})
+    stop_supervised!(ResourceReleaseFixtureServer)
+    hidden = release_fixture(grants)
+    assert discovered_templates(hidden, token) == []
+
+    assert names(mcp(hidden, token, "tools/list")) ==
+             ~w(document-show fact-show habit-show skill-show)
+
+    for {type, entity, pages, _} <- resource_fixtures(human),
+        uri <- ["rinto://#{type}/#{entity}" | Enum.map(pages, &(@release_origin <> &1))] do
+      assert resource_error(hidden, token, uri) == {-31_000, "Resource unavailable"}
+    end
+
+    for {type, entity} <- [{"fact", fact}, {"habit", habit}, {"skill", skill}],
+        history? <- [false, true],
+        uri <- knowledge_uris(type, entity, history?) do
+      assert resource_error(hidden, token, uri) == {-31_000, "Resource unavailable"}
+    end
+  end
+
+  test "resource addresses reject foreign origins, unsupported selectors, wrong owners and stale IDs",
+       %{base: base, current_actor: human} do
+    {_, token} = seed_grant(insert(:multica_agent), Enum.map(@resource_types, &resource_grant/1))
+    details = resource_fixtures(human)
+    {"document", document, _, _} = List.keyfind(details, "document", 0)
+    {"block", block, _, _} = List.keyfind(details, "block", 0)
+    {"annotation", note, _, _} = List.keyfind(details, "annotation", 0)
+    {"proposal", proposal, _, _} = List.keyfind(details, "proposal", 0)
+    other = insert(:document).id
+    old = Repo.get_by!(DocumentRevision, document_id: document, is_latest: false)
+    removed = insert(:document_block, revision: old)
+
+    for path <- [
+          "/documents/#{other}?block=#{block}",
+          "/documents/#{other}?annotation=#{note}",
+          "/documents/#{other}/proposals/#{proposal}",
+          "/documents/#{document}/proposals/#{other}"
+        ] do
+      assert resource_error(base, token, @release_origin <> path) ==
+               {-31_000, "Resource unavailable"}
+    end
+
+    for uri <- [
+          "rinto://block/#{removed.block_id}",
+          "rinto://requirement/#{other}",
+          "rinto://task/#{other}"
+        ] do
+      assert resource_error(base, token, uri) == {-31_000, "Resource unavailable"}
+    end
+
+    for uri <- [
+          "rinto://fact/#{other}?view=full",
+          "rinto://fact/#{other}?include_revisions=false",
+          "rinto://habit/#{other}?include_revisions=true&include_revisions=true",
+          "rinto://skill/#{other}?source=#{other}",
+          "rinto://document/#{document}?include_revisions=true",
+          "rinto://fact/not-a-uuid",
+          "https://example.test/requirements/#{other}",
+          "https://pmo.example.test/requirements/#{other}",
+          "https://user@pmo.example.test:8443/requirements/#{other}",
+          @release_origin <> "/documents/#{document}#title",
+          @release_origin <> "/documents/#{document}?block=#{block}&annotation=#{note}",
+          @release_origin <> "/facts",
+          @release_origin <> "/facts?fact=#{other}&candidate=#{other}",
+          @release_origin <> "/facts?fact=#{other}&fact=#{other}",
+          @release_origin <> "/habits/#{other}?revision=#{other}",
+          @release_origin <> "/skills/#{other}?source=#{other}",
+          @release_origin <> "/r/fact/#{other}"
+        ] do
+      assert {-32_602, _} = resource_error(base, token, uri)
+    end
+
+    assert {_, -32_602} = rejection(mcp(base, token, "resources/read"))
+  end
+
+  test "reading a provisional proposal never pins it and never substitutes after expiry",
+       %{base: base, current_actor: human} do
+    {_, token} = seed_grant(insert(:multica_agent), [resource_grant("proposal")])
+    revision = insert(:document_revision)
+    doc = revision.document_id
+    changes = [{human.id, %{"before" => "Original", "after" => "Change"}}]
+    assert [{snapshot, false}] = ChangeCache.assign(doc, revision.id, changes)
+    canonical = "rinto://proposal/#{snapshot.id}"
+    inputs = [canonical, @release_origin <> "/documents/#{doc}/proposals/#{snapshot.id}"]
+
+    for uri <- inputs do
+      assert %{"after" => "Change", "captured_at" => nil} =
+               resource_value(base, token, uri, canonical)
+    end
+
+    refute Repo.get(ChangeSnapshot, snapshot.id)
+    for _ <- 1..65, do: ChangeCache.assign(UUIDv7.generate(), revision.id, [])
+    assert [{replacement, false}] = ChangeCache.assign(doc, revision.id, changes)
+    assert replacement.id != snapshot.id
+
+    for uri <- inputs,
+        do: assert(resource_error(base, token, uri) == {-31_000, "Resource unavailable"})
+  end
+
   test "only approved component identities are published", %{base: base} do
     assert %{
              tools: tools,
              prompts: prompts,
              resources: [],
-             resource_templates: [],
+             resource_templates: templates,
              providers: []
            } = All.server([])
+
+    assert Enum.sort(Enum.map(templates, & &1.uri_template)) ==
+             Enum.map(@resource_types, &"rinto://#{&1}/{id}")
 
     assert [%{name: @estimate_prompt, version: "1"}, %{name: "skill-prepare"}] =
              Enum.sort_by(prompts, & &1.name)
@@ -2291,7 +2676,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{
              "tools" => tools,
              "resources" => [],
-             "resource_templates" => [],
+             "resource_templates" => templates,
              "prompts" => [
                %{"name" => @estimate_prompt, "key" => @prompt_grant, "kind" => "prompt"},
                %{
@@ -2311,6 +2696,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              Enum.sort_by(expected_grants, &elem(&1, 1))
 
     assert Enum.all?(tools, &(&1["aliases"] == []))
+    assert Enum.map(templates, & &1["key"]) == Enum.map(@resource_types, &resource_grant/1)
 
     for bad_keys <- [
           ["tool:*"],
@@ -2624,6 +3010,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{"title" => "Draft revision", "working_copies" => [%{"actor_id" => ^author}]} =
              value(call(base, token, "document-show", %{"document_id" => id}))
 
+    {_, resource_token} = seed_grant(reader, [resource_grant("document")])
+    canonical = "rinto://document/#{id}"
+
+    for uri <- [canonical, @release_origin <> "/documents/#{id}"] do
+      assert resource_value(base, resource_token, uri, canonical) == %{
+               "id" => id,
+               "revision_id" => head,
+               "title" => "Draft revision",
+               "markdown" => ""
+             }
+    end
+
     assert Repo.get!(DocumentRevision, head).is_latest
     assert Repo.aggregate(DocumentRevision, :count) == 2
 
@@ -2769,6 +3167,215 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       Application.put_env(:rinto_pmo, Storage, original)
       Application.put_env(:ex_aws, :req_opts, req_opts)
     end)
+  end
+
+  defp resource_fixtures(human) do
+    requirement =
+      insert(:requirement,
+        description: String.duplicate("Full description. ", 70),
+        estimate_optimistic: 30,
+        estimate_likely: 60,
+        estimate_pessimistic: 90,
+        estimate_difficulty: 3,
+        estimate_complexity: 2
+      )
+
+    issue = UUIDv7.generate()
+    assert {:ok, _} = Requirements.bind_requirement_issue(requirement.id, issue, "test-workspace")
+    assert {:ok, tracking} = Tracking.summary(requirement.id)
+
+    requirement_detail =
+      requirement
+      |> Map.take(
+        ~w(id project_id parent_id title description priority status status_sequence archived_at)a
+      )
+      |> Map.merge(%{tracking: tracking, multica_issues: [%{issue_id: issue, url: nil}]})
+
+    assert {:ok, book} = Reviews.create_review(%{title: "Book", description: "Directory only"})
+
+    assert {:ok, draft} =
+             Reviews.create_document(book.id, %{title: "Draft", markdown: "Do not return this"})
+
+    assert {:ok, draft} =
+             Reviews.update_document(
+               book.id,
+               draft.id,
+               %{title: "New draft", markdown: "Private draft body", base_version: draft.version}
+             )
+
+    assert {:ok, _} =
+             WorksetPrototypes.create(book.id, %{
+               "title" => "Prototype",
+               "entry_path" => "index.html",
+               "files" => [
+                 %{"path" => "index.html", "content_base64" => Base.encode64("<p>Private</p>")}
+               ]
+             })
+
+    book_detail =
+      Map.take(book, ~w(id title description status archived_at meta)a)
+      |> Map.put(:documents, [Map.take(draft, [:id, :title, :version])])
+
+    doc = insert(:document)
+    original = insert(:document_revision, document: doc, title: "Original")
+    document = doc.id
+    current = insert_revision_after(original, document: doc, title: "Published")
+    block = insert(:document_block, revision: current, actor: human, content: "First block")
+    insert(:document_block, revision: current, actor: human, content: "Second block", position: 1)
+
+    note =
+      insert(:annotation,
+        document: doc,
+        actor: human,
+        block_id: block.block_id,
+        selected_text: "First"
+      )
+
+    insert(:annotation_reply, annotation: note, content: "Reply only")
+    insert(:annotation, document: doc, content: "Other thread")
+
+    note_detail =
+      AnnotationJSON.show(%{annotation: Repo.preload(note, :replies)}).data
+
+    proposal =
+      insert(:change_snapshot, document: doc, base_revision: current, actor: human)
+
+    insert(:change_snapshot, document: doc, base_revision: current)
+
+    [
+      {"requirement", requirement.id, "/requirements/#{requirement.id}", requirement_detail},
+      {"draft_book", book.id, "/draft-books/#{book.id}", book_detail},
+      {"document", document, "/documents/#{document}",
+       %{
+         id: document,
+         title: "Published",
+         revision_id: current.id,
+         markdown: "First block\n\nSecond block"
+       }},
+      {"block", block.block_id, "/documents/#{document}?block=#{block.block_id}",
+       %{
+         id: block.block_id,
+         document_id: document,
+         revision_id: current.id,
+         content: block.content
+       }},
+      {"annotation", note.id, "/documents/#{document}?annotation=#{note.id}", note_detail},
+      {"proposal", proposal.id, "/documents/#{document}/proposals/#{proposal.id}",
+       ChangeSnapshot.view(proposal)}
+    ]
+    |> Enum.map(fn {type, id, page, detail} ->
+      {type, id, ["/r/#{type}/#{id}", page], detail |> JSON.encode!() |> JSON.decode!()}
+    end)
+  end
+
+  defp pending_resource_revision(context, audit, id, base, statement) do
+    assert {:ok, %{"revision_id" => pending}} =
+             context.propose(
+               %{
+                 id: id,
+                 base_revision_id: base,
+                 statement: statement,
+                 request_id: UUIDv7.generate()
+               },
+               audit
+             )
+
+    pending
+  end
+
+  defp confirm_resource_revision(context, audit, id, base, statement) do
+    revision = pending_resource_revision(context, audit, id, base, statement)
+
+    assert {:ok, _} =
+             context.confirm(
+               %{id: id, revision_id: revision, expected_current_revision_id: base},
+               audit
+             )
+
+    revision
+  end
+
+  defp issue_tool(base, agent, name) do
+    assert %{status: 201, body: %{"token" => token}} =
+             web(base, :post, @management, %{
+               actor_id: agent.id,
+               capability_keys: ["tool:" <> name]
+             })
+
+    token
+  end
+
+  defp knowledge_uris(type, id, history?) do
+    page =
+      case type do
+        "fact" -> "/facts?fact=#{id}"
+        "habit" -> "/habits/#{id}"
+        "skill" -> "/skills/#{id}"
+      end
+
+    uris = ["rinto://#{type}/#{id}", @release_origin <> page]
+
+    if history?, do: Enum.map(uris, &history_uri/1), else: uris
+  end
+
+  defp history_uri(uri) do
+    separator = if String.contains?(uri, "?"), do: "&", else: "?"
+    uri <> separator <> "include_revisions=true"
+  end
+
+  defp resource_template(type), do: "rinto://#{type}/{id}"
+  defp resource_grant(type), do: "resource_template:" <> resource_template(type)
+
+  defp discovered_templates(base, token) do
+    assert %{status: 200, body: %{"result" => %{"resourceTemplates" => templates}}} =
+             mcp(base, token, "resources/templates/list")
+
+    Enum.map(templates, & &1["uriTemplate"])
+  end
+
+  defp resource_session(base, token) do
+    params = %{
+      "protocolVersion" => @legacy,
+      "capabilities" => %{},
+      "clientInfo" => %{"name" => "resources-test", "version" => "1"}
+    }
+
+    assert %{
+             status: 200,
+             headers: %{"mcp-session-id" => [session]},
+             body: %{"result" => %{"capabilities" => %{"resources" => _}}}
+           } =
+             mcp(base, token, "initialize", params, version: @legacy)
+
+    opts = [version: @legacy, session: session]
+
+    assert %{status: 202} =
+             mcp(base, token, "notifications/initialized", %{}, opts ++ [notification: true])
+
+    opts
+  end
+
+  defp resource_read(base, token, uri, opts),
+    do: mcp(base, token, "resources/read", %{"uri" => uri}, opts)
+
+  defp resource_value(base, token, uri, canonical, opts \\ []) do
+    assert %{status: 200, body: body} = resource_read(base, token, uri, opts)
+
+    assert %{
+             "result" => %{
+               "contents" => [
+                 %{"uri" => ^canonical, "mimeType" => "application/json", "text" => json}
+               ]
+             }
+           } = rpc_body(body)
+
+    JSON.decode!(json)
+  end
+
+  defp resource_error(base, token, uri, opts \\ []) do
+    assert %{body: body} = resource_read(base, token, uri, opts)
+    assert %{"error" => %{"code" => code, "message" => message}} = rpc_body(body)
+    {code, message}
   end
 
   # Seed historical grant records directly: the real management API no longer

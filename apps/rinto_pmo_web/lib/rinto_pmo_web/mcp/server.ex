@@ -21,6 +21,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.ProjectTools
   alias RintoPMOWeb.MCP.ReferenceTools
   alias RintoPMOWeb.MCP.RequirementTools
+  alias RintoPMOWeb.MCP.Resources
   alias RintoPMOWeb.MCP.ReviewTools
   alias RintoPMOWeb.MCP.RevisionTools
   alias RintoPMOWeb.MCP.ScheduleTools
@@ -57,11 +58,23 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:skill-create tool:skill-list tool:skill-show tool:skill-bind_label tool:skill-unbind_label
     prompt:skill-prepare
     prompt:requirement-estimate tool:planning-calibration
+    resource_template:rinto://requirement/{id}
+    resource_template:rinto://draft_book/{id}
+    resource_template:rinto://document/{id}
+    resource_template:rinto://block/{id}
+    resource_template:rinto://annotation/{id}
+    resource_template:rinto://proposal/{id}
+    resource_template:rinto://fact/{id}
+    resource_template:rinto://habit/{id}
+    resource_template:rinto://skill/{id}
   )
 
   @doc "Builds the public registry for the combined MCP endpoint."
   @spec build(module(), keyword()) :: FastestMCP.Server.t()
-  def build(module, opts), do: module |> definition(opts) |> Capabilities.publish(@published)
+  def build(module, opts) do
+    {unpublished, opts} = Keyword.pop(opts, :unpublished, [])
+    module |> definition(opts) |> Capabilities.publish(@published -- unpublished)
+  end
 
   @doc false
   @spec definition(module(), keyword()) :: FastestMCP.Server.t()
@@ -81,6 +94,8 @@ defmodule RintoPMOWeb.MCP.Server do
     |> FastestMCP.add_auth(&Caller.authenticate/2)
     |> FastestMCP.add_transform(&Capabilities.filter(&1, &2, aliases))
     |> FastestMCP.add_middleware(&Capabilities.describe_registry(&1, &2, aliases))
+    |> FastestMCP.add_middleware(&Resources.route_read/2)
+    |> Resources.register()
     |> Guides.register()
     |> HabitPrompts.register()
     |> SkillPrompts.register()
