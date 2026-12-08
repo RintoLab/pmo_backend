@@ -62,9 +62,9 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 仅发布 `reference-resolve`，使用显式同名授权 `tool:reference-resolve`。旧 `reference_resolve` 不注册为别名，旧授权不映射；`reference_read` 已移除，不新增 `reference-read`。解析只返回标识、标题和链接，不返回正文。目标详情工具须在同一 MCP 服务发布且获当前 token 授权；当前需求与草稿本没有可供 resolver 授权的详情工具，历史详情 grant 不会使引用解析绕过发布限制。详见 [稳定引用接口](stable-references.md)。
 
-## RINTO-138 草稿本
+## RINTO-138 / RINTO-241 草稿本
 
-只增加九个 [`draft_book-*` 工具](mcp-draft-books.md)：五个本级操作、两个文档写入和两个独立原型写入。七项既有行为沿用各自的 `tool:workset_*` 授权键；原型创建和追加分别使用新的同名授权键。新工具不暴露旧协议别名、目录、正文、修订或预览凭据；本组依然不发布 Resources、Resource Templates 或 Prompts。
+当前发布十个 [`draft_book-*` 工具](mcp-draft-books.md)：五个本级操作、两个文档写入、一个只读文档详情和两个独立原型写入。RINTO-138 的七项既有操作沿用各自的 `tool:workset_*` 授权键（不是工具别名）；原型工具分别使用同名授权键。RINTO-241 新增 `draft_book-show_document`，使用独立授权 `tool:draft_book-show_document`，只读取指定草稿本中文档的当前正文与版本。没有恢复任何旧协议名，也没有新增资源或 Prompt。
 
 ## RINTO-147 技能修订
 
@@ -149,7 +149,7 @@ RINTO-135 发布以下两项附件工具；两项均须独立授权。
 
 ### 草稿本 · workset
 
-实现：`workset_tools.ex`、`review_tools.ex`。旧别名和正式工具分别决定，不能随正式名自动放开。
+下列为历史协议名；RINTO-222 已移除其注册，RINTO-241 不恢复旧名。现行工具实现位于 `draft_book_tools.ex`。
 
 `review_archive`、`review_create`、`review_document_create`、`review_document_list`、`review_document_revision`、`review_document_revisions`、`review_document_show`、`review_document_update`、`review_list`、`review_restore`、`review_show`、`review_update`、`workset_archive`、`workset_create`、`workset_document_create`、`workset_document_list`、`workset_document_revision`、`workset_document_revisions`、`workset_document_show`、`workset_document_update`、`workset_list`、`workset_restore`、`workset_show`、`workset_update`
 
