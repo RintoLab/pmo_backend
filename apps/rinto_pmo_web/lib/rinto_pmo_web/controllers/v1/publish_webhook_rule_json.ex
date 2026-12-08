@@ -10,8 +10,6 @@ defmodule RintoPMOWeb.V1.PublishWebhookRuleJSON do
       :id,
       :name,
       :enabled,
-      :scope,
-      :project_id,
       :destination_host,
       :inserted_at,
       :updated_at

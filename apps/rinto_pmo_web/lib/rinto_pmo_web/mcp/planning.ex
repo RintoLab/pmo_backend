@@ -30,7 +30,6 @@ defmodule RintoPMOWeb.MCP.Planning do
             "from" => Schema.date("First completion date; defaults to 83 days before to."),
             "to" => Schema.date("Last completion date; defaults to today in UTC."),
             "split_on" => Schema.date("First date of the late cohort; defaults to the midpoint."),
-            "project_id" => Schema.uuid("Only this project; a filter, not a grant."),
             "label_ids" =>
               Schema.array(
                 "Direct requirement labels, not inherited.",
@@ -128,14 +127,13 @@ defmodule RintoPMOWeb.MCP.Planning do
   defp scope(args) do
     params =
       args
-      |> Map.take(~w(project_id label_ids label_match))
+      |> Map.take(~w(label_ids label_match))
       |> Enum.reject(&match?({"label_ids", []}, &1))
       |> Map.new(fn {key, value} -> {scope_key(key), value} end)
 
     # JSON schema has already validated types, bounds and the mode enum.
     with {:ok, filters} <-
            Input.parse(params,
-             project_id: {:default, :id, nil},
              label_ids: {:default, :ids, []},
              label_match: {:default, {:enum, ~w(any all)}, "any"}
            ) do
@@ -143,7 +141,6 @@ defmodule RintoPMOWeb.MCP.Planning do
     end
   end
 
-  defp scope_key("project_id"), do: :project_id
   defp scope_key("label_ids"), do: :label_ids
   defp scope_key("label_match"), do: :label_match
 

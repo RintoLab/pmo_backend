@@ -9,7 +9,7 @@ defmodule RintoPMO.Calendar do
   ## An iteration is a week, and it is never stored
 
   A week is named by the Monday it starts on. That is the whole of it: there
-  is no iterations table, because after dropping the project scope, the name,
+  is no iterations table, because the name,
   and the manual start and end dates, a row would hold nothing but its own
   primary key -- a table whose only job is to turn a value that is already
   unique into a uuid, and to add a join to every query that wanted the value.

@@ -7,25 +7,23 @@ defmodule RintoPMO.Documents.DraftPublishConcurrencyTest do
   alias RintoPMO.{Documents, Repo}
 
   test "two independent agent transactions on one draft base yield one revision and one stale conflict" do
-    {project, agents, document} =
+    {agents, document} =
       Sandbox.unboxed_run(Repo, fn ->
-        project = insert(:project)
         agents = insert_list(2, :multica_agent)
 
         # Seed the base without emitting a document.created event outside
         # the sandbox; the racing writes still use the full revision path.
-        document = insert(:document, project: project, kind: :rfc)
+        document = insert(:document, kind: :rfc)
         revision = insert(:document_revision, document: document, title: "Draft")
         insert(:document_block, revision: revision, actor: hd(agents), content: "Original")
 
-        {project, agents, Documents.get_document!(document.id)}
+        {agents, Documents.get_document!(document.id)}
       end)
 
     on_exit(fn ->
       Sandbox.unboxed_run(Repo, fn ->
         Repo.delete!(document)
         Enum.each(agents, &Repo.delete!/1)
-        Repo.delete!(project)
       end)
     end)
 

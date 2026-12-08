@@ -47,26 +47,9 @@ defmodule RintoPMOWeb.V1.CalibrationControllerTest do
       assert length(body["weeks"]) in [12, 13]
     end
 
-    test "narrows to one project when asked", %{conn: conn} do
-      mine = insert(:project)
-      finished(project: mine, actual_minutes: 60)
-      finished(actual_minutes: 999)
-
-      body =
-        conn
-        |> get(~p"/api/v1/calibration?from=2026-06-08&to=2026-06-14&project_id=#{mine.id}")
-        |> json_response(200)
-        |> Map.fetch!("data")
-
-      assert [%{"completed" => 1}] = body["weeks"]
-    end
-
     test "refuses what it cannot read, and a window that runs backwards", %{conn: conn} do
       assert %{"details" => %{"from" => ["must be an ISO 8601 date"]}} =
                conn |> get(~p"/api/v1/calibration?from=june") |> json_response(400)
-
-      assert %{"details" => %{"project_id" => ["is invalid"]}} =
-               conn |> get(~p"/api/v1/calibration?project_id=nope") |> json_response(400)
 
       assert %{"details" => %{"from" => ["must not be after to"]}} =
                conn

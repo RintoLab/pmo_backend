@@ -2,7 +2,6 @@ defmodule RintoPMO.Requirements.Tracking do
   @moduledoc "Read models for work logs, current estimates and leaf-only rollups."
   import Ecto.Query
 
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.{Estimates, Lifecycle, Requirement, StatusEntry, Timeline, Tree}
 
@@ -31,7 +30,7 @@ defmodule RintoPMO.Requirements.Tracking do
   def summaries(requirements) do
     {:ok, result} =
       Repo.transact(fn ->
-        lock_projects(Enum.map(requirements, & &1.project_id))
+        Lifecycle.lock_tree_for_read()
         {:ok, summaries_for(requirements)}
       end)
 
@@ -40,20 +39,13 @@ defmodule RintoPMO.Requirements.Tracking do
 
   defp read(id, fun) do
     Repo.transact(fn ->
-      project_id = Repo.get!(Requirement, id).project_id
-      lock_projects([project_id])
+      Lifecycle.lock_tree_for_read()
       {:ok, fun.(Repo.get!(Requirement, id))}
     end)
   end
 
-  defp lock_projects(ids) do
-    Repo.all(
-      from p in Project, where: p.id in ^ids, order_by: p.id, lock: "FOR SHARE", select: p.id
-    )
-  end
-
   defp summaries_for(requirements) do
-    all = Tree.load(Enum.map(requirements, & &1.project_id))
+    all = Tree.load()
     rows = Map.new(all, &{&1.id, &1})
     children = all |> Enum.reject(& &1.archived_at) |> Enum.group_by(& &1.parent_id)
     trees = Map.new(requirements, fn r -> {r.id, leaves(children, rows[r.id])} end)

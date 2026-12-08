@@ -4,7 +4,7 @@
 
 ## 找候选并核对依据
 
-用 `task_list` 传 project_slug、旧方案 document_id 和 `live: true` 找旧工作。没有文档 ID 时用 `task_show` 反查；不清楚替代范围时读取项目仍开放的任务及新旧文档，使用 `document-get_content` 核对实际方案，不仅根据标题猜。
+用 `task_list` 传旧方案 `document_id` 和 `live: true` 找旧工作。没有文档 ID 时用 `task_show` 反查；不清楚替代范围时读取仍开放的任务及新旧文档，使用 `document-get_content` 核对实际方案，不仅根据标题猜。
 
 对每条候选说明任务标题和关键范围、新方案哪一部分替代它、当前状态。in_progress 要单独提醒，已经有人投入；done 不应取消，那是已发生的工作。新任务或新文档存在并不自动证明旧任务应取消。
 

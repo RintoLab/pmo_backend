@@ -85,7 +85,7 @@ defmodule RintoPMO.ReviewsTest do
   test "independent reviews can complete and reopen without changing notes or archive state", %{
     review: review
   } do
-    assert Repo.aggregate("projects", :count) == 0
+    assert %{rows: [[nil]]} = Repo.query!("SELECT to_regclass('projects')")
     assert review.status == :open
     {:ok, document} = Reviews.create_document(review.id, %{title: "Notes", markdown: "Findings"})
     {:ok, completed} = Reviews.update_review(review.id, %{status: "completed"})

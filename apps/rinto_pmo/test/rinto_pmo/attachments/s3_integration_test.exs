@@ -125,7 +125,6 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert {:error, :unresolvable_references, %{reason: :object_missing}} =
              Documents.create_document(%{
                actor_id: ctx.actor.id,
-               project_id: insert(:project).id,
                title: "Pending upload has no bytes yet",
                markdown: "[file](#{uri})"
              })
@@ -239,7 +238,6 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert {:ok, _doc} =
              Documents.create_document(%{
                actor_id: ctx.actor.id,
-               project_id: insert(:project).id,
                title: "Saved after COPY retry",
                markdown: markdown
              })
@@ -289,7 +287,6 @@ defmodule RintoPMO.Attachments.S3IntegrationTest do
     assert {:error, :unresolvable_references, %{reason: :attachment_not_found}} =
              Documents.create_document(%{
                actor_id: ctx.actor.id,
-               project_id: insert(:project).id,
                title: "Pending chat image cannot bind as a document attachment",
                markdown: "![paste](#{uri})"
              })

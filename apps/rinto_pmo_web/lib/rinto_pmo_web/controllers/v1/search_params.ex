@@ -22,7 +22,6 @@ defmodule RintoPMOWeb.V1.SearchParams do
       when is_binary(query) and is_binary(type) do
     opts = [
       type: type,
-      project_id: params["project_id"],
       include_archived: params["include_archived"] == "true"
     ]
 

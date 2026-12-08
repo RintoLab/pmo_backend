@@ -70,35 +70,6 @@ defmodule RintoPMOWeb.V1.DocumentController do
     {:error, :bad_request, %{markdown: ["can't be blank"]}}
   end
 
-  @doc """
-  Files a document under a different project.
-
-  Lets a person correct a document's project after creation, for example
-  when omitting the project put the document in the default one.
-
-  Any document may be moved, including an `:applied` one, and that is not an
-  invitation. Tasks filed from a breakdown keep the project they were filed
-  into and do not follow -- see `RintoPMO.Documents.refile_document/2`.
-
-  `project_id` is required and is never defaulted; a body without one is a
-  bad request rather than a move to nowhere.
-  """
-  def refile(conn, %{"id" => id, "project_id" => project_id}) when is_binary(project_id) do
-    context = Utils.module(:documents)
-    document = context.get_document!(id)
-
-    with {:ok, document} <- context.refile_document(document, project_id) do
-      render(conn, :show, document: document)
-    end
-  end
-
-  # Nothing is defaulted here. Creation reaches for the default project so that
-  # a document is never filed nowhere; letting a body that names no project
-  # move one out of every listing would undo that by omission.
-  def refile(_conn, _params) do
-    {:error, :bad_request, %{project_id: ["can't be blank"]}}
-  end
-
   def delete(conn, %{"id" => id}) do
     context = Utils.module(:documents)
     document = context.get_document!(id)
@@ -156,14 +127,13 @@ defmodule RintoPMOWeb.V1.DocumentController do
   end
 
   @doc """
-  Files an adopted task document as the project's work breakdown.
+  Files an adopted task document as a work breakdown.
 
   A person must first adopt the task document with
   `POST /documents/{id}/formalize`.
 
-  Answers `201` with every task created, flat and in document order, with
-  `parent_id` on each. Same shape as `GET /projects/{slug}/tasks`, so a client
-  builds the tree the way it already does.
+  Answers `201` with every task created, in document order, using the same
+  shape as `GET /tasks`.
 
   The document comes out `applied` and cannot be filed twice. Editing it
   afterwards changes nothing about the tasks, deliberately: work that turned

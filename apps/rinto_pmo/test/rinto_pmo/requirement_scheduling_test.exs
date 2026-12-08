@@ -1,7 +1,7 @@
 defmodule RintoPMO.RequirementSchedulingTest do
   use RintoPMO.DataCase, async: true
 
-  alias RintoPMO.{Calendar, Projects, Requirements}
+  alias RintoPMO.{Calendar, Requirements}
   alias RintoPMO.Requirements.{Estimates, Lifecycle, Scheduling, StatusEntry, Tracking}
   alias RintoPMO.Tasks.Task
 
@@ -13,7 +13,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
   @base ~U[2026-01-01 07:00:00.000000Z]
 
   setup do
-    %{project: insert(:project), owner: insert(:human_profile)}
+    %{owner: insert(:human_profile)}
   end
 
   test "actual 200 and a new 10-minute estimate remain independent of each other and of scheduling",
@@ -211,13 +211,12 @@ defmodule RintoPMO.RequirementSchedulingTest do
     a = requirement(ctx, %{title: "A", parent_id: branch.id})
     b = requirement(ctx, %{title: "B", parent_id: root.id})
     c = requirement(ctx, %{title: "C", parent_id: root.id})
-    closed = insert(:requirement, project: ctx.project, parent_id: root.id, status: :completed)
-    hidden = insert(:requirement, project: ctx.project, parent_id: closed.id)
-    archived = insert(:requirement, project: ctx.project, parent_id: root.id)
+    closed = insert(:requirement, parent_id: root.id, status: :completed)
+    hidden = insert(:requirement, parent_id: closed.id)
+    archived = insert(:requirement, parent_id: root.id)
     estimate!(archived, 90, 90, 90)
 
     insert(:requirement,
-      project: ctx.project,
       parent_id: archived.id,
       archived_at: DateTime.utc_now()
     )
@@ -253,7 +252,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
     refute Repo.exists?(Task)
   end
 
-  test "new children, closed ancestry and inactive projects no longer consume capacity", ctx do
+  test "new children and closed ancestry no longer consume capacity", ctx do
     root = requirement(ctx, %{title: "Parent"})
     leaf = requirement(ctx, %{title: "Becomes parent", parent_id: root.id})
     estimate!(leaf, 50, 50, 50)
@@ -267,12 +266,6 @@ defmodule RintoPMO.RequirementSchedulingTest do
     step(ctx.owner, root, 1, :cancelled, 1)
     assert Scheduling.by_requirement(@friday, @monday) == %{}
     assert {:error, :bad_request, _} = schedule(child)
-
-    independent = estimated(ctx, "Independent", 10)
-    assert {:ok, %{added_count: 1}} = schedule(independent)
-    assert {:ok, _} = Projects.archive_project(ctx.project)
-    assert Scheduling.by_requirement(@friday, @monday) == %{}
-    assert {:error, :bad_request, _} = schedule(independent)
   end
 
   defp estimated(ctx, title, minutes) do
@@ -298,7 +291,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
   end
 
   defp requirement(ctx, attrs) do
-    {:ok, r} = Requirements.create_requirement(ctx.project, attrs, ctx.owner.id, :rest)
+    {:ok, r} = Requirements.create_requirement(attrs, ctx.owner.id, :rest)
     r
   end
 

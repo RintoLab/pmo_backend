@@ -71,29 +71,28 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSONTest do
 
   describe "the examples" do
     setup do
-      %{project: insert(:project), shapes: TaskSchemaJSON.show(%{}).data}
+      %{shapes: TaskSchemaJSON.show(%{}).data}
     end
 
-    test "create's example is a body the domain accepts", %{project: project, shapes: shapes} do
+    test "create's example is a body the domain accepts", %{shapes: shapes} do
       [example] = shapes.create.examples
 
       example =
         example
-        |> Map.put("requirement_id", task_requirement(project).id)
+        |> Map.put("requirement_id", task_requirement().id)
 
-      assert {:ok, task} = Tasks.create_task(project, example)
+      assert {:ok, task} = Tasks.create_task(example)
       assert task.title == example["title"]
       assert task.priority == 3
       assert task.difficulty == example["difficulty"]
       assert task.estimate_likely == example["estimate"]["likely"]
     end
 
-    test "sync's example is a body the domain accepts", %{project: project, shapes: shapes} do
-      requirement = insert(:requirement, project: project)
+    test "sync's example is a body the domain accepts", %{shapes: shapes} do
+      requirement = insert(:requirement)
 
       document =
         insert(:document,
-          project: project,
           requirement_id: requirement.id,
           kind: :task,
           status: :formal
@@ -110,9 +109,9 @@ defmodule RintoPMOWeb.V1.TaskSchemaJSONTest do
       assert task.title == item["title"]
     end
 
-    test "update's example is a body the domain accepts", %{project: project, shapes: shapes} do
+    test "update's example is a body the domain accepts", %{shapes: shapes} do
       [example] = shapes.update.examples
-      task = insert(:task, project: project, planned_start_on: ~D[2026-09-01])
+      task = insert(:task, planned_start_on: ~D[2026-09-01])
 
       assert {:ok, task} = Tasks.update_task(task, example)
       assert task.priority == 3

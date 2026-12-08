@@ -3,7 +3,7 @@ defmodule RintoPMO.Documents.Document do
   The stable identity of a document.
 
   Mutable document content and titles live in immutable revisions. Documents
-  carry project and optional requirement ownership, purpose (`kind`), archive lifecycle, how far
+  carry optional requirement ownership, purpose (`kind`), archive lifecycle, how far
   along their status is, and whether a person has pinned them to the front of
   listings.
 
@@ -62,7 +62,6 @@ defmodule RintoPMO.Documents.Document do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Documents.DocumentRevision
-  alias RintoPMO.Projects.Project
 
   @type t :: %__MODULE__{}
   @type status :: :draft | :formal | :applied
@@ -80,7 +79,6 @@ defmodule RintoPMO.Documents.Document do
     belongs_to :requirement, RintoPMO.Requirements.Requirement
     field :latest_revision, :any, virtual: true
 
-    belongs_to :project, Project
     has_many :revisions, DocumentRevision
     has_many :annotations, Annotation
 
@@ -96,9 +94,8 @@ defmodule RintoPMO.Documents.Document do
   @doc false
   def creation_changeset(%__MODULE__{} = document, attrs) do
     document
-    |> cast(nest_initial_revision(attrs), [:project_id, :requirement_id, :kind])
+    |> cast(nest_initial_revision(attrs), [:requirement_id, :kind])
     |> classification_constraints()
-    |> foreign_key_constraint(:project_id)
     |> cast_assoc(:revisions, with: &DocumentRevision.initial_changeset/2, required: true)
   end
 
@@ -113,17 +110,7 @@ defmodule RintoPMO.Documents.Document do
     changeset
     |> validate_required([:kind])
     |> foreign_key_constraint(:requirement_id, name: :documents_requirement_id_fkey)
-    |> check_constraint(:requirement_id, name: :documents_requirement_project_check)
     |> check_constraint(:kind, name: :documents_kind_check)
-  end
-
-  @doc false
-  def refile_changeset(%__MODULE__{} = document, project_id) do
-    document
-    |> cast(%{project_id: project_id}, [:project_id])
-    |> classification_constraints()
-    |> validate_required([:project_id])
-    |> foreign_key_constraint(:project_id)
   end
 
   @doc false

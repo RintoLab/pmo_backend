@@ -18,7 +18,6 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.JobTools
   alias RintoPMOWeb.MCP.KnowledgeTools
   alias RintoPMOWeb.MCP.Planning
-  alias RintoPMOWeb.MCP.ProjectTools
   alias RintoPMOWeb.MCP.ReferenceTools
   alias RintoPMOWeb.MCP.RequirementTools
   alias RintoPMOWeb.MCP.Resources
@@ -101,7 +100,6 @@ defmodule RintoPMOWeb.MCP.Server do
     |> SkillPrompts.register()
     |> ActorTools.register()
     |> AttachmentTools.register()
-    |> ProjectTools.register()
     |> RequirementTools.register()
     |> DraftBookTools.register()
     |> WorksetTools.register()

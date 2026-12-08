@@ -195,7 +195,7 @@ defmodule RintoPMO.ScheduleTest do
   end
 
   describe "pack/2 and the past" do
-    test "the current week offers only the days that are left", %{} do
+    test "the current week offers only the days that are left" do
       current = Calendar.current_week()
       today = Date.utc_today()
 
@@ -446,20 +446,6 @@ defmodule RintoPMO.ScheduleTest do
 
       assert [%{expected_minutes: nil, actual_minutes: nil}] =
                Schedule.history(~D[2026-06-08], ~D[2026-06-14])
-    end
-
-    # Unlike `pack/2`, which refuses to be scoped. That refusal is about
-    # arithmetic; nothing about the past is computed across projects.
-    test "narrows to one project when asked" do
-      mine = insert(:project)
-      theirs = insert(:project)
-      here = worked(project: mine, started_at: at(~D[2026-06-10]))
-      worked(project: theirs, started_at: at(~D[2026-06-10]))
-
-      assert [here.id] ==
-               ~D[2026-06-08]
-               |> Schedule.history(~D[2026-06-14], mine.id)
-               |> Enum.map(& &1.task.id)
     end
   end
 end

@@ -67,7 +67,6 @@ defmodule RintoPMOWeb.V1.TaskJSON do
   def data(%Task{} = task) do
     %{
       id: task.id,
-      project_id: task.project_id,
       requirement_id: task.requirement_id,
       document_id: task.document_id,
       assignee_id: task.assignee_id,

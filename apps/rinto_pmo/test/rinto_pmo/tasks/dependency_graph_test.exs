@@ -10,7 +10,7 @@ defmodule RintoPMO.Tasks.DependencyGraphTest do
     on_exit(&DependencyGraph.reload/0)
 
     :ok = DependencyGraph.reload()
-    %{project: insert(:project)}
+    %{}
   end
 
   defp ids(n), do: Enum.map(1..n, fn _ -> UUIDv7.generate() end)
@@ -82,9 +82,9 @@ defmodule RintoPMO.Tasks.DependencyGraphTest do
   end
 
   describe "staleness errs on the safe side" do
-    test "an edge the database no longer has refuses rather than permits", %{project: project} do
-      one = insert(:task, project: project)
-      two = insert(:task, project: project)
+    test "an edge the database no longer has refuses rather than permits" do
+      one = insert(:task)
+      two = insert(:task)
 
       # Exactly the shape a cascade leaves behind: the cache believes `two`
       # waits for `one`, and the database has no such row.
@@ -99,9 +99,9 @@ defmodule RintoPMO.Tasks.DependencyGraphTest do
       assert cycle == [one.id, two.id]
     end
 
-    test "a missing edge is what a write path must never produce", %{project: project} do
-      waiting = insert(:task, project: project)
-      prerequisite = insert(:task, project: project)
+    test "a missing edge is what a write path must never produce" do
+      waiting = insert(:task)
+      prerequisite = insert(:task)
 
       {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
 

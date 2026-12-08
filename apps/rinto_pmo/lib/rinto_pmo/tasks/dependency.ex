@@ -6,26 +6,8 @@ defmodule RintoPMO.Tasks.Dependency do
   `20260824120000_create_task_dependencies` migration for why the edge points
   at the prerequisite and why this is not a `RintoPMO.Links` row.
 
-  ## Dependencies may cross projects
-
-  A dependency moves nothing and changes nothing about what a task belongs to.
-  It is a scheduling constraint, and scheduling here is deliberately
-  cross-project: one capacity pool, one Gantt, a week that spans every project
-  its owner is working in. "The release waits on the infrastructure work" is
-  the ordinary case for one person running several projects at once, and
-  refusing it would be refusing the thing the constraint is for.
-
-  ## A dependency constrains only while it is live
-
-  A prerequisite that is `:done` imposes nothing -- it is done. A prerequisite
-  that is `:cancelled` imposes nothing either, which is the less obvious half:
-  the alternative is that dropping one task silently freezes everything
-  downstream of it forever, and the only way out is to delete an edge that is
-  still a true statement about the work. `Task.live_statuses/0` already names
-  exactly this set, so the rule reuses it rather than inventing "terminal".
-
-  Both the scheduling gate in `RintoPMO.Tasks` and the packer in
-  `RintoPMO.Schedule` read the constraint that way.
+  A prerequisite may belong to another requirement. Dependencies follow
+  the work, not its position in the requirement hierarchy.
   """
 
   use RintoPMO, :schema

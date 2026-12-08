@@ -9,8 +9,6 @@ defmodule RintoPMO.PublishWebhooks.Rule do
   schema "publish_webhook_rules" do
     field :name, :string
     field :enabled, :boolean, default: false
-    field :scope, Ecto.Enum, values: [:all, :project]
-    belongs_to :project, RintoPMO.Projects.Project
     field :destination_url, :string, virtual: true, redact: true
     field :destination, :binary, redact: true
     field :destination_host, :string
@@ -20,27 +18,12 @@ defmodule RintoPMO.PublishWebhooks.Rule do
 
   def changeset(rule, attrs) do
     rule
-    |> cast(attrs, [:name, :enabled, :scope, :project_id])
+    |> cast(attrs, [:name, :enabled])
     |> cast(attrs, [:destination_url], empty_values: [], force_changes: true)
     |> update_change(:name, &String.trim/1)
-    |> validate_required([:name, :enabled, :scope])
+    |> validate_required([:name, :enabled])
     |> validate_length(:name, max: 120)
-    |> validate_scope()
     |> configure_destination()
-    |> foreign_key_constraint(:project_id)
-  end
-
-  defp validate_scope(changeset) do
-    case {get_field(changeset, :scope), get_field(changeset, :project_id)} do
-      {:project, nil} ->
-        add_error(changeset, :project_id, "is required for project scope")
-
-      {:all, id} when not is_nil(id) ->
-        add_error(changeset, :project_id, "must be null for all projects")
-
-      _ ->
-        changeset
-    end
   end
 
   defp configure_destination(changeset) do

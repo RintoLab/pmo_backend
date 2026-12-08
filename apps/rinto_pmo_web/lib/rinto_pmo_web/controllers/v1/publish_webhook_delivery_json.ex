@@ -32,7 +32,6 @@ defmodule RintoPMOWeb.V1.PublishWebhookDeliveryJSON do
       :inserted_at
     ])
     |> Map.merge(%{
-      project_id: payload["project_id"],
       document_id: payload["document_id"],
       revision_id: payload["revision_id"]
     })

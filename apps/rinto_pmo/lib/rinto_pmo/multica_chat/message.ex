@@ -29,10 +29,8 @@ defmodule RintoPMO.MulticaChat.Message do
     end)
   end
 
-  defp destination(%{"type" => "project", "slug" => slug}), do: uri("project", slug)
-
   defp destination(%{"type" => type, "id" => id})
-       when type != "project" and is_binary(id) and byte_size(id) == 36 do
+       when is_binary(id) and byte_size(id) == 36 do
     case Ecto.UUID.cast(id) do
       {:ok, uuid} -> uri(type, uuid)
       :error -> :error

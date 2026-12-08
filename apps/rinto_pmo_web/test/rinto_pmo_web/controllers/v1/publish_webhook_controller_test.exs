@@ -29,13 +29,11 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
   end
 
   test "a publication sends the accepted subset once per matching enabled rule", ctx do
-    project = insert(:project)
-    a = rule(ctx, "A", "/ok", scope: :project, project_id: project.id)
+    a = rule(ctx, "A", "/ok")
     b = rule(ctx, "B", "/fail")
     _disabled = rule(ctx, "C", "/ok", enabled: false)
-    _other = rule(ctx, "D", "/ok", scope: :project, project_id: insert(:project).id)
 
-    document = document(ctx, project)
+    document = document(ctx)
     title = propose(document, :title, "Approved title")
     [first, second, _third] = document.latest_revision.blocks
     taken = propose(document, first.block_id, "## Approved")
@@ -61,7 +59,6 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
              "event" => "document.published",
              "event_id" => event_id,
              "occurred_at" => timestamp,
-             "project_id" => project_id,
              "document_id" => document_id,
              "revision_id" => revision_id,
              "uri" => uri,
@@ -69,8 +66,8 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
              "accepted_proposal_ids" => ^ids
            } = JSON.decode!(body)
 
+    refute Map.has_key?(JSON.decode!(body), "project_id")
     assert {:ok, _, 0} = DateTime.from_iso8601(timestamp)
-    assert project_id == project.id
     assert document_id == document.id
     assert revision_id == publication.revision.id
     assert event_id == revision_id
@@ -120,11 +117,11 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
   end
 
   test "batch rollback and actions without an accepted proposal enqueue nothing", ctx do
-    one = document(ctx, insert(:project))
-    two = document(ctx, insert(:project))
+    one = document(ctx)
+    two = document(ctx)
     [one, two] = Enum.sort_by([one, two], & &1.id)
-    a = rule(ctx, "A", "/ok", scope: :project, project_id: one.project_id)
-    b = rule(ctx, "B", "/ok", scope: :project, project_id: two.project_id)
+    a = rule(ctx, "A", "/ok")
+    b = rule(ctx, "B", "/ok")
     first = propose(one, :title, "New title one")
     second = propose(two, :title, "New title two")
     assert Repo.aggregate(Delivery, :count) == 0
@@ -143,19 +140,18 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     refute_receive {:webhook, _, _, _, _}
 
     assert {:ok, [left, right]} = Documents.commit_many([first_entry, {two, second_attrs}])
-    assert %{success: 2} = Oban.drain_queue(queue: :publish_webhooks)
-    left_id = left.revision.id
-    right_id = right.revision.id
+    assert %{success: 4} = Oban.drain_queue(queue: :publish_webhooks)
 
-    assert [%{event_id: ^left_id, rule_id: id_a}, %{event_id: ^right_id, rule_id: id_b}] =
-             Repo.all(from(delivery in Delivery, order_by: delivery.event_id))
+    expected =
+      for event <- [left.revision.id, right.revision.id], rule <- [a, b], do: {event, rule.id}
 
-    assert {id_a, id_b} == {a.id, b.id}
+    assert Enum.sort(Repo.all(from(d in Delivery, select: {d.event_id, d.rule_id}))) ==
+             Enum.sort(expected)
 
     assert {:error, :stale_document, _} =
              Documents.commit_proposals(one, publish_attrs(ctx, one, [first.id]))
 
-    assert Repo.aggregate(Delivery, :count) == 2
+    assert Repo.aggregate(Delivery, :count) == 4
     assert %{success: 0} = Oban.drain_queue(queue: :publish_webhooks)
   end
 
@@ -233,7 +229,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
   test "a job interrupted after receipt resumes with the stored key, body and destination", ctx do
     rule = rule(ctx, "Restart", "/hold")
-    document = document(ctx, insert(:project))
+    document = document(ctx)
     title = propose(document, :title, "Accepted before restart")
 
     assert {:ok, _} =
@@ -397,7 +393,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
   test "recovery and 30-day retention preserve unfinished deliveries and source records", ctx do
     rule = rule(ctx, "Retention", "/ok")
-    document = document(ctx, insert(:project))
+    document = document(ctx)
     title = propose(document, :title, "Approved")
 
     assert {:ok, _} =
@@ -502,16 +498,15 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
   defp values(headers, key), do: for({^key, value} <- headers, do: value)
 
   defp rule(ctx, name, path, opts \\ []) do
-    attrs = %{name: name, enabled: true, scope: :all, destination_url: ctx.url <> path}
+    attrs = %{name: name, enabled: true, destination_url: ctx.url <> path}
     {:ok, rule} = PublishWebhooks.create_rule(Map.merge(attrs, Map.new(opts)))
     rule
   end
 
-  defp document(ctx, project) do
+  defp document(ctx) do
     {:ok, document} =
       Documents.create_document(%{
         title: "Document",
-        project_id: project.id,
         actor_id: ctx.current_actor.id,
         markdown: "## Original One\n\n## Original Two\n\n## Original Three"
       })

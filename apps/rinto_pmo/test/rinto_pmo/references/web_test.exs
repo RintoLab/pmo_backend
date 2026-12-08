@@ -1,7 +1,7 @@
 defmodule RintoPMO.References.WebTest do
   use RintoPMO.DataCase, async: true
 
-  alias RintoPMO.{Actors, Documents, Projects, PromptShortcuts}
+  alias RintoPMO.{Actors, Documents, PromptShortcuts}
   alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.References.Web
 
@@ -9,11 +9,9 @@ defmodule RintoPMO.References.WebTest do
 
   setup do
     actor = insert(:actor)
-    project = insert(:project)
 
     {:ok, document} =
       Documents.create_document(%{
-        project_id: project.id,
         actor_id: actor.id,
         title: "Target",
         markdown: "Exact block"
@@ -23,17 +21,16 @@ defmodule RintoPMO.References.WebTest do
     uri = "rinto://block/#{target.block_id}"
     current = "#{@origin}/documents/#{document.id}?block=#{target.block_id}"
     stable = "#{@origin}/r/block/#{target.block_id}"
-    %{actor: actor, project: project, uri: uri, current: current, stable: stable}
+    %{actor: actor, uri: uri, current: current, stable: stable}
   end
 
   test "both web input forms normalize before preview and draft or formal block edits",
        ctx do
-    %{actor: actor, project: project, uri: uri} = ctx
+    %{actor: actor, uri: uri} = ctx
     stored = "## Section\n\n[标题](#{uri} \"tooltip\")"
 
     {:ok, source} =
       Documents.create_document(%{
-        project_id: project.id,
         actor_id: actor.id,
         title: "Source",
         markdown: String.replace(stored, uri, ctx.stable),
@@ -186,14 +183,6 @@ defmodule RintoPMO.References.WebTest do
     stable = "Read #{ctx.stable}"
     current = "Read #{ctx.current}"
     changed = "Updated " <> expected
-
-    assert {:ok, project} =
-             Projects.create_project(%{name: "Other", slug: "other", description: stable})
-
-    assert project.description == expected
-
-    assert {:ok, %{description: ^changed}} =
-             Projects.update_project(project, %{"description" => "Updated " <> current})
 
     assert {:ok, actor} =
              Actors.create_actor(%{

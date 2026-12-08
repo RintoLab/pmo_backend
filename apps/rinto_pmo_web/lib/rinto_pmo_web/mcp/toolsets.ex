@@ -16,7 +16,6 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     guide
     actor_list
     attachment-prepare_upload attachment-get_download_url
-    project_list project_show
     requirement-list requirement_show bind_requirement_issue requirement_tracking requirement_status_log
     draft_book-list draft_book-create draft_book-update draft_book-archive draft_book-restore
     draft_book-document_create draft_book-document_update

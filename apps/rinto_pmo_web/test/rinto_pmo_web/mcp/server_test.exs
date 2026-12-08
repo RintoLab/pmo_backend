@@ -107,7 +107,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                call(All, "guide", %{"name" => "rinto-code-reference"})
 
       assert guide =~ "# 通过 MCP 确认代码依据"
-      assert guide =~ "`project_show`"
+      refute guide =~ "`project_show`"
       assert guide =~ "不提供仓库检出、文件读取、代码搜索或远端文件系统访问"
       refute guide =~ "rinto-pmo "
     end

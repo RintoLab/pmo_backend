@@ -24,8 +24,6 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
     "description" => "An ISO 8601 date, for example 2026-09-07"
   }
 
-  @project_id %{"type" => "string", "description" => "Only this project"}
-
   @doc false
   def register(server), do: Tool.register(server, tools())
 
@@ -40,8 +38,7 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
             "the current one are never returned: the plan is a forecast. `overflow` is work " <>
             "selected into the week that did not fit; `blocked` is work waiting on a " <>
             "prerequisite that did not fit. They are different problems. A task in no week " <>
-            "at all is in the backlog, not in the plan. Not scoped to a project, because a " <>
-            "week's capacity is shared across every project.",
+            "at all is in the backlog, not in the plan.",
         input_schema: Schema.object(%{"from" => @date, "to" => @date}),
         annotations: Tool.read_only()
       ),
@@ -52,8 +49,7 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
             "against. `from` defaults to the Monday of this week and `to` to today. " <>
             "`slip_weeks` is measured from the first time a task was selected into a week; " <>
             "null means it was never in the plan, which is not a slip of zero.",
-        input_schema:
-          Schema.object(%{"from" => @date, "to" => @date, "project_id" => @project_id}),
+        input_schema: Schema.object(%{"from" => @date, "to" => @date}),
         annotations: Tool.read_only()
       ),
       Tool.new("calibration", &__MODULE__.calibration/2,
@@ -64,8 +60,7 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
             "than two years, or one that ends before it starts, is refused. Expected and " <>
             "actual minutes are summed only over tasks that carry both; `comparable`, " <>
             "`unestimated` and `unmeasured` say what was included.",
-        input_schema:
-          Schema.object(%{"from" => @date, "to" => @date, "project_id" => @project_id}),
+        input_schema: Schema.object(%{"from" => @date, "to" => @date}),
         annotations: Tool.read_only()
       )
     ]
@@ -87,10 +82,9 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
   def history(args, _ctx) do
     Reply.run(fn ->
       with {:ok, from} <- ScheduleParams.date(args, "from", Calendar.current_week()),
-           {:ok, to} <- ScheduleParams.date(args, "to", Date.utc_today()),
-           {:ok, project_id} <- ScheduleParams.project(args) do
+           {:ok, to} <- ScheduleParams.date(args, "to", Date.utc_today()) do
         %{"data" => records} =
-          Reply.as_json(ScheduleJSON.history(%{records: Schedule.history(from, to, project_id)}))
+          Reply.as_json(ScheduleJSON.history(%{records: Schedule.history(from, to)}))
 
         {:ok, %{records: records}}
       end
@@ -102,15 +96,14 @@ defmodule RintoPMOWeb.MCP.ScheduleTools do
     Reply.run(fn ->
       with {:ok, to} <- ScheduleParams.date(args, "to", Date.utc_today()),
            {:ok, from} <- ScheduleParams.date(args, "from", Date.add(to, -7 * 12)),
-           {:ok, project_id} <- ScheduleParams.project(args),
            :ok <- ScheduleParams.validate_order(from, to),
            :ok <-
              ScheduleParams.validate_span(from, to, ScheduleParams.max_weeks(:calibration)) do
         %{"data" => data} =
           Reply.as_json(
             CalibrationJSON.index(%{
-              weeks: Calibration.weeks(from, to, project_id),
-              difficulty: Calibration.by_difficulty(from, to, project_id)
+              weeks: Calibration.weeks(from, to),
+              difficulty: Calibration.by_difficulty(from, to)
             })
           )
 

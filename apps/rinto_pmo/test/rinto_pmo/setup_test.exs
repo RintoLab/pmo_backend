@@ -3,28 +3,7 @@ defmodule RintoPMO.SetupTest do
 
   alias RintoPMO.Actors
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Projects
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Setup
-
-  describe "ensure_default_project/0" do
-    test "creates the reserved project" do
-      assert {:created, %Project{name: "Personal", slug: "personal"}} =
-               Setup.ensure_default_project()
-    end
-
-    test "adopts one that is already there, renamed or not" do
-      {:ok, existing} =
-        Projects.create_project(%{
-          name: "Renamed by hand",
-          slug: Projects.default_slug(),
-          description: "Mine"
-        })
-
-      assert {:present, %Project{id: id}} = Setup.ensure_default_project()
-      assert id == existing.id
-    end
-  end
 
   describe "ensure_human/1" do
     test "creates the human with the name it is given" do
@@ -64,14 +43,6 @@ defmodule RintoPMO.SetupTest do
   # print through this. Two entry points wording the same outcome differently
   # is how one of them ends up lying.
   describe "describe/1" do
-    test "says what happened to the project" do
-      assert Setup.ensure_default_project() |> Setup.describe() =~
-               "created default project Personal (personal)"
-
-      assert Setup.ensure_default_project() |> Setup.describe() =~
-               "default project Personal (personal) is already there"
-    end
-
     test "says what happened to the human" do
       created = Setup.ensure_human("Kenton")
 

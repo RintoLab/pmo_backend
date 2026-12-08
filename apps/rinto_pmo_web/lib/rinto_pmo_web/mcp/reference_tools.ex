@@ -109,7 +109,7 @@ defmodule RintoPMOWeb.MCP.ReferenceTools do
   end
 
   defp resource(%{type: "requirement", id: id}, _target, _ctx) do
-    requirement = Requirements.get_requirement_detail!(id)
+    requirement = Requirements.get_requirement!(id)
     documents = Utils.module(:documents).list_documents(%{requirement_id: id})
 
     %{data: detail} =

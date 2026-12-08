@@ -103,7 +103,7 @@ defmodule RintoPMOWeb.MCP.Guides do
 
     Draft edits publish against the base revision actually read; formal edits save only the caller's working copy. Only the installation owner may publish selected formal proposals.
 
-    Draft books (worksets) are independent of projects and use the existing `workset_*` tools. \
+    Draft books (worksets) use the existing `workset_*` tools. \
     They organize temporary documents around a purpose for people and agents, starting with status `open`. At the user's \
     direction, use `workset_update` to mark `completed` or reopen with `open`; \
     completion permits editing, while archiving separately makes notes read-only. \

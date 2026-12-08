@@ -20,7 +20,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
       detail =
         requirement
         |> Map.take(
-          ~w(id project_id parent_id title description priority status status_sequence archived_at)a
+          ~w(id parent_id title description priority status status_sequence archived_at)a
         )
         |> Map.put(:tracking, tracking)
         |> Map.put(

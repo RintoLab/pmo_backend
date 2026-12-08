@@ -7,18 +7,14 @@ defmodule RintoPMO.TasksDependenciesTest do
   @monday ~D[2026-09-07]
   @next_monday ~D[2026-09-14]
 
-  setup do
-    %{project: insert(:project)}
-  end
-
-  defp task(project, attrs \\ []) do
-    insert(:task, Keyword.put(attrs, :project, project))
+  defp task(attrs \\ []) do
+    insert(:task, attrs)
   end
 
   describe "add_dependency/2" do
-    test "records the edge, readable from both ends", %{project: project} do
-      waiting = task(project)
-      prerequisite = task(project)
+    test "records the edge, readable from both ends" do
+      waiting = task()
+      prerequisite = task()
 
       assert {:ok, _edge} = Tasks.add_dependency(waiting, prerequisite.id)
 
@@ -29,32 +25,32 @@ defmodule RintoPMO.TasksDependenciesTest do
       assert id == waiting.id
     end
 
-    test "refuses the same edge twice", %{project: project} do
-      waiting = task(project)
-      prerequisite = task(project)
+    test "refuses the same edge twice" do
+      waiting = task()
+      prerequisite = task()
 
       assert {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
       assert {:error, changeset} = Tasks.add_dependency(waiting, prerequisite.id)
       assert errors_on(changeset) != %{}
     end
 
-    test "refuses an edge to a task that is not there", %{project: project} do
+    test "refuses an edge to a task that is not there" do
       assert {:error, :task_not_found, _details} =
-               Tasks.add_dependency(task(project), UUIDv7.generate())
+               Tasks.add_dependency(task(), UUIDv7.generate())
     end
   end
 
   describe "cycles" do
-    test "a task cannot depend on itself", %{project: project} do
-      one = task(project)
+    test "a task cannot depend on itself" do
+      one = task()
 
       assert {:error, :dependency_cycle, _} = Tasks.add_dependency(one, one.id)
     end
 
-    test "the refusal names the loop it would have closed", %{project: project} do
-      a = task(project)
-      b = task(project)
-      c = task(project)
+    test "the refusal names the loop it would have closed" do
+      a = task()
+      b = task()
+      c = task()
 
       assert {:ok, _} = Tasks.add_dependency(b, a.id)
       assert {:ok, _} = Tasks.add_dependency(c, b.id)
@@ -65,11 +61,11 @@ defmodule RintoPMO.TasksDependenciesTest do
       assert Enum.sort(cycle) == Enum.sort([a.id, b.id, c.id])
     end
 
-    test "a diamond is not a cycle", %{project: project} do
-      top = task(project)
-      left = task(project)
-      right = task(project)
-      bottom = task(project)
+    test "a diamond is not a cycle" do
+      top = task()
+      left = task()
+      right = task()
+      bottom = task()
 
       assert {:ok, _} = Tasks.add_dependency(left, top.id)
       assert {:ok, _} = Tasks.add_dependency(right, top.id)
@@ -79,9 +75,9 @@ defmodule RintoPMO.TasksDependenciesTest do
   end
 
   describe "the scheduling gate" do
-    test "refuses an edge when the waiting task is already scheduled first", %{project: project} do
-      waiting = task(project, planned_start_on: @monday)
-      prerequisite = task(project, planned_start_on: @next_monday)
+    test "refuses an edge when the waiting task is already scheduled first" do
+      waiting = task(planned_start_on: @monday)
+      prerequisite = task(planned_start_on: @next_monday)
 
       assert {:error, :dependency_out_of_order, details} =
                Tasks.add_dependency(waiting, prerequisite.id)
@@ -90,62 +86,58 @@ defmodule RintoPMO.TasksDependenciesTest do
       assert details.depends_on_planned_start_on == @next_monday
     end
 
-    test "refuses an edge when the prerequisite is in the backlog", %{project: project} do
-      waiting = task(project, planned_start_on: @monday)
-      prerequisite = task(project, planned_start_on: nil)
+    test "refuses an edge when the prerequisite is in the backlog" do
+      waiting = task(planned_start_on: @monday)
+      prerequisite = task(planned_start_on: nil)
 
       assert {:error, :dependency_out_of_order, _} =
                Tasks.add_dependency(waiting, prerequisite.id)
     end
 
-    test "allows the same day: the week's own order puts the prerequisite first", %{
-      project: project
-    } do
-      waiting = task(project, planned_start_on: @monday)
-      prerequisite = task(project, planned_start_on: @monday)
+    test "allows the same day: the week's own order puts the prerequisite first" do
+      waiting = task(planned_start_on: @monday)
+      prerequisite = task(planned_start_on: @monday)
 
       assert {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
     end
 
-    test "allows anything when the waiting task is in the backlog", %{project: project} do
-      waiting = task(project, planned_start_on: nil)
-      prerequisite = task(project, planned_start_on: @next_monday)
+    test "allows anything when the waiting task is in the backlog" do
+      waiting = task(planned_start_on: nil)
+      prerequisite = task(planned_start_on: @next_monday)
 
       assert {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
     end
 
-    test "refuses moving the waiting task ahead of its prerequisite", %{project: project} do
-      prerequisite = task(project, planned_start_on: @next_monday)
-      waiting = task(project, planned_start_on: @next_monday)
+    test "refuses moving the waiting task ahead of its prerequisite" do
+      prerequisite = task(planned_start_on: @next_monday)
+      waiting = task(planned_start_on: @next_monday)
       {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
 
       assert {:error, :dependency_out_of_order, _} =
                Tasks.update_task(waiting, %{"planned_start_on" => @monday})
     end
 
-    test "refuses moving the prerequisite past what waits on it", %{project: project} do
-      prerequisite = task(project, planned_start_on: @monday)
-      waiting = task(project, planned_start_on: @monday)
+    test "refuses moving the prerequisite past what waits on it" do
+      prerequisite = task(planned_start_on: @monday)
+      waiting = task(planned_start_on: @monday)
       {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
 
       assert {:error, :dependency_out_of_order, _} =
                Tasks.update_task(prerequisite, %{"planned_start_on" => @next_monday})
     end
 
-    test "refuses pushing the prerequisite back to the backlog", %{project: project} do
-      prerequisite = task(project, planned_start_on: @monday)
-      waiting = task(project, planned_start_on: @monday)
+    test "refuses pushing the prerequisite back to the backlog" do
+      prerequisite = task(planned_start_on: @monday)
+      waiting = task(planned_start_on: @monday)
       {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
 
       assert {:error, :dependency_out_of_order, _} =
                Tasks.update_task(prerequisite, %{"planned_start_on" => nil})
     end
 
-    test "an edit that does not touch the day is never refused for a conflict", %{
-      project: project
-    } do
-      prerequisite = task(project, planned_start_on: @monday)
-      waiting = task(project, planned_start_on: @monday)
+    test "an edit that does not touch the day is never refused for a conflict" do
+      prerequisite = task(planned_start_on: @monday)
+      waiting = task(planned_start_on: @monday)
       {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
 
       assert {:ok, %Task{title: "Renamed"}} =
@@ -155,26 +147,26 @@ defmodule RintoPMO.TasksDependenciesTest do
 
   describe "a dependency constrains only while it is live" do
     for status <- [:done, :cancelled] do
-      test "a #{status} prerequisite holds nothing up", %{project: project} do
-        prerequisite = task(project, planned_start_on: @next_monday, status: unquote(status))
-        waiting = task(project, planned_start_on: @monday)
+      test "a #{status} prerequisite holds nothing up" do
+        prerequisite = task(planned_start_on: @next_monday, status: unquote(status))
+        waiting = task(planned_start_on: @monday)
 
         assert {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
       end
     end
 
-    test "and neither does one that was never scheduled", %{project: project} do
-      prerequisite = task(project, planned_start_on: nil, status: :done)
-      waiting = task(project, planned_start_on: @monday)
+    test "and neither does one that was never scheduled" do
+      prerequisite = task(planned_start_on: nil, status: :done)
+      waiting = task(planned_start_on: @monday)
 
       assert {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
     end
   end
 
   describe "remove_dependency/2" do
-    test "removes the edge, and absent is the same as removed", %{project: project} do
-      waiting = task(project)
-      prerequisite = task(project)
+    test "removes the edge, and absent is the same as removed" do
+      waiting = task()
+      prerequisite = task()
       {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
 
       assert :ok = Tasks.remove_dependency(waiting, prerequisite.id)
@@ -182,9 +174,9 @@ defmodule RintoPMO.TasksDependenciesTest do
       assert :ok = Tasks.remove_dependency(waiting, prerequisite.id)
     end
 
-    test "deleting a task takes its edges with it", %{project: project} do
-      waiting = task(project)
-      prerequisite = task(project)
+    test "deleting a task takes its edges with it" do
+      waiting = task()
+      prerequisite = task()
       {:ok, _} = Tasks.add_dependency(waiting, prerequisite.id)
 
       assert {:ok, _} = Tasks.delete_task(prerequisite)

@@ -273,7 +273,6 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
 
     assert {:ok, draft} =
              Documents.create_document(%{
-               project_id: c.formal.project_id,
                actor_id: c.owner.id,
                title: "Citations"
              })

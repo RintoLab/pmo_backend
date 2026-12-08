@@ -3,7 +3,6 @@ defmodule RintoPMO.Requirements.Scheduling.Reservations do
   import Ecto.Query
 
   alias RintoPMO.Calendar
-  alias RintoPMO.Projects.Project
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Requirements.Scheduling.{Allocation, Placement}
@@ -11,8 +10,7 @@ defmodule RintoPMO.Requirements.Scheduling.Reservations do
   @search_days 52 * 7
   @last_day ~D[9999-12-31]
 
-  # Project locks protect eligibility, but capacity is shared across projects.
-  # All schedule writes take the project lock first, then this transaction lock.
+  # Schedule writers take the tree lock before this capacity lock.
   def lock do
     true = Repo.in_transaction?()
     Repo.query!("SELECT pg_advisory_xact_lock(131, 1)")
@@ -36,10 +34,6 @@ defmodule RintoPMO.Requirements.Scheduling.Reservations do
 
   defp window(from, to) do
     from a in Allocation,
-      join: r in Requirement,
-      on: r.id == a.requirement_id,
-      join: p in Project,
-      on: p.id == r.project_id and p.status == :active,
       where: a.day >= ^from and a.day <= ^to
   end
 

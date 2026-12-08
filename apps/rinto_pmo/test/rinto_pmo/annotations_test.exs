@@ -7,8 +7,6 @@ defmodule RintoPMO.AnnotationsTest do
   alias RintoPMO.ActorsMock
   alias RintoPMO.Annotations
   alias RintoPMO.Annotations.Annotation
-  alias RintoPMO.Projects
-  alias RintoPMO.ProjectsMock
 
   describe "annotations" do
     test "creates an annotation with optional anchor snapshots" do
@@ -379,8 +377,6 @@ defmodule RintoPMO.AnnotationsTest do
     setup do
       stub_with(ActorsMock, Actors)
       # Building a document to anchor onto files it in the default project.
-      stub_with(ProjectsMock, Projects)
-      insert(:default_project)
       :ok
     end
 

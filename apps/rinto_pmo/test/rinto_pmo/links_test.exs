@@ -27,7 +27,6 @@ defmodule RintoPMO.LinksTest do
                Documents.create_document(%{
                  title: "Decision",
                  actor_id: actor.id,
-                 project_id: insert(:project).id,
                  markdown: "背景见 [调查草稿本](#{uri("draft_book", workset.id)})"
                })
 
@@ -45,7 +44,6 @@ defmodule RintoPMO.LinksTest do
         Documents.create_document(%{
           title: "上线流程",
           actor_id: actor.id,
-          project_id: insert(:project).id,
           markdown: "## 一\n\n先做 [接入](#{uri("task", task.id)})"
         })
 
@@ -68,7 +66,6 @@ defmodule RintoPMO.LinksTest do
         Documents.create_document(%{
           title: "甲",
           actor_id: actor.id,
-          project_id: insert(:project).id,
           markdown: "见 [x](#{uri("task", task.id)})"
         })
 
@@ -83,7 +80,6 @@ defmodule RintoPMO.LinksTest do
         Documents.create_document(%{
           title: "甲",
           actor_id: actor.id,
-          project_id: insert(:project).id,
           markdown: "见 [x](#{uri("task", task.id)})"
         })
 
@@ -110,7 +106,6 @@ defmodule RintoPMO.LinksTest do
         Documents.create_document(%{
           title: "甲",
           actor_id: actor.id,
-          project_id: insert(:project).id,
           markdown: "见 [x](#{uri("task", first.id)})"
         })
 
@@ -141,7 +136,6 @@ defmodule RintoPMO.LinksTest do
         Documents.create_document(%{
           title: "甲",
           actor_id: actor.id,
-          project_id: insert(:project).id,
           markdown: "见 [x](#{uri("task", task.id)})"
         })
 
@@ -232,11 +226,10 @@ defmodule RintoPMO.LinksTest do
 
   describe "tasks" do
     test "a description's references are indexed, updated, and purged" do
-      project = insert(:project)
       target = insert(:task)
 
       {:ok, task} =
-        create_task(project, %{
+        create_task(%{
           title: "甲",
           description: "依赖 [那个](#{uri("task", target.id)})"
         })
@@ -262,11 +255,10 @@ defmodule RintoPMO.LinksTest do
     # The reason there are no foreign keys: a dangling link that can be reported
     # as broken is the feature.
     test "deleting the target leaves the link standing" do
-      project = insert(:project)
       target = insert(:task)
 
       {:ok, _task} =
-        create_task(project, %{
+        create_task(%{
           title: "甲",
           description: "依赖 [那个](#{uri("task", target.id)})"
         })
@@ -279,11 +271,10 @@ defmodule RintoPMO.LinksTest do
     end
 
     test "one target cited twice is two rows, ordered" do
-      project = insert(:project)
       target = insert(:task)
 
       {:ok, _task} =
-        create_task(project, %{
+        create_task(%{
           title: "甲",
           description: "[头一次](#{uri("task", target.id)}) 和 [第二次](#{uri("task", target.id)})"
         })
@@ -295,10 +286,8 @@ defmodule RintoPMO.LinksTest do
     end
 
     test "an unknown type is not indexed, though the body keeps it" do
-      project = insert(:project)
-
       {:ok, task} =
-        create_task(project, %{
+        create_task(%{
           title: "甲",
           description: "见 [情报](rinto://intel/whatever)"
         })
@@ -308,11 +297,10 @@ defmodule RintoPMO.LinksTest do
     end
 
     test "a reference inside a code block is content, not a link" do
-      project = insert(:project)
       target = insert(:task)
 
       {:ok, _task} =
-        create_task(project, %{
+        create_task(%{
           title: "甲",
           description: "```\n[x](#{uri("task", target.id)})\n```"
         })
@@ -322,28 +310,18 @@ defmodule RintoPMO.LinksTest do
   end
 
   describe "how a target is keyed" do
-    test "a project target is keyed by slug rather than id" do
-      project = insert(:project, slug: "infra")
+    test "an old project URI is not indexed" do
+      assert {:ok, _} =
+               create_task(%{title: "Work", description: "[Legacy](rinto://project/infra)"})
 
-      {:ok, _task} =
-        create_task(insert(:project), %{
-          title: "甲",
-          description: "见 [基础设施](rinto://project/infra)"
-        })
-
-      assert [link] = links("task")
-      assert link.target_type == "project"
-      assert link.target_slug == "infra"
-      assert link.target_id == nil
-      assert project.slug == "infra"
+      refute Repo.exists?(Link)
     end
   end
 
-  defp create_task(project, attrs) do
+  defp create_task(attrs) do
     Tasks.create_task(
-      project,
       attrs
-      |> Map.put_new(:requirement_id, task_requirement(project).id)
+      |> Map.put_new(:requirement_id, task_requirement().id)
     )
   end
 end

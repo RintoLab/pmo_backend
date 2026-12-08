@@ -26,13 +26,11 @@ defmodule RintoPMOWeb.MCP.SearchToolsTest do
 
   describe "search" do
     test "searches one kind with the REST scope parser and returns addressable results" do
-      project_id = UUIDv7.generate()
       requirement_id = UUIDv7.generate()
       found = result(%{document_id: UUIDv7.generate(), document_title: "上线流程"})
 
       expect(SearchMock, :search, fn "部署", opts ->
         assert opts[:type] == "block"
-        assert opts[:project_id] == project_id
         assert opts[:kind] == :spec
         assert opts[:requirement_id] == requirement_id
         assert opts[:limit] == 5
@@ -45,7 +43,6 @@ defmodule RintoPMOWeb.MCP.SearchToolsTest do
                call(@server, "search", %{
                  "q" => "部署",
                  "type" => "block",
-                 "project_id" => project_id,
                  "kind" => "spec",
                  "requirement_id" => requirement_id,
                  "limit" => 5,

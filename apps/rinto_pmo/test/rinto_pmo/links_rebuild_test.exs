@@ -16,7 +16,7 @@ defmodule RintoPMO.LinksRebuildTest do
     |> Repo.all()
     |> Enum.map(
       &{&1.source_type, &1.source_id, &1.source_document_id, &1.target_type, &1.target_id,
-       &1.target_slug, &1.label, &1.position}
+       &1.label, &1.position}
     )
     |> Enum.sort()
   end
@@ -26,14 +26,12 @@ defmodule RintoPMO.LinksRebuildTest do
   # rather than against a second copy of rebuild's own logic.
   defp populate do
     actor = insert(:actor)
-    project = insert(:project, slug: "infra")
     target = insert(:task)
 
     {:ok, document} =
       Documents.create_document(%{
         title: "上线流程",
         actor_id: actor.id,
-        project_id: project.id,
         markdown: """
         ## 一
 
@@ -41,7 +39,7 @@ defmodule RintoPMO.LinksRebuildTest do
 
         ## 二
 
-        归 [基础设施](#{uri("project", "infra")}) 管，另见 [同一件事](#{uri("task", target.id)})
+        另见 [同一件事](#{uri("task", target.id)})
         """
       })
 
@@ -58,7 +56,7 @@ defmodule RintoPMO.LinksRebuildTest do
       })
 
     {:ok, _task} =
-      create_task(project, %{
+      create_task(%{
         title: "甲",
         description: "依赖 [那个](#{uri("task", target.id)})"
       })
@@ -134,7 +132,6 @@ defmodule RintoPMO.LinksRebuildTest do
       Documents.create_document(%{
         title: "甲",
         actor_id: actor.id,
-        project_id: insert(:project).id,
         markdown: "见 [x](#{uri("task", first.id)})"
       })
 
@@ -176,11 +173,10 @@ defmodule RintoPMO.LinksRebuildTest do
     assert fingerprint() == []
   end
 
-  defp create_task(project, attrs) do
+  defp create_task(attrs) do
     Tasks.create_task(
-      project,
       attrs
-      |> Map.put_new(:requirement_id, task_requirement(project).id)
+      |> Map.put_new(:requirement_id, task_requirement().id)
     )
   end
 end

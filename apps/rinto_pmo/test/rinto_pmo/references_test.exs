@@ -11,7 +11,6 @@ defmodule RintoPMO.ReferencesTest do
   describe "parse/1 and to_uri/1" do
     test "round-trips every addressable type" do
       uris = [
-        "rinto://project/infra",
         "rinto://document/#{@id}",
         "rinto://block/#{@id}",
         "rinto://annotation/#{@id}",
@@ -29,14 +28,11 @@ defmodule RintoPMO.ReferencesTest do
       end
     end
 
-    test "project is keyed by slug and everything else by id" do
-      assert {:ok, project} = References.parse("rinto://project/infra")
-      assert References.slug(project) == "infra"
-      assert References.id(project) == nil
-
-      assert {:ok, task} = References.parse("rinto://task/#{@id}")
-      assert References.id(task) == @id
-      assert References.slug(task) == nil
+    test "the retired type parses as an unknown, unresolvable link" do
+      assert {:ok, old} = References.parse("rinto://project/infra")
+      refute References.linkable?(old)
+      refute References.searchable?(old)
+      assert References.id(old) == nil
     end
 
     test "rejects anything that is not a rinto URI" do
@@ -68,7 +64,6 @@ defmodule RintoPMO.ReferencesTest do
       assert References.parse("rinto://task/not-a-uuid") == :error
       assert References.parse("rinto://requirement/not-a-uuid") == :error
       assert References.parse("rinto://draft_book/not-a-uuid") == :error
-      assert References.parse("rinto://project/not a slug") == :error
     end
   end
 
@@ -90,7 +85,6 @@ defmodule RintoPMO.ReferencesTest do
       refute References.expandable?(reference)
       refute References.searchable?(reference)
       assert References.id(reference) == nil
-      assert References.slug(reference) == nil
     end
 
     test "still refuses a malformed type" do
@@ -133,12 +127,12 @@ defmodule RintoPMO.ReferencesTest do
   describe "extract/1" do
     test "finds references in document order and numbers them from zero" do
       markdown = """
-      见 [甲](rinto://task/#{@id}) 与 [乙](rinto://project/infra)。
+      见 [甲](rinto://task/#{@id}) 与 [乙](rinto://document/#{@id})。
       """
 
       assert {:ok, [first, second]} = References.extract(markdown)
       assert %{label: "甲", position: 0, reference: %Reference{type: "task"}} = first
-      assert %{label: "乙", position: 1, reference: %Reference{type: "project"}} = second
+      assert %{label: "乙", position: 1, reference: %Reference{type: "document"}} = second
     end
 
     test "does not find one inside a fenced code block" do
@@ -161,7 +155,7 @@ defmodule RintoPMO.ReferencesTest do
       markdown = """
       > [甲](rinto://task/#{@id})
 
-      - [乙](rinto://project/infra)
+      - [乙](rinto://document/#{@id})
       """
 
       assert {:ok, [%{label: "甲"}, %{label: "乙"}]} = References.extract(markdown)

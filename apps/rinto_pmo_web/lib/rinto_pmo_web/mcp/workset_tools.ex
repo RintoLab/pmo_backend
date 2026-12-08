@@ -52,7 +52,7 @@ defmodule RintoPMOWeb.MCP.WorksetTools do
       tool(
         "workset_create",
         &__MODULE__.workset_create/2,
-        "Create a draft book (workset) of temporary documents around a purpose, such as planning, design, investigation or review. Starts open by default; no project or agent is required.",
+        "Create a draft book (workset) of temporary documents around a purpose, such as planning, design, investigation or review. Starts open by default; no agent is required.",
         %{
           "title" => Schema.string("Workset title"),
           "status" => Schema.enum("Completion status; defaults to open", ["open", "completed"]),

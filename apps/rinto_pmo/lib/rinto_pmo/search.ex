@@ -54,7 +54,6 @@ defmodule RintoPMO.Search do
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
-  alias RintoPMO.Projects.Project
   alias RintoPMO.References
   alias RintoPMO.References.Reference
   alias RintoPMO.Tasks.Task
@@ -80,7 +79,6 @@ defmodule RintoPMO.Search do
 
   @type option ::
           {:type, String.t()}
-          | {:project_id, UUIDv7.t() | nil}
           | {:include_archived, boolean()}
           | {:limit, pos_integer()}
           | {:recall_limit, pos_integer()}
@@ -104,7 +102,7 @@ defmodule RintoPMO.Search do
   @doc """
   Searches one kind of thing, best first.
 
-  Options: `:type` (**required**), `:project_id`, `:include_archived`, `:limit`,
+  Options: `:type` (**required**), `:include_archived`, `:limit`,
   `:recall_limit`.
 
   **`:limit` and `:recall_limit` are different questions.** `:limit` is how many
@@ -311,32 +309,6 @@ defmodule RintoPMO.Search do
     |> Enum.map(&candidate(&1, "task"))
   end
 
-  defp candidates("project", vector, opts) do
-    Project
-    |> nearest(vector, opts, :none)
-    |> then(fn query ->
-      if Keyword.get(opts, :include_archived, false) do
-        query
-      else
-        where(query, [row], row.status != :archived)
-      end
-    end)
-    |> select([row], %{
-      key: row.slug,
-      text: fragment("btrim(? || E'\\n\\n' || coalesce(?, ''))", row.name, row.description),
-      title: row.name,
-      distance: fragment("? <=> ?", row.embedding, ^vector),
-      archived: fragment("? = 'archived'", row.status)
-    })
-    |> Repo.all()
-    |> Enum.map(&candidate(&1, "project"))
-  end
-
-  # Only the current snapshot of a block is searchable, which is what the join
-  # to the latest revision says. Superseded rows carry no vector anyway -- they
-  # are cleared as the next revision lands -- but saying so in the query keeps
-  # this correct rather than merely true today.
-  #
   # Scope and the archived flag come from the document by a join rather than
   # from copies: a copy is a second place the same fact lives, and every one of
   # them has to be rewritten when the original changes.
@@ -350,7 +322,7 @@ defmodule RintoPMO.Search do
       as: :document,
       on: document.id == revision.document_id
     )
-    |> scoped(opts, :document)
+    |> Scope.apply(opts)
     |> archived(opts)
     |> order_by([row], asc: fragment("? <=> ?", row.embedding, ^vector))
     |> limit(^recall_limit(opts))
@@ -375,12 +347,12 @@ defmodule RintoPMO.Search do
 
   defp annotation_candidates(vector, opts) do
     Annotation
-    |> nearest(vector, opts, :none)
+    |> nearest(vector, opts)
     |> join(:inner, [row], document in Document,
       as: :document,
       on: document.id == row.document_id
     )
-    |> scoped(opts, :document)
+    |> Scope.apply(opts)
     |> archived(opts)
     |> select([row, document], %{
       key: row.id,
@@ -397,13 +369,13 @@ defmodule RintoPMO.Search do
   # thread it belongs to, which is what its `annotation_id` becomes here.
   defp reply_candidates(vector, opts) do
     AnnotationReply
-    |> nearest(vector, opts, :none)
+    |> nearest(vector, opts)
     |> join(:inner, [row], annotation in Annotation, on: annotation.id == row.annotation_id)
     |> join(:inner, [_row, annotation], document in Document,
       as: :document,
       on: document.id == annotation.document_id
     )
-    |> scoped(opts, :document)
+    |> Scope.apply(opts)
     |> archived(opts)
     |> select([row, annotation, document], %{
       key: annotation.id,
@@ -442,10 +414,9 @@ defmodule RintoPMO.Search do
 
   # A row with no vector cannot be compared to anything, so it is not a
   # candidate rather than an infinitely distant one.
-  defp nearest(schema, vector, opts, on \\ :row) do
+  defp nearest(schema, vector, opts) do
     schema
     |> where([row], not is_nil(row.embedding))
-    |> scoped(opts, on)
     |> order_by([row], asc: fragment("? <=> ?", row.embedding, ^vector))
     |> limit(^recall_limit(opts))
   end
@@ -458,19 +429,6 @@ defmodule RintoPMO.Search do
       query
     else
       where(query, [document: document], is_nil(document.archived_at))
-    end
-  end
-
-  # Scope narrows before distance does, which is the filter that matters first:
-  # finding the right thing is usually a matter of looking in the right place.
-  defp scoped(query, opts, on) do
-    query = if on == :document, do: Scope.apply(query, opts), else: query
-
-    case {Keyword.get(opts, :project_id), on} do
-      {nil, _on} -> query
-      {_project_id, :none} -> query
-      {project_id, :row} -> where(query, [row], row.project_id == ^project_id)
-      {project_id, :document} -> where(query, [document: d], d.project_id == ^project_id)
     end
   end
 

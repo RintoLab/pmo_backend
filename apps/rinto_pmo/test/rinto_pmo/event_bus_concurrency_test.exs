@@ -18,7 +18,17 @@ defmodule RintoPMO.EventBusConcurrencyTest do
 
   test "separate database transactions racing on one key enqueue exactly once" do
     key = Ecto.UUID.generate()
-    query = from r in Receipt, where: r.source == "pmo" and r.event_id == ^key
+    query = from r in Receipt, where: r.source == "external/test-adapter" and r.event_id == ^key
+
+    envelope = %{
+      "source" => "test-adapter",
+      "type" => "conversation.stage_completed",
+      "event_id" => key,
+      "payload" => %{
+        "agent_id" => "agent-1",
+        "context" => %{"type" => "issue", "id" => "issue-1"}
+      }
+    }
 
     on_exit(fn ->
       Sandbox.unboxed_run(Repo, fn ->
@@ -31,7 +41,7 @@ defmodule RintoPMO.EventBusConcurrencyTest do
     replies =
       1..10
       |> Task.async_stream(
-        fn _ -> Sandbox.unboxed_run(Repo, fn -> EventBus.project_created(key) end) end,
+        fn _ -> Sandbox.unboxed_run(Repo, fn -> EventBus.submit_declared(envelope) end) end,
         max_concurrency: 10
       )
       |> Enum.map(fn {:ok, {:ok, ack}} -> ack end)

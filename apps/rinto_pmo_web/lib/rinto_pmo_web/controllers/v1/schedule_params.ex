@@ -1,6 +1,6 @@
 defmodule RintoPMOWeb.V1.ScheduleParams do
   @moduledoc """
-  Reads the date window and project scope shared by the schedule, history and
+  Reads the date window shared by the schedule, history and
   calibration endpoints.
 
   The three differ in their defaults and in how long a window they accept, so
@@ -41,20 +41,6 @@ defmodule RintoPMOWeb.V1.ScheduleParams do
         case Date.from_iso8601(value) do
           {:ok, date} -> {:ok, date}
           {:error, _reason} -> {:error, :bad_request, %{name => ["must be an ISO 8601 date"]}}
-        end
-    end
-  end
-
-  @spec project(map()) :: {:ok, UUIDv7.t() | nil} | {:error, :bad_request, map()}
-  def project(params) do
-    case Map.get(params, "project_id") do
-      nil ->
-        {:ok, nil}
-
-      value ->
-        case UUIDv7.cast(value) do
-          {:ok, id} -> {:ok, id}
-          :error -> {:error, :bad_request, %{"project_id" => ["is invalid"]}}
         end
     end
   end

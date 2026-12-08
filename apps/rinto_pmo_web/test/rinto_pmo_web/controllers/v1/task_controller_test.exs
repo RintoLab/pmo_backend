@@ -1,18 +1,16 @@
 defmodule RintoPMOWeb.V1.TaskControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.ProjectsMock
   alias RintoPMO.TasksMock
 
   describe "index" do
-    test "lists a project's tasks", %{conn: conn} do
-      project = expect_project()
-      task = insert(:task, project: project)
+    test "lists tasks", %{conn: conn} do
+      task = insert(:task)
       task_id = task.id
 
-      expect(TasksMock, :list_tasks, fn ^project, %{} -> [task] end)
+      expect(TasksMock, :list_tasks, fn %{} -> [task] end)
 
-      conn = get(conn, ~p"/api/v1/projects/#{project.slug}/tasks")
+      conn = get(conn, ~p"/api/v1/tasks")
 
       assert [
                %{
@@ -24,10 +22,9 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
     end
 
     test "parses every filter, with `none` meaning the unassigned pool", %{conn: conn} do
-      project = expect_project()
-      document = insert(:document, project: project)
+      document = insert(:document)
 
-      expect(TasksMock, :list_tasks, fn ^project, filter ->
+      expect(TasksMock, :list_tasks, fn filter ->
         assert filter == %{
                  status: :in_progress,
                  assignee_id: nil,
@@ -42,33 +39,27 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
       conn =
         get(
           conn,
-          ~p"/api/v1/projects/#{project.slug}/tasks?status=in_progress&assignee_id=none&document_id=#{document.id}&live=true&overdue=false"
+          ~p"/api/v1/tasks?status=in_progress&assignee_id=none&document_id=#{document.id}&live=true&overdue=false"
         )
 
       assert json_response(conn, 200)["data"] == []
     end
 
     test "rejects an unknown kind", %{conn: conn} do
-      project = expect_project()
-
-      conn = get(conn, ~p"/api/v1/projects/#{project.slug}/tasks?kind=nope")
+      conn = get(conn, ~p"/api/v1/tasks?kind=nope")
 
       assert %{"details" => %{"kind" => ["is no longer supported"]}} = json_response(conn, 400)
     end
 
     test "rejects an unknown status", %{conn: conn} do
-      project = expect_project()
-
-      conn = get(conn, ~p"/api/v1/projects/#{project.slug}/tasks?status=nope")
+      conn = get(conn, ~p"/api/v1/tasks?status=nope")
 
       assert %{"error" => "bad_request", "details" => %{"status" => ["is invalid"]}} =
                json_response(conn, 400)
     end
 
     test "rejects a malformed assignee_id", %{conn: conn} do
-      project = expect_project()
-
-      conn = get(conn, ~p"/api/v1/projects/#{project.slug}/tasks?assignee_id=nope")
+      conn = get(conn, ~p"/api/v1/tasks?assignee_id=nope")
 
       assert %{"details" => %{"assignee_id" => ["is invalid"]}} = json_response(conn, 400)
     end
@@ -81,7 +72,7 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
       waiting_id = second.id
       prerequisite_id = first.id
 
-      expect(TasksMock, :list_edges, fn nil ->
+      expect(TasksMock, :list_edges, fn ->
         [%{task_id: second.id, depends_on_id: first.id}]
       end)
 
@@ -90,24 +81,9 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
       assert [%{"task_id" => ^waiting_id, "depends_on_id" => ^prerequisite_id}] =
                json_response(conn, 200)["data"]
     end
-
-    test "passes the project through, and refuses one it cannot read", %{conn: conn} do
-      project = insert(:project)
-      project_id = project.id
-
-      expect(TasksMock, :list_edges, fn ^project_id -> [] end)
-
-      assert conn
-             |> get(~p"/api/v1/dependencies?project_id=#{project.id}")
-             |> json_response(200)
-             |> Map.fetch!("data") == []
-
-      assert %{"details" => %{"project_id" => ["is invalid"]}} =
-               conn |> get(~p"/api/v1/dependencies?project_id=nope") |> json_response(400)
-    end
   end
 
-  describe "index across every project" do
+  describe "index for the task pool" do
     test "asks the context for the whole pool, with no project at all", %{conn: conn} do
       task = insert(:task)
       task_id = task.id
@@ -146,15 +122,13 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
       assert json_response(conn, 200)["data"] == []
     end
 
-    test "the same filters work on one project", %{conn: conn} do
-      project = expect_project()
-
-      expect(TasksMock, :list_tasks, fn ^project, filter ->
+    test "filters scheduled tasks", %{conn: conn} do
+      expect(TasksMock, :list_tasks, fn filter ->
         assert filter == %{scheduled: true, sort: :plan}
         []
       end)
 
-      conn = get(conn, ~p"/api/v1/projects/#{project.slug}/tasks?scheduled=true&sort=plan")
+      conn = get(conn, ~p"/api/v1/tasks?scheduled=true&sort=plan")
 
       assert json_response(conn, 200)["data"] == []
     end
@@ -173,11 +147,8 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
 
   describe "create" do
     test "passes a three-point estimate through", %{conn: conn} do
-      project = expect_project()
-
       task =
         insert(:task,
-          project: project,
           estimate_optimistic: 120,
           estimate_likely: 240,
           estimate_pessimistic: 480
@@ -188,23 +159,21 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
         "estimate" => %{"optimistic" => 120, "likely" => 240, "pessimistic" => 480}
       }
 
-      expect(TasksMock, :create_task, fn ^project, ^params -> {:ok, task} end)
+      expect(TasksMock, :create_task, fn ^params -> {:ok, task} end)
 
-      conn = post(conn, ~p"/api/v1/projects/#{project.slug}/tasks", params)
+      conn = post(conn, ~p"/api/v1/tasks", params)
 
       assert %{"estimate" => %{"optimistic" => 120, "expected" => 260}} =
                json_response(conn, 201)["data"]
     end
 
     test "an invalid estimate is a 422 naming the field", %{conn: conn} do
-      project = expect_project()
-
-      expect(TasksMock, :create_task, fn ^project, _attrs ->
+      expect(TasksMock, :create_task, fn _attrs ->
         {:error, :invalid_estimate, %{field: "likely", reason: "must be ordered"}}
       end)
 
       conn =
-        post(conn, ~p"/api/v1/projects/#{project.slug}/tasks", %{
+        post(conn, ~p"/api/v1/tasks", %{
           "title" => "Backwards",
           "estimate" => %{"optimistic" => 480, "likely" => 240, "pessimistic" => 120}
         })
@@ -215,43 +184,39 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
              } = json_response(conn, 422)
     end
 
-    test "files a task under the project", %{conn: conn} do
-      project = expect_project()
-      task = insert(:task, project: project, title: "Wire the claim endpoint")
+    test "creates a task", %{conn: conn} do
+      task = insert(:task, title: "Wire the claim endpoint")
       params = %{"title" => "Wire the claim endpoint"}
 
-      expect(TasksMock, :create_task, fn ^project, ^params -> {:ok, task} end)
+      expect(TasksMock, :create_task, fn ^params -> {:ok, task} end)
 
-      conn = post(conn, ~p"/api/v1/projects/#{project.slug}/tasks", params)
+      conn = post(conn, ~p"/api/v1/tasks", params)
 
       assert %{"title" => "Wire the claim endpoint"} = json_response(conn, 201)["data"]
     end
 
     test "a cycle in the tree is a 409", %{conn: conn} do
-      project = expect_project()
       cycle = [UUIDv7.generate(), UUIDv7.generate()]
 
-      expect(TasksMock, :create_task, fn ^project, _attrs ->
+      expect(TasksMock, :create_task, fn _attrs ->
         {:error, :dependency_cycle, %{cycle: cycle}}
       end)
 
-      conn = post(conn, ~p"/api/v1/projects/#{project.slug}/tasks", %{"title" => "Loop"})
+      conn = post(conn, ~p"/api/v1/tasks", %{"title" => "Loop"})
 
       assert %{"error" => "dependency_cycle", "details" => %{"cycle" => ^cycle}} =
                json_response(conn, 409)
     end
 
     test "surfaces validation errors", %{conn: conn} do
-      project = expect_project()
-
-      expect(TasksMock, :create_task, fn ^project, _attrs ->
+      expect(TasksMock, :create_task, fn _attrs ->
         {:error,
          %RintoPMO.Tasks.Task{}
          |> Ecto.Changeset.change()
          |> Ecto.Changeset.add_error(:title, "can't be blank")}
       end)
 
-      conn = post(conn, ~p"/api/v1/projects/#{project.slug}/tasks", %{})
+      conn = post(conn, ~p"/api/v1/tasks", %{})
 
       assert %{"error" => "validation_error", "details" => %{"title" => ["can't be blank"]}} =
                json_response(conn, 422)
@@ -260,11 +225,10 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
 
   describe "stats" do
     test "returns the board's counts", %{conn: conn} do
-      project = expect_project()
       actor = insert(:actor)
       actor_id = actor.id
 
-      expect(TasksMock, :project_stats, fn ^project ->
+      expect(TasksMock, :stats, fn ->
         %{
           total: 3,
           unassigned: 1,
@@ -283,7 +247,7 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
         }
       end)
 
-      conn = get(conn, ~p"/api/v1/projects/#{project.slug}/tasks/stats")
+      conn = get(conn, ~p"/api/v1/tasks/stats")
 
       assert %{
                "total" => 3,
@@ -302,7 +266,7 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
   end
 
   describe "show and update" do
-    test "shows a task by id, without a project in the path", %{conn: conn} do
+    test "shows a task by id", %{conn: conn} do
       task = insert(:task)
       task_id = task.id
 
@@ -529,16 +493,5 @@ defmodule RintoPMOWeb.V1.TaskControllerTest do
     end)
 
     task
-  end
-
-  defp expect_project do
-    project = insert(:project)
-
-    expect(ProjectsMock, :get_active_project_by_slug!, fn slug ->
-      assert slug == project.slug
-      project
-    end)
-
-    project
   end
 end

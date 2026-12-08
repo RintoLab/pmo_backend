@@ -5,7 +5,6 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHumanTest do
   alias Mix.Tasks.Rinto.Actors.SetupHuman
   alias RintoPMO.Actors
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Projects
 
   setup do
     previous = Mix.shell()
@@ -37,28 +36,6 @@ defmodule Mix.Tasks.Rinto.Actors.SetupHumanTest do
     run([])
 
     assert output() =~ "RINTO_TOKEN"
-  end
-
-  # A document created without a project is filed here, so an installation
-  # without it cannot take the most ordinary write there is.
-  test "creates the default project" do
-    run([])
-
-    assert %{name: "Personal", slug: "personal"} = Projects.get_default_project()
-  end
-
-  test "leaves an existing default project alone" do
-    {:ok, existing} =
-      Projects.create_project(%{
-        name: "Renamed by hand",
-        slug: Projects.default_slug(),
-        description: "Mine"
-      })
-
-    run([])
-
-    assert %{id: id, name: "Renamed by hand"} = Projects.get_default_project()
-    assert id == existing.id
   end
 
   test "running it again changes nothing" do

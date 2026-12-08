@@ -96,9 +96,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {422, "A document appears more than once in this commit.", %{document_id: "doc-1"}},
     invalid_block_op:
       {422, "The block operation is invalid.", %{op_index: 0, reason: "duplicate block ID"}},
-    default_project_missing:
-      {422, "The default project does not exist. Run `mix rinto.actors.setup_human`.",
-       %{slug: "personal"}},
     invalid_markdown:
       {422, "The Markdown body could not be parsed.", %{markdown: ["is invalid"]}},
     duplicate_proposal:
@@ -155,7 +152,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
     requirement_version_conflict:
       {409, "Read the current requirement status sequence before retrying.", %{}},
-    requirement_read_only: {409, "Archived requirements and projects are read-only.", %{}},
+    requirement_read_only: {409, "Archived requirements are read-only.", %{}},
     requirement_open_descendants:
       {409, "Finish or cancel open descendants before completing the parent.", %{}},
     requirement_actor_forbidden: {403, "This operation requires a different kind of actor.", %{}},

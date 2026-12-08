@@ -6,11 +6,11 @@
 
 ## 找到正确工作
 
-已有任务 ID 就直接 `task_show`。否则用 `project_list`、`project_show` 确认项目，再用 `task_list` 找工作：
+已有任务 ID 就直接 `task_show`。否则用 `task_list` 找工作：
 
 - `assignee_id: "none"`、`live: true` 找未领取工作。
 - `mine: true`、`live: true` 恢复自己的工作，不与 assignee_id 同传。
-- 不传 project_slug 表示跨项目任务池；`sort: "plan"` 按排期板顺序。
+- `sort: "plan"` 按排期板顺序。
 - `scheduled: false` 是 backlog。用 `schedule` 看周计划，overflow 是本周放不下的工作，blocked 是等待未装入计划的前置，两者不能混淆。
 
 用户点名的任务不必先查计划；自主挑活时明确它是否在计划内。在 Multica 确认授权的源码位置。
@@ -21,9 +21,9 @@
 
 用 `document-get_content` 读取关联文档全文。`document-list_annotations` 传 `confirmed: false` 检查相关异议，用 `document-get_annotation` 读全部追评。批注不是已采纳规范，不能自行按批注改实现；依据冲突影响正确性时先向用户说明，不悄悄偏离正文。
 
-不知道文档名字时用 `search` 按一种类型语义查找；按项目或需求查全量用 `document-list`。列表默认无需求归属，查需求文档要传 requirement_id 或 "all"。搜索索引有延迟，新建内容优先用返回 ID。
+不知道文档名字时用 `search` 按一种类型语义查找；按需求查全量用 `document-list`。列表默认无需求归属，查需求文档要传 requirement_id 或 "all"。搜索索引有延迟，新建内容优先用返回 ID。
 
-遇到引用必须跟进：document 用 `document-get_content`，task 用 `task_show`，requirement 用 `requirement_show`，project 用 `project_show`。block 需要确认所属文档后读相应块，不把 block ID 当 document ID；没有通用 URI 解析或块读取工具时，不假装能直接解析任何链接。拿不到归属、附件或链接目标就报告缺失依据，请用户提供，不编造替代内容。
+遇到引用必须跟进：document 用 `document-get_content`，task 用 `task_show`，requirement 用 `requirement_show`。block 需要确认所属文档后读相应块，不把 block ID 当 document ID；没有通用 URI 解析或块读取工具时，不假装能直接解析任何链接。拿不到归属、附件或链接目标就报告缺失依据，请用户提供，不编造替代内容。
 
 ## 开始与完成
 

@@ -4,9 +4,7 @@ defmodule RintoPMO.Requirements.Tree do
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.Requirement
 
-  def load(project_ids) do
-    Repo.all(from requirement in Requirement, where: requirement.project_id in ^project_ids)
-  end
+  def load, do: Repo.all(Requirement)
 
   def descendants(requirements, ids, open_only? \\ false) do
     by_id = Map.new(requirements, &{&1.id, &1})

@@ -16,20 +16,10 @@ defmodule RintoPMO.References do
 
   One shape, no exceptions:
 
-      rinto://project/{slug}        rinto://task/{id}
       rinto://requirement/{id}      rinto://draft_book/{id}
-      rinto://document/{id}
+      rinto://document/{id}        rinto://task/{id}
       rinto://block/{id}            rinto://attachment/{id}
       rinto://annotation/{id}       rinto://proposal/{id}
-
-  **A project is the one type named by something other than its id, and that
-  costs it a rename.** A body carries its addresses as written, so a renamed
-  slug would leave every `rinto://project/old-slug` already in a document
-  pointing at nothing -- and `mix rinto.index.rebuild` could not repair it,
-  because it reads the same stale string back out of the bodies it rebuilds
-  from. So `RintoPMO.Projects.Project` refuses to change a slug after creation.
-  The legible address is bought with that refusal, and it only stays paid for
-  as long as the refusal is there.
 
   Direct attachment keys have a MIME-derived suffix; historical attachment
   keys remain bare UUIDs. Both still index by UUID.
@@ -66,11 +56,6 @@ defmodule RintoPMO.References do
   # The set grows, and growth should not invalidate text already written.
   @type_format ~r/^[a-z][a-z_]*$/
 
-  # A slug is what `RintoPMO.Projects` already accepts. Kept loose on purpose --
-  # this checks the shape of an address, not whether the thing exists, which is
-  # a separate pass with a database behind it.
-  @slug_format ~r/^[a-z0-9][a-z0-9\-_]*$/i
-
   @typedoc """
   A reference found in a body, with the link text that introduced it.
 
@@ -88,20 +73,19 @@ defmodule RintoPMO.References do
   @typedoc """
   What a type may do.
 
-    * `key` -- whether the URI's second segment is an id or a slug
+    * `key` -- the identifier kind for this type
     * `linkable` -- may be the target of a reference
     * `expandable` -- describes whether this kind carries usable content
     * `searchable` -- has a projection in the search index
   """
   @type capabilities :: %{
-          key: :id | :slug,
+          key: :id,
           linkable: boolean(),
           expandable: boolean(),
           searchable: boolean()
         }
 
   @types %{
-    "project" => %{key: :slug, linkable: true, expandable: true, searchable: true},
     "document" => %{key: :id, linkable: true, expandable: true, searchable: true},
     "block" => %{key: :id, linkable: true, expandable: true, searchable: true},
     "annotation" => %{key: :id, linkable: true, expandable: true, searchable: true},
@@ -137,8 +121,6 @@ defmodule RintoPMO.References do
 
   ## Examples
 
-      iex> RintoPMO.References.parse("rinto://project/infra")
-      {:ok, %RintoPMO.References.Reference{type: "project", key: "infra"}}
 
       iex> RintoPMO.References.parse("rinto://intel/anything")
       {:ok, %RintoPMO.References.Reference{type: "intel", key: "anything"}}
@@ -229,12 +211,6 @@ defmodule RintoPMO.References do
   def id(%Reference{type: "attachment", key: key}), do: AttachmentKey.id(key)
   def id(%Reference{type: type, key: key}), do: if(key_kind(type) == :id, do: key)
 
-  @doc """
-  The reference's key when its type is addressed by slug, otherwise `nil`.
-  """
-  @spec slug(Reference.t()) :: String.t() | nil
-  def slug(%Reference{type: type, key: key}), do: if(key_kind(type) == :slug, do: key)
-
   defp capability(type, name) do
     case Map.fetch(@types, type) do
       {:ok, capabilities} -> Map.fetch!(capabilities, name)
@@ -263,7 +239,6 @@ defmodule RintoPMO.References do
   defp valid_key?(type, key) do
     case key_kind(type) do
       :id -> match?({:ok, _uuid}, Ecto.UUID.cast(key))
-      :slug -> Regex.match?(@slug_format, key)
       nil -> key != ""
     end
   end

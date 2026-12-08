@@ -9,11 +9,10 @@ defmodule RintoPMO.TaskRequirementsTest do
 
   test "legacy task start and completion never infer a requirement status" do
     for status <- [:waiting_analysis, :waiting_execution] do
-      project = insert(:project)
-      parent = insert(:requirement, project: project, status: status)
-      requirement = insert(:requirement, project: project, parent: parent, status: status)
+      parent = insert(:requirement, status: status)
+      requirement = insert(:requirement, parent: parent, status: status)
       actor = insert(:actor)
-      task = insert(:task, project: project, requirement: requirement, assignee: actor)
+      task = insert(:task, requirement: requirement, assignee: actor)
 
       assert {:error, :task_not_yours} =
                normalize_error(Tasks.transition_task(task, :start, insert(:actor).id))
@@ -37,9 +36,8 @@ defmodule RintoPMO.TaskRequirementsTest do
           %{status: :cancelled, archived_at: DateTime.utc_now()},
           %{status: :completed, archived_at: DateTime.utc_now()}
         ] do
-      project = insert(:project)
-      requirement = insert(:requirement, Map.put(attrs, :project, project))
-      task = insert(:task, project: project, requirement: requirement, assignee: actor)
+      requirement = insert(:requirement, attrs)
+      task = insert(:task, requirement: requirement, assignee: actor)
       assert {:ok, %{status: :in_progress}} = Tasks.transition_task(task, :start, actor.id)
       assert Requirements.get_requirement!(requirement.id).status == requirement.status
     end
@@ -47,23 +45,21 @@ defmodule RintoPMO.TaskRequirementsTest do
 
   defp normalize_error({:error, code, _details}), do: {:error, code}
 
-  test "creation requires an open leaf requirement in the task's project" do
-    project = insert(:project)
-    parent = insert(:requirement, project: project)
-    insert(:requirement, project: project, parent: parent)
+  test "creation requires an open leaf requirement" do
+    parent = insert(:requirement)
+    insert(:requirement, parent: parent)
 
     invalid = [
       nil,
       UUIDv7.generate(),
-      insert(:requirement).id,
       parent.id,
-      insert(:requirement, project: project, status: :completed).id,
-      insert(:requirement, project: project, archived_at: DateTime.utc_now()).id
+      insert(:requirement, status: :completed).id,
+      insert(:requirement, archived_at: DateTime.utc_now()).id
     ]
 
     for id <- invalid do
       assert {:error, chset} =
-               Tasks.create_task(project, %{
+               Tasks.create_task(%{
                  title: "Work",
                  requirement_id: id
                })
@@ -71,10 +67,10 @@ defmodule RintoPMO.TaskRequirementsTest do
       assert errors_on(chset).requirement_id
     end
 
-    requirement = insert(:requirement, project: project, priority: 2, status: :waiting_execution)
+    requirement = insert(:requirement, priority: 2, status: :waiting_execution)
 
     assert {:ok, task} =
-             Tasks.create_task(project, %{
+             Tasks.create_task(%{
                title: "Work",
                requirement_id: requirement.id
              })
@@ -86,16 +82,15 @@ defmodule RintoPMO.TaskRequirementsTest do
   end
 
   test "priority changes affect existing tasks, filters, dependency reads and mutation responses" do
-    project = insert(:project)
-    requirement = insert(:requirement, project: project, priority: 4)
-    task = insert(:task, project: project, requirement: requirement)
-    other = insert(:task, project: project, requirement: requirement)
+    requirement = insert(:requirement, priority: 4)
+    task = insert(:task, requirement: requirement)
+    other = insert(:task, requirement: requirement)
     assert {:ok, _edge} = Tasks.add_dependency(other, task.id)
 
     assert {:ok, _requirement} = Requirements.update_requirement(requirement, %{priority: 1})
     assert Tasks.get_task!(task.id).priority == 1
-    assert length(Tasks.list_tasks(project, %{priority: 1})) == 2
-    assert Tasks.list_tasks(project, %{priority: 4}) == []
+    assert length(Tasks.list_tasks(%{priority: 1})) == 2
+    assert Tasks.list_tasks(%{priority: 4}) == []
     assert [%{priority: 1}] = Tasks.list_dependencies(other)
     assert [%{priority: 1}] = Tasks.list_dependents(task)
     assert {:ok, %{priority: 1}} = Tasks.update_task(task, %{title: "Updated using stale struct"})
@@ -109,12 +104,10 @@ defmodule RintoPMO.TaskRequirementsTest do
   end
 
   test "schedule repacks when requirement priority changes" do
-    project = insert(:project)
     week = Calendar.next_week(Calendar.current_week())
 
     first =
       insert(:task,
-        project: project,
         priority: 2,
         planned_start_on: week,
         estimate_optimistic: 60,
@@ -124,7 +117,6 @@ defmodule RintoPMO.TaskRequirementsTest do
 
     second =
       insert(:task,
-        project: project,
         priority: 4,
         planned_start_on: week,
         estimate_optimistic: 60,
@@ -141,11 +133,10 @@ defmodule RintoPMO.TaskRequirementsTest do
   end
 
   test "a legacy task does not block breaking a requirement down into results" do
-    project = insert(:project)
-    task = insert(:task, project: project)
+    task = insert(:task)
 
     assert {:ok, child} =
-             Requirements.create_requirement(project, %{
+             Requirements.create_requirement(%{
                title: "Child",
                parent_id: task.requirement_id
              })
@@ -155,12 +146,11 @@ defmodule RintoPMO.TaskRequirementsTest do
   end
 
   test "open requirements can change priority and edit their title" do
-    project = insert(:project)
-    assert {:ok, draft} = Requirements.create_requirement(project, %{title: "Default"})
+    assert {:ok, draft} = Requirements.create_requirement(%{title: "Default"})
     assert draft.priority == 3
 
     for status <- [:waiting_execution, :executing] do
-      requirement = insert(:requirement, project: project, status: status)
+      requirement = insert(:requirement, status: status)
       assert {:ok, updated} = Requirements.update_requirement(requirement, %{priority: 1})
       assert updated.priority == 1
       assert {:ok, changed} = Requirements.update_requirement(requirement, %{title: "Changed"})
