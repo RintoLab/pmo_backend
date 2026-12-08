@@ -3,7 +3,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
 
   alias RintoPMO.{Reviews, WorksetPrototypes}
   alias RintoPMOWeb.MCP.{Reply, Schema, Tool}
-  alias RintoPMOWeb.V1.ReviewFilter
+  alias RintoPMOWeb.V1.{ReviewFilter, WorksetJSON}
 
   def register(server),
     do: Tool.register(server, book_tools() ++ document_tools() ++ prototype_tools())
@@ -72,8 +72,11 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   end
 
   defp document_tools do
+    book = book_schema()
+    document_id = Schema.uuid("The document's ID within the draft book")
+
     fields =
-      Map.merge(book_schema(), %{
+      Map.merge(book, %{
         "title" => Schema.string("Document title"),
         "markdown" => Schema.string("Whole Markdown body; empty content is allowed")
       })
@@ -87,11 +90,19 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
         ~w(draft_book_id title)
       ),
       tool(
+        "show_document",
+        &show_document/2,
+        "Read the current title, Markdown and version of a document in a draft book.",
+        Map.put(book, "document_id", document_id),
+        ~w(draft_book_id document_id),
+        annotations: Tool.read_only()
+      ),
+      tool(
         "document_update",
         &document_update/2,
         "Update the title or replace the whole Markdown body, retaining history. Omitted fields are kept; empty Markdown clears the body. Only write against a known base version; on conflict, reconcile before retrying.",
         Map.merge(fields, %{
-          "document_id" => Schema.uuid("The document's ID within the draft book"),
+          "document_id" => document_id,
           "base_version" => Schema.integer("The known current document version", minimum: 1)
         }),
         ~w(draft_book_id document_id base_version)
@@ -161,6 +172,15 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
 
   defp document_create(%{"draft_book_id" => id} = args, _ctx),
     do: reply(fn -> Reviews.create_document(id, args) end, &document_summary/1)
+
+  defp show_document(%{"draft_book_id" => id, "document_id" => doc}, _ctx) do
+    Reply.run(fn ->
+      {book_id, document} =
+        id |> Reviews.get_document!(doc) |> WorksetJSON.document() |> Map.pop(:workset_id)
+
+      document |> Map.put(:draft_book_id, book_id) |> Reply.as_json()
+    end)
+  end
 
   defp document_update(%{"draft_book_id" => id, "document_id" => doc} = args, _ctx),
     do: reply(fn -> Reviews.update_document(id, doc, args) end, &document_summary/1)

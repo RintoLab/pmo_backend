@@ -82,6 +82,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-reply_annotation reference-resolve skill-create skill-list
                            skill-show skill-bind_label skill-unbind_label planning-calibration)
                    ])
+  @draft_book_show "draft_book-show_document"
+  @draft_book_show_grant "tool:#{@draft_book_show}"
   @draft_book_grants Enum.map(
                        ~w(list create update archive restore document_create document_update),
                        &{"draft_book-" <> &1, "tool:workset_" <> &1}
@@ -89,7 +91,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                        Enum.map(
                          ~w(draft_book-prototype_create draft_book-prototype_append_files),
                          &{&1, "tool:" <> &1}
-                       )
+                       ) ++ [{@draft_book_show, @draft_book_show_grant}]
   @draft_book_names Enum.map(@draft_book_grants, &elem(&1, 0))
   @requirement_grants Enum.map(
                         ~w(list create update transition set_estimate),
@@ -640,6 +642,76 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 401} = draft_call(base, revoked, "create", %{title: "Revoked"})
     assert %{status: 401} = draft_call(base, nil, "create", %{title: "Anonymous"})
     assert Repo.aggregate(Review, :count) == writes
+  end
+
+  test "draft book document reads require the exact grant and matching parent", %{base: base} do
+    {:ok, book} = Reviews.create_review(%{title: "Draft book"})
+    {:ok, other_book} = Reviews.create_review(%{title: "Other draft book"})
+
+    {:ok, document} =
+      Reviews.create_document(book.id, %{title: "Original", markdown: "# First draft"})
+
+    title = "Current title"
+    markdown = "# Current body"
+    book_id = book.id
+    document_id = document.id
+
+    assert {:ok, %{version: 2}} =
+             Reviews.update_document(book_id, document_id, %{
+               title: title,
+               markdown: markdown,
+               base_version: 1
+             })
+
+    agent = insert(:multica_agent)
+    {_id, reader} = seed_grant(agent, [@draft_book_show_grant])
+
+    assert %{
+             status: 200,
+             body: %{
+               "result" => %{
+                 "tools" => [
+                   %{
+                     "name" => @draft_book_show,
+                     "annotations" => %{"readOnlyHint" => true},
+                     "inputSchema" => %{"required" => ["draft_book_id", "document_id"]}
+                   }
+                 ]
+               }
+             }
+           } = mcp(base, reader, "tools/list")
+
+    args = %{draft_book_id: book_id, document_id: document_id}
+
+    assert %{
+             "id" => ^document_id,
+             "draft_book_id" => ^book_id,
+             "title" => ^title,
+             "markdown" => ^markdown,
+             "version" => 2
+           } = value(call(base, reader, @draft_book_show, args))
+
+    assert {:ok, _} = Reviews.set_archived(book_id, true)
+    assert %{"markdown" => ^markdown} = value(call(base, reader, @draft_book_show, args))
+
+    missing = call(base, reader, @draft_book_show, %{args | document_id: UUIDv7.generate()})
+    assert tool_error(missing) =~ "404 (not_found)"
+
+    wrong_book = call(base, reader, @draft_book_show, %{args | draft_book_id: other_book.id})
+    assert tool_error(wrong_book) == tool_error(missing)
+    refute Map.has_key?(wrong_book.body["result"], "structuredContent")
+
+    {_id, other} =
+      seed_grant(agent, [
+        "tool:workset_document_show",
+        "tool:workset_document_update",
+        resource_grant("draft_book")
+      ])
+
+    unavailable = rejection(call(base, other, "unregistered_tool"))
+    refute @draft_book_show in names(mcp(base, other, "tools/list"))
+    assert rejection(call(base, other, @draft_book_show, args)) == unavailable
+    assert %{status: 401} = call(base, nil, @draft_book_show, args)
   end
 
   test "draft book list filters archive and completion independently and returns only summaries",
