@@ -22,7 +22,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
     step(ctx.owner, r, :waiting_execution, 15)
 
     assert {:ok, %{expected: 33}} = Estimates.replace(r.id, group(15, 30, 60, 3))
-    assert Repo.aggregate(Receipt, :count) == 2
+    assert Repo.aggregate(Receipt, :count) == 3
 
     step(ctx.owner, r, :executing, 15)
     step(ctx.reviewer, r, :waiting_acceptance, 75, review())
@@ -37,7 +37,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
              complexity: 4
            } = estimate
 
-    assert Repo.aggregate(Receipt, :count) == 4
+    assert Repo.aggregate(Receipt, :count) == 5
 
     step(ctx.owner, r, :accepting, 1500)
     step(ctx.owner, r, :executing, 1520)
@@ -143,7 +143,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
     r = requirement(ctx, %{title: "Review gating"})
     assert [%{from_status: nil, sequence: 1, actor_id: owner_id}] = Lifecycle.entries(r.id)
     assert owner_id == ctx.owner.id
-    refute Repo.exists?(Receipt)
+    assert [%Receipt{type: "requirement.created"}] = Repo.all(Receipt)
     assert {:error, changeset} = Requirements.update_requirement(r, %{"status" => "executing"})
     assert errors_on(changeset).status
 
@@ -165,8 +165,12 @@ defmodule RintoPMO.RequirementLifecycleTest do
                {:error, :force_rollback}
              end)
 
-    assert Repo.aggregate(Receipt, :count) == 1
-    assert Repo.aggregate(Oban.Job, :count) == 1
+    assert Enum.sort(Repo.all(from r in Receipt, select: r.type)) == [
+             "requirement.created",
+             @type_name
+           ]
+
+    assert Repo.aggregate(Oban.Job, :count) == 2
     assert length(Lifecycle.entries(r.id)) == 2
 
     advance(ctx.owner, r, [:waiting_execution, :executing])
@@ -225,10 +229,12 @@ defmodule RintoPMO.RequirementLifecycleTest do
 
     assert {:ok, %{estimate: ^estimate}} = Tracking.summary(r.id)
     assert [%{sequence: 1}] = Lifecycle.entries(r.id)
-    refute Repo.exists?(Receipt)
 
     assert {:ok, %{expected: 0, complexity: 5}} =
              Estimates.replace(r.id, group(0, 0, 0, 1, 5))
+
+    assert Enum.sort(Repo.all(from r in Receipt, select: r.type)) ==
+             ["requirement.created", "requirement.updated"]
   end
 
   test "database rejects missing, orphaned and out-of-range stored complexity", ctx do

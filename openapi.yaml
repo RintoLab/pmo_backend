@@ -405,6 +405,8 @@ paths:
         either or both. `*.updated` covers metadata changes, and `*.created`
         is no longer a selectable Fact/Habit type. Revision-level and
         resource-level exploration types and Skill events remain unchanged.
+        The `pmo` requirement types `requirement.created`, `requirement.updated`,
+        `requirement.archived` and `requirement.status_changed` are webhook-only.
       responses:
         '200':
           description: Read predefined event keys and normalized sources
@@ -2652,6 +2654,7 @@ paths:
         Malformed parent IDs return 400; unknown parents return 404. Closed or
         archived parents and invalid metadata return 422. The system always
         starts at waiting_analysis; status and archived_at are not writable.
+        Commits a requirement.created webhook event with the new requirement.
       requestBody:
         required: true
         content:
@@ -2677,6 +2680,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "503": {$ref: "#/components/responses/RequirementEventUnavailable"}
   /requirements/label-candidates:
     get:
       tags: [Requirements]
@@ -3053,7 +3057,8 @@ paths:
       description: >-
         Updates only supplied metadata fields in an open, non-archived requirement.
         Parent assignment is immutable. Status writes on this endpoint return 422;
-        use POST /requirements/{id}/transitions instead.
+        use POST /requirements/{id}/transitions instead. An actual metadata change
+        commits a requirement.updated webhook event; a no-op does not.
       requestBody:
         required: true
         content:
@@ -3079,6 +3084,7 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+        "503": {$ref: "#/components/responses/RequirementEventUnavailable"}
     delete:
       tags: [Requirements]
       operationId: archiveRequirement
@@ -3087,7 +3093,8 @@ paths:
         Idempotent soft archive. Does not change business status or delete
         content. Direct GET remains available. Open requirements must first complete or cancel.
         Returns 422 with a children error while any direct child is unarchived;
-        descendants are never implicitly archived or detached.
+        descendants are never implicitly archived or detached. Only the first
+        successful archive commits a requirement.archived webhook event.
       responses:
         "422":
           $ref: "#/components/responses/ValidationError"
@@ -3097,6 +3104,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503": {$ref: "#/components/responses/RequirementEventUnavailable"}
   /documents/library:
     get:
       tags: [Documents]
@@ -6154,6 +6162,11 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/APIError"
+    RequirementEventUnavailable:
+      description: The change could not be recorded (`admission_unavailable`); no requirement change was committed.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/APIError"}
     ValidationError:
       description: >
         Request validation failed.
@@ -6446,7 +6459,7 @@ components:
     BusEventType:
       oneOf:
         - {$ref: '#/components/schemas/BusGiteaEventType'}
-        - {type: string, enum: [conversation.stage_completed, document.created, document.published, requirement.status_changed, fact.resource_exploration_requested, habit.resource_exploration_requested]}
+        - {type: string, enum: [conversation.stage_completed, document.created, document.published, requirement.status_changed, requirement.created, requirement.updated, requirement.archived, fact.resource_exploration_requested, habit.resource_exploration_requested]}
     BusInboundWebhook:
       type: object
       required: [id, name, path, url, supported_events]
@@ -8054,6 +8067,27 @@ components:
           $ref: "#/components/schemas/RequirementAggregateEstimate"
         effective_minutes: {type: number, minimum: 0}
       additionalProperties: false
+    RequirementChangeWebhook:
+      type: object
+      required: [source, type, event_id, payload]
+      additionalProperties: false
+      properties:
+        source: {type: string, enum: [pmo]}
+        type: {type: string, enum: [requirement.created, requirement.updated, requirement.archived]}
+        event_id: {type: string, format: uuid}
+        payload:
+          type: object
+          required: [requirement_id, parent_id]
+          additionalProperties: false
+          properties:
+            requirement_id: {type: string, format: uuid}
+            parent_id: {type: string, format: uuid, nullable: true}
+            changed_fields:
+              type: array
+              description: Sorted names of persisted metadata changes. Required for requirement.updated and absent otherwise.
+              minItems: 1
+              uniqueItems: true
+              items: {type: string, enum: [description, priority, title]}
     RequirementStatusChangedWebhook:
       type: object
       required: [source, type, event_id, payload]

@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.V1.ManualPlanningTest do
   use RintoPMOWeb.ConnCase, async: true
   use Oban.Testing, repo: RintoPMO.Repo
 
+  alias RintoPMO.EventBus.ProcessEvent
   alias RintoPMO.Tasks
   alias RintoPMO.TasksMock
 
@@ -24,6 +25,8 @@ defmodule RintoPMOWeb.V1.ManualPlanningTest do
 
     assert %{"priority" => 2} = conn |> patch(req_path, %{"priority" => 2}) |> read(200)
     assert %{"priority" => 2} = conn |> get(req_path) |> read(200)
+    assert [%{worker: worker} = event_job] = all_enqueued()
+    assert worker == inspect(ProcessEvent)
 
     assert %{"difficulty" => 5, "estimate" => @estimate, "priority" => 2} =
              conn |> patch(task_path, %{"difficulty" => 5, "estimate" => @estimate}) |> read(200)
@@ -46,8 +49,8 @@ defmodule RintoPMOWeb.V1.ManualPlanningTest do
     assert %{"difficulty" => nil, "estimate" => @estimate, "priority" => 2} =
              conn |> get(task_path) |> read(200)
 
-    # The controller uses the real contexts, with no expectation on any AI call.
-    assert all_enqueued() == []
+    # Task planning enqueues no extra work beyond the requirement change event.
+    assert all_enqueued() == [event_job]
   end
 
   test "invalid input cannot change planning values or enqueue a job", ctx do
@@ -56,6 +59,8 @@ defmodule RintoPMOWeb.V1.ManualPlanningTest do
     task_path = ~p"/api/v1/tasks/#{ctx.task.id}"
 
     assert %{"priority" => 2} = conn |> patch(req_path, %{"priority" => 2}) |> read(200)
+    assert [%{worker: worker} = event_job] = all_enqueued()
+    assert worker == inspect(ProcessEvent)
 
     assert %{"difficulty" => 5} =
              conn |> patch(task_path, %{"difficulty" => 5, "estimate" => @estimate}) |> read(200)
@@ -78,7 +83,7 @@ defmodule RintoPMOWeb.V1.ManualPlanningTest do
     assert %{"difficulty" => 5, "estimate" => @estimate, "priority" => 2} =
              conn |> get(task_path) |> read(200)
 
-    assert all_enqueued() == []
+    assert all_enqueued() == [event_job]
   end
 
   test "the retired HTTP triggers are not routed" do

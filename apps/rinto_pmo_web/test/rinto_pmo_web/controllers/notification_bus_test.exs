@@ -1224,6 +1224,56 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert Repo.aggregate(from(r in Receipt, where: r.type == ^type), :count) == 1
   end
 
+  test "requirement changes are discoverable and delivered only to subscribed webhooks", %{
+    conn: conn,
+    current_actor: actor
+  } do
+    types = ~w(requirement.created requirement.updated requirement.archived)
+    events = conn |> get(@base <> "/events") |> json_response(200) |> Map.fetch!("events")
+    assert Enum.all?(types, &(%{"source" => "pmo", "type" => &1} in events))
+
+    configure_bots()
+    stub_feishu()
+    hook = register(%{channel: "webhook", name: "Requirements", destination_url: receiver()})
+    bot = register(%{channel: "feishu", bot_id: bot("A").id})
+
+    assert conn
+           |> post(@base <> "/rules", %{
+             name: "Unsupported",
+             enabled: true,
+             events: types,
+             target_ids: [bot]
+           })
+           |> response(422)
+
+    rule([hook], types)
+
+    assert {:ok, %{id: id} = requirement} = Requirements.create_requirement(%{title: "Draft"})
+    assert {:ok, _} = Requirements.update_requirement(requirement, %{title: "Edited"})
+
+    assert {:ok, _} =
+             Requirements.Lifecycle.transition(id, actor, :rest, %{
+               "command_id" => Ecto.UUID.generate(),
+               "expected_sequence" => 1,
+               "to_status" => "cancelled"
+             })
+
+    assert {:ok, _} = Requirements.archive_requirement(requirement)
+    drain()
+
+    for type <- types do
+      assert_receive {:hook,
+                      %{
+                        "source" => "pmo",
+                        "type" => ^type,
+                        "payload" => %{"requirement_id" => ^id}
+                      }, _key}
+    end
+
+    refute_received {:hook, _, _}
+    refute_received {:card, _, _, _}
+  end
+
   test "requirement webhook retries the same committed event and hierarchy snapshot", %{
     conn: conn
   } do
@@ -1242,7 +1292,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     rule([target], ["requirement.status_changed"])
 
     {:ok, root} = Requirements.create_requirement(%{title: "Root"})
-    refute Repo.exists?(Receipt)
+    assert [%Receipt{type: "requirement.created"}] = Repo.all(Receipt)
 
     command = %{command_id: Ecto.UUID.generate(), expected_sequence: 1, to_status: "analyzing"}
     path = "/api/v1/requirements/#{root.id}/transitions"
@@ -1252,7 +1302,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     {:ok, _child} =
       Requirements.create_requirement(%{title: "Child", parent_id: root.id})
 
-    receipt = Repo.one!(Receipt)
+    receipt = Repo.get_by!(Receipt, type: "requirement.status_changed")
     assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, receipt.job_id))
     delivery = Repo.one!(Delivery)
     job = Repo.get!(Oban.Job, delivery.job_id)

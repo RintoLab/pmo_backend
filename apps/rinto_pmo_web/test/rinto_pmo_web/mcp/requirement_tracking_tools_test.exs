@@ -145,7 +145,8 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
     assert {:ok, %{entries: [%{sequence: 1}]}} =
              Tracking.status_log(id)
 
-    refute Repo.exists?(Receipt)
+    assert Repo.all(Receipt) |> Enum.map(& &1.type) |> Enum.sort() ==
+             ["requirement.created", "requirement.updated"]
   end
 
   defp resource_json({:ok, %{contents: [%{content: text}]}}), do: JSON.decode(text)

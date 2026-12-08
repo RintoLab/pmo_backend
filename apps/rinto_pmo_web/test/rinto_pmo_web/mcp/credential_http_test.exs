@@ -1829,7 +1829,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              web(base, :patch, path, %{title: "New title"})
 
     assert %{status: 404} = web(base, :get, path <> "/estimate-history")
-    refute Repo.exists?(RintoPMO.EventBus.Receipt)
+
+    assert Repo.all(RintoPMO.EventBus.Receipt) |> Enum.map(& &1.type) |> Enum.sort() ==
+             ["requirement.created", "requirement.updated"]
   end
 
   test "R41-04 keeps estimated and unestimated completed leaves in the same parent scope",

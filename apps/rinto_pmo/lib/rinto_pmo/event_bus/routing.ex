@@ -13,20 +13,20 @@ defmodule RintoPMO.EventBus.Routing do
     Targets
   }
 
-  alias RintoPMO.Repo
+  alias RintoPMO.{EventBus, Repo}
 
+  @requirement_types EventBus.requirement_types()
   @sources Map.merge(
              %{
                "document.created" => "pmo",
                "document.published" => "pmo",
-               "requirement.status_changed" => "pmo",
                "conversation.stage_completed" => "external/multica"
              },
              Map.new(
                Enum.map(Gitea.event_types(), &{&1, "external/gitea"}) ++
                  Enum.map(
-                   RintoPMO.EventBus.knowledge_types() ++
-                     RintoPMO.EventBus.resource_exploration_types(),
+                   EventBus.knowledge_types() ++
+                     EventBus.resource_exploration_types() ++ @requirement_types,
                    &{&1, "pmo"}
                  )
              )
@@ -170,7 +170,7 @@ defmodule RintoPMO.EventBus.Routing do
   end
 
   defp valid_channels?(inputs, ids) do
-    not Enum.any?(inputs, &match?({_, "requirement.status_changed"}, &1)) or
+    not Enum.any?(inputs, fn {_, type} -> type in @requirement_types end) or
       not Repo.exists?(
         from t in RintoPMO.EventBus.Target, where: t.id in ^ids and t.channel != "webhook"
       )

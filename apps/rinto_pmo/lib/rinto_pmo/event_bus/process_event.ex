@@ -15,7 +15,9 @@ defmodule RintoPMO.EventBus.ProcessEvent do
     Target
   }
 
-  alias RintoPMO.{Notify, Repo}
+  alias RintoPMO.{EventBus, Notify, Repo}
+
+  @requirement_types EventBus.requirement_types()
 
   @impl true
   def perform(job), do: process(job, &Oban.insert/1)
@@ -88,7 +90,9 @@ defmodule RintoPMO.EventBus.ProcessEvent do
     )
   end
 
-  defp matching_channel("requirement.status_changed"), do: dynamic([_, t], t.channel == "webhook")
+  defp matching_channel(type) when type in @requirement_types,
+    do: dynamic([_, t], t.channel == "webhook")
+
   defp matching_channel(_), do: true
 
   defp matching_ingress(nil), do: dynamic([r], is_nil(r.inbound_webhook_id))
