@@ -43,6 +43,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     fact_confirm fact_archive fact_retry_embedding
     fact-list fact-show fact-list_candidates fact-register fact-propose_correction
     fact-confirm fact-reject fact-bind_label fact-unbind_label
+    habit-list habit-show habit-list_candidates habit-register habit-propose_correction
+    habit-confirm habit-reject habit-bind_label habit-unbind_label
   )
 
   @architect @common ++

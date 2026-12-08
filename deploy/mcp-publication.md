@@ -6,6 +6,12 @@
 
 凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布能力对应的授权键。未被显式保留的历史键不可签发；既有凭据及存储授权原样保留，历史范围不会自动迁移到新键。
 
+## RINTO-221 习惯修订
+
+发布九个 `habit-*` 工具：`list`、`show`、`list_candidates`、`register`、`propose_correction`、`confirm`、`reject`、`bind_label`、`unbind_label`。每项使用独立同名 `tool:<name>` 授权；Fact 授权和旧 `habit_*` 授权不迁移、不映射。类型由工具名确定，不接收 `type` 参数，也不开放旧 Habit 工具或 Prompt。
+
+操作与 [Fact v2](mcp-fact-v2.md) 对齐，但沿用 Habit 数据契约：登记和空基准重提必填 `statement`、选填 `subject`；修订读取返回 `habit_id` 和 `content_seq`。登记只产生候选，默认 `list` / `show` 只返回生效版；须确认指定修订后才可见，拒绝后续修订不改变生效版。标签变更只作用于 Habit，使用已存在的目录项。
+
 ## RINTO-184 文档能力
 
 发布十四个 `document-*` 工具，见 [文档编辑接口](../RINTO-184-document-editing.md)。每项使用新的同名 `tool:<name>` grant；旧文档 grant 不迁移，不提供协议别名，也不发布 formal 提案发版工具。

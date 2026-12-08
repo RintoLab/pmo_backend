@@ -61,7 +61,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                      @download,
                      @prepare | ~w(fact-list fact-show fact-list_candidates fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
-                           fact-unbind_label label-list label-create label-cleanup
+                           fact-unbind_label
+                           habit-list habit-show habit-list_candidates habit-register
+                           habit-propose_correction habit-confirm habit-reject habit-bind_label
+                           habit-unbind_label label-list label-create label-cleanup
                            document-list document-show document-create document-classify
                            document-get_content document-update_content document-list_proposals
                            document-get_proposal document-pin_proposal document-list_backlinks
