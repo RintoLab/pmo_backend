@@ -27,7 +27,8 @@ defmodule FactAutopilot.RoundTripTest do
       Routing.create(%{
         "name" => "Fact integration",
         "enabled" => true,
-        "events" => ~w(fact.created fact.updated fact.exploration_requested),
+        "events" =>
+          ~w(fact.revision_proposed fact.revision_decided fact.updated fact.exploration_requested),
         "target_ids" => Map.values(targets)
       })
 
@@ -84,10 +85,10 @@ defmodule FactAutopilot.RoundTripTest do
            } = review
 
     assert %{
-             "event" => "fact.updated",
+             "event" => "fact.revision_proposed",
              "eventPayload" => %{
                "event_id" => _,
-               "type" => "fact.updated",
+               "type" => "fact.revision_proposed",
                "payload" => %{
                  "change" => "corrected",
                  "revision_id" => ^second,

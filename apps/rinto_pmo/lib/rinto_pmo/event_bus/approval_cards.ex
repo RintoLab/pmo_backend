@@ -75,25 +75,13 @@ defmodule RintoPMO.EventBus.ApprovalCards do
   end
 
   # Runs in the routing transaction independently of the Feishu subscriptions.
-  def record_decision(receipt, subscribed_target_ids, insert_job) do
+  def record_decision(receipt, insert_job) do
     case ApprovalRevision.decision(receipt) do
       {:ok, type, id, revision} ->
-        delivered = reconcile(receipt, type, id, revision, insert_job)
-        log_missing_targets(receipt, revision.revision_id, subscribed_target_ids, delivered)
+        reconcile(receipt, type, id, revision, insert_job)
 
       {:error, reason} ->
         Logger.warning("Feishu approval sync ignored receipt_id=#{receipt.id} reason=#{reason}")
-    end
-  end
-
-  defp log_missing_targets(receipt, revision_id, subscribed, delivered) do
-    originals = MapSet.new(delivered, & &1.target_id)
-
-    for target <- subscribed, not MapSet.member?(originals, target) do
-      Logger.info(
-        "Feishu approval sync receipt_id=#{receipt.id} revision_id=#{revision_id} " <>
-          "target_id=#{target} reason=no_original_card"
-      )
     end
   end
 
@@ -121,7 +109,6 @@ defmodule RintoPMO.EventBus.ApprovalCards do
     delivered = Repo.all(from c in cards(rid), where: not is_nil(c.message_id))
     Enum.each(delivered, &queue_sync(&1, decision, insert_job))
     save(decision, reason: if(delivered == [], do: "no_original_card"))
-    delivered
   end
 
   defp queue_sync(%ApprovalCard{state: "delivered"} = card, decision, insert_job) do
@@ -155,6 +142,8 @@ defmodule RintoPMO.EventBus.ApprovalCards do
   end
 
   defp legacy_query(id, revision, target_id) do
+    # Only pre-association receipts are queried here (the partial index uses
+    # the same predicate). New proposals always reserve an association.
     # Before the association existed, a successful attempt could record a
     # read-only Fact notice. A successful attempt predating review, with the
     # exact same candidate/base, proves the revision was still reviewable.

@@ -88,8 +88,8 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
                  {type, payload["change"]}
                end)
              ) == [
-               {prefix <> ".created", "created"},
-               {prefix <> ".updated", "confirmed"},
+               {prefix <> ".revision_decided", "confirmed"},
+               {prefix <> ".revision_proposed", "created"},
                {prefix <> ".updated", "label_bound"}
              ]
     end

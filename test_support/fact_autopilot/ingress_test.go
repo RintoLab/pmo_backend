@@ -100,13 +100,20 @@ func observeFactRun(ctx context.Context, rec *httptest.ResponseRecorder, dir, ke
 			return 500, fmt.Errorf("run did not dispatch a task: %s", run.Status)
 		}
 		payload = run.TriggerPayload
-		var env WebhookEnvelope
+		var env struct {
+			Event        string `json:"event"`
+			EventPayload struct {
+				Payload struct {
+					Change string `json:"change"`
+				} `json:"payload"`
+			} `json:"eventPayload"`
+		}
 		if err := json.Unmarshal(payload, &env); err != nil {
 			return 500, err
 		}
 		// Lost acknowledgment *after* admission: PMO's next attempt must reuse
 		// the delivery header, returning the same persisted run, not a new one.
-		if ack.Status == "accepted" && (env.Event == "fact.updated" || env.Event == "fact.exploration_requested") {
+		if ack.Status == "accepted" && ((env.Event == "fact.revision_proposed" && env.EventPayload.Payload.Change == "corrected") || env.Event == "fact.exploration_requested") {
 			code = 503
 		}
 	}
