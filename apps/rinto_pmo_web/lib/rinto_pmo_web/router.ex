@@ -283,6 +283,7 @@ defmodule RintoPMOWeb.Router do
     get "/chat/sessions", ChatController, :index
     post "/chat/sessions", ChatController, :create
     get "/chat/sessions/:id", ChatController, :show
+    patch "/chat/sessions/:id/archive", ChatController, :archive
     get "/chat/sessions/:id/messages", ChatController, :messages
     post "/chat/sessions/:id/messages", ChatController, :send_message
 

@@ -58,14 +58,30 @@ defmodule RintoPMO.MulticaChat.ClientTest do
              {:ok, [%{"id" => @agent, "name" => "Agent", "description" => "Architecture"}]}
   end
 
-  test "lists the owner's sessions including read-only archived ones" do
+  test "uses the default session list and omits archived rows" do
     Req.Test.expect(__MODULE__, fn conn ->
-      assert %Plug.Conn{method: "GET", request_path: "/api/chat/sessions"} = conn
-      assert fetch_query_params(conn).query_params == %{"status" => "all"}
-      Req.Test.json(conn, [%{"id" => @session, "agent_id" => @agent, "status" => "archived"}])
+      assert %Plug.Conn{method: "GET", request_path: "/api/chat/sessions", query_string: ""} =
+               conn
+
+      Req.Test.json(conn, [
+        %{"id" => @session, "agent_id" => @agent, "status" => "active"},
+        %{"id" => @message, "agent_id" => @agent, "status" => "archived"}
+      ])
     end)
 
-    assert {:ok, [%{"id" => @session, "status" => "archived"}]} = Client.sessions()
+    assert {:ok, [%{"id" => @session, "status" => "active"}]} = Client.sessions()
+  end
+
+  test "archive only accepts a receipt confirming the requested session was archived" do
+    for {id, status} <- [{@session, "active"}, {@message, "archived"}] do
+      Req.Test.expect(__MODULE__, fn conn ->
+        Req.Test.json(conn, %{"id" => id, "agent_id" => @agent, "status" => status})
+      end)
+
+      assert Client.archive_session(@session) == {:error, :unexpected_response}
+    end
+
+    assert Client.archive_session("invalid-id") == {:error, :invalid_request}
   end
 
   test "first-message retries keep the upstream session and submission IDs" do
