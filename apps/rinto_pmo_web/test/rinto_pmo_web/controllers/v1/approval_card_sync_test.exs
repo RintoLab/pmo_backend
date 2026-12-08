@@ -118,10 +118,11 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       confirm(context, a)
       assert_occurrence(decided, "confirmed", a)
       drain()
-      assert_patch(first_proposal, "已通过")
-      assert_patch(first_both, "已通过")
-      assert_result("result", a, "已通过")
-      assert_result("both", a, "已通过")
+      a_version = version_text(type, a, 1)
+      assert_patch(first_proposal, "已通过", a_version)
+      assert_patch(first_both, "已通过", a_version)
+      assert_result("result", a, "已通过", ["Version A" | a_version])
+      assert_result("both", a, "已通过", ["Version A" | a_version])
       refute_received {:post, _, _, _}
       refute_received {:patch, _, _}
 
@@ -156,10 +157,11 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       reject(context, conn, b)
       assert_occurrence(decided, "rejected", b)
       drain()
-      assert_patch(second_proposal, "已拒绝")
-      assert_patch(second_both, "已拒绝")
-      assert_result("result", b, "已拒绝")
-      assert_result("both", b, "已拒绝")
+      b_version = version_text(type, b, 2)
+      assert_patch(second_proposal, "已拒绝", b_version)
+      assert_patch(second_both, "已拒绝", b_version)
+      assert_result("result", b, "已拒绝", ["Version B" | b_version])
+      assert_result("both", b, "已拒绝", ["Version B" | b_version])
       refute_received {:post, _, _, _}
       refute_received {:patch, _, _}
 
@@ -185,6 +187,51 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
                }
 
       assert Repo.aggregate(ApprovalCard, :count) == 4
+    end
+
+    test "#{type}: delayed result-only delivery shows the reviewed version, not the latest" do
+      context = @knowledge_context
+      type = @type_under_review
+      result_only = target("result")
+      route([result_only.id], ["#{type}.revision_decided"])
+
+      reviewed = register(context)
+      confirm(context, reviewed)
+      decision = receipt("#{type}.revision_decided")
+
+      assert {:ok, %{"revision_id" => newer}} =
+               context.propose(
+                 %{
+                   id: reviewed.id,
+                   base_revision_id: reviewed.revision_id,
+                   statement: "Newer confirmed text",
+                   request_id: "newer"
+                 },
+                 audit()
+               )
+
+      assert {:ok, %{status: "confirmed"}} =
+               context.confirm(
+                 %{
+                   id: reviewed.id,
+                   revision_id: newer,
+                   expected_current_revision_id: reviewed.revision_id
+                 },
+                 audit()
+               )
+
+      route_receipt(decision)
+      delivery = Repo.one!(Delivery)
+      job = Repo.get!(Oban.Job, delivery.job_id)
+      assert :ok = Deliver.perform(%{job | attempt: 1})
+
+      assert assert_result("result", reviewed, "已通过", [
+               "Version A" | version_text(type, reviewed, 1)
+             ]) ==
+               delivery.id
+
+      refute Repo.exists?(ApprovalCard)
+      refute_received {:patch, _, _}
     end
   end
 
@@ -847,19 +894,22 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     message(delivery)
   end
 
-  defp assert_patch(message, status) do
+  defp version_text(:fact, _item, _seq), do: []
+  defp version_text(:habit, item, seq), do: ["代次 #{seq} · 修订 #{item.revision_id}"]
+
+  defp assert_patch(message, status, texts \\ []) do
     assert_receive {:patch, ^message, card}
-    assert Jason.encode!(card) =~ status
-    refute Jason.encode!(card) =~ ~s("callback")
+    encoded = Jason.encode!(card)
+    for text <- [status | texts], do: assert(encoded =~ text)
+    refute encoded =~ ~s("callback")
   end
 
-  defp assert_result(target, item, status) do
+  defp assert_result(target, item, status, texts \\ []) do
     assert_receive {:post, ^target, delivery, card}
     encoded = Jason.encode!(card)
-    assert encoded =~ status
-    assert encoded =~ item.id
-    assert encoded =~ item.revision_id
+    for text <- [status, item.id, item.revision_id | texts], do: assert(encoded =~ text)
     refute encoded =~ ~s("button")
+    refute encoded =~ ~s("callback")
     refute Repo.get_by(ApprovalCard, delivery_id: delivery)
     delivery
   end
