@@ -4485,7 +4485,7 @@ paths:
     get:
       tags: [Multica Chat]
       operationId: listChatSessions
-      description: All visible chat sessions in the configured workspace, including archived sessions; no Issue threads.
+      description: Visible, unarchived chat sessions in the configured workspace; no Issue threads. No status query parameter is needed.
       responses:
         "200":
           description: The member's Multica chat sessions
@@ -4524,6 +4524,29 @@ paths:
       operationId: showChatSession
       responses:
         "200": {$ref: "#/components/responses/ChatSession"}
+        default: {$ref: "#/components/responses/ChatError"}
+  /chat/sessions/{id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/ChatSessionId"
+    patch:
+      tags: [Multica Chat]
+      operationId: archiveChatSession
+      description: >-
+        Archives the session without deleting its history. The session no longer
+        appears in the default list. PMO does not expose unarchiving or hard deletion.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [archived]
+              properties:
+                archived: {type: boolean, enum: [true]}
+      responses:
+        "200": {$ref: "#/components/responses/ChatSession"}
+        "404": {$ref: "#/components/responses/ChatError"}
+        "422": {$ref: "#/components/responses/ChatError"}
         default: {$ref: "#/components/responses/ChatError"}
   /chat/sessions/{id}/messages:
     parameters:

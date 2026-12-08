@@ -40,6 +40,11 @@ defmodule RintoPMOWeb.V1.ChatController do
   def index(conn, _params), do: respond(conn, Client.sessions())
   def show(conn, %{"id" => id}), do: respond(conn, Client.get_session(id))
 
+  def archive(%Plug.Conn{body_params: %{"archived" => true}} = conn, %{"id" => id}),
+    do: respond(conn, Client.archive_session(id))
+
+  def archive(conn, _params), do: respond(conn, {:error, :invalid_request})
+
   def create(conn, %{"agent_id" => agent_id}),
     do: respond(conn, Client.create_session(agent_id), 201)
 

@@ -116,6 +116,87 @@ defmodule RintoPMOWeb.V1.ChatControllerTest do
     end
   end
 
+  test "archiving removes the session from the default list without deleting its history",
+       %{conn: conn} do
+    active = %{"id" => @id, "agent_id" => @agent, "title" => "Keep history", "status" => "active"}
+    archived = %{active | "status" => "archived"}
+    receipt = Map.put(archived, "workspace_id", @id)
+
+    Req.Test.expect(__MODULE__, fn upstream ->
+      assert %Plug.Conn{method: "GET", request_path: "/api/chat/sessions", query_string: ""} =
+               upstream
+
+      Req.Test.json(upstream, [active])
+    end)
+
+    assert conn |> get(~p"/api/v1/chat/sessions") |> json_response(200) == %{"data" => [active]}
+
+    Req.Test.expect(__MODULE__, fn upstream ->
+      assert upstream.method == "PATCH"
+      assert upstream.request_path == "/api/chat/sessions/#{@id}/archive"
+      assert get_req_header(upstream, "authorization") == ["Bearer #{@token}"]
+      assert get_req_header(upstream, "x-workspace-id") == [@id]
+      assert decoded_body(upstream) == %{"archived" => true}
+      Req.Test.json(upstream, receipt)
+    end)
+
+    assert conn
+           |> archive(%{"archived" => true})
+           |> json_response(200) == %{"data" => archived}
+
+    Req.Test.expect(__MODULE__, fn upstream ->
+      assert %Plug.Conn{method: "GET", request_path: "/api/chat/sessions", query_string: ""} =
+               upstream
+
+      Req.Test.json(upstream, [])
+    end)
+
+    assert conn |> get(~p"/api/v1/chat/sessions?status=all") |> json_response(200) == %{
+             "data" => []
+           }
+
+    Req.Test.expect(__MODULE__, fn upstream ->
+      assert upstream.request_path == "/api/chat/sessions/#{@id}/messages/page"
+
+      Req.Test.json(upstream, %{
+        "has_more" => false,
+        "messages" => [
+          %{"id" => @page, "chat_session_id" => @id, "role" => "user", "content" => "Retained"}
+        ]
+      })
+    end)
+
+    assert %{"data" => %{"messages" => [%{"content" => "Retained"}]}} =
+             conn |> get(~p"/api/v1/chat/sessions/#{@id}/messages") |> json_response(200)
+  end
+
+  test "archive requires PMO auth and a boolean true in the request body", %{conn: conn} do
+    assert %{"error" => "unauthorized"} =
+             build_conn() |> archive(%{"archived" => true}) |> json_response(401)
+
+    for body <- [%{}, %{"archived" => false}, %{"archived" => "true"}] do
+      assert %{"error" => "chat_invalid_request", "details" => %{}} =
+               conn |> archive(body) |> json_response(422)
+    end
+  end
+
+  test "archive failures return PMO chat errors without exposing upstream details", %{conn: conn} do
+    Req.Test.expect(__MODULE__, fn upstream ->
+      upstream |> put_status(503) |> Req.Test.json(%{"error" => "internal upstream details"})
+    end)
+
+    assert %{
+             "error" => "chat_unavailable",
+             "message" => "Multica chat is temporarily unavailable.",
+             "details" => %{}
+           } = conn |> archive(%{"archived" => true}) |> json_response(503)
+
+    Req.Test.expect(__MODULE__, &Req.Test.transport_error(&1, :timeout))
+
+    assert %{"error" => "chat_timeout", "details" => %{}} =
+             conn |> archive(%{"archived" => true}) |> json_response(504)
+  end
+
   test "chat pins a composer reference before forwarding and rejects expired pasted links",
        %{conn: conn, current_actor: actor} do
     document = insert(:document, status: :formal)
@@ -159,6 +240,12 @@ defmodule RintoPMOWeb.V1.ChatControllerTest do
                submission_id: UUIDv7.generate()
              })
              |> json_response(409)
+  end
+
+  defp archive(conn, body) do
+    conn
+    |> put_req_header("content-type", "application/json")
+    |> patch(~p"/api/v1/chat/sessions/#{@id}/archive", JSON.encode!(body))
   end
 
   defp decoded_body(conn) do

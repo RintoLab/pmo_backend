@@ -35,7 +35,9 @@ defmodule RintoPMO.MulticaChat.Client do
 
   @spec sessions() :: result([map()])
   def sessions do
-    project_list(request(:get, @sessions, 200, params: [status: "all"]), &session/1)
+    with {:ok, sessions} <- project_list(request(:get, @sessions, 200, []), &session/1) do
+      {:ok, Enum.reject(sessions, &(&1["status"] == "archived"))}
+    end
   end
 
   @spec create_session(String.t()) :: result(map())
@@ -55,6 +57,18 @@ defmodule RintoPMO.MulticaChat.Client do
          {:ok, body} <- request(:get, "#{@sessions}/#{id}", 200, [], :session) do
       case session(body) do
         %{"id" => ^id} = found -> {:ok, found}
+        _other -> {:error, :unexpected_response}
+      end
+    end
+  end
+
+  @spec archive_session(String.t()) :: result(map())
+  def archive_session(session_id) do
+    with {:ok, id} <- uuid(session_id),
+         {:ok, body} <-
+           request(:patch, "#{@sessions}/#{id}/archive", 200, [json: %{archived: true}], :session) do
+      case session(body) do
+        %{"id" => ^id, "status" => "archived"} = archived -> {:ok, archived}
         _other -> {:error, :unexpected_response}
       end
     end
