@@ -97,7 +97,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                       ) ++
                         [
                           {"requirement-schedule", "tool:requirement-schedule"},
-                          {"bind_requirement_issue", "tool:bind_requirement_issue"}
+                          {"requirement-bind_multica_issue", "tool:bind_requirement_issue"}
                         ]
   @requirement_names Enum.map(@requirement_grants, &elem(&1, 0))
   @all_published_names Enum.sort(@published_names ++ @draft_book_names ++ @requirement_names)
@@ -1482,7 +1482,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           {"reference_read", %{"uri" => uri}},
           {"workset_create", %{"title" => "Not created"}},
           {"review_create", %{"title" => "Not created by alias"}},
-          {"bind_requirement_issue", binding},
+          {"requirement-bind_multica_issue", binding},
           {"requirement_set_estimate", estimate_group(requirement.id, 15, 30, 60, 3, 2)}
         ] do
       assert rejection(call(base, token, name, args)) == unavailable
@@ -1618,11 +1618,19 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       workspace_slug: "test-workspace"
     }
 
+    assert rejection(call(base, token, "bind_requirement_issue", binding)) ==
+             rejection(call(base, token, "unregistered_tool"))
+
+    assert Requirements.list_multica_issues(Repo.get!(Requirement, child)) == []
+
     expected_binding = %{"requirement_id" => child, "issue_id" => binding.issue_id}
-    assert value(call(base, token, "bind_requirement_issue", binding)) == expected_binding
+    assert value(call(base, token, "requirement-bind_multica_issue", binding)) == expected_binding
 
     assert value(
-             call(base, token, "bind_requirement_issue", %{binding | workspace_slug: "another"})
+             call(base, token, "requirement-bind_multica_issue", %{
+               binding
+               | workspace_slug: "another"
+             })
            ) == expected_binding
 
     requirement = Repo.get!(Requirement, child)

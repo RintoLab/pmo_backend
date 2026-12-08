@@ -22,7 +22,7 @@ Requirement 的 description 保存背景、目标和验收描述，不另建同�
 
 ## 登记 Multica issue
 
-用 `bind_requirement_issue(requirement_id, issue_id, workspace_slug)` 显式登记已知关联，也可事后补登。三项必填：`issue_id` 是 Multica issue 的 UUID，不是编号或链接；`workspace_slug` 是该 issue 所在工作区的 slug（小写字母、数字、连字符），不是域名或多段路径。先在 Multica 核对 issue 和工作区。调用需要 `tool:bind_requirement_issue` 能力，旧凭证不会自动获得。相同 ID 对重试返回相同结果，不改写首次登记的 slug；同一需求可登记不同工作区的 issue，同一 issue 也可分别登记到多个需求。不传播给父子需求。需求归档后不能新增，已有绑定可读、可重试。
+RINTO-240 将绑定工具改名为 `requirement-bind_multica_issue`，用它显式登记已知关联，也可事后补登。三项必填：`issue_id` 是 Multica issue 的 UUID，不是编号或链接；`workspace_slug` 是该 issue 所在工作区的 slug（小写字母、数字、连字符），不是域名或多段路径。先在 Multica 核对 issue 和工作区。授权键仍为 `tool:bind_requirement_issue`：已获授权的凭据无需重签，未获授权的凭据不会自动获得。相同 ID 对重试返回相同结果，不改写首次登记的 slug；同一需求可登记不同工作区的 issue，同一 issue 也可分别登记到多个需求。不传播给父子需求。需求归档后不能新增，已有绑定可读、可重试。
 
 `requirement_show` 的 `multica_issues` 返回登记的 issue UUID 及网页链接（未配置 Multica 网页 origin 时为 `null`）。登记成功不代表 PMO 已验证 Multica issue 存在或可访问；PMO 不联网校验，也不会创建 Task 或同步 issue 状态。
 

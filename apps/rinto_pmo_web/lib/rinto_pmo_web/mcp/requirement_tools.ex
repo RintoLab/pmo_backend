@@ -81,7 +81,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
           ),
         annotations: %{readOnlyHint: false, destructiveHint: false, idempotentHint: true}
       ),
-      Tool.new("bind_requirement_issue", &__MODULE__.bind_requirement_issue/2,
+      Tool.new("requirement-bind_multica_issue", &__MODULE__.bind_requirement_issue/2,
         title: "Bind a Multica issue to a requirement",
         description:
           "Registers an existing Multica issue UUID and its workspace slug against a PMO " <>

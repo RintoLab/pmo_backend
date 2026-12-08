@@ -132,6 +132,9 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   defp grant_key(%Tool{name: name}) when is_map_key(@draft_book_grants, name),
     do: Map.fetch!(@draft_book_grants, name)
 
+  defp grant_key(%Tool{name: "requirement-bind_multica_issue"}),
+    do: "tool:bind_requirement_issue"
+
   defp grant_key(%Tool{name: name}) when is_map_key(@requirement_grants, name),
     do: Map.fetch!(@requirement_grants, name)
 
