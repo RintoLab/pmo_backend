@@ -7,6 +7,7 @@
 - `habit-list({})` 和 `fact-list({})` 只列未归档的当前已确认修订，各用同名 `tool:habit-list`、`tool:fact-list` 授权。解码后的工具结果是数组，不是 `{records:[…]}`；无匹配返回 `[]`。默认 `essential` 投影含 `habit_id` 或 `fact_id`、`revision_id`、`subject`、`applies_to`、`statement`，Habit 另有 `content_seq`。`view:"full"` 才带证据、标签与审计；管理态筛选走下文 Web 只读投影。
 - 如 `fact-list({"label_ids":["<label UUID>"],"q":"…","limit":10})`：先限定生效状态和直接标签再做语义查询。有 `q` 时默认最多返回 10 条；无 `q` 时按条目 ID 排序且不调用模型，省略 `limit` 不限行数。无论是否传 `q`，显式 `limit` 范围为 1–50。超传输预算不截断；索引未就绪或查询服务失败不当作空匹配。客户端按结果顺序使用明确返回的修订。
 - `skill-list({})`（`tool:skill-list`）仅列每条 Skill 的当前摘要，不返回正文或管理态待审记录。读正文、直接标签和来源用 `skill-show({"id":"<skill UUID>"})`（`tool:skill-show`）。
+- 分发当前 Skill 时，用独立授权 `tool:skill-export` 调用 `skill-export({"id":"<skill UUID>"})` 获取 `SKILL.md`，或加 `"format":"archive"` 获取 `skill.zip` 的 Base64。不含标签、来源或附件，且不会写入或自动导入。详见 [导出契约](deploy/mcp-skill-revisions.md#rinto-243-导出-skillmd)。
 - `fact-show` / `habit-show` 有各自的同名工具授权，传 `id`；默认读生效版，可按需传 `view:"full"` 或 `include_revisions:true`。Fact/Habit/Skill 也可凭各自独立的 `resource_template:rinto://<type>/{id}` 授权调用 `resources/read`，传 `rinto://<type>/<UUID>`，显式 `?include_revisions=true` 请求历史。Fact/Habit 资源不提供 `view:"full"`；工具 grant 不赋予模板权限，反之亦然。
 - 原下划线工具和 `*_skill_read` 已退役。旧授权不自动映射到现行知识工具。没有 `view:"management"`、`view:"effective"`、单值 `label_id`、`confirmed`、`archived` 或 `include_pending` 等 MCP 列表兼容参数。
 

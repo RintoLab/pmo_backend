@@ -66,9 +66,9 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 当前发布十个 [`draft_book-*` 工具](mcp-draft-books.md)：五个本级操作、两个文档写入、一个只读文档详情和两个独立原型写入。RINTO-138 的七项既有操作沿用各自的 `tool:workset_*` 授权键（不是工具别名）；原型工具分别使用同名授权键。RINTO-241 新增 `draft_book-show_document`，使用独立授权 `tool:draft_book-show_document`，只读取指定草稿本中文档的当前正文与版本。没有恢复任何旧协议名，也没有新增资源或 Prompt。
 
-## RINTO-147 技能修订
+## RINTO-147 / RINTO-243 技能修订与导出
 
-发布五个 `skill-*` 工具和独立授权的只读 Prompt `skill-prepare`，见 [Skill 修订与迁移](mcp-skill-revisions.md)。旧 Skill、Habit 与 review 入口不随本组恢复。
+发布六个 `skill-*` 工具和独立授权的只读 Prompt `skill-prepare`，见 [Skill 修订、导出与迁移](mcp-skill-revisions.md)。新增的只读 `skill-export` 使用独立显式授权 `tool:skill-export`；既有 `skill-show` 或资源模板授权均不授予导出。只撤回 `tool:skill-export` 的发布清单项并重启即可下线导出，无需迁移。旧 Skill、Habit 与 review 入口不随本组恢复。
 
 ## RINTO-143 计划分析（试行）
 

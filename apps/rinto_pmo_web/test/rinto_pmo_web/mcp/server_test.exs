@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.FixtureEndpoint
   alias RintoPMOWeb.MCP.FixtureServer, as: All
+  alias RintoPMOWeb.MCP.ResourceReleaseFixtureServer
   alias RintoPMOWeb.MCP.Toolsets
 
   describe "authentication" do
@@ -61,6 +62,26 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
       assert %{tools: [%{name: "draft_book-list", key: "tool:workset_list", aliases: []}]} =
                Capabilities.catalog(server)
+    end
+
+    test "publishes Skill export under its own key without aliases" do
+      server = Capabilities.publish(All.server([]), ["tool:skill-export"])
+      assert [%{name: "skill-export"}] = server.tools
+
+      assert %{tools: [%{name: "skill-export", key: "tool:skill-export", aliases: []}]} =
+               Capabilities.catalog(server)
+    end
+
+    test "removes the export catalog entry when its publication is withdrawn" do
+      public = Capabilities.catalog(ResourceReleaseFixtureServer.server([]))
+      assert Enum.any?(public.tools, &(&1.key == "tool:skill-export"))
+
+      hidden =
+        [unpublished: ["tool:skill-export"]]
+        |> ResourceReleaseFixtureServer.server()
+        |> Capabilities.catalog()
+
+      assert hidden.tools == Enum.reject(public.tools, &(&1.key == "tool:skill-export"))
     end
 
     test "retains the toolset classifications" do

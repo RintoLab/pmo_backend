@@ -28,6 +28,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Habits,
     Labels,
     Skill,
+    SkillLabel,
     SkillRevision,
     SkillRevisionSource,
     Skills
@@ -69,7 +70,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @s3_endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
   @published_names Enum.sort([
                      @download,
-                     @prepare | ~w(fact-list fact-show fact-list_candidates fact-register
+                     @prepare
+                     | ~w(fact-list fact-show fact-list_candidates fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
                            fact-unbind_label
                            habit-list habit-show habit-list_candidates habit-register
@@ -80,7 +82,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
                            document-reply_annotation reference-resolve skill-create skill-list
-                           skill-show skill-bind_label skill-unbind_label planning-calibration)
+                           skill-show skill-export skill-bind_label skill-unbind_label planning-calibration)
                    ])
   @draft_book_show "draft_book-show_document"
   @draft_book_show_grant "tool:#{@draft_book_show}"
@@ -213,12 +215,214 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  @tag :tmp_dir
+  test "skill-export reads the current revision without modifying knowledge or receipts", %{
+    base: base,
+    tmp_dir: tmp_dir
+  } do
+    agent = insert(:multica_agent)
+    {_, token} = seed_grant(agent, ~w(tool:skill-create tool:skill-export tool:skill-bind_label))
+
+    {source_id, source_revision_id} =
+      skill_source(Facts, %{actor_id: agent.id, channel: "mcp"}, "Fact")
+
+    sources = [%{source_id: source_id, source_revision_id: source_revision_id}]
+
+    %{"id" => id, "revision_id" => r1} =
+      value(call(base, token, "skill-create", %{name: "old", summary: "old", body: "old"}))
+
+    skill = %{
+      skill_id: id,
+      base_revision_id: r1,
+      name: "current-skill",
+      summary: "当前版本",
+      body: "---\r\nOriginal header\r\n---\r\n正文  ",
+      sources: sources
+    }
+
+    assert %{"id" => ^id, "revision_id" => r2} =
+             value(call(base, token, "skill-create", skill))
+
+    {:ok, label} = Labels.create("scope", "A")
+    value(call(base, token, "skill-bind_label", %{id: id, label_id: label.id}))
+
+    tables = [Skill, SkillRevision, SkillRevisionSource, SkillLabel, Receipt]
+    snapshot = fn -> Enum.map(tables, &MapSet.new(Repo.all(&1))) end
+    before = snapshot.()
+    expected_content = "---\nname: current-skill\ndescription: 当前版本\n---\n" <> skill.body
+
+    for format <- [%{}, %{format: "markdown"}] do
+      assert value(call(base, token, "skill-export", Map.put(format, :id, id))) == %{
+               "id" => id,
+               "revision_id" => r2,
+               "format" => "markdown",
+               "filename" => "SKILL.md",
+               "content" => expected_content
+             }
+    end
+
+    archive = value(call(base, token, "skill-export", %{id: id, format: "archive"}))
+    assert %{"content_base64" => base64} = archive
+
+    assert archive == %{
+             "id" => id,
+             "revision_id" => r2,
+             "format" => "archive",
+             "filename" => "skill.zip",
+             "content_base64" => base64
+           }
+
+    path = Path.join(tmp_dir, "skill.zip")
+    File.write!(path, Base.decode64!(base64))
+
+    assert {:ok, [{~c"SKILL.md", ^expected_content}]} =
+             :zip.extract(String.to_charlist(path), [:memory])
+
+    assert tool_error(call(base, token, "skill-export", %{id: r2})) =~ "(not_found)"
+    assert snapshot.() == before
+  end
+
+  test "skill-export requires its own grant and advertises a read-only schema", %{base: base} do
+    agent = insert(:multica_agent)
+    {_, export} = seed_grant(agent, ["tool:skill-export"])
+    {_, show} = seed_grant(agent, ["tool:skill-show"])
+    id = UUIDv7.generate()
+
+    assert names(mcp(base, show, "tools/list")) == ["skill-show"]
+
+    assert %{body: %{"result" => %{"tools" => [tool]}}} =
+             mcp(base, export, "tools/list")
+
+    assert %{
+             "name" => "skill-export",
+             "annotations" => %{"readOnlyHint" => true},
+             "inputSchema" => %{
+               "required" => ["id"],
+               "additionalProperties" => false,
+               "properties" => %{
+                 "id" => %{"type" => "string"},
+                 "format" => %{"enum" => ["archive", "markdown"], "default" => "markdown"}
+               }
+             }
+           } = tool
+
+    assert rejection(call(base, show, "skill-export", %{id: id})) ==
+             rejection(call(base, show, "unregistered_tool"))
+
+    assert rejection(call(base, export, "skill-show", %{id: id})) ==
+             rejection(call(base, export, "unregistered_tool"))
+
+    assert tool_error(call(base, export, "skill-export", %{id: id})) =~ "(not_found)"
+
+    {_, resource} = seed_grant(agent, [resource_grant("skill")])
+    assert discovered_templates(base, resource) == [resource_template("skill")]
+    assert names(mcp(base, resource, "tools/list")) == []
+
+    assert rejection(call(base, resource, "skill-export", %{id: id})) ==
+             rejection(call(base, resource, "unregistered_tool"))
+  end
+
+  test "withdrawing skill-export disables discovery and dispatch with a stored grant", %{
+    base: base
+  } do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:skill-export"])
+    id = UUIDv7.generate()
+    assert names(mcp(base, token, "tools/list")) == ["skill-export"]
+
+    hidden = release_fixture(["tool:skill-export"])
+    assert names(mcp(hidden, token, "tools/list")) == []
+
+    assert rejection(call(hidden, token, "skill-export", %{id: id})) ==
+             rejection(call(hidden, token, "unregistered_tool"))
+  end
+
+  test "skill-export validates arguments and enforces the negotiated result size", %{base: base} do
+    agent = insert(:multica_agent)
+    {_, token} = seed_grant(agent, ~w(tool:skill-create tool:skill-export))
+
+    %{"id" => id} =
+      value(call(base, token, "skill-create", %{name: "N", summary: "S", body: "正文\n\""}))
+
+    for args <- [
+          %{},
+          %{id: 1},
+          %{id: "invalid"},
+          %{id: id, format: nil},
+          %{id: id, format: "zip"}
+        ] do
+      assert tool_error(call(base, token, "skill-export", args)) =~ "(validation_error)"
+    end
+
+    key = RintoPMOWeb.KnowledgeAPI
+    budget = Application.fetch_env!(:rinto_pmo_web, key)
+    on_exit(fn -> Application.put_env(:rinto_pmo_web, key, budget) end)
+
+    assert %{status: 200, headers: %{"mcp-session-id" => [session]}} =
+             mcp(
+               base,
+               token,
+               "initialize",
+               %{
+                 "protocolVersion" => @legacy,
+                 "capabilities" => %{},
+                 "clientInfo" => %{"name" => "skill-export-test", "version" => "1"}
+               },
+               version: @legacy
+             )
+
+    legacy_opts = [version: @legacy, session: session]
+
+    assert %{status: 202} =
+             mcp(
+               base,
+               token,
+               "notifications/initialized",
+               %{},
+               legacy_opts ++ [notification: true]
+             )
+
+    for opts <- [[version: @modern], legacy_opts], format <- ~w(markdown archive) do
+      Application.put_env(:rinto_pmo_web, key, budget)
+      params = %{"name" => "skill-export", "arguments" => %{id: id, format: format}}
+
+      request = fn ->
+        response = mcp(base, token, "tools/call", params, opts)
+        %{response | body: rpc_body(response.body)}
+      end
+
+      assert %{body: %{"result" => result}} = response = request.()
+      assert %{"format" => ^format} = value(response)
+
+      required = export_result_bytes(result, opts[:version])
+
+      set_limit = fn available ->
+        Application.put_env(
+          :rinto_pmo_web,
+          key,
+          Keyword.put(budget, :skill_client_bytes, available)
+        )
+      end
+
+      set_limit.(required)
+      assert %{body: %{"result" => ^result}} = request.()
+
+      set_limit.(required - 1)
+      error = tool_error(request.())
+      assert error =~ "(knowledge_result_too_large)"
+      assert error =~ "required_bytes: #{required}"
+      assert error =~ "available_bytes: #{required - 1}"
+    end
+  end
+
   test "Skill discovery, exact-source revisions and stable label bindings over /mcp", %{
     base: base
   } do
     agent = insert(:multica_agent)
     audit = %{actor_id: agent.id, channel: "mcp"}
-    names = ~w(skill-create skill-list skill-show skill-bind_label skill-unbind_label)
+
+    names =
+      ~w(skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label)
+
     {_, token} = seed_grant(agent, Enum.map(names, &"tool:#{&1}"))
     assert names(mcp(base, token, "tools/list")) == Enum.sort(names)
 
@@ -3746,6 +3950,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   end
 
   defp rpc_body(body) when is_map(body), do: body
+
+  defp export_result_bytes(result, @modern) do
+    # FastestMCP adds these transport fields after the tool result is budgeted.
+    assert %{"resultType" => "complete", "_meta" => %{"io.modelcontextprotocol/serverInfo" => _}} =
+             result
+
+    {_, result} = pop_in(result, ["_meta", "io.modelcontextprotocol/serverInfo"])
+    result = if result["_meta"] == %{}, do: Map.delete(result, "_meta"), else: result
+    result |> Map.delete("resultType") |> export_result_bytes(@legacy)
+  end
+
+  defp export_result_bytes(result, @legacy), do: byte_size(JSON.encode!(result))
 
   defp value(response) do
     assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => text}]}}} = response
