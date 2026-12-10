@@ -3,8 +3,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   import ExUnit.CaptureLog
 
-  alias FastestMCP.Transport.Serializer
-
   alias RintoPMO.{
     Actors,
     Annotations,
@@ -315,6 +313,27 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              rejection(call(base, export, "unregistered_tool"))
 
     assert tool_error(call(base, export, "skill-export", %{id: id})) =~ "(not_found)"
+
+    {_, resource} = seed_grant(agent, [resource_grant("skill")])
+    assert discovered_templates(base, resource) == [resource_template("skill")]
+    assert names(mcp(base, resource, "tools/list")) == []
+
+    assert rejection(call(base, resource, "skill-export", %{id: id})) ==
+             rejection(call(base, resource, "unregistered_tool"))
+  end
+
+  test "withdrawing skill-export disables discovery and dispatch with a stored grant", %{
+    base: base
+  } do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:skill-export"])
+    id = UUIDv7.generate()
+    assert names(mcp(base, token, "tools/list")) == ["skill-export"]
+
+    hidden = release_fixture(["tool:skill-export"])
+    assert names(mcp(hidden, token, "tools/list")) == []
+
+    assert rejection(call(hidden, token, "skill-export", %{id: id})) ==
+             rejection(call(hidden, token, "unregistered_tool"))
   end
 
   test "skill-export validates arguments and enforces the negotiated result size", %{base: base} do
@@ -372,13 +391,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       end
 
       assert %{body: %{"result" => result}} = response = request.()
-      assert %{"format" => ^format} = payload = value(response)
+      assert %{"format" => ^format} = value(response)
 
-      required =
-        payload
-        |> Serializer.tool_result(nil, protocol_version: opts[:version])
-        |> JSON.encode_to_iodata!()
-        |> IO.iodata_length()
+      required = export_result_bytes(result, opts[:version])
 
       set_limit = fn available ->
         Application.put_env(
@@ -3935,6 +3950,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   end
 
   defp rpc_body(body) when is_map(body), do: body
+
+  defp export_result_bytes(result, @modern) do
+    # FastestMCP adds these transport fields after the tool result is budgeted.
+    assert %{"resultType" => "complete", "_meta" => %{"io.modelcontextprotocol/serverInfo" => _}} =
+             result
+
+    {_, result} = pop_in(result, ["_meta", "io.modelcontextprotocol/serverInfo"])
+    result = if result["_meta"] == %{}, do: Map.delete(result, "_meta"), else: result
+    result |> Map.delete("resultType") |> export_result_bytes(@legacy)
+  end
+
+  defp export_result_bytes(result, @legacy), do: byte_size(JSON.encode!(result))
 
   defp value(response) do
     assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => text}]}}} = response

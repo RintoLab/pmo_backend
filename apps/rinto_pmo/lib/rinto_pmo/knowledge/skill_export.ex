@@ -8,21 +8,13 @@ defmodule RintoPMO.Knowledge.SkillExport do
   @zip_time {{1980, 1, 1}, {0, 0, 0}}
   @filename "SKILL.md"
 
-  # Plain block scalars must not be mistaken for YAML syntax or implicitly
-  # typed as a null, boolean, number, or timestamp (including YAML 1.1 readers).
-  @syntax ~r/\A(?:[ !"#%&'*,>\[\]{}|@`]|[-?:](?: |\z)|=\z)| \z|:(?: |\z)| #/u
-  @typed ~r/
-    \A(?:
-      null|~|y|yes|n|no|on|off|true|false
-      |[-+]?(?:
-        \.(?:inf|nan)
-        |0(?:x[0-9a-f_]+|o[0-7_]+|b[01_]+)
-        |(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)(?:e[-+]?[0-9]+)?
-        |[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?
-      )
-      |[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt ].*)?
-    )\z
-  /iux
+  # Only emit letter-led words/prose with a small punctuation set and internal
+  # ASCII spaces as plain YAML. This rules out indicators, comments, mapping
+  # separators, whitespace folding, and numeric/date forms by construction.
+  # The letters-only null and boolean spellings (including YAML 1.1) still
+  # need quotes; everything outside this subset uses the same escaped form.
+  @plain ~r/\A\p{L}(?:[\p{L}\p{M}\p{N}_. -]*[\p{L}\p{M}\p{N}_.-])?\z/u
+  @implicit_words ~r/\A(?:null|y|yes|n|no|on|off|true|false)\z/i
 
   def render(skill, "markdown") do
     {:ok, %{format: "markdown", filename: @filename, content: markdown(skill)}}
@@ -78,18 +70,13 @@ defmodule RintoPMO.Knowledge.SkillExport do
   # Migrated revisions may still have a NULL summary. An actual string "null"
   # is quoted by the same rules as all other YAML-lookalike strings.
   defp scalar(nil), do: "null"
-  defp scalar(""), do: "\"\""
 
   defp scalar(text) do
-    if Regex.match?(@syntax, text) or Regex.match?(@typed, text) or needs_escaping?(text) do
-      ["\"", for(<<cp::utf8 <- text>>, do: escape(cp)), "\""]
-    else
+    if Regex.match?(@plain, text) and not Regex.match?(@implicit_words, text) do
       text
+    else
+      ["\"", for(<<cp::utf8 <- text>>, do: escape(cp)), "\""]
     end
-  end
-
-  defp needs_escaping?(text) do
-    Enum.any?(String.to_charlist(text), &(&1 in [?", ?', ?\\] or escaped_codepoint?(&1)))
   end
 
   defp escape(?"), do: "\\\""

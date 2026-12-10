@@ -48,6 +48,42 @@ defmodule RintoPMO.Knowledge.SkillExportTest do
     end
   end
 
+  test "quotes ambiguous scalars in both fields and preserves their decoded string bytes" do
+    for text <- [
+          "<<",
+          "1e1_0",
+          "<<: *a",
+          "= ",
+          "--- ",
+          "? x",
+          "@x",
+          "`x`",
+          "%x",
+          "&x",
+          "*x",
+          "!x",
+          "|x",
+          ">x",
+          "[a]",
+          "{a}",
+          "#x",
+          ",x",
+          "1_000",
+          ".5",
+          "+1",
+          "2026-12"
+        ] do
+      assert {:ok, %{content: markdown}} =
+               SkillExport.render(%{@skill | name: text, summary: text}, "markdown")
+
+      # Some readers already treat a subset of these bare forms as strings.
+      # Require quotes as well so the regression is checked on yamerl alone.
+      assert String.starts_with?(markdown, "---\nname: \""), inspect(text)
+      assert String.contains?(markdown, "\ndescription: \""), inspect(text)
+      assert parse(markdown) === {text, text, @skill.body}, inspect(text)
+    end
+  end
+
   @tag :tmp_dir
   test "archives just the rendered SKILL.md with fixed metadata", %{tmp_dir: tmp_dir} do
     assert {:ok, %{content: text}} = SkillExport.render(@skill, "markdown")
@@ -75,5 +111,5 @@ defmodule RintoPMO.Knowledge.SkillExportTest do
   end
 
   defp unicode(:null), do: nil
-  defp unicode(chars), do: :unicode.characters_to_binary(chars)
+  defp unicode(chars) when is_list(chars), do: :unicode.characters_to_binary(chars)
 end
