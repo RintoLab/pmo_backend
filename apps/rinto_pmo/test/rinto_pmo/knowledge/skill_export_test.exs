@@ -1,0 +1,79 @@
+defmodule RintoPMO.Knowledge.SkillExportTest do
+  use ExUnit.Case, async: true
+
+  alias RintoPMO.Knowledge.SkillExport
+
+  @skill %{name: "requirement-discovery", summary: "梳理需求与验收标准", body: "\n# 正文\r\n末行  "}
+
+  test "leaves a plain header and every body byte unchanged" do
+    assert {:ok, %{format: "markdown", filename: "SKILL.md", content: text}} =
+             SkillExport.render(@skill, "markdown")
+
+    assert text ==
+             "---\nname: requirement-discovery\ndescription: 梳理需求与验收标准\n---\n" <> @skill.body
+
+    assert parse(text) == {@skill.name, @skill.summary, @skill.body}
+  end
+
+  test "does not strip a body header, slugify the name, or shorten the summary" do
+    skill = %{
+      name: "非 Slug 名称",
+      summary: String.duplicate("s", 1100),
+      body: "---\r\nname: legacy\r\n---\r\n# Text\r\n\r\n"
+    }
+
+    assert {:ok, %{content: text}} = SkillExport.render(skill, "markdown")
+    assert parse(text) == {skill.name, skill.summary, skill.body}
+  end
+
+  test "YAML round-trips special characters and scalars that resemble other types" do
+    for summary <- [
+          "  中文: \"quoted\" and 'apostrophe' \\ literal\r\n\tline\u0001\u0085\u2028\u2029\uFEFF 🚀  ",
+          "x: y",
+          "a # comment",
+          "",
+          "null",
+          "off",
+          "1e3",
+          "0o777",
+          "2026-12-10",
+          "2026-12-10 14:25:00",
+          "[a, b]",
+          "|",
+          nil
+        ] do
+      skill = %{@skill | name: "false", summary: summary}
+      assert {:ok, %{content: text}} = SkillExport.render(skill, "markdown")
+      assert parse(text) == {skill.name, summary, skill.body}
+    end
+  end
+
+  @tag :tmp_dir
+  test "archives just the rendered SKILL.md with fixed metadata", %{tmp_dir: tmp_dir} do
+    assert {:ok, %{content: text}} = SkillExport.render(@skill, "markdown")
+
+    assert {:ok, %{format: "archive", filename: "skill.zip", content_base64: base64}} =
+             SkillExport.render(@skill, "archive")
+
+    assert {:ok, %{content_base64: ^base64}} = SkillExport.render(@skill, "archive")
+    bytes = Base.decode64!(base64)
+    path = Path.join(tmp_dir, "skill.zip")
+    File.write!(path, bytes)
+
+    assert {:ok, [{~c"SKILL.md", ^text}]} = :zip.extract(String.to_charlist(path), [:memory])
+
+    # STORE (method 0), 1980-01-01 00:00:00 (DOS time 0, DOS date 33), no extras.
+    assert <<"PK", 3, 4, _version::16, _flags::16, 0::16, 0::16, 33::little-16, _crc::32,
+             _compressed_size::32, _size::32, 8::little-16, 0::16, "SKILL.md", _rest::binary>> =
+             bytes
+  end
+
+  defp parse("---\n" <> text) do
+    [fields, body] = String.split(text, "\n---\n", parts: 2)
+    [[{~c"name", name}, {~c"description", summary}]] = :yamerl_constr.string(fields)
+    {unicode(name), unicode(summary), body}
+  end
+
+  defp unicode(:null), do: nil
+  defp unicode(chars), do: :unicode.characters_to_binary(chars)
+end

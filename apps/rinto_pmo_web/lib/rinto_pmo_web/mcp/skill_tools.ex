@@ -1,7 +1,7 @@
 defmodule RintoPMOWeb.MCP.SkillTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.SkillRevisions
+  alias RintoPMO.Knowledge.{Input, SkillExport, SkillRevisions}
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
@@ -11,6 +11,7 @@ defmodule RintoPMOWeb.MCP.SkillTools do
     {"skill-list", :list, "List one current summary per Skill, optionally filtered by labels.",
      true},
     {"skill-show", :show, "Read the current Skill or include its immutable history.", true},
+    {"skill-export", :export, "Export the current Skill as SKILL.md or a base64 ZIP.", true},
     {"skill-bind_label", :bind, "Bind an existing label to a Skill without creating a revision.",
      false},
     {"skill-unbind_label", :unbind, "Remove only the specified Skill-label binding.", false}
@@ -18,9 +19,12 @@ defmodule RintoPMOWeb.MCP.SkillTools do
 
   @keys Map.new(
           ~w(skill_id base_revision_id name summary body sources id include_revisions
-                    label_ids label_match label_id)a,
+                    label_ids label_match label_id format)a,
           &{Atom.to_string(&1), &1}
         )
+
+  @export_formats ~w(markdown archive)
+  @export_default "markdown"
 
   def register(server) do
     tools =
@@ -32,8 +36,24 @@ defmodule RintoPMOWeb.MCP.SkillTools do
         )
       end)
 
-    Tool.register(server, tools)
+    server
+    |> FastestMCP.add_middleware(&export_validation_error/2)
+    |> Tool.register(tools)
   end
+
+  # Shape validation happens before execute/3. Keep the advertised schema and
+  # render its argument errors with the same application code as an invalid UUID.
+  defp export_validation_error(%{method: "tools/call", target: "skill-export"} = operation, next) do
+    case next.(operation) do
+      {:error, %FastestMCP.Error{code: :invalid_params, details: %{schema: _}}} ->
+        {:ok, %{operation | result: Reply.error(:validation_error)}}
+
+      response ->
+        response
+    end
+  end
+
+  defp export_validation_error(operation, next), do: next.(operation)
 
   defp schema(:create) do
     source =
@@ -83,6 +103,14 @@ defmodule RintoPMOWeb.MCP.SkillTools do
     )
   end
 
+  defp schema(:export) do
+    format =
+      Schema.enum("SKILL.md text (default) or a base64-encoded skill.zip.", @export_formats)
+      |> Map.put("default", @export_default)
+
+    Schema.object(%{"id" => Schema.uuid("Stable Skill UUID."), "format" => format}, ["id"])
+  end
+
   defp schema(operation) when operation in [:bind, :unbind] do
     Schema.object(
       %{"id" => Schema.uuid("Stable Skill UUID."), "label_id" => Schema.uuid("Label UUID.")},
@@ -110,5 +138,18 @@ defmodule RintoPMOWeb.MCP.SkillTools do
   defp execute(:create, input, audit), do: SkillRevisions.create(input, audit)
   defp execute(:list, input, _audit), do: SkillRevisions.list(input)
   defp execute(:show, input, _audit), do: SkillRevisions.show(input)
+
+  defp execute(:export, input, _audit) do
+    with {:ok, %{id: id, format: format}} <-
+           Input.parse(input,
+             id: :id,
+             format: {:default, {:enum, @export_formats}, @export_default}
+           ),
+         {:ok, skill} <- SkillRevisions.show(%{id: id}),
+         {:ok, export} <- SkillExport.render(skill, format) do
+      {:ok, Map.merge(export, Map.take(skill, [:id, :revision_id]))}
+    end
+  end
+
   defp execute(operation, input, audit), do: SkillRevisions.label(operation, input, audit)
 end

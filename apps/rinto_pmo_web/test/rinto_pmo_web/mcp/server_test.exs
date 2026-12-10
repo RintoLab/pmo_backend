@@ -63,6 +63,14 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                Capabilities.catalog(server)
     end
 
+    test "publishes Skill export under its own key without aliases" do
+      server = Capabilities.publish(All.server([]), ["tool:skill-export"])
+      assert [%{name: "skill-export"}] = server.tools
+
+      assert %{tools: [%{name: "skill-export", key: "tool:skill-export", aliases: []}]} =
+               Capabilities.catalog(server)
+    end
+
     test "retains the toolset classifications" do
       assert "document-update_content" in Toolsets.names(:architect)
       refute "document-update_content" in Toolsets.names(:dev)
