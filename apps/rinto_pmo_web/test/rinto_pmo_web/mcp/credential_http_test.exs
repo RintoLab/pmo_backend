@@ -2717,6 +2717,56 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 401} = call(base, token, "fact-list")
   end
 
+  test "actor metadata updates do not invalidate the credential's existing MCP session", %{
+    base: base
+  } do
+    actor = insert(:multica_agent)
+    {_, token} = seed_grant(actor, ["tool:fact-list"])
+    opts = legacy_session(base, token)
+    params = %{"name" => "fact-list", "arguments" => %{}}
+
+    request = fn ->
+      response = mcp(base, token, "tools/call", params, opts)
+      %{response | body: rpc_body(response.body)}
+    end
+
+    assert value(request.()) == []
+
+    actor
+    |> Ecto.Changeset.change(
+      name: "Renamed agent",
+      description: "Refreshed agent description",
+      avatar_url: "https://example.test/agent.png",
+      updated_at: DateTime.add(actor.updated_at, 1, :second)
+    )
+    |> Repo.update!()
+
+    assert value(request.()) == []
+  end
+
+  for state <- [:disabled, :archived] do
+    test "#{state} actor is rejected in an existing MCP session", %{
+      base: base,
+      current_actor: human
+    } do
+      {actor, changes} =
+        case unquote(state) do
+          :disabled -> {human, [enabled: false]}
+          :archived -> {insert(:multica_agent), [enabled: false, archived_at: DateTime.utc_now()]}
+        end
+
+      {_, token} = seed_grant(actor, ["tool:fact-list"])
+      opts = legacy_session(base, token)
+
+      assert names(mcp(base, token, "tools/list", %{}, opts)) == ["fact-list"]
+
+      actor |> Ecto.Changeset.change(changes) |> Repo.update!()
+
+      assert %{status: 401, headers: %{"www-authenticate" => [_]}} =
+               mcp(base, token, "tools/list", %{}, opts)
+    end
+  end
+
   test "two credentials on one URL have independent discovery and dispatch; revoke invalidates the original session",
        %{base: base} do
     a = insert(:multica_agent)
@@ -2754,37 +2804,23 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert Repo.aggregate(Review, :count) == writes
 
-    assert %{status: 200, headers: %{"mcp-session-id" => [session]}} =
-             mcp(
-               base,
-               a_token,
-               "initialize",
-               %{
-                 "protocolVersion" => @legacy,
-                 "capabilities" => %{},
-                 "clientInfo" => %{"name" => "rinto-test", "version" => "1"}
-               },
-               version: @legacy
-             )
+    opts = legacy_session(base, a_token)
+    assert names(mcp(base, a_token, "tools/list", %{}, opts)) == ["requirement-list"]
 
-    assert %{status: 202} =
-             mcp(base, a_token, "notifications/initialized", %{},
-               version: @legacy,
-               session: session,
-               notification: true
-             )
+    assert %{status: 403, body: body} = mcp(base, other_token, "tools/list", %{}, opts)
 
-    assert names(mcp(base, a_token, "tools/list", %{}, version: @legacy, session: session)) == [
-             "requirement-list"
-           ]
-
-    refute mcp(base, other_token, "tools/list", %{}, version: @legacy, session: session).status ==
-             200
+    assert %{
+             "error" => %{
+               "code" => -32_004,
+               "data" => %{"fastestmcp" => %{"code" => "forbidden"}}
+             }
+           } =
+             rpc_body(body)
 
     assert %{status: 204} = web(base, :delete, @management <> "/" <> a_id)
 
     assert %{status: 401, headers: %{"www-authenticate" => [_]}} =
-             mcp(base, a_token, "tools/list", %{}, version: @legacy, session: session)
+             mcp(base, a_token, "tools/list", %{}, opts)
 
     assert %{status: 401} = mcp(base, a_token, "server/discover")
     assert names(mcp(base, other_token, "tools/list")) == workset_read_names
@@ -3836,6 +3872,24 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              mcp(base, token, "resources/templates/list")
 
     Enum.map(templates, & &1["uriTemplate"])
+  end
+
+  defp legacy_session(base, token) do
+    params = %{
+      "protocolVersion" => @legacy,
+      "capabilities" => %{},
+      "clientInfo" => %{"name" => "rinto-test", "version" => "1"}
+    }
+
+    assert %{status: 200, headers: %{"mcp-session-id" => [session]}} =
+             mcp(base, token, "initialize", params, version: @legacy)
+
+    opts = [version: @legacy, session: session]
+
+    assert %{status: 202} =
+             mcp(base, token, "notifications/initialized", %{}, opts ++ [notification: true])
+
+    opts
   end
 
   defp resource_session(base, token) do

@@ -31,7 +31,8 @@ defmodule RintoPMOWeb.MCP.Caller do
     {:ok,
      %{
        principal: %{"sub" => grant.credential_id},
-       auth: %{actor: grant.actor, credential_id: grant.credential_id},
+       # FastestMCP fingerprints auth for legacy sessions, so keep only stable IDs here.
+       auth: %{credential_id: grant.credential_id, actor_id: grant.actor.id},
        capabilities: grant.capability_keys
      }}
   end
@@ -41,7 +42,7 @@ defmodule RintoPMOWeb.MCP.Caller do
   defp result({:error, :unavailable}),
     do: {:error, {:internal_error, "MCP authentication is temporarily unavailable"}}
 
-  @doc "The actor the request's token names."
+  @doc "Loads the current actor named by the authenticated request."
   @spec actor(FastestMCP.Context.t()) :: Actors.Actor.t()
-  def actor(%{auth: %{actor: actor}}), do: actor
+  def actor(%{auth: %{actor_id: actor_id}}), do: Actors.get_actor!(actor_id)
 end
