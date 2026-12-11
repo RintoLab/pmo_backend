@@ -22,8 +22,8 @@ defmodule RintoPMO.Requirements.Calibration do
         on: completed.requirement_id == r.id and completed.sequence == r.status_sequence,
         join: entry in StatusEntry,
         on: entry.requirement_id == r.id and entry.sequence <= completed.sequence,
-        where: is_nil(r.archived_at) and r.status == :completed,
-        where: completed.to_status == :completed and completed.leaf_at_transition,
+        where: is_nil(r.archived_at) and r.status == :done,
+        where: completed.to_status == :done and completed.leaf_at_transition,
         where: completed.occurred_at >= ^from and completed.occurred_at <= ^through,
         where:
           not exists(
@@ -41,7 +41,14 @@ defmodule RintoPMO.Requirements.Calibration do
             :estimate_difficulty,
             :estimate_complexity
           ]),
-          map(entry, [:sequence, :from_status, :to_status, :occurred_at, :leaf_at_transition])
+          map(entry, [
+            :sequence,
+            :from_status,
+            :to_status,
+            :occurred_at,
+            :reported_minutes,
+            :leaf_at_transition
+          ])
         }
       )
       |> RequirementLabel.filter_requirements(filters.label_ids, filters.label_match)

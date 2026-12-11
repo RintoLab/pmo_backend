@@ -8,7 +8,7 @@ defmodule RintoPMO.TaskRequirementsTest do
   alias RintoPMO.Tasks.Task
 
   test "legacy task start and completion never infer a requirement status" do
-    for status <- [:waiting_analysis, :waiting_execution] do
+    for status <- [:backlog, :todo] do
       parent = insert(:requirement, status: status)
       requirement = insert(:requirement, parent: parent, status: status)
       actor = insert(:actor)
@@ -27,14 +27,14 @@ defmodule RintoPMO.TaskRequirementsTest do
     end
   end
 
-  test "starting preserves executing, closed or archived statuses without blocking the task" do
+  test "starting preserves in_progress, closed or archived statuses without blocking the task" do
     actor = insert(:actor)
 
     for attrs <- [
-          %{status: :executing},
-          %{status: :completed},
+          %{status: :in_progress},
+          %{status: :done},
           %{status: :cancelled, archived_at: DateTime.utc_now()},
-          %{status: :completed, archived_at: DateTime.utc_now()}
+          %{status: :done, archived_at: DateTime.utc_now()}
         ] do
       requirement = insert(:requirement, attrs)
       task = insert(:task, requirement: requirement, assignee: actor)
@@ -53,7 +53,8 @@ defmodule RintoPMO.TaskRequirementsTest do
       nil,
       UUIDv7.generate(),
       parent.id,
-      insert(:requirement, status: :completed).id,
+      insert(:requirement, status: :done).id,
+      insert(:requirement, status: :failed).id,
       insert(:requirement, archived_at: DateTime.utc_now()).id
     ]
 
@@ -67,7 +68,7 @@ defmodule RintoPMO.TaskRequirementsTest do
       assert errors_on(chset).requirement_id
     end
 
-    requirement = insert(:requirement, priority: 2, status: :waiting_execution)
+    requirement = insert(:requirement, priority: 2, status: :todo)
 
     assert {:ok, task} =
              Tasks.create_task(%{
@@ -75,7 +76,7 @@ defmodule RintoPMO.TaskRequirementsTest do
                requirement_id: requirement.id
              })
 
-    assert Requirements.get_requirement!(requirement.id).status == :waiting_execution
+    assert Requirements.get_requirement!(requirement.id).status == :todo
     assert task.requirement_id == requirement.id
     assert task.priority == 2
     refute :priority in Task.__schema__(:fields)
@@ -149,7 +150,7 @@ defmodule RintoPMO.TaskRequirementsTest do
     assert {:ok, draft} = Requirements.create_requirement(%{title: "Default"})
     assert draft.priority == 3
 
-    for status <- [:waiting_execution, :executing] do
+    for status <- [:todo, :in_progress] do
       requirement = insert(:requirement, status: status)
       assert {:ok, updated} = Requirements.update_requirement(requirement, %{priority: 1})
       assert updated.priority == 1

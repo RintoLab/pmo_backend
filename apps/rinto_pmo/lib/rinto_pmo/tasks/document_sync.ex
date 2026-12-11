@@ -13,7 +13,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.References.Web
   alias RintoPMO.Repo
-  alias RintoPMO.Requirements.{Lifecycle, Requirement}
+  alias RintoPMO.Requirements.{Lifecycle, Requirement, Tree}
   alias RintoPMO.Tasks
   alias RintoPMO.Tasks.DocumentEntry
   alias RintoPMO.Tasks.SyncInput
@@ -51,11 +51,7 @@ defmodule RintoPMO.Tasks.DocumentSync do
       Repo.one(from r in Requirement, where: r.id == ^document.requirement_id, lock: "FOR UPDATE")
 
     cond do
-      is_nil(requirement) ->
-        invalid(:requirement_id, "must belong to an open leaf requirement")
-
-      requirement.archived_at != nil or
-          requirement.status in [:completed, :cancelled] ->
+      is_nil(requirement) or not Tree.open?(requirement) ->
         invalid(:requirement_id, "must belong to an open leaf requirement")
 
       Repo.exists?(

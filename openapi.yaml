@@ -2653,7 +2653,7 @@ paths:
         The parent and its ancestors must be open and unarchived.
         Malformed parent IDs return 400; unknown parents return 404. Closed or
         archived parents and invalid metadata return 422. The system always
-        starts at waiting_analysis; status and archived_at are not writable.
+        starts at backlog; status and archived_at are not writable.
         Commits a requirement.created webhook event with the new requirement.
       requestBody:
         required: true
@@ -2807,10 +2807,11 @@ paths:
       operationId: transitionRequirement
       summary: Record a state change or replay an identical command
       description: >-
-        A transition to completed or cancelled clears the requirement's schedule intent
-        and those of its descendants in the same transaction. Descendant statuses and
-        logs are unchanged. Reopening a completed requirement does not restore its old
-        date; replaying the original close command does not clear a new schedule.
+        Any two distinct statuses may transition directly. Entering done, failed or
+        cancelled clears only this leaf's schedule in the same transaction; descendants
+        do not change. Reopening never restores an old schedule. The request shape is
+        validated before looking up the command ID. A replay returns the original log row,
+        not the current state, and does not change schedules or settle time again.
       requestBody:
         required: true
         content:
@@ -2853,7 +2854,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "409":
-          description: State, version or request ID conflict
+          description: Archived requirement, version conflict or request ID already used with different parameters
           content:
             application/json:
               schema:
@@ -7931,16 +7932,7 @@ components:
       additionalProperties: false
     RequirementStatus:
       type: string
-      enum: [waiting_analysis, analyzing, waiting_execution, executing, waiting_acceptance, accepting, completed, cancelled]
-    RequirementReviewEvidence:
-      type: object
-      required: [issue_id, evidence]
-      properties:
-        issue_id: {type: string, format: uuid}
-        evidence:
-          type: string
-          description: Whole-item review pass with testable version, acceptance criteria and verification; not a single PR pass.
-      additionalProperties: false
+      enum: [backlog, in_design, todo, in_progress, done, failed, cancelled]
     RequirementTransitionInput:
       type: object
       required: [command_id, expected_sequence, to_status]
@@ -7949,12 +7941,15 @@ components:
         expected_sequence: {type: integer, format: int64, minimum: 1}
         to_status:
           $ref: "#/components/schemas/RequirementStatus"
-        review_evidence:
-          $ref: "#/components/schemas/RequirementReviewEvidence"
+        minutes:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+          description: Only accepted when leaving in_design or in_progress. Omit for elapsed time; zero is explicit, and null is not accepted.
       additionalProperties: false
     RequirementStatusEntry:
       type: object
-      required: [id, requirement_id, actor_id, sequence, from_status, to_status, occurred_at, command_id, source, review_evidence, leaf_at_transition]
+      required: [id, requirement_id, actor_id, sequence, from_status, to_status, occurred_at, command_id, source, reported_minutes, leaf_at_transition]
       properties:
         id: {type: string, format: uuid}
         requirement_id: {type: string, format: uuid}
@@ -7963,18 +7958,18 @@ components:
         from_status:
           type: string
           nullable: true
-          enum: [waiting_analysis, analyzing, waiting_execution, executing, waiting_acceptance, accepting, completed, cancelled, null]
+          enum: [backlog, in_design, todo, in_progress, done, failed, cancelled, null]
         to_status:
           $ref: "#/components/schemas/RequirementStatus"
         occurred_at: {type: string, format: date-time}
         command_id: {type: string, format: uuid, nullable: true}
-        source: {type: string, enum: [rest, mcp, internal, multica_review_pass]}
-        review_evidence:
-          type: object
+        source: {type: string, enum: [rest, mcp, internal]}
+        reported_minutes:
+          type: integer
           nullable: true
-          properties:
-            issue_id: {type: string, format: uuid}
-            evidence: {type: string}
+          minimum: 0
+          maximum: 2147483647
+          description: Explicit minutes for the interval closed by this row, or null when no minutes were reported.
         leaf_at_transition: {type: boolean}
       additionalProperties: false
     RequirementStatusLog:
@@ -8010,8 +8005,7 @@ components:
       type: object
       nullable: true
       description: >-
-        Latest whole-duration estimate, returned unchanged after completion,
-        cancellation or archive. Null means the leaf has no estimate, not zero.
+        Latest whole-duration estimate, returned unchanged after closing or archive. Null means the leaf has no estimate, not zero.
         Not a remaining-time prediction. Read actuals independently from the log.
       required: [optimistic, likely, pessimistic, difficulty, complexity, expected]
       properties:
@@ -8026,14 +8020,12 @@ components:
       type: object
       nullable: true
       description: >-
-        Whole-duration sum of known estimates for open and completed,
+        Whole-duration sum of known estimates for open, done and failed
         unarchived descendant leaves. Count each leaf once, sum each point
         before rounding PERT, and do not include intermediate nodes, difficulty or complexity.
         See missing_estimates to distinguish a known subtotal from a complete
         sum. Null means there are eligible leaves, but none is estimated.
-        Cancelled leaves still have the legacy treatment pending a paired
-        actual/estimate policy: their actual time remains in effective_minutes,
-        but their estimates do not contribute.
+        Cancelled leaves contribute actual time, but not to estimates or the missing estimate count.
       required: [optimistic, likely, pessimistic, expected]
       properties:
         optimistic: {type: integer, minimum: 0}
@@ -8058,14 +8050,15 @@ components:
       additionalProperties: false
     RequirementAggregateTracking:
       type: object
-      required: [kind, as_of, total_leaves, completed_leaves, cancelled_leaves, missing_estimates, estimate, effective_minutes]
+      required: [kind, as_of, total_leaves, completed_leaves, failed_leaves, cancelled_leaves, missing_estimates, estimate, effective_minutes]
       properties:
         kind: {type: string, enum: [aggregate]}
         as_of: {type: string, format: date-time}
         total_leaves: {type: integer, minimum: 0}
-        completed_leaves: {type: integer, minimum: 0}
+        completed_leaves: {type: integer, minimum: 0, description: Unarchived descendant leaves in done}
+        failed_leaves: {type: integer, minimum: 0}
         cancelled_leaves: {type: integer, minimum: 0}
-        missing_estimates: {type: integer, minimum: 0, description: Open and completed unarchived descendant leaves without an estimate}
+        missing_estimates: {type: integer, minimum: 0, description: "Open, done and failed unarchived descendant leaves without an estimate"}
         estimate:
           $ref: "#/components/schemas/RequirementAggregateEstimate"
         effective_minutes: {type: number, minimum: 0}
@@ -8100,7 +8093,7 @@ components:
         event_id: {type: string, format: uuid}
         payload:
           type: object
-          required: [requirement_id, parent_id, is_leaf, from_status, to_status, sequence, occurred_at]
+          required: [requirement_id, parent_id, is_leaf, from_status, to_status, sequence, occurred_at, reported_minutes]
           properties:
             requirement_id: {type: string, format: uuid}
             parent_id: {type: string, format: uuid, nullable: true}
@@ -8111,6 +8104,7 @@ components:
               $ref: "#/components/schemas/RequirementStatus"
             sequence: {type: integer, format: int64}
             occurred_at: {type: string, format: date-time}
+            reported_minutes: {type: integer, nullable: true, minimum: 0, maximum: 2147483647}
           additionalProperties: false
       additionalProperties: false
     Requirement:

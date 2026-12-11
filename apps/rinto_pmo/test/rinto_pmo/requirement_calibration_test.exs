@@ -136,13 +136,13 @@ defmodule RintoPMO.RequirementCalibrationTest do
 
     log = fn minutes, parents ->
       [
-        {nil, :waiting_analysis},
-        {:waiting_analysis, :analyzing},
-        {:analyzing, :waiting_execution},
-        {:waiting_execution, :executing},
-        {:executing, :waiting_acceptance},
-        {:waiting_acceptance, :accepting},
-        {:accepting, :completed}
+        {nil, :backlog},
+        {:backlog, :in_design},
+        {:in_design, :todo},
+        {:todo, :in_progress},
+        {:in_progress, :todo},
+        {:todo, :in_progress},
+        {:in_progress, :done}
       ]
       |> Enum.with_index(1)
       |> Enum.map(fn {{from, to}, sequence} ->
@@ -151,6 +151,7 @@ defmodule RintoPMO.RequirementCalibrationTest do
           from_status: from,
           to_status: to,
           occurred_at: at.(Enum.fetch!(minutes, sequence - 1)),
+          reported_minutes: nil,
           leaf_at_transition: sequence not in parents
         }
       end)
@@ -158,7 +159,7 @@ defmodule RintoPMO.RequirementCalibrationTest do
 
     overnight = [0, 10, 25, 30, 90, 1500, 1515]
 
-    # 15 analyzing + 60 executing + 15 accepting; the overnight wait is excluded.
+    # Design and two execution intervals count; the overnight pause does not.
     assert Timeline.completed_leaf_minutes(log.(overnight, []), at.(1515)) == 90.0
 
     # Leaving a processing stage at the same instant is a real zero, not missing.
@@ -171,6 +172,20 @@ defmodule RintoPMO.RequirementCalibrationTest do
 
     # A log that does not start at creation is not reconstructed.
     assert is_nil(Timeline.completed_leaf_minutes(tl(log.(overnight, [])), at.(1515)))
+  end
+
+  test "accumulates microseconds before conversion, including consecutive timing states" do
+    start = ~U[2026-02-01 15:00:00.000000Z]
+    middle = DateTime.add(start, 30, :second)
+    finish = DateTime.add(middle, 30, :second)
+
+    entries = [
+      %{to_status: :in_progress, occurred_at: start, reported_minutes: nil},
+      %{to_status: :in_design, occurred_at: middle, reported_minutes: nil},
+      %{to_status: :done, occurred_at: finish, reported_minutes: nil}
+    ]
+
+    assert Timeline.effective_microseconds(entries, finish) == 60_000_000
   end
 
   defp sample(day, d, c, e, a),

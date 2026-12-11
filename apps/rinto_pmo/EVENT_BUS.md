@@ -18,7 +18,7 @@ curl -i "$PMO/webhook" -H 'Content-Type: application/json' -d '{"source":"multic
 The selected webhook receives `Content-Type: application/json`, a stable per-target `Idempotency-Key`, and one structured envelope, for example:
 
 ```json
-{"source":"pmo","event_id":"018e3b16-8720-7d51-98a2-f68a04760a9a","type":"requirement.status_changed","payload":{"requirement_id":"018e3b16-8720-7d51-98a2-f68a04760a9b","parent_id":null,"is_leaf":true,"from_status":"analyzing","to_status":"waiting_execution","sequence":3,"occurred_at":"2026-12-04T11:00:00Z"}}
+{"source":"pmo","event_id":"018e3b16-8720-7d51-98a2-f68a04760a9a","type":"requirement.status_changed","payload":{"requirement_id":"018e3b16-8720-7d51-98a2-f68a04760a9b","parent_id":null,"is_leaf":true,"from_status":"in_design","to_status":"todo","sequence":3,"reported_minutes":25,"occurred_at":"2026-12-04T11:00:00Z"}}
 {"source":"pmo","event_id":"018e3b16-8720-7d51-98a2-f68a04760a9c","type":"requirement.updated","payload":{"requirement_id":"018e3b16-8720-7d51-98a2-f68a04760a9b","parent_id":null,"changed_fields":["priority","title"]}}
 {"source":"pmo","event_id":"create-op-1","type":"document.created","payload":{"document_id":"doc-1"}}
 {"source":"pmo","event_id":"publish-op-2","type":"document.published","payload":{"document_id":"doc-1","revision_id":"rev-7","result":"already_applied"}}

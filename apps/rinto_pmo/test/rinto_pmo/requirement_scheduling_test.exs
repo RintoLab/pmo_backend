@@ -21,8 +21,8 @@ defmodule RintoPMO.RequirementSchedulingTest do
     r = requirement(ctx, %{title: "Export"})
     [created] = Lifecycle.entries(r.id)
     retime(created.id, 0)
-    step(ctx.owner, r, 1, :analyzing, 0)
-    step(ctx.owner, r, 2, :waiting_execution, 200)
+    step(ctx.owner, r, 1, :in_design, 0)
+    step(ctx.owner, r, 2, :todo, 200)
     log = Lifecycle.entries(r.id)
     baseline = Repo.reload!(r)
     events = Repo.aggregate(RintoPMO.EventBus.Receipt, :count)
@@ -135,14 +135,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
 
     for {phase, seq} <-
           Enum.with_index(
-            [
-              :analyzing,
-              :waiting_execution,
-              :executing,
-              :waiting_acceptance,
-              :accepting,
-              :completed
-            ],
+            [:in_design, :todo, :in_progress, :done],
             1
           ) do
       attrs = %{
@@ -150,16 +143,6 @@ defmodule RintoPMO.RequirementSchedulingTest do
         "expected_sequence" => seq,
         "to_status" => to_string(phase)
       }
-
-      attrs =
-        if phase == :waiting_acceptance do
-          Map.put(attrs, "review_evidence", %{
-            "issue_id" => Ecto.UUID.generate(),
-            "evidence" => "Passed acceptance"
-          })
-        else
-          attrs
-        end
 
       assert {:ok, _} = Lifecycle.transition(first.id, ctx.owner, :rest, attrs)
     end
@@ -211,7 +194,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
     a = requirement(ctx, %{title: "A", parent_id: branch.id})
     b = requirement(ctx, %{title: "B", parent_id: root.id})
     c = requirement(ctx, %{title: "C", parent_id: root.id})
-    closed = insert(:requirement, parent_id: root.id, status: :completed)
+    closed = insert(:requirement, parent_id: root.id, status: :done)
     hidden = insert(:requirement, parent_id: closed.id)
     archived = insert(:requirement, parent_id: root.id)
     estimate!(archived, 90, 90, 90)
@@ -252,7 +235,8 @@ defmodule RintoPMO.RequirementSchedulingTest do
     refute Repo.exists?(Task)
   end
 
-  test "new children and closed ancestry no longer consume capacity", ctx do
+  test "new children release the former leaf slot but closing an ancestor preserves child bookings",
+       ctx do
     root = requirement(ctx, %{title: "Parent"})
     leaf = requirement(ctx, %{title: "Becomes parent", parent_id: root.id})
     estimate!(leaf, 50, 50, 50)
@@ -264,7 +248,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
     assert {:ok, %{added_count: 1}} = schedule(child)
 
     step(ctx.owner, root, 1, :cancelled, 1)
-    assert Scheduling.by_requirement(@friday, @monday) == %{}
+    assert [%{minutes: 30}] = Scheduling.by_requirement(@friday, @monday)[child.id]
     assert {:error, :bad_request, _} = schedule(child)
   end
 

@@ -38,14 +38,14 @@ defmodule RintoPMO.TaskDocumentSyncTest do
     }
   end
 
-  test "waiting_execution requirements can synchronize tasks without entering executing", ctx do
-    ctx.requirement |> Ecto.Changeset.change(status: :waiting_execution) |> Repo.update!()
+  test "todo requirements can synchronize tasks without entering in_progress", ctx do
+    ctx.requirement |> Ecto.Changeset.change(status: :todo) |> Repo.update!()
 
     assert {:ok, result} =
              Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))
 
     assert [%{action: :created}] = result.items
-    assert RintoPMO.Requirements.get_requirement!(ctx.requirement.id).status == :waiting_execution
+    assert RintoPMO.Requirements.get_requirement!(ctx.requirement.id).status == :todo
   end
 
   test "creates distinct tasks and retries reuse IDs and execution data", ctx do
@@ -249,7 +249,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
   end
 
   test "closed requirements cannot be synchronized", ctx do
-    ctx.requirement |> Ecto.Changeset.change(status: :completed) |> Repo.update!()
+    ctx.requirement |> Ecto.Changeset.change(status: :failed) |> Repo.update!()
 
     assert {:error, :validation_error, %{requirement_id: _}} =
              Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))

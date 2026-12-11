@@ -3,13 +3,48 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
   alias RintoPMO.Requirements.{Estimates, Lifecycle, Requirement}
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
-  @statuses Enum.map(Requirement.statuses(), &Atom.to_string/1)
+  @statuses Requirement.status_values()
+
+  def register(server) do
+    server
+    |> FastestMCP.add_middleware(&status_schema_error/2)
+    |> Tool.register(tools())
+  end
+
+  # Keep input validation in the tool schema, but send the current vocabulary
+  # with status errors so stale clients know which values the hard cut accepts.
+  defp status_schema_error(%{method: "tools/call", target: "requirement-transition"} = op, next) do
+    case next.(op) do
+      {:error,
+       %FastestMCP.Error{code: :invalid_params, details: %{schema: %{violations: violations}}} =
+           error} ->
+        if Enum.any?(violations, &match?(%{instance_path: "#/to_status", keyword: "enum"}, &1)) do
+          {:ok,
+           %{
+             op
+             | result:
+                 Reply.error(:validation_error, %{
+                   to_status: [Requirement.status_values_message()]
+                 })
+           }}
+        else
+          {:error, error}
+        end
+
+      response ->
+        response
+    end
+  end
+
+  defp status_schema_error(op, next), do: next.(op)
 
   def tools do
     [
       tool(
         "requirement-transition",
-        "Record an explicit state transition; use whole-item Multica review evidence for a leaf entering waiting_acceptance from executing.",
+        "Record an explicit transition between two distinct statuses; any direction is allowed, including reopening done, failed or cancelled. " <>
+          "Pass minutes only when leaving in_design or in_progress; omit it to use elapsed time. " <>
+          "After a timeout, verify by the original command_id before writing again; never infer the outcome from the current status.",
         &transition/2,
         transition_properties(),
         ~w(command_id expected_sequence to_status),
@@ -41,16 +76,10 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
       "command_id" => Schema.uuid("Reuse this command UUID on retry"),
       "expected_sequence" => Schema.integer("Sequence observed before this command", minimum: 1),
       "to_status" => Schema.enum("Next requirement status", @statuses),
-      "review_evidence" =>
-        Schema.object(
-          %{
-            "issue_id" => Schema.uuid("Main Multica issue for this requirement"),
-            "evidence" =>
-              Schema.string(
-                "Whole-item review pass, acceptance criteria, testable version and verification results"
-              )
-          },
-          ~w(issue_id evidence)
+      "minutes" =>
+        Schema.integer("Minutes for the interval being closed; omit to use elapsed time",
+          minimum: 0,
+          maximum: Lifecycle.max_minutes()
         )
     }
   end
@@ -75,7 +104,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
     do: Schema.integer(description, minimum: 0, maximum: Estimates.max_minutes())
 
   defp transition(args, ctx),
-    do: with_id(args, &Lifecycle.transition(&1, Caller.actor(ctx), :mcp, args))
+    do: with_id(args, &Lifecycle.transition(&1, Caller.actor(ctx), :mcp, Map.delete(args, "id")))
 
   defp replace_estimate(args, _ctx),
     do: with_id(args, &Estimates.replace(&1, Map.delete(args, "id")))

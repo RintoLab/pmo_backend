@@ -62,14 +62,16 @@ defmodule RintoPMO.Requirements.Tracking do
     cutoff =
       Lifecycle.cutoff(Enum.max_by(Map.values(log), &last_event_time/1, DateTime, fn -> [] end))
 
-    leaf_views =
-      Map.new(ids, fn id -> {id, leaf_view(rows[id], Map.get(log, id, []), cutoff)} end)
+    elapsed =
+      Map.new(ids, fn id ->
+        {id, Timeline.effective_microseconds(Map.get(log, id, []), cutoff)}
+      end)
 
     Map.new(requirements, fn r ->
       view =
         if Map.get(children, r.id, []) == [],
-          do: leaf_views[r.id],
-          else: aggregate(trees[r.id], leaf_views, cutoff)
+          do: leaf_view(rows[r.id], Map.get(log, r.id, []), cutoff, elapsed[r.id]),
+          else: aggregate(trees[r.id], elapsed, cutoff)
 
       {r.id, view}
     end)
@@ -84,22 +86,20 @@ defmodule RintoPMO.Requirements.Tracking do
     end
   end
 
-  defp leaf_view(requirement, entries, cutoff) do
+  defp leaf_view(requirement, entries, cutoff, elapsed) do
     latest = List.last(entries)
 
     %{
       kind: :leaf,
       as_of: cutoff,
       status_since: if(latest, do: latest.occurred_at, else: nil),
-      effective_minutes: effective_minutes(entries, cutoff),
+      effective_minutes: Timeline.minutes(elapsed),
       estimate: Estimates.current(requirement)
     }
   end
 
-  defp aggregate(leaves, views, cutoff) do
-    # Completion does not remove a leaf from the budget or missing count.
-    # Cancellation remains unresolved: preserve the existing estimate
-    # exclusion and actual-time total until the paired rule is approved.
+  defp aggregate(leaves, elapsed, cutoff) do
+    # Done and failed leaves stay in the budget. Cancelled leaves contribute only actual time.
     budget_leaves = Enum.reject(leaves, &(&1.status == :cancelled))
     {estimate, missing} = Estimates.rollup(budget_leaves)
 
@@ -107,11 +107,12 @@ defmodule RintoPMO.Requirements.Tracking do
       kind: :aggregate,
       as_of: cutoff,
       total_leaves: length(leaves),
-      completed_leaves: Enum.count(leaves, &(&1.status == :completed)),
+      completed_leaves: Enum.count(leaves, &(&1.status == :done)),
+      failed_leaves: Enum.count(leaves, &(&1.status == :failed)),
       cancelled_leaves: Enum.count(leaves, &(&1.status == :cancelled)),
       missing_estimates: missing,
       estimate: estimate,
-      effective_minutes: Enum.sum_by(leaves, &views[&1.id].effective_minutes)
+      effective_minutes: leaves |> Enum.sum_by(&elapsed[&1.id]) |> Timeline.minutes()
     }
   end
 
