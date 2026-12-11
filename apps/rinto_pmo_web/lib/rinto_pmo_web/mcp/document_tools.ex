@@ -7,6 +7,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.DocumentEditTools
+  alias RintoPMOWeb.MCP.DocumentLabelTools
   alias RintoPMOWeb.MCP.Params
   alias RintoPMOWeb.MCP.Reply
   alias RintoPMOWeb.MCP.Schema
@@ -161,7 +162,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         input_schema: Schema.object(%{"document_id" => @document_id}, ["document_id"]),
         annotations: Tool.read_only()
       )
-    ] ++ DocumentEditTools.tools()
+    ] ++ DocumentEditTools.tools() ++ DocumentLabelTools.tools()
   end
 
   @doc false

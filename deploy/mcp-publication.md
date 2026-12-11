@@ -58,6 +58,19 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 发布十四个 `document-*` 工具，见 [文档编辑接口](../RINTO-184-document-editing.md)。每项使用新的同名 `tool:<name>` grant；旧文档 grant 不迁移，不提供协议别名，也不发布 formal 提案发版工具。
 
+### RINTO-245 独立文档标签
+
+四项工具对应现有文档标签 REST 操作，分别要求同名 `tool:<name>` grant；既有文档或标签目录授权不会自动取得这些授权。
+
+| 工具 | 参数 | 结果 |
+|---|---|---|
+| `document-list_label_candidates` | 无 | `{labels: [...]}`：至少绑定到一份未归档独立文档的标签，不是全局目录 |
+| `document-list_labels` | `document_id` | `{labels: [...]}`：文档直接绑定的标签 |
+| `document-bind_label` | `document_id`、`label_id` | 已绑定的 `{id, name, value}`；重复绑定返回相同标签 |
+| `document-unbind_label` | `document_id`、`label_id` | `{unbound: true}` 表示移除了绑定，绑定本已不存在时返回 `false` |
+
+ID 使用 UUID。不存在、已归档或属于需求的文档不可操作；绑定只能引用现有目录标签。解绑不会删除目录标签，绑定与解绑都不会修改文档内容、修订或归属。全局目录仍用独立授权的 `label-list`。
+
 ## RINTO-141 资源引用
 
 仅发布 `reference-resolve`，使用显式同名授权 `tool:reference-resolve`。旧 `reference_resolve` 不注册为别名，旧授权不映射；`reference_read` 已移除，不新增 `reference-read`。解析只返回标识、标题和链接，不返回正文。目标详情工具须在同一 MCP 服务发布且获当前 token 授权；当前需求与草稿本没有可供 resolver 授权的详情工具，历史详情 grant 不会使引用解析绕过发布限制。详见 [稳定引用接口](stable-references.md)。
