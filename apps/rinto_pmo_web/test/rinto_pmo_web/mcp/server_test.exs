@@ -60,7 +60,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       server = Capabilities.publish(definition, ["tool:draft_book-list"])
       assert [%{name: "draft_book-list"}] = server.tools
 
-      assert %{tools: [%{name: "draft_book-list", key: "tool:workset_list", aliases: []}]} =
+      assert %{tools: [%{name: "draft_book-list", key: "tool:draft_book-list", aliases: []}]} =
                Capabilities.catalog(server)
     end
 

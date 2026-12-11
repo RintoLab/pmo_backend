@@ -2,6 +2,8 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
   @moduledoc false
   use RintoPMOWeb, :controller
 
+  require Logger
+
   alias Plug.Conn.Utils, as: ConnUtils
   alias RintoPMO.MCPCredentials
   alias RintoPMOWeb.{ErrorJSON, MCP.Capabilities}
@@ -27,8 +29,8 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
   end
 
   def create(%{body_params: body} = conn, _params) do
-    with {:ok, actor_id, keys} <- issue_params(conn, body),
-         :ok <- Capabilities.validate(keys),
+    with {:ok, actor_id, requested_keys} <- issue_params(conn, body),
+         {:ok, keys} <- grant_keys(conn, requested_keys, :issue),
          {:ok, credential, token} <-
            MCPCredentials.issue(conn.assigns.current_actor, actor_id, keys) do
       conn
@@ -40,8 +42,8 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
   end
 
   def update(%{body_params: body} = conn, _params) do
-    with {:ok, keys} <- update_params(conn, body),
-         :ok <- Capabilities.validate(keys),
+    with {:ok, requested_keys} <- update_params(conn, body),
+         {:ok, keys} <- grant_keys(conn, requested_keys, :replace),
          {:ok, credential} <-
            MCPCredentials.replace_capabilities(
              conn.assigns.current_actor,
@@ -81,11 +83,27 @@ defmodule RintoPMOWeb.V1.MCPTokenController do
     end
   end
 
+  defp grant_keys(conn, requested_keys, surface) do
+    {keys, replaced} = Capabilities.canonicalize(requested_keys)
+
+    with :ok <- Capabilities.validate(keys) do
+      if replaced != [] do
+        Logger.info("legacy_mcp_grant_key",
+          surface: surface,
+          keys: Enum.join(Enum.sort(replaced), ","),
+          issuer_actor_id: conn.assigns.current_actor.id
+        )
+      end
+
+      {:ok, keys}
+    end
+  end
+
   defp public_token(credential) do
     %{
       id: credential.id,
       actor: public_actor(credential.actor),
-      capability_keys: credential.capability_keys,
+      capability_keys: Capabilities.canonical_keys(credential.capability_keys),
       issued_at: credential.inserted_at,
       revoked_at: credential.revoked_at,
       status: MCPCredentials.status(credential)

@@ -40,8 +40,10 @@ defmodule RintoPMOWeb.Router do
 
     get "/catalog", MCPTokenController, :catalog
     get "/", MCPTokenController, :index
-    post "/", MCPTokenController, :create
-    patch "/:id", MCPTokenController, :update
+    # Management writes may include historical grant keys. Log only normalized
+    # compatibility hits in the controller, not raw Phoenix dispatch params.
+    post "/", MCPTokenController, :create, log: false
+    patch "/:id", MCPTokenController, :update, log: false
     delete "/:id", MCPTokenController, :delete
   end
 

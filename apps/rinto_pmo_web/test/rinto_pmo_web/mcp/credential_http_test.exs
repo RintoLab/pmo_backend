@@ -201,7 +201,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_id, token} = seed_grant(insert(:multica_agent), legacy_keys)
 
     # Stored keys for renamed tools are still usable, but not as protocol names.
-    expected = for %{"name" => name, "key" => key} <- tools, key in legacy_keys, do: name
+    expected =
+      for %{"name" => name, "key" => key} <- tools,
+          key in legacy_keys or Capabilities.legacy_of(key) in legacy_keys,
+          do: name
+
     assert names(mcp(base, token, "tools/list")) == Enum.sort(expected)
 
     unavailable = rejection(call(base, token, "unregistered_tool"))
@@ -799,11 +803,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, token, "tools/list")) == Enum.sort(@draft_book_names)
     unavailable = rejection(call(base, token, "unregistered_tool"))
 
-    for {allowed, grant} <- @draft_book_grants do
+    for {allowed, legacy_grant} <- @draft_book_grants do
       assert %{status: 201, body: %{"token" => single}} =
-               web(base, :post, @management, %{actor_id: agent.id, capability_keys: [grant]})
+               web(base, :post, @management, %{
+                 actor_id: agent.id,
+                 capability_keys: ["tool:#{allowed}"]
+               })
 
+      {_, legacy_single} = seed_grant(agent, [legacy_grant])
       assert names(mcp(base, single, "tools/list")) == [allowed]
+      assert names(mcp(base, legacy_single, "tools/list")) == [allowed]
 
       for other <- @draft_book_names -- [allowed] do
         assert rejection(call(base, single, other)) == unavailable
@@ -846,6 +855,258 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 401} = draft_call(base, revoked, "create", %{title: "Revoked"})
     assert %{status: 401} = draft_call(base, nil, "create", %{title: "Anonymous"})
     assert Repo.aggregate(Review, :count) == writes
+  end
+
+  test "legacy writes normalize before validation and store only canonical keys", %{base: base} do
+    setting = :mcp_legacy_key_issuance_until
+    previous = Application.fetch_env(:rinto_pmo, setting)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, until} -> Application.put_env(:rinto_pmo, setting, until)
+        :error -> Application.delete_env(:rinto_pmo, setting)
+      end
+    end)
+
+    Application.put_env(:rinto_pmo, setting, DateTime.add(DateTime.utc_now(), 3600))
+    agent = insert(:multica_agent)
+    old = "tool:workset_list"
+    new = "tool:draft_book-list"
+    {untouched, original_token} = seed_grant(agent, Enum.map(@draft_book_grants, &elem(&1, 1)))
+    original = Repo.get!(Credential, untouched)
+    payload = %{actor_id: agent.id, capability_keys: [old]}
+    level = Logger.level()
+    on_exit(fn -> Logger.configure(level: level) end)
+    Logger.configure(level: :debug)
+
+    log =
+      capture_log([level: :debug], fn ->
+        assert %{
+                 status: 201,
+                 body: %{
+                   "credential" => %{"id" => id, "capability_keys" => [^new]},
+                   "token" => token
+                 }
+               } =
+                 web(base, :post, @management, payload)
+
+        assert Repo.get!(Credential, id).capability_keys == [new]
+
+        assert %{
+                 status: 200,
+                 body: %{"credential" => %{"capability_keys" => ["tool:draft_book-update"]}}
+               } =
+                 web(base, :patch, @management <> "/" <> id, %{
+                   capability_keys: ["tool:workset_update"]
+                 })
+
+        assert Repo.get!(Credential, id).capability_keys == ["tool:draft_book-update"]
+        assert_invalid_grants(base, :post, @management, %{payload | capability_keys: [old, new]})
+
+        assert_invalid_grants(base, :patch, @management <> "/" <> id, %{
+          capability_keys: [old, new]
+        })
+
+        count = Repo.aggregate(Credential, :count)
+        Application.put_env(:rinto_pmo, setting, DateTime.utc_now())
+        assert_invalid_grants(base, :post, @management, payload)
+        assert_invalid_grants(base, :patch, @management <> "/" <> id, %{capability_keys: [old]})
+        assert Repo.aggregate(Credential, :count) == count
+        assert Repo.get!(Credential, id).capability_keys == ["tool:draft_book-update"]
+        assert {:ok, %{credential_id: ^untouched}} = MCPCredentials.authenticate(original_token)
+        assert names(mcp(base, original_token, "tools/list")) == Enum.sort(@draft_book_names)
+        assert %{"draft_books" => _} = value(draft_call(base, original_token, "list", %{}))
+
+        assert %{status: 200, body: %{"tokens" => rows}} = web(base, :get, @management)
+
+        assert Enum.find(rows, &(&1["id"] == untouched))["capability_keys"] ==
+                 Enum.map(
+                   original.capability_keys,
+                   &String.replace_prefix(&1, "tool:workset_", "tool:draft_book-")
+                 )
+
+        assert %{status: 200, body: %{"tools" => tools}} =
+                 web(base, :get, @management <> "/catalog")
+
+        assert Enum.filter(tools, &(&1["name"] in @draft_book_names)) |> Enum.map(& &1["key"]) ==
+                 Enum.map(Enum.sort(@draft_book_names), &"tool:#{&1}")
+
+        assert Repo.get!(Credential, untouched) == original
+        send(self(), {:issued_for_log_test, token})
+      end)
+
+    assert_received {:issued_for_log_test, token}
+    assert length(Regex.scan(~r/legacy_mcp_grant_key/, log)) == 2
+    refute log =~ token
+    refute log =~ Actors.configured_token()
+    for {_, old_key} <- @draft_book_grants, do: refute(log =~ old_key)
+  end
+
+  test "6b(a,b): regrant applies only to the frozen domain and preserves later approved access",
+       %{base: base} do
+    agent = insert(:multica_agent)
+
+    {first, first_token} =
+      seed_grant(agent, ~w(tool:workset_list tool:workset_update tool:fact-list))
+
+    {later, later_token} = seed_grant(agent, ~w(tool:workset_list tool:workset_update))
+    freeze_cleanup_roster()
+
+    assert %{status: 200} =
+             replace_grants(
+               base,
+               later,
+               ~w(tool:draft_book-list tool:draft_book-update tool:draft_book-create)
+             )
+
+    set_cleanup_decision(first, ["tool:draft_book-list"], false)
+    set_cleanup_decision(later, ["tool:draft_book-list"], false)
+    assert %{status: 200} = replace_grants(base, first, ~w(tool:draft_book-list tool:fact-list))
+
+    assert %{status: 200} =
+             replace_grants(base, later, ~w(tool:draft_book-list tool:draft_book-create))
+
+    assert Repo.get!(Credential, first).capability_keys == ~w(tool:draft_book-list tool:fact-list)
+
+    assert Repo.get!(Credential, later).capability_keys ==
+             ~w(tool:draft_book-create tool:draft_book-list)
+
+    assert names(mcp(base, first_token, "tools/list")) == ~w(draft_book-list fact-list)
+    assert names(mcp(base, later_token, "tools/list")) == ~w(draft_book-create draft_book-list)
+
+    for token <- [first_token, later_token] do
+      assert rejection(draft_call(base, token, "update", %{})) ==
+               rejection(call(base, token, "unregistered_tool"))
+
+      assert %{"draft_books" => _} = value(draft_call(base, token, "list", %{}))
+    end
+
+    assert %{"id" => _} =
+             value(draft_call(base, later_token, "create", %{title: "Retained create"}))
+
+    assert [[0, true, %{"regranted" => 2}, _rows]] = cleanup_report()
+  end
+
+  test "6b(c,d): convergence and deferral do not prove withdrawal", %{base: base} do
+    agent = insert(:multica_agent)
+    {id, token} = seed_grant(agent, ["tool:workset_list"])
+    freeze_cleanup_roster()
+
+    set_cleanup_decision(id, [], true)
+
+    assert [[1, false, %{"deferred" => 1}, [%{"still_old" => ["tool:workset_list"]}]]] =
+             cleanup_report()
+
+    assert %{status: 200} = replace_grants(base, id, ~w(tool:draft_book-list tool:fact-list))
+    assert Repo.get!(Credential, id).capability_keys == ~w(tool:draft_book-list tool:fact-list)
+
+    assert [[0, false, %{"deferred" => 1}, [%{"still_new" => ["tool:draft_book-list"]}]]] =
+             cleanup_report()
+
+    set_cleanup_decision(id, [], false)
+    assert [[0, false, %{"pending" => 1}, _]] = cleanup_report()
+
+    stored = Repo.get!(Credential, id)
+    assert %{status: 200} = replace_grants(base, id, ["tool:fact-list"])
+
+    assert %Credential{capability_keys: ["tool:fact-list"], digest: digest, revoked_at: nil} =
+             Repo.get!(Credential, id)
+
+    assert digest == stored.digest
+    assert names(mcp(base, token, "tools/list")) == ["fact-list"]
+
+    assert rejection(draft_call(base, token, "list", %{})) ==
+             rejection(call(base, token, "unregistered_tool"))
+
+    assert [[0, true, %{"cleared" => 1}, _]] = cleanup_report()
+  end
+
+  test "cleanup leaves blocked and revoked credentials separate and never replays unrelated grants",
+       %{base: base} do
+    agent = insert(:multica_agent)
+    blocked = insert(:multica_agent)
+    {id, token} = seed_grant(agent, ~w(tool:workset_list tool:workset_show tool:fact-list))
+    {historical, _} = seed_grant(agent, ["tool:workset_list"])
+    {revoked, _} = seed_grant(agent, ["tool:workset_list"])
+    {blocked_id, _} = seed_grant(blocked, ["tool:workset_list"])
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> historical)
+    Repo.update!(Ecto.Changeset.change(blocked, enabled: false, archived_at: DateTime.utc_now()))
+    freeze_cleanup_roster()
+
+    assert %{rows: rows} =
+             Repo.query!("SELECT id::text, status, target_old FROM draft_book_grant_roster")
+
+    for [roster_id, status, old] <- rows do
+      cred = Repo.get!(Credential, roster_id) |> Repo.preload(:actor)
+      assert status == to_string(MCPCredentials.status(cred))
+      assert old == ["tool:workset_list"]
+    end
+
+    assert length(rows) == 4
+    assert %{status: 404} = replace_grants(base, blocked_id, [])
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> revoked)
+    # This full replacement demonstrates why a real operator must stop when
+    # the dialog reports the out-of-scope retired grant.
+    assert %{status: 200} = replace_grants(base, id, ["tool:fact-list"])
+    assert Repo.get!(Credential, id).capability_keys == ["tool:fact-list"]
+    assert %{status: 200} = replace_grants(base, id, [])
+    assert %{status: 200} = replace_grants(base, id, ["tool:draft_book-list"])
+    set_cleanup_decision(id, ["tool:draft_book-list"], false)
+    assert Repo.get!(Credential, id).capability_keys == ["tool:draft_book-list"]
+    assert %{"draft_books" => _} = value(draft_call(base, token, "list", %{}))
+
+    assert [
+             [
+               0,
+               true,
+               %{
+                 "actor_unavailable" => 1,
+                 "historical_revocation" => 1,
+                 "revoked_during_cleanup" => 1,
+                 "regranted" => 1
+               },
+               _
+             ]
+           ] = cleanup_report()
+  end
+
+  @cleanup_dir Path.expand("../../../../../deploy/mcp-grant-cleanup", __DIR__)
+  @cleanup_session File.read!(Path.join(@cleanup_dir, "session.sql"))
+  @cleanup_report File.read!(Path.join(@cleanup_dir, "reconcile.sql"))
+  @external_resource Path.join(@cleanup_dir, "session.sql")
+  @external_resource Path.join(@cleanup_dir, "reconcile.sql")
+
+  defp freeze_cleanup_roster do
+    Repo.query!("SELECT set_config('rinto_mcp.legacy_prefix', $1, true)", ["tool:workset_"])
+
+    for sql <- String.split(@cleanup_session, ";", trim: true),
+        String.trim(sql) != "",
+        do: Repo.query!(sql)
+
+    Repo.query!(
+      "INSERT INTO draft_book_grant_roster SELECT * FROM draft_book_grant_inventory WHERE cardinality(target_old) > 0"
+    )
+  end
+
+  defp cleanup_report, do: Repo.query!(@cleanup_report).rows
+
+  defp set_cleanup_decision(id, approved, deferred) do
+    Repo.query!(
+      """
+      INSERT INTO draft_book_grant_decisions (id, approved_new, deferred)
+      VALUES ($1::text::uuid, $2, $3)
+      ON CONFLICT (id) DO UPDATE SET approved_new = EXCLUDED.approved_new, deferred = EXCLUDED.deferred
+      """,
+      [id, approved, deferred]
+    )
+  end
+
+  defp replace_grants(base, id, keys),
+    do: web(base, :patch, @management <> "/" <> id, %{capability_keys: keys})
+
+  defp assert_invalid_grants(base, method, path, payload) do
+    assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+             web(base, method, path, payload)
   end
 
   test "draft book document reads require the exact grant and matching parent", %{base: base} do
@@ -3236,7 +3497,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
            } = catalog
 
     expected_grants =
-      [{@prepare, @prepare_grant}, {@download, @download_grant} | @draft_book_grants] ++
+      [{@prepare, @prepare_grant}, {@download, @download_grant}] ++
+        Enum.map(@draft_book_names, &{&1, "tool:#{&1}"}) ++
         @requirement_grants ++
         Enum.map(@published_names -- [@download, @prepare], &{&1, "tool:#{&1}"})
 
@@ -3259,7 +3521,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           ["tool:fact_list"],
           ["tool:fact-*"],
           ["tool:fact-list", "tool:fact-list"],
-          ["tool:draft_book-list"],
+          ["tool:workset_list"],
           ["tool:workset_show"],
           ["tool:requirement-list"],
           ["tool:requirement_show"],

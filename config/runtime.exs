@@ -159,6 +159,21 @@ if config_env() != :test do
   config :rinto_pmo, RintoPMO.Actors, token: System.get_env("RINTO_TOKEN")
 end
 
+# This deadline controls management input only; it never affects existing grants.
+case System.get_env("RINTO_MCP_LEGACY_KEY_ISSUANCE_UNTIL") do
+  nil ->
+    :ok
+
+  value ->
+    case DateTime.from_iso8601(value) do
+      {:ok, until, 0} ->
+        config :rinto_pmo, :mcp_legacy_key_issuance_until, until
+
+      _invalid ->
+        raise "RINTO_MCP_LEGACY_KEY_ISSUANCE_UNTIL must be an ISO 8601 UTC timestamp"
+    end
+end
+
 # The credential for the inference service in `config/config.exs`. Read here
 # rather than there for the same reason `RINTO_TOKEN` is: a token committed to
 # a tracked file is a token that has leaked.

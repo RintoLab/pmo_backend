@@ -64,7 +64,7 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 ## RINTO-138 / RINTO-241 草稿本
 
-当前发布十个 [`draft_book-*` 工具](mcp-draft-books.md)：五个本级操作、两个文档写入、一个只读文档详情和两个独立原型写入。RINTO-138 的七项既有操作沿用各自的 `tool:workset_*` 授权键（不是工具别名）；原型工具分别使用同名授权键。RINTO-241 新增 `draft_book-show_document`，使用独立授权 `tool:draft_book-show_document`，只读取指定草稿本中文档的当前正文与版本。没有恢复任何旧协议名，也没有新增资源或 Prompt。
+当前发布十个 [`draft_book-*` 工具](mcp-draft-books.md)：五个本级操作、两个文档写入、一个只读文档详情和两个独立原型写入。RINTO-138 的七项既有操作自 RINTO-262 起使用与协议名相同的授权键签发；存量凭据中的历史授权键由管理员手工清理。原型工具分别使用同名授权键。RINTO-241 新增 `draft_book-show_document`，使用独立授权 `tool:draft_book-show_document`，只读取指定草稿本中文档的当前正文与版本。没有恢复任何旧协议名，也没有新增资源或 Prompt。
 
 ## RINTO-147 / RINTO-243 技能修订与导出
 

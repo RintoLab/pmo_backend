@@ -8,6 +8,8 @@
 | `Server.build/2` 发布注册 | 60 个 Tools、2 个 Prompts、9 个模板、0 个静态 Resource → 相同 | 增 0／减 0；比较了完整公开工具 schema、描述、注解，以及 Prompt/模板声明；仅更新下文的提示正文，不改 Prompt 参数 |
 | 签发目录（`Capabilities.catalog/1`） | 71 项 → 71 项 | 增 0／减 0；完整目录及授权键相等，工具 `aliases` 均为空 |
 
+以下为当时的历史对账：其中七个草稿本历史授权键自 RINTO-262 起不再出现在签发目录，存量凭据中的这些键由管理员手工移除。
+
 保留有效的 **13 个**异名工具键：七个 `tool:workset_*`（list、create、update、archive、restore、document_create、document_update）、五个 `tool:requirement_*`（list、create、update、transition、set_estimate）及 `tool:attachment_download_url`。它们只授权现行协议名，不是旧名别名。不迁移或重写已存授权。
 
 隔离协议用例共 119 个旧名：84 个由 PR 删除、2 个由 RINTO-225 删除、19 个原历史清单里已无及 14 个基线后已无的名称。逐名以其历史同名 grant 校验不能发现、不能直调。以仍有效的旧键签发可访问对应现行工具。版本/工作稿索引、resolver 的目标详情工具授权、资源的规范 URI / 本站 HTTPS、当前/历史和同会话撤权均有回归覆盖。
