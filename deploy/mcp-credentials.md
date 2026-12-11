@@ -18,12 +18,47 @@
 
 - `actors`：`{id, name, kind: "human" | "agent"}[]`，只列启用且未归档的本人和 Multica agent，排除无来源的历史记录。A1 替换原 `agents` 字段，前后端同步升级。两类归属使用同一个签发表单，不改变 `actor_id`。
 - `tools`、`prompts`、`resources`、`resource_templates`：`{key, kind, name, description, aliases: string[]}[]`；`kind` 分别是 `tool`、`prompt`、`resource`、`resource_template`。Prompt 使用独立的 `prompt:<name>` 键，可随其他键一起签发或全量替换，不隐含工具权限。协议别名不能作为签发或编辑输入。两个资源数组当前为空；不是项目、文档或需求目录。将来真实注册的键分别为 `resource:<uri>`、`resource_template:<uri_template>`。
-- `Credential`：`{id, actor: {id,name}, capability_keys: string[], status, issued_at, revoked_at}`。`status` 为 `active | actor_unavailable | revoked`；时间为 ISO 8601 UTC，未撤销时 `revoked_at` 为 `null`。公开 ID 不是凭据；没有明文详情或重显接口。
+- `Credential`：`{id, actor: {id,name}, capability_keys: string[], status, issued_at, revoked_at}`。`capability_keys` 是规范投影，不代表库里已收敛；见下方 RINTO-262。`status` 为 `active | actor_unavailable | revoked`；时间为 ISO 8601 UTC，未撤销时 `revoked_at` 为 `null`。公开 ID 不是凭据；没有明文详情或重显接口。
 - `capability_keys: []` 合法（无业务能力）；缺字段、额外字段（含自带 `token`）、未知键、别名、通配符、重复键都拒绝，不部分写入。撤销前用清单中的 ID、actor 和范围二次确认。签发不要自动重试；若 201 丢失，刷新清单识别记录，撤销后重签。
 - RINTO-162：仅 `active` 的凭据可编辑。PATCH 是全量替换而非增量合并；历史范围里已不在目录中的键不能随新范围提交。保存不会更换 actor、签发时间或密钥，也不影响同一 actor 的其他凭据。提交成功后，原 token 的下一次 MCP 请求按新范围鉴权；不影响已开始的请求。若保存结果不明，先刷新清单确认。
 - 签发明文只保留在当次复制界面的临时内存；关闭、刷新、离开即丢弃。禁止将其放进 query/cache/localStorage/分析、错误上报、请求回放、日志或模型上下文。请求适配不得将响应正文附进异常。代理禁记 Authorization、请求/响应体，不缓存管理路径；生产仅 HTTPS。不要将 Bandit 原始 `[:bandit, :request, :start]` 的 `conn` 元数据接入追踪或日志导出：它发生在应用去除认证头之前。只采集已清洗的字段及数值指标。应用不订阅或导出该原始事件。
 
 错误遵循 `{error: string, message: string, details: {}}`，按 HTTP 状态及 `error` 分支，不依赖文案。`401 unauthorized`（含 Bearer challenge）：无有效网页凭据、重复头、任何业务 MCP Token；`404 not_found`：PATCH/DELETE 的 ID 无效、不存在或已撤销，或 PATCH 目标的 actor 不可用；`422 invalid_mcp_token_request`：签发请求形状或媒体类型不符；`422 invalid_mcp_token_update_request`：PATCH 未以 JSON 对象仅提交 `capability_keys`；`422 invalid_capability_keys`：范围不合法；`422 ineligible_actor`：actor ID 无效、非目录主体、停用或归档；`503 mcp_token_store_unavailable`：数据库不可用，保持拒绝。畸形 JSON、超长请求和不可接受的响应类型仍由 Phoenix 返回相应 HTTP 错误。不要在 `503` 或网络失败时自动重发 POST。
+
+## RINTO-262 草稿本授权收敛与手工撤权
+
+七项草稿本授权以 `/catalog` 的 `tool:draft_book-*` 为准。列表、POST、PATCH 的响应投影为新键，不写库；只有签发或编辑写入规范键。到 `RINTO_MCP_LEGACY_KEY_ISSUANCE_UNTIL`（T）前，管理 POST/PATCH 兼容旧输入但只存新键；同一工具的新旧键一起提交仍拒绝。T 未设或已到即拒收旧键输入（422），不影响未清理凭据的鉴权。部署不改存量或自动撤权；首次启用须先按 [Compose 顺序](compose/README.md#rinto-262-首次启用与兼容修复发布) 冻结名单。
+
+### 名单与只读核验
+
+用受限管理员 `psql` 客户端（`-X -v ON_ERROR_STOP=1`），从仓库根目录在同一会话运行以下 SQL。`session.sql` 按批准的 Spec v14 §2.1 固定七对精确键，冻结和对账使用同一份映射，不接收手填前缀。它只建会话临时对象，不写凭据。主机侧先建仅操作者可访问的目录，`umask 077`，每次选择不同的尚不存在的路径，不在工单或日志存原始名单。
+
+```sql
+\i deploy/mcp-grant-cleanup/session.sql
+SELECT old_key, new_key FROM draft_book_grant_pairs ORDER BY old_key COLLATE "C";
+SELECT status, count(*) FROM draft_book_grant_inventory WHERE cardinality(target_old) > 0 GROUP BY status;
+\copy (SELECT * FROM draft_book_grant_inventory WHERE cardinality(target_old) > 0 ORDER BY id) TO 'frozen.csv' WITH (FORMAT csv, HEADER true)
+SELECT count(*) FROM draft_book_grant_inventory
+WHERE capability_keys && ARRAY(SELECT new_key FROM draft_book_grant_pairs);
+```
+
+`frozen.csv` 一行含 `id`、`actor_id`、actor、冻结状态、键数组、`target_old`，不含明文或 digest。确认 0600，记录三类计数（未出现记 0）、mtime 与校验和。启新后在任何写入前重复同一导出到另一个文件，用 `cmp` 逐行核对；不一致即停，原文件不覆盖。永远用冻结名单对账，不从上线后的旧键查询重建名单。
+
+### 每批手工处置
+
+1. 操作者 Kenton 关闭所有旧页并重新载入 MCP Tokens 页面，打开前核对冻结 ID、actor 与当前状态。不能与另一个操作员同时编辑同一枚凭据。旧页可能静默撤权（没有服务端守卫）。
+2. `active`：保存前核对「已退役键」及拟提交差集。提示非空或差集超范围就不保存，把 ID 和额外将被删除的键列入受限例外清单，等 Kenton 逐行书面决定是否一并删除；无决定保持待处理。只调整该行冻结时 `target_old` 对应的新键，域外当前权限（含后来获批新增的草稿本权限）不动。默认取消全部目标项；若有明确逐项批准，则只勾选批准的目标子集。只改无关项会收敛为新键但不会撤权。提交前刷新校对；发现权限或状态漂移就重新核对。库已满足目标等式无需保存；若只是弹窗投影一致、库仍存目标旧键，使用现有管理 API 一次规范键全量 PATCH，而非先撤再加。
+3. `actor_unavailable`：单列阻塞，不计完成，不为清理而启用；目前 PATCH 404，启用到清理之间旧 token 会恢复访问。若另有恢复决定，先向 Kenton 明示风险并记录批准方案。`revoked`：区分冻结前历史撤销和经决定在本批整枚 DELETE，后二者均无鉴权、不经编辑擦库；历史存储彻底删除是另行决定。整枚撤销会失去全部权限。
+4. 每批留受限审批记录（ID、逐项 `approved_new`、是否获准暂缓、操作人与批准证据、例外）。对账用同一个冻结文件，另制 `decisions.csv`，列顺序为 `id,approved_new,deferred`，`approved_new` 是 PostgreSQL 文本数组（无批准填 `{}`、未暂缓填 `false`；CSV 多值数组须加引号）。打开新会话，加载同一版本的 `session.sql` 后执行：
+
+   ```sql
+   \copy draft_book_grant_roster FROM 'frozen.csv' WITH (FORMAT csv, HEADER true)
+   \copy draft_book_grant_decisions FROM 'decisions.csv' WITH (FORMAT csv, HEADER true)
+   \i deploy/mcp-grant-cleanup/reconcile.sql
+   ```
+
+   查 `rows` 逐枚核对当前状态、实际目标新旧键、已批准子集；`counts` 分类计数，缺项记 0。若出现 `roster_error`，先调查 ID/actor、批准子集与目标域。单行 `target_old` 为空、含无法映射的键，或与该行冻结键数组中应处理的七键交集不一致，均为名单错误，不能结案；不要覆盖或重建冻结文件。只有 `can_close = true` 才能结案：全库 `active` 含这七旧键的行数为零，**且**名单中仍为 `active` 的每枚目标旧键为空、实际目标新键集合与批准子集相等。暂缓另记，改标签不改变条件；不满足就报「本批结束，整体未结」。每次发布与 T 到达时记录对账和阻塞数。命中日志只用规范键；T 前由签发人核对脚本依赖，零命中仅表示未观察到。兼容代码退役另行判断。
+5. 复核同一 token 不再发现/调用撤掉的操作，批准及域外有效授权仍可用。删除不可逆，不回放快照或还原全库备份。恢复访问只在**当前**权限上加获批准的新键，可用同一 token；整枚撤销只能重签。
 
 ## 部署边界、迁移及安全回退（运维另行授权，本任务仅隔离验证）
 

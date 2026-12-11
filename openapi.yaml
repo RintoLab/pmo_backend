@@ -6280,7 +6280,10 @@ components:
       properties:
         id: {type: string, format: uuid}
         actor: {$ref: "#/components/schemas/McpTokenActor"}
-        capability_keys: {type: array, items: {type: string}}
+        capability_keys:
+          type: array
+          description: Canonical grant keys as projected by the management API; historical draft-book grants may still have their original keys in storage until manually removed.
+          items: {type: string}
         status: {type: string, enum: [active, actor_unavailable, revoked]}
         issued_at: {type: string, format: date-time}
         revoked_at: {type: string, format: date-time, nullable: true}

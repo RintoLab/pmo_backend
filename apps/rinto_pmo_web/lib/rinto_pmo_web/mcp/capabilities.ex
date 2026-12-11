@@ -4,10 +4,11 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   alias FastestMCP.Components.{Prompt, Resource, ResourceTemplate, Tool}
   alias RintoPMOWeb.MCP.Servers
 
-  @draft_book_grants Map.new(
-                       ~w(list create update archive restore document_create document_update),
-                       &{"draft_book-" <> &1, "tool:workset_" <> &1}
-                     )
+  @legacy_draft_book_grants Map.new(
+                              ~w(list create update archive restore document_create document_update),
+                              &{"tool:workset_" <> &1, "tool:draft_book-" <> &1}
+                            )
+  @legacy_by_canonical Map.new(@legacy_draft_book_grants, fn {old, new} -> {new, old} end)
 
   @requirement_grants Map.new(
                         ~w(list create update transition set_estimate),
@@ -46,7 +47,42 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
   defp granted?(component, context) do
     key = grant_key(component)
-    is_binary(key) and key in context.capabilities
+
+    is_binary(key) and
+      (key in context.capabilities or
+         (is_map_key(@legacy_by_canonical, key) and legacy_of(key) in context.capabilities))
+  end
+
+  @doc "Returns the historical stored grant for one of the seven canonical draft-book keys."
+  @spec legacy_of(term()) :: String.t() | nil
+  def legacy_of(key), do: Map.get(@legacy_by_canonical, key)
+
+  @doc "Projects stored capabilities without altering the credential or consulting the deadline."
+  @spec canonical_keys([String.t()]) :: [String.t()]
+  def canonical_keys(keys), do: Enum.map(keys, &canonical_key/1)
+
+  @doc "Normalizes legacy management inputs only while issuance compatibility is open."
+  @spec canonicalize(term()) :: {term(), [String.t()]}
+  def canonicalize(keys) when is_list(keys) do
+    if legacy_issuance_open?() do
+      replaced =
+        for key <- keys, is_map_key(@legacy_draft_book_grants, key), do: canonical_key(key)
+
+      {canonical_keys(keys), replaced}
+    else
+      {keys, []}
+    end
+  end
+
+  def canonicalize(value), do: {value, []}
+
+  defp canonical_key(key), do: Map.get(@legacy_draft_book_grants, key, key)
+
+  defp legacy_issuance_open? do
+    case Application.get_env(:rinto_pmo, :mcp_legacy_key_issuance_until) do
+      %DateTime{} = until -> DateTime.compare(DateTime.utc_now(), until) == :lt
+      nil -> false
+    end
   end
 
   @doc "Do not advertise component families the credential cannot use."
@@ -125,12 +161,9 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
   defp visible?(component), do: component.enabled and :model in component.visibility
 
-  # Renaming the protocol tool does not rename its stored grant or publish an alias.
+  # Other historical grant keys remain unchanged and do not publish aliases.
   defp grant_key(%Tool{name: "attachment-get_download_url"}),
     do: "tool:attachment_download_url"
-
-  defp grant_key(%Tool{name: name}) when is_map_key(@draft_book_grants, name),
-    do: Map.fetch!(@draft_book_grants, name)
 
   defp grant_key(%Tool{name: "requirement-bind_multica_issue"}),
     do: "tool:bind_requirement_issue"

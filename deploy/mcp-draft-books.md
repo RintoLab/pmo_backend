@@ -8,14 +8,14 @@ Connect to `/mcp` with a [scoped MCP credential](mcp-credentials.md). Each row h
 
 | Tool | Exact grant | Inputs and success result |
 | --- | --- | --- |
-| `draft_book-list` | `tool:workset_list` | Optional `q` matches title/description literally; `status` defaults to `open` (`completed` and `all` are also valid); separately, `archived` defaults to `false`. Returns `draft_books` with `id`, `title`, `description`, `status`, `archived_at` and `meta`. |
-| `draft_book-create` | `tool:workset_create` | Required `title`, optional `description`, `status` and `meta`. Defaults to open and not archived. Returns a book summary. |
-| `draft_book-update` | `tool:workset_update` | `draft_book_id` and the `title`, `description`, `status` and/or `meta` to change. Omitted fields are kept; `meta` is a whole JSON value replacement, and `null` clears it. Returns a book summary. |
-| `draft_book-archive` | `tool:workset_archive` | `draft_book_id`; returns `id` and `archived_at`. |
-| `draft_book-restore` | `tool:workset_restore` | `draft_book_id`; returns `id` and a cleared `archived_at`. |
-| `draft_book-document_create` | `tool:workset_document_create` | `draft_book_id`, `title`, optional `markdown`; saves directly without a formal document or proposal. Returns `id` and `version: 1`. |
+| `draft_book-list` | `tool:draft_book-list` | Optional `q` matches title/description literally; `status` defaults to `open` (`completed` and `all` are also valid); separately, `archived` defaults to `false`. Returns `draft_books` with `id`, `title`, `description`, `status`, `archived_at` and `meta`. |
+| `draft_book-create` | `tool:draft_book-create` | Required `title`, optional `description`, `status` and `meta`. Defaults to open and not archived. Returns a book summary. |
+| `draft_book-update` | `tool:draft_book-update` | `draft_book_id` and the `title`, `description`, `status` and/or `meta` to change. Omitted fields are kept; `meta` is a whole JSON value replacement, and `null` clears it. Returns a book summary. |
+| `draft_book-archive` | `tool:draft_book-archive` | `draft_book_id`; returns `id` and `archived_at`. |
+| `draft_book-restore` | `tool:draft_book-restore` | `draft_book_id`; returns `id` and a cleared `archived_at`. |
+| `draft_book-document_create` | `tool:draft_book-document_create` | `draft_book_id`, `title`, optional `markdown`; saves directly without a formal document or proposal. Returns `id` and `version: 1`. |
 | `draft_book-show_document` | `tool:draft_book-show_document` | Required `draft_book_id` and `document_id`; reads the current document (including in archived books). Returns `id`, `draft_book_id`, `title`, `markdown`, `version`, `inserted_at` and `updated_at`. A missing document or a document outside the specified book is not found. |
-| `draft_book-document_update` | `tool:workset_document_update` | `draft_book_id`, `document_id`, `base_version`, and optional `title` and/or whole `markdown`. Omission keeps a field; empty Markdown clears the body. Returns `id` and current `version`. |
+| `draft_book-document_update` | `tool:draft_book-document_update` | `draft_book_id`, `document_id`, `base_version`, and optional `title` and/or whole `markdown`. Omission keeps a field; empty Markdown clears the body. Returns `id` and current `version`. |
 | `draft_book-prototype_create` | `tool:draft_book-prototype_create` | `draft_book_id`, `title`, `entry_path`, `files`; returns `prototype_id`, `entry_path`, `ready` and `file_count`. |
 | `draft_book-prototype_append_files` | `tool:draft_book-prototype_append_files` | `draft_book_id`, `prototype_id`, `files`; returns the same summary for that prototype. |
 
@@ -31,4 +31,4 @@ The existing PMO web panel can preview a ready prototype when its separate previ
 
 ## Publication delta
 
-Seven existing operations return under new protocol names, reusing the seven exact stored grant keys above. All 12 `workset_*` and all 12 `review_*` protocol names are absent from the internal and public tool registries and cannot be called on `/mcp`, even with old grants. The two prototype tools use separate grants. RINTO-241 adds `draft_book-show_document` with its own grant; `tool:workset_document_show` does not authorize it. No other read tool, prompt, resource or resource template is added, and no token or data migration is required.
+The seven existing operations now use grants matching their protocol names (RINTO-262). Stored legacy grants still authorize the corresponding operations until an administrator removes them manually; after removal, access requires explicit regrant. A time-limited management input window normalizes legacy inputs to the keys above. See the [credential runbook](mcp-credentials.md#rinto-262-草稿本授权收敛与手工撤权). Retired protocol names cannot be called on `/mcp`. The two prototype tools and RINTO-241's `draft_book-show_document` each have their own grant; retired grants do not authorize them. No token or data migration is required.

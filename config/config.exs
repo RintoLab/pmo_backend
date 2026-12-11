@@ -256,7 +256,7 @@ config :rinto_pmo_web, RintoPMOWeb.Endpoint,
 # Configure Elixir's Logger
 config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
-  metadata: [:request_id]
+  metadata: [:request_id, :surface, :keys, :issuer_actor_id]
 
 config :phoenix, :json_library, JSON
 

@@ -115,7 +115,8 @@ Use REST for historical snapshots; to restore one, save it against the current v
 The legacy `/api/v1/reviews` endpoints retain their existing behavior and
 `review_id` fields. The `review_*` and `workset_*` MCP tool names are not
 callable. Use the `draft_book-*` protocol names and `draft_book_id` for tools;
-existing grants for the seven renamed actions remain valid.
+issuance uses the same-name `tool:draft_book-*` grants; existing legacy grants
+remain valid until an administrator removes them manually (RINTO-262).
 
 For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
 
