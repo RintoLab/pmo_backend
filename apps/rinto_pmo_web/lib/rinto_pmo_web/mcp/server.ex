@@ -48,7 +48,7 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:requirement-list tool:requirement-create tool:requirement-update
     tool:requirement-transition tool:requirement-schedule tool:requirement-set_estimate
     tool:requirement-bind_multica_issue
-    tool:skill-create tool:skill-list tool:skill-show tool:skill-bind_label tool:skill-unbind_label
+    tool:skill-create tool:skill-list tool:skill-show tool:skill-export tool:skill-bind_label tool:skill-unbind_label
     prompt:skill-prepare
     prompt:requirement-estimate tool:planning-calibration
     resource_template:rinto://requirement/{id}

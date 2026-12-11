@@ -14,6 +14,7 @@ Use a [scoped MCP credential](deploy/mcp-credentials.md) on `/mcp`. Each tool be
 | `habit-unbind_label` / `fact-unbind_label` / `skill-unbind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Returns `{"unbound":true}` only when a binding was removed. |
 | `habit-show` / `fact-show` | `{"id":"<record_id>","view":"full"}`. Includes direct `labels` in the effective record; add `"include_revisions":true` when exact revision history is needed. |
 | `skill-show` | `{"id":"<record_id>"}`. Includes direct `labels` alongside current content and source references. |
+| `skill-export` | `{"id":"<skill_id>"}` exports the current `SKILL.md`; add `"format":"archive"` for a base64 ZIP. Does not export labels, source references, or attachments. Use `skill-show` to read labels. |
 | `habit-list` / `fact-list` / `skill-list` | `{"label_ids":["<label_id>"]}`. Returns an array of effective records or Skill summaries. Add `"label_match":"any"` to match any of several labels (default `all`). |
 | `label-cleanup` | `{}` to preview, or `{"execute":true}` to delete currently unused labels; add `id` to scope either operation to one UUID. |
 

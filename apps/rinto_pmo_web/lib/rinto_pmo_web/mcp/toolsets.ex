@@ -22,7 +22,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     document-list_label_candidates document-list_labels document-bind_label document-unbind_label
     reference-resolve
     label-list label-create label-cleanup
-    skill-create skill-list skill-show skill-bind_label skill-unbind_label
+    skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label
     fact-list fact-show fact-list_candidates fact-register fact-propose_correction
     fact-confirm fact-reject fact-bind_label fact-unbind_label
     habit-list habit-show habit-list_candidates habit-register habit-propose_correction
