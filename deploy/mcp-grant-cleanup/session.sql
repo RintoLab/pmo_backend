@@ -1,10 +1,13 @@
--- Run in one psql session. Set rinto_mcp.legacy_prefix from the approved
--- seven-key mapping before running this file. All objects are session-local.
-CREATE TEMP VIEW draft_book_grant_pairs AS
-SELECT current_setting('rinto_mcp.legacy_prefix') || suffix AS old_key,
-       'tool:draft_book-' || suffix AS new_key
-FROM unnest(ARRAY['list', 'create', 'update', 'archive', 'restore',
-                  'document_create', 'document_update']) AS suffix;
+-- Run in one psql session. All objects are session-local.
+-- Spec v14 §2.1. Freeze and reconcile against these exact pairs, never a session setting.
+CREATE TEMP VIEW draft_book_grant_pairs (old_key, new_key) AS
+VALUES ('tool:workset_list', 'tool:draft_book-list'),
+       ('tool:workset_create', 'tool:draft_book-create'),
+       ('tool:workset_update', 'tool:draft_book-update'),
+       ('tool:workset_archive', 'tool:draft_book-archive'),
+       ('tool:workset_restore', 'tool:draft_book-restore'),
+       ('tool:workset_document_create', 'tool:draft_book-document_create'),
+       ('tool:workset_document_update', 'tool:draft_book-document_update');
 
 CREATE TEMP VIEW draft_book_grant_inventory AS
 SELECT c.id, c.actor_id, a.name AS actor,

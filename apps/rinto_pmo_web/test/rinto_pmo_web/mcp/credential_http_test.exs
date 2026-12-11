@@ -1070,6 +1070,63 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
            ] = cleanup_report()
   end
 
+  test "cleanup freezes and reconciles against the same seven pairs despite stale session settings",
+       %{base: base} do
+    {id, token} = seed_grant(insert(:multica_agent), ["tool:workset_list"])
+    Repo.query!("SELECT set_config('rinto_mcp.legacy_prefix', $1, true)", ["tool:workset_"])
+    freeze_cleanup_roster()
+
+    # A stale setting on reconnect formerly hid the grant without changing the roster.
+    Repo.query!("SELECT set_config('rinto_mcp.legacy_prefix', $1, true)", ["tool:workset"])
+
+    assert %{rows: [[^id, ["tool:workset_list"]]]} =
+             Repo.query!("SELECT id::text, target_old FROM draft_book_grant_inventory")
+
+    pairs =
+      for %{key: key} <- Capabilities.catalog().tools,
+          old = Capabilities.legacy_of(key),
+          do: [old, key]
+
+    assert length(pairs) == 7
+    assert %{rows: mapped} = Repo.query!("SELECT old_key, new_key FROM draft_book_grant_pairs")
+    assert Enum.sort(mapped) == Enum.sort(pairs)
+
+    assert [[1, false, %{"pending" => 1}, [%{"id" => ^id, "still_old" => ["tool:workset_list"]}]]] =
+             cleanup_report()
+
+    assert %{"draft_books" => _} = value(draft_call(base, token, "list", %{}))
+    assert %{status: 200} = replace_grants(base, id, [])
+    assert [[0, true, %{"cleared" => 1}, [%{"id" => ^id}]]] = cleanup_report()
+  end
+
+  test "cleanup rejects invalid frozen targets even after the global old-key count reaches zero",
+       %{base: base} do
+    {id, _token} = seed_grant(insert(:multica_agent), ~w(tool:workset_list tool:workset_update))
+    freeze_cleanup_roster()
+
+    assert %{status: 200} =
+             replace_grants(base, id, ~w(tool:draft_book-list tool:draft_book-update))
+
+    for malformed <- [
+          nil,
+          [],
+          ["tool:worksetlist"],
+          ~w(tool:workset_list tool:workset_show),
+          ["tool:workset_list"]
+        ] do
+      Repo.query!("UPDATE draft_book_grant_roster SET target_old = $1", [malformed])
+
+      assert [[0, false, %{"roster_error" => 1}, [%{"id" => ^id, "target_old" => ^malformed}]]] =
+               cleanup_report()
+    end
+  end
+
+  test "a genuinely empty cleanup roster does not block closure" do
+    seed_grant(insert(:multica_agent), ~w(tool:draft_book-list tool:workset_show))
+    freeze_cleanup_roster()
+    assert [[0, true, %{}, []]] = cleanup_report()
+  end
+
   @cleanup_dir Path.expand("../../../../../deploy/mcp-grant-cleanup", __DIR__)
   @cleanup_session File.read!(Path.join(@cleanup_dir, "session.sql"))
   @cleanup_report File.read!(Path.join(@cleanup_dir, "reconcile.sql"))
@@ -1077,8 +1134,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @external_resource Path.join(@cleanup_dir, "reconcile.sql")
 
   defp freeze_cleanup_roster do
-    Repo.query!("SELECT set_config('rinto_mcp.legacy_prefix', $1, true)", ["tool:workset_"])
-
     for sql <- String.split(@cleanup_session, ";", trim: true),
         String.trim(sql) != "",
         do: Repo.query!(sql)

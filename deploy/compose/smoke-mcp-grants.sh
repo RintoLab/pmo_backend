@@ -20,7 +20,7 @@ export PMO_BACKEND_ENV=$sandbox/backend.env PMO_FRONTEND_ENV=$sandbox/frontend.e
 export PMO_UID=$(id -u) PMO_GID=$(id -g) PMO_API_PORT='' PMO_WEB_PORT=''
 export SMOKE_DB_PASSWORD=$(openssl rand -hex 16)
 manager=$(openssl rand -hex 32)
-legacy_prefix=tool:workset_
+legacy_list_key=tool:workset_list
 # Simulate an already elapsed absolute T, holding the value fixed across N and forward.
 until=2000-01-01T00:00:00Z
 dc() { docker compose --env-file /dev/null -p "$project" -f compose.yaml -f deploy/compose/smoke-db.yaml "$@"; }
@@ -35,10 +35,7 @@ cp "$sandbox/base.env" "$PMO_BACKEND_ENV"
 touch "$PMO_FRONTEND_ENV"
 
 db() { dc exec -T db psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d smoke "$@"; }
-session() {
-  printf "SELECT set_config('rinto_mcp.legacy_prefix', '%s', false) \\gset\n" "$legacy_prefix"
-  cat deploy/mcp-grant-cleanup/session.sql
-}
+session() { cat deploy/mcp-grant-cleanup/session.sql; }
 inventory() {
   { session; printf '%s\n' "COPY (SELECT * FROM draft_book_grant_inventory WHERE cardinality(target_old) > 0 ORDER BY id) TO STDOUT WITH (FORMAT csv, HEADER true);"; } | db
 }
@@ -78,7 +75,7 @@ expect_http() {
   }
   printf '%s\n' "${response%$'\n'*}"
 }
-issue_body() { jq -cn --arg actor "$actor" --arg key "${legacy_prefix}list" '{actor_id:$actor,capability_keys:[$key]}'; }
+issue_body() { jq -cn --arg actor "$actor" --arg key "$legacy_list_key" '{actor_id:$actor,capability_keys:[$key]}'; }
 issue() { expect_http 201 "$manager" /api/v1/mcp-tokens --data "$(issue_body)"; }
 mcp() {
   local method name body

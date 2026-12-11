@@ -31,10 +31,9 @@
 
 ### 名单与只读核验
 
-用受限管理员 `psql` 客户端（`-X -v ON_ERROR_STOP=1`），从仓库根目录在同一会话运行以下 SQL。按批准的 Spec v14 §2.1 **逐项**核对七对键后，设置 `legacy_prefix` 为七个历史授权键共同的前缀（含 `tool:`，不含七个后缀）；不要用宽泛前缀扫描代替七项精确匹配。`session.sql` 只建会话临时对象，不写凭据。主机侧先建仅操作者可访问的目录，`umask 077`，每次选择不同的尚不存在的路径，不在工单或日志存原始名单。
+用受限管理员 `psql` 客户端（`-X -v ON_ERROR_STOP=1`），从仓库根目录在同一会话运行以下 SQL。`session.sql` 按批准的 Spec v14 §2.1 固定七对精确键，冻结和对账使用同一份映射，不接收手填前缀。它只建会话临时对象，不写凭据。主机侧先建仅操作者可访问的目录，`umask 077`，每次选择不同的尚不存在的路径，不在工单或日志存原始名单。
 
 ```sql
-SELECT set_config('rinto_mcp.legacy_prefix', :'legacy_prefix', false);
 \i deploy/mcp-grant-cleanup/session.sql
 SELECT old_key, new_key FROM draft_book_grant_pairs ORDER BY old_key COLLATE "C";
 SELECT status, count(*) FROM draft_book_grant_inventory WHERE cardinality(target_old) > 0 GROUP BY status;
@@ -50,7 +49,7 @@ WHERE capability_keys && ARRAY(SELECT new_key FROM draft_book_grant_pairs);
 1. 操作者 Kenton 关闭所有旧页并重新载入 MCP Tokens 页面，打开前核对冻结 ID、actor 与当前状态。不能与另一个操作员同时编辑同一枚凭据。旧页可能静默撤权（没有服务端守卫）。
 2. `active`：保存前核对「已退役键」及拟提交差集。提示非空或差集超范围就不保存，把 ID 和额外将被删除的键列入受限例外清单，等 Kenton 逐行书面决定是否一并删除；无决定保持待处理。只调整该行冻结时 `target_old` 对应的新键，域外当前权限（含后来获批新增的草稿本权限）不动。默认取消全部目标项；若有明确逐项批准，则只勾选批准的目标子集。只改无关项会收敛为新键但不会撤权。提交前刷新校对；发现权限或状态漂移就重新核对。库已满足目标等式无需保存；若只是弹窗投影一致、库仍存目标旧键，使用现有管理 API 一次规范键全量 PATCH，而非先撤再加。
 3. `actor_unavailable`：单列阻塞，不计完成，不为清理而启用；目前 PATCH 404，启用到清理之间旧 token 会恢复访问。若另有恢复决定，先向 Kenton 明示风险并记录批准方案。`revoked`：区分冻结前历史撤销和经决定在本批整枚 DELETE，后二者均无鉴权、不经编辑擦库；历史存储彻底删除是另行决定。整枚撤销会失去全部权限。
-4. 每批留受限审批记录（ID、逐项 `approved_new`、是否获准暂缓、操作人与批准证据、例外）。对账用同一个冻结文件，另制 `decisions.csv`，列顺序为 `id,approved_new,deferred`，`approved_new` 是 PostgreSQL 文本数组（无批准填 `{}`、未暂缓填 `false`；CSV 多值数组须加引号）。打开新会话，按上方设置前缀并加载 `session.sql` 后执行：
+4. 每批留受限审批记录（ID、逐项 `approved_new`、是否获准暂缓、操作人与批准证据、例外）。对账用同一个冻结文件，另制 `decisions.csv`，列顺序为 `id,approved_new,deferred`，`approved_new` 是 PostgreSQL 文本数组（无批准填 `{}`、未暂缓填 `false`；CSV 多值数组须加引号）。打开新会话，加载同一版本的 `session.sql` 后执行：
 
    ```sql
    \copy draft_book_grant_roster FROM 'frozen.csv' WITH (FORMAT csv, HEADER true)
@@ -58,7 +57,7 @@ WHERE capability_keys && ARRAY(SELECT new_key FROM draft_book_grant_pairs);
    \i deploy/mcp-grant-cleanup/reconcile.sql
    ```
 
-   查 `rows` 逐枚核对当前状态、实际目标新旧键、已批准子集；`counts` 分类计数，缺项记 0。ID/actor 不符或批准超出目标域先调查。只有 `can_close = true` 才能结案：全库 `active` 含这七旧键的行数为零，**且**名单中仍为 `active` 的每枚目标旧键为空、实际目标新键集合与批准子集相等。暂缓另记，改标签不改变条件；不满足就报「本批结束，整体未结」。每次发布与 T 到达时记录对账和阻塞数。命中日志只用规范键；T 前由签发人核对脚本依赖，零命中仅表示未观察到。兼容代码退役另行判断。
+   查 `rows` 逐枚核对当前状态、实际目标新旧键、已批准子集；`counts` 分类计数，缺项记 0。若出现 `roster_error`，先调查 ID/actor、批准子集与目标域。单行 `target_old` 为空、含无法映射的键，或与该行冻结键数组中应处理的七键交集不一致，均为名单错误，不能结案；不要覆盖或重建冻结文件。只有 `can_close = true` 才能结案：全库 `active` 含这七旧键的行数为零，**且**名单中仍为 `active` 的每枚目标旧键为空、实际目标新键集合与批准子集相等。暂缓另记，改标签不改变条件；不满足就报「本批结束，整体未结」。每次发布与 T 到达时记录对账和阻塞数。命中日志只用规范键；T 前由签发人核对脚本依赖，零命中仅表示未观察到。兼容代码退役另行判断。
 5. 复核同一 token 不再发现/调用撤掉的操作，批准及域外有效授权仍可用。删除不可逆，不回放快照或还原全库备份。恢复访问只在**当前**权限上加获批准的新键，可用同一 token；整枚撤销只能重签。
 
 ## 部署边界、迁移及安全回退（运维另行授权，本任务仅隔离验证）
