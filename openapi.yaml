@@ -3056,7 +3056,8 @@ paths:
       operationId: updateRequirementById
       summary: Edit requirement metadata by ID
       description: >-
-        Updates only supplied metadata fields in an open, non-archived requirement.
+        Updates only the supplied title, description and priority on any unarchived
+        requirement, including done and cancelled. Archived requirements are read-only.
         Parent assignment is immutable. Status writes on this endpoint return 422;
         use POST /requirements/{id}/transitions instead. An actual metadata change
         commits a requirement.updated webhook event; a no-op does not.

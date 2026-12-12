@@ -559,6 +559,40 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert_error_sent 404, fn -> get(conn, base, %{parent_id: UUIDv7.generate()}) end
   end
 
+  test "PATCH edits metadata but not status on done and cancelled requirements until archived",
+       %{conn: conn} do
+    for status <- ~w(done cancelled) do
+      {:ok, requirement} = Requirements.create_requirement(%{title: "Before"})
+      path = ~p"/api/v1/requirements/#{requirement.id}"
+      move(conn, requirement.id, 1, status)
+
+      assert %{
+               "data" => %{
+                 "title" => "After",
+                 "description" => "Edited",
+                 "priority" => 4,
+                 "status" => ^status,
+                 "status_sequence" => 2
+               }
+             } =
+               conn
+               |> patch(path, %{title: "After", description: "Edited", priority: 4})
+               |> json_response(200)
+
+      assert patch(conn, path, %{status: "todo"})
+             |> json_response(422)
+             |> get_in(["details", "status"])
+
+      assert response(delete(conn, path), 204)
+
+      assert %{"details" => %{"status" => ["archived requirements cannot be edited"]}} =
+               conn |> patch(path, %{title: "Rejected"}) |> json_response(422)
+
+      assert %{"data" => %{"title" => "After", "status" => ^status, "status_sequence" => 2}} =
+               conn |> get(path) |> json_response(200)
+    end
+  end
+
   test "parent ownership cannot be changed or cleared through metadata updates", %{
     conn: conn
   } do

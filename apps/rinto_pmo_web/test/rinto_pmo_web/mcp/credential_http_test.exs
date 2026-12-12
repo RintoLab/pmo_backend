@@ -37,7 +37,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
   alias RintoPMO.Reviews.Review
-  alias RintoPMO.Tasks.Task
+  alias RintoPMO.Tasks.Task, as: PMOTask
 
   alias RintoPMOWeb.MCP.{
     Capabilities,
@@ -2406,11 +2406,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     close = %{args | command_id: command_id, expected_sequence: 2, to_status: "done"}
     close = Map.put(close, :minutes, 0)
 
-    assert %{status: 200, body: %{"data" => %{"status_sequence" => 2, "entries" => earlier}}} =
-             web(base, :get, log_path)
-
-    refute Enum.any?(earlier, &(&1["command_id"] == command_id))
-
     assert %{"sequence" => 3, "reported_minutes" => 0, "source" => "mcp"} =
              receipt = value(call(base, token, tool, close))
 
@@ -2426,6 +2421,97 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
            } = web(base, :get, log_path)
 
     assert Enum.filter(entries, &(&1["command_id"] == command_id)) == [receipt]
+  end
+
+  test "unknown MCP outcome: stop writing on denied or missing receipts, then find the late original",
+       %{base: base} do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:requirement_transition"])
+    id = create_requirement_http(base, %{title: "Late MCP transition"})
+    path = "/api/v1/requirements/#{id}"
+    log = path <> "/status-log"
+    open = %{command_id: UUIDv7.generate(), expected_sequence: 1, to_status: "in_design"}
+    assert %{status: 200} = web(base, :post, path <> "/transitions", open)
+
+    command_id = UUIDv7.generate()
+
+    close = %{
+      id: id,
+      command_id: command_id,
+      expected_sequence: 2,
+      to_status: "todo",
+      minutes: 25
+    }
+
+    attempts = :atomics.new(1, [])
+    client = self()
+    delayed = delayed_transition_endpoint(client, attempts)
+
+    # The caller's deadline expires after HTTP ingress, before dispatch. The
+    # transport still owns the original request; never use its reply to reconcile.
+    transport =
+      Task.Supervisor.async(start_supervised!(Task.Supervisor), fn ->
+        call(delayed, token, "requirement-transition", close)
+        :reply_discarded
+      end)
+
+    assert_receive {:transition_pending, handler}, 5_000
+    assert Task.yield(transport, 0) == nil
+
+    assert names(mcp(delayed, token, "tools/list")) == ["requirement-transition"]
+    assert %{status: 401} = web(delayed, :get, log, nil, nil)
+    assert :atomics.get(attempts, 1) == 1
+
+    assert %{status: 200, body: %{"data" => %{"status_sequence" => 2, "entries" => earlier}}} =
+             web(delayed, :get, log)
+
+    refute Enum.any?(earlier, &(&1["command_id"] == command_id))
+    assert :atomics.get(attempts, 1) == 1
+
+    send(handler, :deliver_original)
+    assert Task.await(transport, 5_000) == :reply_discarded
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "entries" => entries,
+                 "status_sequence" => 3,
+                 "effective_minutes" => 25.0
+               }
+             }
+           } = web(delayed, :get, log)
+
+    assert [
+             %{
+               "sequence" => 3,
+               "source" => "mcp",
+               "to_status" => "todo",
+               "reported_minutes" => 25
+             } = receipt
+           ] =
+             Enum.filter(entries, &(&1["command_id"] == command_id))
+
+    assert entries == earlier ++ [receipt]
+    assert :atomics.get(attempts, 1) == 1
+  end
+
+  # Count at the HTTP boundary, not from log rows: an idempotent retry
+  # would also produce just one row. Hold only the first tools/call.
+  defp delayed_transition_endpoint(client, attempts) do
+    listen(fn conn, _opts ->
+      if Plug.Conn.get_req_header(conn, "mcp-method") == ["tools/call"] and
+           :atomics.add_get(attempts, 1, 1) == 1 do
+        send(client, {:transition_pending, self()})
+
+        receive do
+          :deliver_original -> :ok
+        after
+          10_000 -> raise "timed out waiting to release the original MCP request"
+        end
+      end
+
+      @endpoint.call(conn, @endpoint.init([]))
+    end)
   end
 
   test "MCP status arrays match any listed status before sorting and pagination", %{base: base} do
@@ -2593,7 +2679,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              "supply scheduled_from and scheduled_to together"
 
     assert %{status: :backlog, status_sequence: 1} = Repo.get!(Requirement, id)
-    refute Repo.exists?(Task)
+    refute Repo.exists?(PMOTask)
   end
 
   test "two granted MCP writers replace a leaf estimate read through real REST HTTP", %{
@@ -4004,7 +4090,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert rejection(call(base, token, "task_start", %{"task_id" => task.id})) ==
              rejection(call(base, token, "unregistered_tool"))
 
-    assert Repo.get!(Task, task.id).status == :open
+    assert Repo.get!(PMOTask, task.id).status == :open
   end
 
   test "public MCP exposes only explicit document grants and dispatches draft/formal updates",
