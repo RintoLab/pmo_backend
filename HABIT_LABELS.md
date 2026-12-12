@@ -1,6 +1,6 @@
 # Knowledge labels (RINTO-106)
 
-Properties define one shared multi-select label catalogue for requirements, standalone documents, facts, habits and skills. Each option's stable UUID is its label ID. Names (globally) and values (within a key) are unique after trimming and applying the target PostgreSQL database's `lower`. Clients must not impose an additional Unicode case-folding rule. Renaming updates all references. Persisted keys and options cannot be deleted or archived. Inputs must be nonblank and fit within 128 UTF-8 bytes for `name` and 256 for `value`. `project` is an ordinary label name: labels neither imply project ownership nor change permissions, and are not inherited from source records.
+Properties define one shared multi-select label catalogue for requirements, standalone documents, facts, habits and skills. Each option's stable UUID is its label ID. Names (globally) and values (within a key) are unique after trimming and applying the target PostgreSQL database's `lower`. Clients must not impose an additional Unicode case-folding rule. Renaming updates all references. Persisted keys and options cannot be deleted or archived. REST and MCP writes and text filters accept up to 4096 raw UTF-8 bytes per field (no NUL). After trimming and PostgreSQL `lower`, names must fit 1–128 bytes and values 1–256 bytes. Stored and returned values are lowercase. `project` is an ordinary label name: labels neither imply project ownership nor change permissions, and are not inherited from source records.
 
 ## MCP operations
 
@@ -8,7 +8,7 @@ Use a [scoped MCP credential](deploy/mcp-credentials.md) on `/mcp`. Each tool be
 
 | Tool | Example arguments and result |
 | --- | --- |
-| `label-list` | `{}`, `{"k":"topic"}`, or `{"k":"topic","v":"release"}`. Lists catalogue entries, including unbound labels, ordered by name, position, value and ID. Filters are exact and case-sensitive. |
+| `label-list` | `{}`, `{"k":"topic"}`, or `{"k":"topic","v":"release"}`. Lists catalogue entries, including unbound labels, ordered by name, position, value and ID. Exact match after normalization; v requires k. Omit a filter to skip it; blank is invalid. |
 | `property-list` | `{}` or filter by `property_id` or `name`. Includes empty keys, versions and ordered options. |
 | `property-write` | `{"action":"create","name":"topic","options":[{"value":"release"}]}`. For update include `property_id` and `expected_lock_version`, and send a name and/or ordered options. Include every existing option ID exactly once; omit ID for additions. |
 | `habit-bind_label` / `fact-bind_label` / `skill-bind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Binds the existing label and returns only its id, name and value. |

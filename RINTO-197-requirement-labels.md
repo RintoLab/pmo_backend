@@ -9,7 +9,7 @@ and use the existing REST bearer. Do not use production to prepare these fixture
    and initial status. Create a newer `Ref unlabeled` root with the same
    priority and status to verify that pagination does not run before filters.
 2. Create the fixture with `POST /properties` and
-   `{"name":"area","options":[{"value":"API"},{"value":"UI"}]}`.
+   `{"name":"area","options":[{"value":"API"},{"value":"UI"}]}`. Returned values are `api` and `ui`.
    Record the two `data.options[].id` values. Bind both
    to the root and leaf, and only API to the child, using
    `PUT /requirements/<requirement-id>/labels/<label-id>`. These are explicit
@@ -19,7 +19,7 @@ and use the existing REST bearer. Do not use production to prepare these fixture
    unarchived requirement in scope. Search candidate values on the client;
    changing candidate text alone must not change the list query.
 4. Query `GET /requirements` with `parent_id=all`, `name=ref`,
-   the fixture `priority`, `status=waiting_analysis`, `label_ids=<API-ID>,<UI-ID>`,
+   the fixture `priority`, `status=backlog`, `label_ids=<API-ID>,<UI-ID>`,
    and `limit=1`. Using offsets 0, 1, … with the same query, `label_match=all`
    yields `leaf`, `root`, then an empty page; `label_match=any` yields `leaf`,
    `child`, `root`, then an empty page. With API alone, either mode yields the

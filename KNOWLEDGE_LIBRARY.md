@@ -2,7 +2,7 @@
 
 此文档区分当前 MCP 与 Web 操作和历史联调记录。MCP 全量发布边界见[发布手册](deploy/mcp-publication.md)，标签规则及调用见[知识标签](HABIT_LABELS.md)。原 `habit-lifecycle` 指南仅作历史材料，不通过 MCP 加载。
 
-属性维护目录，知识库 Web 标签保持只读。标签按 name、position、value、id 排序；改名或调序不产生知识修订。Fact/Habit 的全文视图（包括资源 URI 的 `view=full`）包含标签，默认 essential 不含。
+属性维护目录，知识库 Web 标签保持只读。接口和通知卡片返回 PostgreSQL 小写值，页面只用 CSS 大写展示。标签按 name、position、value、id 排序；改名或调序不产生知识修订。Fact/Habit 的全文视图（包括资源 URI 的 `view=full`）包含标签，默认 essential 不含。
 
 ## 当前 MCP 读法
 
