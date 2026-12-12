@@ -1,6 +1,6 @@
 # Knowledge labels (RINTO-106)
 
-Properties define one shared multi-select label catalogue for requirements, standalone documents, facts, habits and skills. Each option's stable UUID is its label ID. Names (globally) and values (within a key) are unique ignoring case after trimming. Renaming updates all references. Persisted keys and options cannot be deleted or archived. Inputs must be nonblank and fit within 128 UTF-8 bytes for `name` and 256 for `value`. `project` is an ordinary label name: labels neither imply project ownership nor change permissions, and are not inherited from source records.
+Properties define one shared multi-select label catalogue for requirements, standalone documents, facts, habits and skills. Each option's stable UUID is its label ID. Names (globally) and values (within a key) are unique after trimming and applying the target PostgreSQL database's `lower`. Clients must not impose an additional Unicode case-folding rule. Renaming updates all references. Persisted keys and options cannot be deleted or archived. Inputs must be nonblank and fit within 128 UTF-8 bytes for `name` and 256 for `value`. `project` is an ordinary label name: labels neither imply project ownership nor change permissions, and are not inherited from source records.
 
 ## MCP operations
 

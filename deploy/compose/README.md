@@ -11,7 +11,7 @@
 3. 仅启 N 配对版本；核节点与代理、唯一 worker 组、健康、只读目录、旧 POST 路由与 MCP 工具已移除且无旧节点回连。不能用 401 证明退役；拒调测试仅限隔离环境，不在生产试清理。放流后监控锁、死锁、错误及授撤变化。
 4. 迁后不得只退镜像或用 down。能证明零新写、零授撤时停应用、保全现场，在新目标恢复一致备份与 N−1 两端及配置，复核附件/数据/权限，隔离旧清理入口后再决定复流。已有写入或证据不明时停写，另存现场 DB 与附件，优先前向修复，逐笔核对补录和撤权；无数据负责人书面批准禁止快照覆盖。
 
-隔离复验：专用空库迁至 20261208102019，用 psql（ON_ERROR_STOP=1）执行 `test_support/property_migration.before.sql`，迁至 20261212072937 后执行 `test_support/property_migration.after.sql` 并复跑 migrate 确认无增量。各取独立迁前副本，分别加 platform/Mobile、Platform/web、前后空白项，断言失败且 schema_migrations、原标签和边未改变。比对 Elixir trim/downcase 与目标 PostgreSQL 的 Unicode 空白、lower；差异影响写入或判重则暂停切换。
+隔离复验：专用空库迁至 20261208102019，用 psql（ON_ERROR_STOP=1）执行 `test_support/property_migration.before.sql`，迁至 20261212072937 后执行 `test_support/property_migration.after.sql` 并复跑 migrate 确认无增量。各取独立迁前副本，分别加 platform/Mobile、Platform/web、前后空白项，断言失败且 schema_migrations、原标签和边未改变。运行时名称与值仅按目标 PostgreSQL 的 `lower` 判重；不另以 Elixir downcase 否决。迁移前仍按 Spec v5.0 §3.2 和 Plan v1.0 §3 双查存量碰撞，任一命中均暂停切换，不静默合并。核对目标库 locale、Unicode 空白和折叠结果，不用开发库替代目标库。
 
 ## 构建与隔离复验
 

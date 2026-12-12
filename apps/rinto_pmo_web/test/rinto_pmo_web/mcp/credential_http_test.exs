@@ -737,6 +737,32 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  test "property-write accepts exactly the value pairs distinct under PostgreSQL lower", %{
+    base: base
+  } do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:property-write"])
+
+    for other <- ["i", "i\u0307"] do
+      %{rows: [[collision]]} = Repo.query!("SELECT lower('İ') = lower($1::text)", [other])
+
+      args = %{
+        action: "create",
+        name: UUIDv7.generate(),
+        options: [%{value: "İ"}, %{value: other}]
+      }
+
+      response = call(base, token, "property-write", args)
+
+      if collision do
+        assert response.body["result"]["isError"]
+        assert value(response) == %{"code" => "validation_error"}
+      else
+        assert %{"property" => %{"options" => [%{"value" => "İ"}, %{"value" => ^other}]}} =
+                 value(response)
+      end
+    end
+  end
+
   test "property-write reveals only submitted fields and target version", %{base: base} do
     {_, token} = seed_grant(insert(:multica_agent), ["tool:property-write"])
     write = fn args -> call(base, token, "property-write", args) end

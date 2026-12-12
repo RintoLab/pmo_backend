@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Properties.Input
+  alias RintoPMO.Repo
 
   @path "/api/v1/properties"
 
@@ -107,16 +108,65 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
   end
 
   test "duplicate names use DB folding and failed create never adds options", %{conn: conn} do
-    assert %{"data" => original} = post(conn, @path, %{name: "Ärea"}) |> json_response(201)
+    assert %{"data" => original} = post(conn, @path, %{name: "Area"}) |> json_response(201)
 
     assert %{"error" => "property_name_conflict", "details" => details} =
-             post(conn, @path, %{name: " ärea ", options: [%{value: "never"}]})
+             post(conn, @path, %{name: " area ", options: [%{value: "never"}]})
              |> json_response(409)
 
     assert details == %{}
     assert %{"data" => [^original]} = get(conn, @path) |> json_response(200)
     assert [] == get(conn, "/api/v1/labels") |> json_response(200)
     assert {:error, :validation_error} = Input.create(%{"name" => <<255>>})
+  end
+
+  test "name conflict and lookup agree with the database locale", %{conn: conn} do
+    assert %{"data" => original} = post(conn, @path, %{name: "İ"}) |> json_response(201)
+
+    for other <- ["i", "i\u0307"] do
+      %{rows: [[collision]]} = Repo.query!("SELECT lower('İ') = lower($1::text)", [other])
+      lookup = get(conn, @path, %{name: other}) |> json_response(200)
+      create = post(conn, @path, %{name: other})
+
+      if collision do
+        assert lookup == %{"data" => [original]}
+        assert %{"error" => "property_name_conflict"} = json_response(create, 409)
+      else
+        assert lookup == %{"data" => []}
+        assert %{"data" => %{"name" => ^other}} = json_response(create, 201)
+      end
+    end
+  end
+
+  test "POST and PATCH use the database's lower for option uniqueness, not Unicode downcase", %{
+    conn: conn
+  } do
+    # Dotted capital I can fold to either i or i + combining dot, depending
+    # on the database locale. Derive the expected result from this database.
+    for other <- ["i", "i\u0307"] do
+      %{rows: [[collision]]} = Repo.query!("SELECT lower('İ') = lower($1::text)", [other])
+      options = [%{value: "İ"}, %{value: other}]
+      name = UUIDv7.generate()
+      create = post(conn, @path, %{name: name, options: options})
+
+      assert %{"data" => %{"id" => key} = before} =
+               post(conn, @path, %{name: UUIDv7.generate()}) |> json_response(201)
+
+      path = @path <> "/" <> key
+      edit = patch(conn, path, %{expected_lock_version: 1, options: options})
+
+      if collision do
+        assert %{"error" => "validation_error"} = json_response(create, 422)
+        assert %{"error" => "validation_error"} = json_response(edit, 422)
+        assert %{"data" => []} = get(conn, @path, %{name: name}) |> json_response(200)
+        assert %{"data" => ^before} = get(conn, path) |> json_response(200)
+      else
+        for {response, status} <- [{create, 201}, {edit, 200}] do
+          assert %{"data" => %{"options" => [%{"value" => "İ"}, %{"value" => ^other}]}} =
+                   json_response(response, status)
+        end
+      end
+    end
   end
 
   test "strict input and byte limits; no legacy writers or deletion routes", %{conn: conn} do
@@ -129,7 +179,7 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
           %{name: "a\0b"},
           %{name: String.duplicate("值", 43)},
           %{name: "x", options: [%{value: String.duplicate("值", 86)}]},
-          %{name: "x", options: [%{value: "Ä"}, %{value: "ä"}]},
+          %{name: "x", options: [%{value: "A"}, %{value: "a"}]},
           %{name: "x", options: [%{id: UUIDv7.generate(), value: "y"}]},
           %{name: "x", options: [nil]},
           %{name: "x", value_type: "text"},

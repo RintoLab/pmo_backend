@@ -150,9 +150,8 @@ defmodule RintoPMO.Properties do
     %{rows: [[count]]} =
       Repo.query!("SELECT count(DISTINCT lower(v)) FROM unnest($1::text[]) v", [values])
 
-    if count == length(values) and MapSet.size(MapSet.new(values, &String.downcase/1)) == count,
-      do: :ok,
-      else: {:error, :validation_error}
+    # Match the generated value_norm column, including the database's locale.
+    if count == length(values), do: :ok, else: {:error, :validation_error}
   end
 
   defp save_key(key, name) do
