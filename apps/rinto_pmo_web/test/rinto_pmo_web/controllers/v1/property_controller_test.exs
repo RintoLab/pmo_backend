@@ -1,6 +1,8 @@
 defmodule RintoPMOWeb.V1.PropertyControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
+  alias RintoPMO.Properties.Input
+
   @path "/api/v1/properties"
 
   test "an empty key is not a label; append, bind, swap and reorder in place", %{conn: conn} do
@@ -114,7 +116,7 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
     assert details == %{}
     assert %{"data" => [^original]} = get(conn, @path) |> json_response(200)
     assert [] == get(conn, "/api/v1/labels") |> json_response(200)
-    assert {:error, :validation_error} = RintoPMO.Properties.Input.create(%{"name" => <<255>>})
+    assert {:error, :validation_error} = Input.create(%{"name" => <<255>>})
   end
 
   test "strict input and byte limits; no legacy writers or deletion routes", %{conn: conn} do
