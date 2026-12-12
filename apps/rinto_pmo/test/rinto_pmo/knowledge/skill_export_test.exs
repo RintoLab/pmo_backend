@@ -104,6 +104,49 @@ defmodule RintoPMO.Knowledge.SkillExportTest do
              bytes
   end
 
+  test "missing and empty files preserve pre-migration ZIP bytes including null summaries" do
+    for {summary, digest} <- [
+          {nil, "0092f234b68fb52aa1822042bd51df213c0308282738eaeba2fb5265997ca4ed"},
+          {@skill.summary, "5de265bedcd345a9da87f7e79fbd4535b21ce360cc883d2004acab83b92a714e"}
+        ],
+        skill <- [@skill, Map.put(@skill, :files, [])] do
+      assert {:ok, %{content_base64: archive}} =
+               SkillExport.render(%{skill | summary: summary}, "archive")
+
+      assert Base.encode16(:crypto.hash(:sha256, Base.decode64!(archive)), case: :lower) == digest
+    end
+  end
+
+  test "archive has a fixed entry first, then sorted verbatim files without directory entries" do
+    files = [
+      %{path: "配置/说明.md", content: "---\r\n# 中文\r\n"},
+      %{path: "scripts/cleanup.sh", content: "echo test\n"},
+      %{path: "SKILL.md.bak/a", content: ""}
+    ]
+
+    skill = Map.put(@skill, :files, files)
+    assert {:ok, %{content: markdown} = plain} = SkillExport.render(@skill, "markdown")
+    assert {:ok, ^plain} = SkillExport.render(skill, "markdown")
+    assert {:ok, %{content_base64: encoded}} = SkillExport.render(skill, "archive")
+
+    assert {:ok, %{content_base64: ^encoded}} =
+             SkillExport.render(%{skill | files: Enum.reverse(files)}, "archive")
+
+    assert {:ok, entries} = :zip.extract(Base.decode64!(encoded), [:memory])
+
+    assert entries == [
+             {~c"SKILL.md", markdown}
+             | Enum.map(Enum.reverse(files), &{String.to_charlist(&1.path), &1.content})
+           ]
+  end
+
+  test "does not return a partial archive for invalid persisted data" do
+    for paths <- [["../a"], ["SKILL.md/a.txt"], ["Skill.Md/sub/a"], ["a", "A"], ["a", "a/b"]] do
+      skill = Map.put(@skill, :files, Enum.map(paths, &%{path: &1, content: ""}))
+      assert {:error, :internal_server_error} = SkillExport.render(skill, "archive")
+    end
+  end
+
   defp parse("---\n" <> text) do
     [fields, body] = String.split(text, "\n---\n", parts: 2)
     [[{~c"name", name}, {~c"description", summary}]] = :yamerl_constr.string(fields)

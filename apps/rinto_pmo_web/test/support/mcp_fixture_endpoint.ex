@@ -15,7 +15,7 @@ defmodule RintoPMOWeb.MCP.FixtureEndpoint do
     {server,
      server.init(
        path: "/mcp",
-       max_body_bytes: @mcp_json_limit,
+       max_body_bytes: Keyword.get(opts, :max_body_bytes, @mcp_json_limit),
        auth_assigns: [:mcp_authorization],
        allowed_hosts: {Application, :fetch_env!, [:rinto_pmo_web, :mcp_allowed_hosts]}
      )}

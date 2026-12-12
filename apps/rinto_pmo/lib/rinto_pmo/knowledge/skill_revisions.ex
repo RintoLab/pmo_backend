@@ -9,14 +9,16 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
     Input,
     Labels,
     Skill,
+    SkillFiles,
     SkillLabel,
     SkillRevision,
+    SkillRevisionFile,
     SkillRevisionSource
   }
 
   alias RintoPMO.References.{Guard, Web}
 
-  @body_bytes 8_192
+  @file_batch_size 1_000
 
   @doc "Creates an effective first revision or appends against the explicit current revision."
   def create(attrs, audit) do
@@ -35,15 +37,18 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
   end
 
   defp parse_create(attrs) do
-    with {:ok, input} <-
-           Input.parse(attrs,
+    with {:ok, files} <- parse_files(Map.fetch(attrs, :files)),
+         {:ok, input} <-
+           Input.parse(Map.delete(attrs, :files),
              skill_id: {:default, :id, nil},
              base_revision_id: {:default, :id, nil},
              name: {:nonblank, 512},
              summary: {:nonblank, 2_048},
-             body: {:nonblank, @body_bytes},
+             body: :nonblank,
              sources: {:default, :skill_revision_sources, []}
            ) do
+      input = Map.put(input, :files, files)
+
       case input do
         %{skill_id: nil, base_revision_id: nil} ->
           {:ok, input}
@@ -56,6 +61,9 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
       end
     end
   end
+
+  defp parse_files(:error), do: {:ok, :inherit}
+  defp parse_files({:ok, files}), do: SkillFiles.parse(files)
 
   defp write_target(%{skill_id: nil}, actor_id, audit) do
     skill = %Skill{actor_id: actor_id, recorded_at: DateTime.utc_now(), recorded_via: audit}
@@ -106,7 +114,7 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
 
     with :ok <- Guard.bind_and_check(Repo, [], [{base && base.body, body}]),
          {:ok, revision} <- Repo.insert(revision),
-         :ok <- put_current(skill, revision, input.sources),
+         :ok <- put_current(skill, revision, input),
          :ok <-
            Change.record(
              :skill,
@@ -119,12 +127,38 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
     end
   end
 
-  defp put_current(skill, revision, sources) do
-    rows = Enum.map(sources, &Map.put(&1, :skill_revision_id, revision.id))
+  defp put_current(skill, revision, input) do
+    rows = Enum.map(input.sources, &Map.put(&1, :skill_revision_id, revision.id))
     Repo.insert_all(SkillRevisionSource, rows)
+    put_files(revision.id, input.base_revision_id, input.files)
 
     with {:ok, _} <- Repo.update(Ecto.Changeset.change(skill, current_revision_id: revision.id)),
          do: :ok
+  end
+
+  defp put_files(_id, nil, :inherit), do: :ok
+
+  defp put_files(id, base_id, :inherit) do
+    # Copy from the locked, verified base in one INSERT ... SELECT.
+    copy =
+      from f in SkillRevisionFile,
+        where: f.skill_revision_id == ^base_id,
+        select: %{
+          skill_revision_id: type(^id, UUIDv7),
+          path: f.path,
+          normalized_path: f.normalized_path,
+          content: f.content
+        }
+
+    Repo.insert_all(SkillRevisionFile, copy)
+  end
+
+  defp put_files(id, _base_id, files) do
+    files
+    |> Enum.chunk_every(@file_batch_size)
+    |> Enum.each(fn batch ->
+      Repo.insert_all(SkillRevisionFile, Enum.map(batch, &Map.put(&1, :skill_revision_id, id)))
+    end)
   end
 
   @doc "Returns one summary per effective Skill, without selecting any revision body."
@@ -178,7 +212,7 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
            Repo.one(from [s, r] in effective(), where: s.id == ^id, select: r),
          {:ok, labels} <- Labels.list_for(:skill, id) do
       rows = if include?, do: history(current), else: [current]
-      [latest | _] = revisions = revisions_with_sources(rows)
+      [latest | _] = revisions = revision_details(rows)
       result = Map.merge(latest, %{id: id, labels: labels})
 
       {:ok, if(include?, do: Map.put(result, :revisions, revisions), else: result)}
@@ -197,8 +231,16 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
     )
   end
 
-  defp revisions_with_sources(revisions) do
+  defp revision_details(revisions) do
     ids = Enum.map(revisions, & &1.id)
+
+    files =
+      Repo.all(
+        from f in SkillRevisionFile,
+          where: f.skill_revision_id in ^ids,
+          select: {f.skill_revision_id, %{path: f.path, content: f.content}}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     sources =
       Repo.all(
@@ -220,7 +262,11 @@ defmodule RintoPMO.Knowledge.SkillRevisions do
     Enum.map(revisions, fn r ->
       r
       |> Map.take([:content_seq, :name, :summary, :body])
-      |> Map.merge(%{revision_id: r.id, sources: Map.get(sources, r.id, [])})
+      |> Map.merge(%{
+        revision_id: r.id,
+        sources: Map.get(sources, r.id, []),
+        files: Enum.sort_by(Map.get(files, r.id, []), & &1.path)
+      })
     end)
   end
 
