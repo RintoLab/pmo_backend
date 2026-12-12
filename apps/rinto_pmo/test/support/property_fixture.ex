@@ -4,8 +4,7 @@ defmodule RintoPMO.PropertyFixture do
   alias RintoPMO.Properties
 
   def label(name, value) do
-    name = String.trim(name)
-    value = String.trim(value)
+    {:ok, name, value} = RintoPMO.Properties.Text.filters(name, value)
     audit = %{actor_id: UUIDv7.generate(), channel: "test"}
 
     case Properties.list(%{"name" => name}) do

@@ -91,7 +91,7 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
     assert ids(conn, list, %{}) == []
 
     for _ <- 1..2 do
-      assert %{"data" => %{"id" => id, "name" => "area", "value" => "API"}} =
+      assert %{"data" => %{"id" => id, "name" => "area", "value" => "api"}} =
                conn |> put(binding, %{}) |> json_response(200)
 
       assert id == api.id
@@ -116,6 +116,21 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
 
     assert ids(conn, list, %{}) == []
     assert [^api] = Labels.list(api.name, api.value)
+  end
+
+  test "closed requirements retain readable labels but reject both writes", %{
+    conn: conn,
+    api: api
+  } do
+    for status <- [:done, :cancelled] do
+      req = fixture("closed", 1, [api])
+      Repo.update!(Ecto.Changeset.change(req, status: status))
+      path = "/api/v1/requirements/#{req.id}/labels"
+      edge = path <> "/" <> api.id
+      assert response(put(conn, edge, %{}), 422)
+      assert response(delete(conn, edge), 422)
+      assert ids(conn, path, %{}) == [api.id]
+    end
   end
 
   test "rejects malformed list filters without silently broadening the selection", %{conn: conn} do

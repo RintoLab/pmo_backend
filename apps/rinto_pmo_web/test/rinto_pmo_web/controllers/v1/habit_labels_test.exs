@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
 
     assert %{"labels" => []} = get(shared(), detail <> first) |> json_response(200)
 
-    %{id: project, name: "project", value: "PMO"} = create_label(" project ", "PMO ")
+    %{id: project, name: "project", value: "pmo"} = create_label(" project ", "PMO ")
     %{id: topic} = create_label("topic", "review")
     bind(first, project)
     bind(first, project)

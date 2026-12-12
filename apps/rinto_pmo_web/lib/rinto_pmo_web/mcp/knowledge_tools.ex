@@ -6,7 +6,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
 
   @tools [
     label_list:
-      {"List the shared catalogue; optionally filter by exact key (k) or key/value (k and v)",
+      {"List labels by k or k and v. Exact after trimming and PostgreSQL lower (k: 1..128, v: 1..256 UTF-8 bytes).",
        true}
   ]
 

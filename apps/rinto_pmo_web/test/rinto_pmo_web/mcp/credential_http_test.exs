@@ -737,13 +737,106 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  test "REST and MCP round-trip normalized values using the actual database locale", %{base: base} do
+    {_, token} =
+      seed_grant(
+        insert(:multica_agent),
+        ~w(tool:property-write tool:property-list tool:label-list)
+      )
+
+    for {name, option} <- [
+          {"\u00A0　 Platform \t", " Web "},
+          {String.duplicate("İ", 128), String.duplicate("İ", 256)},
+          {String.duplicate("Ⱥ", 64), "A"},
+          {"Value", String.duplicate("Ⱥ", 128)},
+          {String.pad_trailing("Raw", 4096), String.pad_leading("Limit", 4096)}
+        ] do
+      %{rows: [[key, val, true, true]]} =
+        Repo.query!(
+          "SELECT lower($1::text), lower($2::text), lower(lower($1)) = lower($1), lower(lower($2)) = lower($2)",
+          [String.trim(name), String.trim(option)]
+        )
+
+      params = %{name: name, options: [%{value: option}]}
+      write = Map.put(params, :action, "create")
+
+      if byte_size(key) <= 128 and byte_size(val) <= 256 do
+        assert %{
+                 "property" =>
+                   %{"name" => ^key, "options" => [%{"value" => ^val, "id" => id}]} = current
+               } =
+                 value(call(base, token, "property-write", write))
+
+        assert %{"properties" => [^current]} =
+                 value(call(base, token, "property-list", %{name: name}))
+
+        assert [%{"id" => ^id, "value" => ^val, "name" => ^key} = row] =
+                 value(call(base, token, "label-list", %{k: name, v: option}))
+
+        assert %{body: %{"data" => [^current]}} =
+                 web(base, :get, "/api/v1/properties?" <> URI.encode_query(%{name: name}))
+
+        assert %{body: [^row]} =
+                 web(base, :get, "/api/v1/labels?" <> URI.encode_query(%{k: name, v: option}))
+
+        assert %{status: 409} = web(base, :post, "/api/v1/properties", params)
+      else
+        assert %{status: 422} = web(base, :post, "/api/v1/properties", params)
+        assert %{"code" => "validation_error"} = value(call(base, token, "property-write", write))
+        if byte_size(key) > 128, do: invalid_filter(base, token, "property-list", %{name: name})
+        invalid_filter(base, token, "label-list", %{k: name, v: option})
+      end
+    end
+  end
+
+  test "omission is not blank text and raw byte limits precede trimming", %{base: base} do
+    {_, token} =
+      seed_grant(
+        insert(:multica_agent),
+        ~w(tool:property-write tool:property-list tool:label-list)
+      )
+
+    assert %{"properties" => []} = value(call(base, token, "property-list", %{name: nil}))
+    assert [] = value(call(base, token, "label-list", %{k: nil, v: nil}))
+    invalid_filter(base, token, "label-list", %{v: "web"})
+
+    for text <- ["", "   ", "\u00A0", "\u3000", String.pad_leading("x", 4097), "x\0"] do
+      invalid_filter(base, token, "property-list", %{name: text})
+      invalid_filter(base, token, "label-list", %{k: text})
+      invalid_filter(base, token, "label-list", %{k: "topic", v: text})
+
+      for params <- [%{name: text}, %{name: "topic", options: [%{value: text}]}] do
+        assert %{status: 422} = web(base, :post, "/api/v1/properties", params)
+
+        assert %{"code" => "validation_error"} =
+                 value(call(base, token, "property-write", Map.put(params, :action, "create")))
+      end
+    end
+
+    assert %{"properties" => []} = value(call(base, token, "property-list"))
+  end
+
+  defp invalid_filter(base, token, tool, args) do
+    path = if tool == "property-list", do: "/api/v1/properties?", else: "/api/v1/labels?"
+
+    assert %{status: 422, body: %{"error" => "validation_error"}} =
+             web(base, :get, path <> URI.encode_query(args))
+
+    assert %{
+             "isError" => true,
+             "content" => [%{"text" => "server returned 422 (validation_error)" <> _}]
+           } =
+             call(base, token, tool, args).body["result"]
+  end
+
   test "property-write accepts exactly the value pairs distinct under PostgreSQL lower", %{
     base: base
   } do
     {_, token} = seed_grant(insert(:multica_agent), ["tool:property-write"])
 
     for other <- ["i", "i\u0307"] do
-      %{rows: [[collision]]} = Repo.query!("SELECT lower('İ') = lower($1::text)", [other])
+      %{rows: [[folded, collision]]} =
+        Repo.query!("SELECT lower('İ'), lower('İ') = lower($1::text)", [other])
 
       args = %{
         action: "create",
@@ -757,7 +850,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         assert response.body["result"]["isError"]
         assert value(response) == %{"code" => "validation_error"}
       else
-        assert %{"property" => %{"options" => [%{"value" => "İ"}, %{"value" => ^other}]}} =
+        assert %{"property" => %{"options" => [%{"value" => ^folded}, %{"value" => ^other}]}} =
                  value(response)
       end
     end
@@ -777,7 +870,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert value(write.(Map.put(args, :name, "other"))) == %{"code" => "property_name_conflict"}
 
     empty = write.(Map.put(args, :options, []))
-    refute JSON.encode!(empty.body) =~ "Secret"
+    refute JSON.encode!(empty.body) =~ "secret"
 
     assert value(empty) == %{
              "property_id" => key,
@@ -788,7 +881,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     stale = write.(Map.put(args, :name, "stale"))
     assert stale.body["result"]["isError"]
-    refute JSON.encode!(stale.body) =~ "Secret"
+    refute JSON.encode!(stale.body) =~ "secret"
 
     assert value(stale) == %{
              "code" => "property_version_conflict",
@@ -808,18 +901,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     renamed = write.(Map.put(update, :name, "Renamed"))
-    refute JSON.encode!(renamed.body) =~ "Unsubmitted"
+    refute JSON.encode!(renamed.body) =~ "unsubmitted"
 
     assert value(renamed) == %{
              "property_id" => key,
-             "name" => "Renamed",
+             "name" => "renamed",
              "value_type" => "multi_select",
              "lock_version" => 4
            }
 
     {_, reader} = seed_grant(insert(:multica_agent), ["tool:property-list"])
 
-    assert %{"properties" => [%{"name" => "Renamed", "lock_version" => 4}]} =
+    assert %{"properties" => [%{"name" => "renamed", "lock_version" => 4}]} =
              value(call(base, reader, "property-list", %{property_id: key}))
   end
 
@@ -851,8 +944,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     for _ <- 1..2 do
       assert value(call(base, binder, "document-bind_label", link)) == %{
-               "name" => "Area",
-               "value" => "Z",
+               "name" => "area",
+               "value" => "z",
                "id" => b
              }
     end
@@ -871,7 +964,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{
              body: %{
                "data" => [
-                 %{"id" => ^b, "name" => "Zone", "position" => 0},
+                 %{"id" => ^b, "name" => "zone", "position" => 0},
                  %{"id" => ^a, "position" => 1}
                ]
              }
@@ -892,7 +985,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {:ok, %{id: label_id}} = RintoPMO.PropertyFixture.label("area", "API")
     assert {:ok, _unused_label} = RintoPMO.PropertyFixture.label("area", "Unused")
     args = %{document_id: document_id, label_id: label_id}
-    label = %{"id" => label_id, "name" => "area", "value" => "API"}
+    label = %{"id" => label_id, "name" => "area", "value" => "api"}
 
     assert %{status: 201, body: %{"token" => token}} =
              web(base, :post, @management, %{

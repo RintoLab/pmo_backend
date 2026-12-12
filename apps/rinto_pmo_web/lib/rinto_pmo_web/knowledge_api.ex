@@ -8,14 +8,13 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   @fact_text {:nonblank, 8_192}
   @request_id {:nonblank, 128}
-  @label_name {:nonblank, 128}
-  @label_value {:nonblank, 256}
+  @label_text {:text, 4096}
   @revision [id: :id, revision_id: :id]
   @sequence {:integer, 1..9_007_199_254_740_991}
 
   def fields(:habit_confirm), do: [id: :id, expected_content_seq: @sequence]
 
-  def fields(:label_list), do: [k: optional(@label_name), v: optional(@label_value)]
+  def fields(:label_list), do: [k: optional(@label_text), v: optional(@label_text)]
   def fields(:fact_label_unbind), do: [id: :id, label_id: :id]
 
   def fields(:skill_confirm), do: [id: :id, expected_content_seq: @sequence]
@@ -110,7 +109,11 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:label_list, %{k: nil, v: v}, _audit, _transport) when not is_nil(v),
     do: Input.invalid(:k, "is required with v")
 
-  defp execute(:label_list, attrs, _audit, _transport), do: {:ok, Labels.list(attrs.k, attrs.v)}
+  defp execute(:label_list, attrs, _audit, _transport) do
+    with {:ok, k, v} <- RintoPMO.Properties.Text.filters(attrs.k, attrs.v) do
+      {:ok, Labels.list(k, v)}
+    end
+  end
 
   defp execute(:skill_confirm, attrs, audit, _transport), do: Skills.confirm(attrs, audit)
 

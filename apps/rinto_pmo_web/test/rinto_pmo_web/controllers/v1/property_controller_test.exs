@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
                  "id" => id,
                  "lock_version" => 1,
                  "options" => [],
-                 "name" => "Area",
+                 "name" => "area",
                  "value_type" => "multi_select"
                } = empty
            } =
@@ -29,7 +29,7 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
              patch(conn, path, attrs) |> json_response(200)
 
     assert [
-             %{"id" => ^z, "property_id" => ^id, "position" => 0, "value" => "Zebra"},
+             %{"id" => ^z, "property_id" => ^id, "position" => 0, "value" => "zebra"},
              %{"id" => ^a, "position" => 1}
            ] = get(conn, "/api/v1/labels") |> json_response(200)
 
@@ -56,8 +56,8 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
 
     assert %{
              "data" => [
-               %{"id" => ^a, "name" => "Platform", "value" => "Zebra", "position" => 0},
-               %{"id" => ^z, "value" => "Alpha", "position" => 2}
+               %{"id" => ^a, "name" => "platform", "value" => "zebra", "position" => 0},
+               %{"id" => ^z, "value" => "alpha", "position" => 2}
              ]
            } =
              get(conn, labels) |> json_response(200)
@@ -145,6 +145,7 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
     # on the database locale. Derive the expected result from this database.
     for other <- ["i", "i\u0307"] do
       %{rows: [[collision]]} = Repo.query!("SELECT lower('İ') = lower($1::text)", [other])
+      %{rows: [[folded]]} = Repo.query!("SELECT lower('İ')")
       options = [%{value: "İ"}, %{value: other}]
       name = UUIDv7.generate()
       create = post(conn, @path, %{name: name, options: options})
@@ -162,11 +163,32 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
         assert %{"data" => ^before} = get(conn, path) |> json_response(200)
       else
         for {response, status} <- [{create, 201}, {edit, 200}] do
-          assert %{"data" => %{"options" => [%{"value" => "İ"}, %{"value" => ^other}]}} =
+          assert %{"data" => %{"options" => [%{"value" => ^folded}, %{"value" => ^other}]}} =
                    json_response(response, status)
         end
       end
     end
+  end
+
+  test "POST applies the byte limit to the stored form", %{conn: conn} do
+    name = String.duplicate("İ", 128)
+    %{rows: [[stored]]} = Repo.query!("SELECT lower($1::text)", [name])
+
+    if byte_size(stored) <= 128 do
+      assert %{"data" => %{"name" => ^stored}} =
+               post(conn, @path, %{name: name}) |> json_response(201)
+    else
+      assert %{"error" => "validation_error"} =
+               post(conn, @path, %{name: name}) |> json_response(422)
+    end
+  end
+
+  test "a case-only rename updates the version, not the identity", %{conn: conn} do
+    %{"data" => %{"id" => id}} = post(conn, @path, %{name: "Platform"}) |> json_response(201)
+
+    assert %{"data" => %{"id" => ^id, "name" => "platform", "lock_version" => 2}} =
+             patch(conn, @path <> "/" <> id, %{name: " Platform ", expected_lock_version: 1})
+             |> json_response(200)
   end
 
   test "strict input and byte limits; no legacy writers or deletion routes", %{conn: conn} do

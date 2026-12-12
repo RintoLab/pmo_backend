@@ -11,13 +11,13 @@ defmodule RintoPMO.Properties do
 
   @spec list(map()) :: {:ok, [map()]} | {:error, atom()}
   def list(filters) do
-    with {:ok, name} <- Input.optional_name(filters),
+    with {:ok, name, nil} <- RintoPMO.Properties.Text.filters(filters["name"], nil),
          {:ok, id} <- filter_id(filters) do
       query = if id, do: where(Property, [p], p.id == ^id), else: Property
 
       query =
         if name,
-          do: where(query, [p], p.name_norm == fragment("lower(?::text)", ^name)),
+          do: where(query, [p], p.name == ^name),
           else: query
 
       case definitions(query) do
@@ -98,7 +98,7 @@ defmodule RintoPMO.Properties do
   rescue
     error in Postgrex.Error ->
       case error.postgres[:constraint] do
-        "labels_property_id_value_norm_unique" -> {:error, :validation_error}
+        "labels_property_id_value_unique" -> {:error, :validation_error}
         _ -> reraise error, __STACKTRACE__
       end
   end
@@ -145,13 +145,8 @@ defmodule RintoPMO.Properties do
   defp check_values([]), do: :ok
 
   defp check_values(options) do
-    values = Enum.map(options, & &1.value)
-
-    %{rows: [[count]]} =
-      Repo.query!("SELECT count(DISTINCT lower(v)) FROM unnest($1::text[]) v", [values])
-
-    # Match the generated value_norm column, including the database's locale.
-    if count == length(values), do: :ok, else: {:error, :validation_error}
+    unique = MapSet.new(options, & &1.value)
+    if MapSet.size(unique) == length(options), do: :ok, else: {:error, :validation_error}
   end
 
   defp save_key(key, name) do
@@ -159,7 +154,7 @@ defmodule RintoPMO.Properties do
 
     key
     |> Ecto.Changeset.change(name: name || key.name, lock_version: version)
-    |> Ecto.Changeset.unique_constraint(:name, name: :properties_name_norm_key)
+    |> Ecto.Changeset.unique_constraint(:name, name: :properties_name_key)
     |> Repo.insert_or_update(mode: :savepoint)
     |> case do
       {:ok, saved} -> {:ok, saved}

@@ -1,12 +1,14 @@
 defmodule RintoPMO.Properties.Input do
   @moduledoc false
 
+  alias RintoPMO.Properties.Text
+
   def create(attrs) do
     with :ok <- fields(attrs, ~w(name value_type options)),
          "multi_select" <- Map.get(attrs, "value_type", "multi_select"),
-         {:ok, name} <- text(attrs["name"], 128),
+         name when is_binary(name) <- attrs["name"],
          {:ok, options} <- options(Map.get(attrs, "options", []), :create) do
-      {:ok, %{name: name, options: options}}
+      normalize(name, options)
     else
       _ -> {:error, :validation_error}
     end
@@ -26,12 +28,13 @@ defmodule RintoPMO.Properties.Input do
   defp changes(attrs) do
     with {:ok, name} <- optional_name(attrs),
          {:ok, options} <- optional_options(attrs) do
-      {:ok, %{name: name, options: options}}
+      normalize(name, options)
     end
   end
 
-  def optional_name(%{"name" => name}), do: text(name, 128)
-  def optional_name(_), do: {:ok, nil}
+  defp optional_name(%{"name" => name}) when is_binary(name), do: {:ok, name}
+  defp optional_name(%{"name" => _}), do: :error
+  defp optional_name(_), do: {:ok, nil}
 
   defp optional_options(%{"options" => options}), do: options(options, :update)
   defp optional_options(_), do: {:ok, nil}
@@ -45,24 +48,21 @@ defmodule RintoPMO.Properties.Input do
   def uuid(id) when is_binary(id) and byte_size(id) == 36, do: Ecto.UUID.cast(id)
   def uuid(_), do: :error
 
-  defp text(raw, max) when is_binary(raw) do
-    with true <- String.valid?(raw) and not String.contains?(raw, <<0>>),
-         value = String.trim(raw),
-         true <- byte_size(value) in 1..max do
-      {:ok, value}
-    else
-      _ -> {:error, :validation_error}
+  defp normalize(name, options) do
+    values = Enum.map(options || [], & &1.value)
+
+    with {:ok, key, normalized} <- Text.normalize(name, values) do
+      rows = if options, do: Enum.zip_with(options, normalized, &%{&1 | value: &2})
+      {:ok, %{name: key, options: rows}}
     end
   end
-
-  defp text(_, _), do: {:error, :validation_error}
 
   defp options(rows, mode) when is_list(rows) do
     rows
     |> Enum.reduce_while([], fn row, acc ->
       with :ok <- fields(row, ~w(id value)),
            {:ok, id} <- option_id(row, mode),
-           {:ok, value} <- text(row["value"], 256) do
+           value when is_binary(value) <- row["value"] do
         {:cont, [%{id: id, value: value} | acc]}
       else
         _ -> {:halt, :error}
