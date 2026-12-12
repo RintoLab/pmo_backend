@@ -4624,7 +4624,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     doc = insert(:document)
     original = insert(:document_revision, document: doc, title: "Original")
     document = doc.id
-    current = insert_revision_after(original, document: doc, title: "Published")
+    # Mirror Documents.next_revision_id/1: same-millisecond random UUIDs can
+    # otherwise sort the current fixture before its parent.
+    next_id = UUIDv7.generate(UUIDv7.timestamp(original.id) + 1)
+    current = insert_revision_after(original, id: next_id, document: doc, title: "Published")
     block = insert(:document_block, revision: current, actor: human, content: "First block")
     insert(:document_block, revision: current, actor: human, content: "Second block", position: 1)
 
