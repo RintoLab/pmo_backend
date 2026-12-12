@@ -2807,7 +2807,7 @@ paths:
       operationId: transitionRequirement
       summary: Record a state change or replay an identical command
       description: >-
-        Any two distinct statuses may transition directly. Entering done, failed or
+        Any two distinct statuses may transition directly. Entering done or
         cancelled clears only this leaf's schedule in the same transaction; descendants
         do not change. Reopening never restores an old schedule. The request shape is
         validated before looking up the command ID. A replay returns the original log row,
@@ -7932,7 +7932,7 @@ components:
       additionalProperties: false
     RequirementStatus:
       type: string
-      enum: [backlog, in_design, todo, in_progress, done, failed, cancelled]
+      enum: [backlog, in_design, todo, in_progress, done, cancelled]
     RequirementTransitionInput:
       type: object
       required: [command_id, expected_sequence, to_status]
@@ -7958,7 +7958,7 @@ components:
         from_status:
           type: string
           nullable: true
-          enum: [backlog, in_design, todo, in_progress, done, failed, cancelled, null]
+          enum: [backlog, in_design, todo, in_progress, done, cancelled, null]
         to_status:
           $ref: "#/components/schemas/RequirementStatus"
         occurred_at: {type: string, format: date-time}
@@ -8020,7 +8020,7 @@ components:
       type: object
       nullable: true
       description: >-
-        Whole-duration sum of known estimates for open, done and failed
+        Whole-duration sum of known estimates for open and completed
         unarchived descendant leaves. Count each leaf once, sum each point
         before rounding PERT, and do not include intermediate nodes, difficulty or complexity.
         See missing_estimates to distinguish a known subtotal from a complete
@@ -8050,15 +8050,14 @@ components:
       additionalProperties: false
     RequirementAggregateTracking:
       type: object
-      required: [kind, as_of, total_leaves, completed_leaves, failed_leaves, cancelled_leaves, missing_estimates, estimate, effective_minutes]
+      required: [kind, as_of, total_leaves, completed_leaves, cancelled_leaves, missing_estimates, estimate, effective_minutes]
       properties:
         kind: {type: string, enum: [aggregate]}
         as_of: {type: string, format: date-time}
         total_leaves: {type: integer, minimum: 0}
         completed_leaves: {type: integer, minimum: 0, description: Unarchived descendant leaves in done}
-        failed_leaves: {type: integer, minimum: 0}
         cancelled_leaves: {type: integer, minimum: 0}
-        missing_estimates: {type: integer, minimum: 0, description: "Open, done and failed unarchived descendant leaves without an estimate"}
+        missing_estimates: {type: integer, minimum: 0, description: "Open and completed unarchived descendant leaves without an estimate"}
         estimate:
           $ref: "#/components/schemas/RequirementAggregateEstimate"
         effective_minutes: {type: number, minimum: 0}

@@ -14,7 +14,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
   }
 
   @type_name "requirement.status_changed"
-  @base ~U[2026-01-01 07:00:00.000000Z]
+  @base ~U[2026-01-01 09:00:00.000000Z]
 
   setup do
     %{
@@ -23,8 +23,8 @@ defmodule RintoPMO.RequirementLifecycleTest do
     }
   end
 
-  test "all 42 different-state edges succeed and all seven same-state requests fail", ctx do
-    statuses = [:backlog, :in_design, :todo, :in_progress, :done, :failed, :cancelled]
+  test "all 30 different-state edges succeed and all six same-state requests fail", ctx do
+    statuses = [:backlog, :in_design, :todo, :in_progress, :done, :cancelled]
     assert Requirement.statuses() == statuses
 
     for from <- statuses, to <- statuses do
@@ -80,6 +80,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
           {2_147_483_647, 2_147_483_647.0}
         ] do
       r = requirement(ctx, %{title: "Report #{inspect(report)}"})
+      retime(hd(Lifecycle.entries(r.id)), 0)
       step(ctx.owner, r, :in_design, 0)
 
       assert {:ok, %{effective_minutes: provisional, as_of: cutoff}} = Tracking.status_log(r.id)
@@ -90,7 +91,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
       assert List.last(entries).occurred_at == at(60)
     end
 
-    for from <- [:backlog, :todo, :done, :failed, :cancelled] do
+    for from <- [:backlog, :todo, :done, :cancelled] do
       r = requirement(ctx, %{title: "Untimed #{from}"})
       if from != :backlog, do: step(ctx.owner, r, from, 0)
       before = Lifecycle.entries(r.id)
@@ -99,6 +100,23 @@ defmodule RintoPMO.RequirementLifecycleTest do
                Lifecycle.transition(r.id, ctx.owner, :rest, fresh(r, :in_progress, 0))
 
       assert Lifecycle.entries(r.id) == before
+    end
+  end
+
+  test "reports override only the interval being closed, including rework and timed switches",
+       ctx do
+    for {steps, total} <- [
+          {[{:in_progress, 0, nil}, {:done, 45, nil}], 45.0},
+          {[{:in_progress, 0, nil}, {:done, 45, 20}], 20.0},
+          {[{:todo, 0, nil}, {:in_progress, 2880, nil}, {:done, 2890, nil}], 10.0},
+          {[{:in_progress, 0, nil}, {:done, 45, 30}, {:in_progress, 55, nil}, {:todo, 75, 15}],
+           45.0},
+          {[{:in_progress, 0, nil}, {:in_design, 45, 30}, {:done, 55, nil}], 40.0}
+        ] do
+      r = requirement(ctx, %{title: "Timed intervals"})
+      retime(hd(Lifecycle.entries(r.id)), 0)
+      for {status, minute, report} <- steps, do: step(ctx.owner, r, status, minute, report)
+      assert {:ok, %{effective_minutes: ^total}} = Tracking.status_log(r.id)
     end
   end
 
@@ -129,44 +147,49 @@ defmodule RintoPMO.RequirementLifecycleTest do
     assert {:ok, %{effective_minutes: 150.0}} = Tracking.status_log(r.id)
   end
 
-  test "failed leaves count in the budget and missing estimates, cancelled leaves only in actuals",
-       ctx do
+  test "only open and done leaves contribute to budget, all unarchived leaves to actuals", ctx do
     p = requirement(ctx, %{title: "Parent"})
+    open = requirement(ctx, %{title: "Open", parent_id: p.id})
     done = requirement(ctx, %{title: "Done", parent_id: p.id})
-    failed = requirement(ctx, %{title: "Failed", parent_id: p.id})
-    other_failed = requirement(ctx, %{title: "Unestimated failure", parent_id: p.id})
     cancelled = requirement(ctx, %{title: "Cancelled", parent_id: p.id})
-
-    assert {:ok, done_estimate} = Estimates.replace(done.id, group(30, 60, 120, 5))
-    assert {:ok, _} = Estimates.replace(failed.id, group(10, 10, 10, 1))
-    assert {:ok, _} = Estimates.replace(cancelled.id, group(200, 200, 200, 1))
+    archived = requirement(ctx, %{title: "Archived", parent_id: p.id})
 
     for {leaf, final, report} <- [
+          {open, :todo, 10},
           {done, :done, 25},
-          {failed, :failed, 5},
-          {cancelled, :cancelled, 2}
+          {cancelled, :cancelled, 5},
+          {archived, :done, 60}
         ] do
+      retime(hd(Lifecycle.entries(leaf.id)), 0)
       step(ctx.owner, leaf, :in_design, 0)
       step(ctx.owner, leaf, final, 60, report)
     end
 
-    step(ctx.owner, other_failed, :failed, 0)
+    assert {:ok, _} = Requirements.archive_requirement(archived)
+    assert {:ok, _} = Estimates.replace(open.id, group(30, 30, 30, 1))
 
-    assert {:ok,
-            %{
-              completed_leaves: 1,
-              failed_leaves: 2,
-              cancelled_leaves: 1,
-              total_leaves: 4,
-              missing_estimates: 1,
-              estimate: %{expected: 75},
-              effective_minutes: 32.0
-            }} = Tracking.summary(p.id)
+    assert {:ok, summary} = Tracking.summary(p.id)
+    refute Map.has_key?(summary, :failed_leaves)
 
+    assert %{
+             completed_leaves: 1,
+             cancelled_leaves: 1,
+             total_leaves: 3,
+             missing_estimates: 1,
+             estimate: %{expected: 30},
+             effective_minutes: 40.0
+           } = summary
+
+    assert {:ok, _} = Estimates.replace(cancelled.id, group(50, 50, 50, 1))
+    assert {:ok, updated} = Tracking.summary(p.id)
+    assert Map.delete(updated, :as_of) == Map.delete(summary, :as_of)
+
+    assert {:ok, done_estimate} = Estimates.replace(done.id, group(30, 60, 120, 5))
+    assert {:ok, %{missing_estimates: 0, estimate: %{expected: 95}}} = Tracking.summary(p.id)
     assert {:ok, _} = Requirements.archive_requirement(done)
     assert {:ok, %{effective_minutes: 25.0, estimate: ^done_estimate}} = Tracking.summary(done.id)
 
-    assert {:ok, %{completed_leaves: 0, effective_minutes: 7.0, estimate: %{expected: 10}}} =
+    assert {:ok, %{completed_leaves: 0, effective_minutes: 15.0, estimate: %{expected: 30}}} =
              Tracking.summary(p.id)
   end
 
@@ -175,16 +198,16 @@ defmodule RintoPMO.RequirementLifecycleTest do
     direct = requirement(ctx, %{title: "No timed interval", parent_id: parent.id})
     reported = requirement(ctx, %{title: "Explicit zero", parent_id: parent.id})
     zero_budget = requirement(ctx, %{title: "No budget", parent_id: parent.id})
-    failed = requirement(ctx, %{title: "Failed leaf", parent_id: parent.id})
+    cancelled = requirement(ctx, %{title: "Cancelled leaf", parent_id: parent.id})
 
-    for {r, expected} <- [{direct, 15}, {reported, 15}, {zero_budget, 0}, {failed, 15}] do
+    for {r, expected} <- [{direct, 15}, {reported, 15}, {zero_budget, 0}, {cancelled, 15}] do
       assert {:ok, _} = Estimates.replace(r.id, group(expected, expected, expected, 3))
       retime(hd(Lifecycle.entries(r.id)), 0)
     end
 
     step(ctx.reviewer, parent, :done, 60)
     step(ctx.reviewer, direct, :done, 60)
-    step(ctx.reviewer, failed, :failed, 60)
+    step(ctx.reviewer, cancelled, :cancelled, 60)
 
     for r <- [reported, zero_budget] do
       step(ctx.reviewer, r, :in_progress, 0)
@@ -214,6 +237,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
     r = requirement(ctx, %{title: "Replay"})
     assert {:error, changeset} = Requirements.update_requirement(r, %{"status" => "in_progress"})
     assert errors_on(changeset).status
+    retime(hd(Lifecycle.entries(r.id)), 0)
     step(ctx.owner, r, :in_design, 0)
 
     command = fresh(r, :todo, 25)
@@ -221,7 +245,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
     assert {:ok, %{reported_minutes: 25} = receipt} =
              Lifecycle.transition(r.id, ctx.owner, :rest, command)
 
-    step(ctx.owner, r, :done, 60)
+    assert {:ok, _} = Lifecycle.transition(r.id, ctx.owner, :rest, fresh(r, :done))
     {:ok, before} = Tracking.status_log(r.id)
     assert {:ok, ^receipt} = Lifecycle.transition(r.id, ctx.owner, :rest, command)
 
@@ -229,7 +253,8 @@ defmodule RintoPMO.RequirementLifecycleTest do
           [
             {Map.put(command, "review_evidence", %{}), :base},
             {Map.put(command, "extra", true), :base},
-            {Map.put(command, "to_status", "completed"), :to_status}
+            {Map.put(command, "to_status", "completed"), :to_status},
+            {Map.put(command, "to_status", "failed"), :to_status}
           ] ++
             for(
               value <- [nil, -1, 2_147_483_648, 2.5, "0"],
@@ -396,7 +421,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
   end
 
   test "terminal unarchived metadata stays editable; archive locks edits and transitions", ctx do
-    for status <- [:done, :failed, :cancelled] do
+    for status <- [:done, :cancelled] do
       r = requirement(ctx, %{title: "Before"})
       step(ctx.owner, r, status, 0)
 

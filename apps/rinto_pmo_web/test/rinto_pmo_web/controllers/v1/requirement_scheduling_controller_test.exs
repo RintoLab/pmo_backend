@@ -58,6 +58,42 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
     refute Repo.exists?(Task)
   end
 
+  for status <- ~w(done cancelled) do
+    test "a parent entering #{status} retains the child's 90 Wednesday minutes", ctx do
+      parent = create_requirement(ctx)
+      child = leaf(ctx, {90, 90, 90}, parent_id: parent.id)
+      day = ~D[2026-10-21]
+      path = ~p"/api/v1/requirements/#{child.id}/schedule"
+
+      assert ctx.conn
+             |> post(path, %{planned_start_on: Date.to_iso8601(day)})
+             |> json_response(200)
+
+      history = Lifecycle.entries(child.id)
+
+      assert [%{allocated: 90, conflict_minutes: 0}] =
+               original = Requirements.Scheduling.plan(day, day)
+
+      assert ctx.conn |> transition(parent, unquote(status), 1) |> json_response(200)
+      assert Lifecycle.entries(child.id) == history
+      assert %{planned_start_on: ^day, status: :backlog} = Repo.reload!(child)
+      assert Requirements.Scheduling.plan(day, day) == original
+
+      for response <- [
+            patch(ctx.conn, path, %{planned_start_on: @monday}),
+            delete(ctx.conn, path)
+          ] do
+        assert %{
+                 "error" => "bad_request",
+                 "details" => %{"id" => ["must belong to an open hierarchy"]}
+               } =
+                 json_response(response, 400)
+      end
+
+      assert Requirements.Scheduling.plan(day, day) == original
+    end
+  end
+
   test "closed ancestors keep booked descendants and require reopening for direct edits", ctx do
     conn = ctx.conn
     parent = create_requirement(ctx)
@@ -121,7 +157,7 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
 
     assert conn |> transition(parent, "todo", 2) |> json_response(200)
     assert conn |> patch(path, %{planned_start_on: @tuesday}) |> json_response(200)
-    assert conn |> transition(parent, "failed", 3) |> json_response(200)
+    assert conn |> transition(parent, "cancelled", 3) |> json_response(200)
 
     assert [%{"day" => @tuesday, "minutes" => 15}] =
              board(conn, @friday, @tuesday) |> for_leaf(leaf_id)
@@ -141,7 +177,7 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
            |> post(~p"/api/v1/requirements/#{peer.id}/schedule", %{planned_start_on: @friday})
            |> json_response(200)
 
-    for status <- ~w(done failed cancelled) do
+    for status <- ~w(done cancelled) do
       child = leaf(ctx, {10, 10, 10})
       child_id = child.id
       path = ~p"/api/v1/requirements/#{child_id}/schedule"

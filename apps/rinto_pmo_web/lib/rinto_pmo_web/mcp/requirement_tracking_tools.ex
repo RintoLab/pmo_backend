@@ -42,7 +42,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingTools do
     [
       tool(
         "requirement-transition",
-        "Record an explicit transition between two distinct statuses; any direction is allowed, including reopening done, failed or cancelled. " <>
+        "Record an explicit transition between two distinct statuses; any direction is allowed, including reopening done or cancelled. " <>
           "Pass minutes only when leaving in_design or in_progress; omit it to use elapsed time. " <>
           "After a timeout, verify by the original command_id before writing again; never infer the outcome from the current status.",
         &transition/2,

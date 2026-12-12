@@ -1,7 +1,7 @@
 defmodule RintoPMO.Repo.Migrations.InitializeRequirementStatuses do
   use Ecto.Migration
 
-  @statuses "'backlog', 'in_design', 'todo', 'in_progress', 'done', 'failed', 'cancelled'"
+  @statuses "'backlog', 'in_design', 'todo', 'in_progress', 'done', 'cancelled'"
 
   def up do
     execute("LOCK TABLE requirements IN ACCESS EXCLUSIVE MODE")

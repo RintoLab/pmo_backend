@@ -99,7 +99,7 @@ defmodule RintoPMO.Requirements.Tracking do
   end
 
   defp aggregate(leaves, elapsed, cutoff) do
-    # Done and failed leaves stay in the budget. Cancelled leaves contribute only actual time.
+    # Open and Done leaves stay in the budget. Cancelled leaves contribute only actual time.
     budget_leaves = Enum.reject(leaves, &(&1.status == :cancelled))
     {estimate, missing} = Estimates.rollup(budget_leaves)
 
@@ -108,7 +108,6 @@ defmodule RintoPMO.Requirements.Tracking do
       as_of: cutoff,
       total_leaves: length(leaves),
       completed_leaves: Enum.count(leaves, &(&1.status == :done)),
-      failed_leaves: Enum.count(leaves, &(&1.status == :failed)),
       cancelled_leaves: Enum.count(leaves, &(&1.status == :cancelled)),
       missing_estimates: missing,
       estimate: estimate,

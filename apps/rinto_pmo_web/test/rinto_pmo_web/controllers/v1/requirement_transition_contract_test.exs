@@ -25,6 +25,7 @@ defmodule RintoPMOWeb.V1.RequirementTransitionContractTest do
     assert %{"data" => %{"id" => opened}} =
              conn |> post(path, command(1, "in_design")) |> json_response(200)
 
+    set_time(first["id"], ~U[2026-12-01 08:59:00.000000Z])
     set_time(opened, ~U[2026-12-01 09:00:00.000000Z])
 
     close = Map.put(command(2, "todo"), "minutes", 25)
@@ -32,7 +33,7 @@ defmodule RintoPMOWeb.V1.RequirementTransitionContractTest do
     assert %{"data" => %{"sequence" => 3, "reported_minutes" => 25, "source" => "rest"} = receipt} =
              conn |> post(path, close) |> json_response(200)
 
-    assert conn |> post(path, command(3, "failed")) |> json_response(200)
+    assert conn |> post(path, command(3, "done")) |> json_response(200)
 
     assert %{
              "data" => %{
@@ -46,18 +47,32 @@ defmodule RintoPMOWeb.V1.RequirementTransitionContractTest do
     assert length(entries) == 4
 
     assert %{"data" => ^receipt} = conn |> post(path, close) |> json_response(200)
+    assert_settled(conn, log, entries)
 
     assert %{"error" => "request_id_conflict"} =
              conn |> post(path, Map.put(close, "minutes", 0)) |> json_response(409)
 
+    assert_settled(conn, log, entries)
+
     assert %{"error" => "requirement_version_conflict"} =
              conn |> post(path, command(3, "cancelled")) |> json_response(409)
 
-    assert %{"error" => "invalid_requirement_transition"} =
-             conn |> post(path, command(4, "failed")) |> json_response(422)
+    assert_settled(conn, log, entries)
 
-    for attrs <- [Map.put(close, "minutes", nil), Map.put(close, "review_evidence", %{})] do
+    assert %{"error" => "invalid_requirement_transition"} =
+             conn |> post(path, command(4, "done")) |> json_response(422)
+
+    assert_settled(conn, log, entries)
+
+    for attrs <- [
+          Map.put(close, "minutes", nil),
+          Map.put(close, "review_evidence", %{}),
+          Map.put(close, "to_status", "completed"),
+          Map.put(close, "to_status", "failed")
+        ] do
       assert %{"error" => "validation_error"} = conn |> post(path, attrs) |> json_response(422)
+
+      assert_settled(conn, log, entries)
     end
 
     assert %{"error" => "unauthorized"} = build_conn() |> post(path, close) |> json_response(401)
@@ -69,14 +84,34 @@ defmodule RintoPMOWeb.V1.RequirementTransitionContractTest do
     # Archiving does not invalidate a previously accepted receipt or settle again.
     assert %{"data" => ^receipt} = conn |> post(path, close) |> json_response(200)
 
-    assert %{
-             "data" => %{
-               "status_sequence" => 4,
-               "effective_minutes" => 25.0,
-               "entries" => ^entries
-             }
-           } =
-             conn |> get(log) |> json_response(200)
+    assert_settled(conn, log, entries)
+  end
+
+  test "omitted minutes are not an explicit zero on replay", %{conn: conn} do
+    %{"data" => %{"id" => id}} =
+      conn |> post(~p"/api/v1/requirements", %{title: "Elapsed only"}) |> json_response(201)
+
+    path = ~p"/api/v1/requirements/#{id}/transitions"
+    log = ~p"/api/v1/requirements/#{id}/status-log"
+    assert conn |> post(path, command(1, "in_progress")) |> json_response(200)
+    close = command(2, "todo")
+
+    assert %{"data" => %{"reported_minutes" => nil} = original} =
+             conn |> post(path, close) |> json_response(200)
+
+    snapshot = fn ->
+      %{"data" => data} = conn |> get(log) |> json_response(200)
+      Map.take(data, ~w(status_sequence entries effective_minutes))
+    end
+
+    before = snapshot.()
+    assert %{"data" => ^original} = conn |> post(path, close) |> json_response(200)
+    assert snapshot.() == before
+
+    assert %{"error" => "request_id_conflict"} =
+             conn |> post(path, Map.put(close, "minutes", 0)) |> json_response(409)
+
+    assert snapshot.() == before
   end
 
   test "hard cut rejects old-only status vocabulary but retains cancelled", %{conn: conn} do
@@ -84,10 +119,10 @@ defmodule RintoPMOWeb.V1.RequirementTransitionContractTest do
              conn |> post(~p"/api/v1/requirements", %{title: "Cutover"}) |> json_response(201)
 
     path = ~p"/api/v1/requirements/#{id}/transitions"
-    options = "must be one of: backlog, in_design, todo, in_progress, done, failed, cancelled"
+    options = "must be one of: backlog, in_design, todo, in_progress, done, cancelled"
 
     for old <-
-          ~w(waiting_analysis analyzing waiting_execution executing waiting_acceptance accepting completed) do
+          ~w(waiting_analysis analyzing waiting_execution executing waiting_acceptance accepting completed failed) do
       assert %{"error" => "validation_error", "details" => %{"to_status" => [^options]}} =
                conn |> post(path, command(1, old)) |> json_response(422)
 
@@ -97,6 +132,21 @@ defmodule RintoPMOWeb.V1.RequirementTransitionContractTest do
 
     assert %{"data" => %{"sequence" => 2, "to_status" => "cancelled"}} =
              conn |> post(path, command(1, "cancelled")) |> json_response(200)
+
+    assert %{"data" => [%{"id" => ^id}]} =
+             conn |> get(~p"/api/v1/requirements", status: "cancelled") |> json_response(200)
+  end
+
+  defp assert_settled(conn, log, entries) do
+    assert %{
+             "data" => %{
+               "status" => "done",
+               "status_sequence" => 4,
+               "effective_minutes" => 25.0,
+               "entries" => ^entries
+             }
+           } =
+             conn |> get(log) |> json_response(200)
   end
 
   defp command(sequence, status) do

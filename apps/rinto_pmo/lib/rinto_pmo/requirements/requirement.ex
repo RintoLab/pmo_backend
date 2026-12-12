@@ -6,7 +6,7 @@ defmodule RintoPMO.Requirements.Requirement do
 
   @type t :: %__MODULE__{}
   @open_statuses [:backlog, :in_design, :todo, :in_progress]
-  @closed_statuses [:done, :failed, :cancelled]
+  @closed_statuses [:done, :cancelled]
   @statuses @open_statuses ++ @closed_statuses
   @timed_statuses [:in_design, :in_progress]
 

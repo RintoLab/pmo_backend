@@ -608,14 +608,16 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   end
 
   test "an archived or closed parent cannot receive new children", %{conn: conn} do
-    for status <- [:done, :failed, :cancelled] do
+    for status <- ~w(done cancelled) do
       {:ok, parent} = Requirements.create_requirement(%{title: "Parent"})
-      parent |> Ecto.Changeset.change(status: status) |> Repo.update!()
+      move(conn, parent.id, 1, status)
+      attrs = %{title: "Child", parent_id: parent.id}
 
-      assert {:error, changeset} =
-               Requirements.create_requirement(%{title: "Child", parent_id: parent.id})
+      assert %{"details" => %{"parent_id" => ["must have an open ancestry"]}} =
+               conn |> post(~p"/api/v1/requirements", attrs) |> json_response(422)
 
-      assert changeset.errors[:parent_id]
+      move(conn, parent.id, 2, "todo")
+      assert conn |> post(~p"/api/v1/requirements", attrs) |> json_response(201)
     end
 
     {:ok, parent} = Requirements.create_requirement(%{title: "Parent"})

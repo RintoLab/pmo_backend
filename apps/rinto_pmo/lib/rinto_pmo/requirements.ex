@@ -450,7 +450,7 @@ defmodule RintoPMO.Requirements do
     Ecto.Changeset.add_error(
       changeset,
       :status,
-      "mark the requirement Done, Failed or Cancelled before archiving"
+      "mark the requirement Done or Cancelled before archiving"
     )
   end
 

@@ -36,10 +36,10 @@ RINTO-240 将绑定工具改名为 `requirement-bind_multica_issue`，用它显�
 
 ## 状态与估值
 
-- 授权的 `requirement-transition` 接收 `id`、UUID `command_id`、`expected_sequence`、`to_status`。创建日志始于 `backlog`；任意两种不同状态可直接切换：`backlog / in_design / todo / in_progress / done / failed / cancelled`。不提交交验证据，任务、文档、PR 及子需求的进展不自动推进需求。仅离开 `in_design` 或 `in_progress` 时可传 `minutes`，留空省字段，显式 0 有效。
+- 授权的 `requirement-transition` 接收 `id`、UUID `command_id`、`expected_sequence`、`to_status`。创建日志始于 `backlog`；任意两种不同状态可直接切换：`backlog / in_design / todo / in_progress / done / cancelled`。不提交交验证据，任务、文档、PR 及子需求的进展不自动推进需求。仅离开 `in_design` 或 `in_progress` 时可传 `minutes`，留空省字段，显式 0 有效。
 - MCP 超时先重连刷新 schema，请有权调用 REST 的操作者按原 `command_id` 核对 `GET /api/v1/requirements/{id}/status-log`；命中用原回执，查无或无权就停写，不换号、不靠当前态或序号猜测。另行确证未提交后，才可重读并确认新意图。
 - 估时在 Multica 中完成。业务工具经批准发布后，获授 `tool:requirement_set_estimate` 的调用方一次提交叶子 `id` 和 `optimistic / likely / pessimistic / difficulty`。三点是依次不减的非负整数全程有效分钟，包含已经发生及预计发生的分析、执行、验收，不含等待。分析结束后宜做初估，中途补估或重估仍写全程。难度用 Fibonacci 点；不要提交派生的 `expected`。只保留最后成功写入的一组，不设请求、等待、失败、历史或估值版本；单独写估值不更新 `updated_at`。
-- REST `/tracking` 及有权读取的需求资源详情包含最后一组全程估时；结束和归档不清零，叶子 `null` 表示未估。父级预算和 `missing_estimates` 包含开放、Done 和 Failed 的未归档后代叶子，估值逐列相加再算 PERT；有缺估时仅为已知小计。Cancelled 只计实际、不进预算或缺估。实际用时由状态日志独立计算；可比预算减实际是预算差额，不是剩余工作。估值、读取均不启动规格、排期或实施。
+- REST `/tracking` 及有权读取的需求资源详情包含最后一组全程估时；结束和归档不清零，叶子 `null` 表示未估。父级预算和 `missing_estimates` 包含开放和 Done 的未归档后代叶子，估值逐列相加再算 PERT；有缺估时仅为已知小计。Cancelled 只计实际、不进预算或缺估。实际用时由状态日志独立计算；可比预算减实际是预算差额，不是剩余工作。估值、读取均不启动规格、排期或实施。
 
 ## 旧 Task 排期与同步（仅在明确维护旧流程时使用）
 

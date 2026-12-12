@@ -249,7 +249,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
   end
 
   test "closed requirements cannot be synchronized", ctx do
-    ctx.requirement |> Ecto.Changeset.change(status: :failed) |> Repo.update!()
+    ctx.requirement |> Ecto.Changeset.change(status: :cancelled) |> Repo.update!()
 
     assert {:error, :validation_error, %{requirement_id: _}} =
              Tasks.sync_document(ctx.document, payload(ctx.revision, [ctx.item]))

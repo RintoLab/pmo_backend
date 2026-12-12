@@ -54,7 +54,7 @@ defmodule RintoPMO.TaskRequirementsTest do
       UUIDv7.generate(),
       parent.id,
       insert(:requirement, status: :done).id,
-      insert(:requirement, status: :failed).id,
+      insert(:requirement, status: :cancelled).id,
       insert(:requirement, archived_at: DateTime.utc_now()).id
     ]
 

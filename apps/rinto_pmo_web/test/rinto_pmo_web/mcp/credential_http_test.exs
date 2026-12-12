@@ -2263,6 +2263,26 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              )
 
     assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "status" => "backlog",
+                 "status_sequence" => 1,
+                 "effective_minutes" => +0.0,
+                 "entries" => [
+                   %{
+                     "sequence" => 1,
+                     "from_status" => nil,
+                     "to_status" => "backlog",
+                     "source" => "mcp",
+                     "reported_minutes" => nil
+                   }
+                 ]
+               }
+             }
+           } = web(base, :get, "/api/v1/requirements/#{root}/status-log")
+
+    assert %{
              "id" => child,
              "status_sequence" => 1,
              "parent_id" => ^root
@@ -2332,7 +2352,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: :in_design, status_sequence: 2} = requirement
   end
 
-  test "MCP discovers seven states and REST can verify the original reported command", %{
+  test "MCP discovers six states and REST can verify the original reported command", %{
     base: base
   } do
     {_, token} = seed_grant(insert(:multica_agent), ["tool:requirement_transition"])
@@ -2340,7 +2360,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     id = create_requirement_http(base, %{title: "MCP transition contract"})
     log_path = "/api/v1/requirements/#{id}/status-log"
     tool = "requirement-transition"
-    statuses = ~w(backlog in_design todo in_progress done failed cancelled)
+    statuses = ~w(backlog in_design todo in_progress done cancelled)
 
     assert %{status: 200, body: %{"result" => %{"tools" => [descriptor]}}} =
              mcp(base, token, "tools/list")
@@ -2369,9 +2389,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert rejection(call(base, read_only, tool, args)) ==
              rejection(call(base, read_only, "unregistered_tool", args))
 
-    rejected = tool_error(call(base, token, tool, %{args | to_status: "waiting_analysis"}))
-    assert rejected =~ "422 (validation_error)"
-    for status <- statuses, do: assert(rejected =~ status)
+    for invalid <-
+          ~w(waiting_analysis analyzing waiting_execution executing waiting_acceptance accepting completed failed) do
+      rejected = tool_error(call(base, token, tool, %{args | to_status: invalid}))
+      assert rejected =~ "422 (validation_error)"
+      assert rejected =~ "must be one of: " <> Enum.join(statuses, ", ")
+    end
 
     assert {200, -32_602} =
              rejection(call(base, token, tool, Map.put(args, :review_evidence, %{})))
@@ -2415,7 +2438,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     first = seed.("Status filter A", :in_design, 2)
     second = seed.("Status filter B", :backlog, 3)
     seed.("Status filter C", :done, 1)
-    seed.("Status filter D", :cancelled, 1)
+    cancelled = seed.("Status filter D", :cancelled, 1)
     seed.("Other name", :in_design, 1)
 
     tool = "requirement-list"
@@ -2438,7 +2461,20 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{"requirements" => [%{"id" => ^second}]} =
              value(call(base, token, tool, %{filters | status: "backlog"}))
 
-    for invalid <- [[], ["in_design", "unknown"], ["in_design", nil], nil] do
+    assert %{"requirements" => [%{"id" => ^cancelled}]} =
+             value(call(base, token, tool, %{filters | status: "cancelled"}))
+
+    for invalid <- [
+          [],
+          ["in_design", "unknown"],
+          ["in_design", nil],
+          nil,
+          "failed",
+          ["cancelled", "failed"],
+          "completed",
+          ["done", "waiting_analysis"],
+          List.duplicate("todo", 7)
+        ] do
       assert {200, -32_602} = rejection(call(base, token, tool, %{filters | status: invalid}))
     end
 
@@ -2622,12 +2658,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       advance_through_execution(base, a, start)
       before = requirement_tracking_http(base, token, parent)
+      refute Map.has_key?(before, "failed_leaves")
 
       assert %{
                "effective_minutes" => 60.0,
                "total_leaves" => 2,
                "completed_leaves" => 0,
-               "failed_leaves" => 0,
+               "cancelled_leaves" => 0,
                "missing_estimates" => ^missing,
                "estimate" => estimate
              } = before
