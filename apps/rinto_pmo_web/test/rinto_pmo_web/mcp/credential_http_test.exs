@@ -709,6 +709,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     |> Repo.update!()
 
     assert names(mcp(base, old, "tools/list")) == []
+    assert %{body: catalog} = web(base, :get, @management <> "/catalog")
+
+    for name <-
+          ~w(label-create label-cleanup property-cleanup requirement-bind_label requirement-unbind_label) do
+      refute JSON.encode!(catalog) =~ name
+    end
+
+    for name <- ~w(label-list property-list property-write),
+        do: assert(JSON.encode!(catalog) =~ name)
+
     unknown = rejection(call(base, old, "unregistered_tool"))
 
     for name <- ~w(label-create label-cleanup property-cleanup property-write property-list) do
@@ -787,6 +797,69 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              value(call(base, reader, "property-list", %{property_id: key}))
   end
 
+  test "REST and MCP share the same document edges, ordering and stable label IDs", %{base: base} do
+    {_, writer} = seed_grant(insert(:multica_agent), ["tool:property-write"])
+
+    {_, binder} =
+      seed_grant(insert(:multica_agent), [
+        "tool:document-bind_label",
+        "tool:document-unbind_label"
+      ])
+
+    doc = insert(:document_revision).document_id
+    path = "/api/v1/documents/#{doc}/labels"
+
+    assert %{
+             status: 201,
+             body: %{"data" => %{"id" => key, "options" => [%{"id" => a}, %{"id" => b}]}}
+           } =
+             web(base, :post, "/api/v1/properties", %{
+               name: "Area",
+               options: [%{value: "A"}, %{value: "Z"}]
+             })
+
+    assert %{status: 200, body: %{"data" => %{"id" => ^a}}} =
+             web(base, :put, path <> "/" <> a, %{})
+
+    link = %{document_id: doc, label_id: b}
+
+    for _ <- 1..2 do
+      assert value(call(base, binder, "document-bind_label", link)) == %{
+               "name" => "Area",
+               "value" => "Z",
+               "id" => b
+             }
+    end
+
+    edit = %{
+      action: "update",
+      property_id: key,
+      expected_lock_version: 1,
+      name: "Zone",
+      options: [%{id: b, value: "Z"}, %{id: a, value: "A"}]
+    }
+
+    assert %{"property" => %{"lock_version" => 2}} =
+             value(call(base, writer, "property-write", edit))
+
+    assert %{
+             body: %{
+               "data" => [
+                 %{"id" => ^b, "name" => "Zone", "position" => 0},
+                 %{"id" => ^a, "position" => 1}
+               ]
+             }
+           } =
+             web(base, :get, path)
+
+    assert %{status: 204, body: ""} = web(base, :delete, path <> "/" <> a)
+    assert %{"unbound" => true} == value(call(base, binder, "document-unbind_label", link))
+    assert %{body: %{"data" => []}} = web(base, :get, path)
+
+    assert %{status: 200, body: %{"data" => %{"id" => ^b}}} =
+             web(base, :put, path <> "/" <> b, %{})
+  end
+
   test "document label tools manage direct bindings over /mcp without changing the catalogue",
        %{base: base} do
     document_id = insert(:document_revision).document_id
@@ -854,8 +927,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              "code" => "not_found"
            }
 
-    assert tool_error(call(base, token, "document-bind_label", invalid_label)) =~
-             "400 (bad_request)"
+    assert value(call(base, token, "document-bind_label", invalid_label)) == %{
+             "code" => "bad_request"
+           }
 
     assert tool_error(call(base, token, "document-list_labels", %{document_id: "bad"})) =~
              "400 (bad_request)"

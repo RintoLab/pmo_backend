@@ -76,8 +76,9 @@ defmodule RintoPMOWeb.MCP.DocumentLabelTools do
     Reply.run(fn ->
       with {:ok, id} <- uuid(value, :document_id),
            {:ok, label_id} <- uuid(label_value, :label_id) do
-        Reply.label_write(operation.(id, label_id))
+        operation.(id, label_id)
       end
+      |> Reply.label_write()
     end)
   end
 

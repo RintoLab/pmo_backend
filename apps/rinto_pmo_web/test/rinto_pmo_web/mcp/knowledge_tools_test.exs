@@ -16,6 +16,9 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
       assert tool.input_schema["additionalProperties"] == false
     end
 
+    assert %{destructiveHint: true, readOnlyHint: false, idempotentHint: false} =
+             tools["property-write"].annotations
+
     refute Map.has_key?(tools, "confirmation_session")
   end
 

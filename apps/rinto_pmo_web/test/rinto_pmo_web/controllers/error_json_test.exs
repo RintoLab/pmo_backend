@@ -84,6 +84,10 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{assignee_id: "actor-1", status: "open"}},
     dependency_cycle:
       {409, "The task dependency would create a cycle.", %{cycle: ["task-1", "task-2"]}},
+    property_name_conflict: {409, "Property name already exists.", %{}},
+    property_version_conflict: {409, "Property version changed.", %{current: %{lock_version: 2}}},
+    incomplete_option_set: {422, "Include every existing option.", %{}},
+    property_option_mismatch: {422, "Unknown option for this property.", %{}},
     validation_error: {422, "Request validation failed.", %{name: ["can't be blank"]}},
     nothing_to_commit: {422, "A publish has to name the proposals it publishes.", %{}},
     annotation_not_found:

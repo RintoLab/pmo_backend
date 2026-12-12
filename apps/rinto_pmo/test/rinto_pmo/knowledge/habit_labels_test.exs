@@ -118,7 +118,7 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
         Repo.transact(fn ->
           assert {:ok, _} = first.()
 
-          task = Task.async(fn -> competing_transaction(parent, second) end)
+          task = contender(parent, second)
 
           assert_receive {:backend, pid}, 2_000
           assert blocked?(pid, System.monotonic_time(:millisecond) + 2_000)
@@ -128,6 +128,8 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
 
     Task.await(task)
   end
+
+  defp contender(parent, second), do: Task.async(fn -> competing_transaction(parent, second) end)
 
   defp competing_transaction(parent, second) do
     Sandbox.unboxed_run(Repo, fn ->

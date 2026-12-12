@@ -2,6 +2,17 @@
 
 `compose.yaml` 是前后端共同的部署入口，无源码挂载、开发服务器或构建步骤。`api` 运行 Phoenix release，`web` 运行 Nginx 静态站点并按服务名代理 `/api/` 和 `/socket`。保留已有外部 PostgreSQL（含 pgvector），附件使用私有 S3 桶，不把数据库搬进新卷。两个 origin 默认仅发布到宿主机回环；TLS、域名、访问控制仍在可信前置代理。Gitea Actions 按下文的分支和标签规则自动构建并推送镜像；镜像发布不触发 Compose 部署或切换线上。
 
+## RINTO-268
+
+单次不兼容迁移，**禁止滚动混跑或直接套用下文日常更新**。仅限另经授权的发布人。旧 cleanup 能删除尚未绑定的标签，新外键和 NOT NULL 都挡不住。
+
+1. 冻结两端 digest、配置及授撤基线；维护模式封住代理和直连 REST、MCP、WS、通知、管理入口。停调度、队列消费、重试和自动重启。逐笔核对旧创建/清理在途请求结果，排空旧会话及任务，停全部旧 api、worker、旁路 release；核退出时间、副本数、systemd、旧 DB 连接及等待事务为零。证据不全、请求悬挂或标签 ID 异常减少立即停查。
+2. 停写后备份 DB、附件版本、匹配配置与密钥，校验并试恢复。核待迁移版本、编码与排序规则后只用一个 N release 运行 `bin/pmo_backend eval 'RintoPMO.Release.migrate()'`，不跑带其他初始化写入的 prepare-db。任一门禁失败保持封闭，不自动清洗。核标签 ID 与原值、按原名精确分组、五表边集、凭据和约束。
+3. 仅启 N 配对版本；核节点与代理、唯一 worker 组、健康、只读目录、旧 POST 路由与 MCP 工具已移除且无旧节点回连。不能用 401 证明退役；拒调测试仅限隔离环境，不在生产试清理。放流后监控锁、死锁、错误及授撤变化。
+4. 迁后不得只退镜像或用 down。能证明零新写、零授撤时停应用、保全现场，在新目标恢复一致备份与 N−1 两端及配置，复核附件/数据/权限，隔离旧清理入口后再决定复流。已有写入或证据不明时停写，另存现场 DB 与附件，优先前向修复，逐笔核对补录和撤权；无数据负责人书面批准禁止快照覆盖。
+
+隔离复验：专用空库迁至 20261208102019，用 psql（ON_ERROR_STOP=1）执行 `test_support/property_migration.before.sql`，迁至 20261212072937 后执行 `test_support/property_migration.after.sql` 并复跑 migrate 确认无增量。各取独立迁前副本，分别加 platform/Mobile、Platform/web、前后空白项，断言失败且 schema_migrations、原标签和边未改变。比对 Elixir trim/downcase 与目标 PostgreSQL 的 Unicode 空白、lower；差异影响写入或判重则暂停切换。
+
 ## 构建与隔离复验
 
 需要 Linux Docker、Compose ≥2.30（`env_file.format: raw`）、两个匹配版本的 checkout。以下命令从后端仓库根目录运行；前端目录按需调整。

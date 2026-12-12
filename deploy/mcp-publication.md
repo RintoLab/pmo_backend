@@ -6,6 +6,10 @@
 
 凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布能力对应的授权键。未被显式保留的历史键不可签发；既有凭据及存储授权原样保留，历史范围不会自动迁移到新键。
 
+## RINTO-268 单调属性目录
+
+`property-list` 读目录定义（含空 key、版本、有序选项）；`label-list` 保留 k/v 精确查询，仅见构建出的标签（含 property_id、position）。`property-write` 只接受 create/update，保守标注 destructiveHint=true 因为改名和调序覆盖所有引用的展示；不能删、不能绑定。update 必带 property_id 和 expected_lock_version；省略 options 仅改名，传 options 时旧 ID 各一次，新项不传 ID。create 或同时传 name/options 返 property；部分更新只返 property_id、value_type、lock_version 及本次提交字段。重名拒绝仅 code；过期仅 code、property_id、current_lock_version，不回传 current。绑定写仅回 id/name/value，解绑只回 unbound，错误不附目录数据。
+
 ## RINTO-204 按地址读取 Resources（v1.2）
 
 用 `resources/templates/list` 查获准的类型；`resources/list` 不列业务实例。授权键为 `resource_template:rinto://<type>/{id}`，每类独立、全 PMO 范围，无项目或单条 ACL。既有 tool grant 不赋予资源权限，模板 grant 也不赋予旧工具或 `reference-resolve` 权限。
@@ -206,7 +210,7 @@ RINTO-135 发布以下两项附件工具；两项均须独立授权。
 
 实现：`knowledge_tools.ex`。资源到标签的绑定归相应资源工单。
 
-`label_cleanup`、`label_create`、`label_list`
+历史下划线名已退役；当前只读 `label-list`，目录定义见 RINTO-268。
 
 ### 习惯 · habit
 

@@ -104,6 +104,19 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
              patch(conn, path, %{name: "Only", expected_lock_version: 1}) |> json_response(200)
   end
 
+  test "duplicate names use DB folding and failed create never adds options", %{conn: conn} do
+    assert %{"data" => original} = post(conn, @path, %{name: "Ärea"}) |> json_response(201)
+
+    assert %{"error" => "property_name_conflict", "details" => details} =
+             post(conn, @path, %{name: " ärea ", options: [%{value: "never"}]})
+             |> json_response(409)
+
+    assert details == %{}
+    assert %{"data" => [^original]} = get(conn, @path) |> json_response(200)
+    assert [] == get(conn, "/api/v1/labels") |> json_response(200)
+    assert {:error, :validation_error} = RintoPMO.Properties.Input.create(%{"name" => <<255>>})
+  end
+
   test "strict input and byte limits; no legacy writers or deletion routes", %{conn: conn} do
     assert response(get(build_conn(), @path), 401)
     assert response(get(conn, @path <> "/bad"), 400)

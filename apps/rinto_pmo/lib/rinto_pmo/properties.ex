@@ -179,9 +179,14 @@ defmodule RintoPMO.Properties do
 
     update_existing(key.id, existing)
 
+    # Bound the number of PostgreSQL parameters even for large initial imports.
+    new |> Enum.chunk_every(1000) |> Enum.each(&insert_options(key, &1))
+  end
+
+  defp insert_options(key, batch) do
     Repo.insert_all(
       Label,
-      Enum.map(new, fn {o, position} ->
+      Enum.map(batch, fn {o, position} ->
         %{
           id: UUIDv7.generate(),
           property_id: key.id,

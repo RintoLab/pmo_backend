@@ -100,8 +100,8 @@
 | `history` | 本次移除隐藏注册 | — | 保留计划/历史查询领域 |
 | `schedule` | 本次移除隐藏注册 | — | 保留 Calendar / Schedule |
 | `job_show` | 本次移除隐藏注册 | — | 保留 Jobs/Oban 与 JSON |
-| `label_cleanup` | 本次移除隐藏注册 | label-cleanup | 保留同一 KnowledgeAPI operation |
-| `label_create` | 本次移除隐藏注册 | label-create | 保留同一 KnowledgeAPI operation |
+| `label_cleanup` / `label-cleanup` | RINTO-268 完全移除 | 无 | 无清理或删除能力 |
+| `label_create` / `label-create` | RINTO-268 完全移除 | property-write | 新授权，不映射 |
 | `label_list` | 本次移除隐藏注册 | label-list | 保留同一 KnowledgeAPI operation |
 | `habit_archive` | 本次移除隐藏注册 | — | 保留 KnowledgeAPI、Habits |
 | `habit_confirm` | 本次移除隐藏注册 | habit-confirm | 保留 KnowledgeAPI、Habits |

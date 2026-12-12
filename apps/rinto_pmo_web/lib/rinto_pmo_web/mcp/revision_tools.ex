@@ -171,8 +171,8 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
         :bind_label -> context.bind_label(id, {:id, label_id}, audit)
         :unbind_label -> context.unbind_label(id, label_id, audit)
       end
-      |> Reply.label_write()
     end
+    |> Reply.label_write()
   end
 
   defp conflict_details({:error, {code, details}})
