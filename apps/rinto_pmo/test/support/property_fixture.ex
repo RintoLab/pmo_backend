@@ -2,9 +2,10 @@ defmodule RintoPMO.PropertyFixture do
   @moduledoc false
   alias RintoPMO.Knowledge.Labels
   alias RintoPMO.Properties
+  alias RintoPMO.Properties.Text
 
   def label(name, value) do
-    {:ok, name, value} = RintoPMO.Properties.Text.filters(name, value)
+    {:ok, name, value} = Text.filters(name, value)
     audit = %{actor_id: UUIDv7.generate(), channel: "test"}
 
     case Properties.list(%{"name" => name}) do

@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits, Input, Labels, Skills}
   alias RintoPMO.Knowledge.ResourceExploration
+  alias RintoPMO.Properties.Text
   alias RintoPMOWeb.MCP.Schema
 
   @fact_text {:nonblank, 8_192}
@@ -110,7 +111,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     do: Input.invalid(:k, "is required with v")
 
   defp execute(:label_list, attrs, _audit, _transport) do
-    with {:ok, k, v} <- RintoPMO.Properties.Text.filters(attrs.k, attrs.v) do
+    with {:ok, k, v} <- Text.filters(attrs.k, attrs.v) do
       {:ok, Labels.list(k, v)}
     end
   end

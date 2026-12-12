@@ -4,14 +4,14 @@ defmodule RintoPMO.Properties do
 
   require Logger
   alias RintoPMO.Knowledge.Label
-  alias RintoPMO.Properties.{Input, Property}
+  alias RintoPMO.Properties.{Input, Property, Text}
 
   @type audit :: %{actor_id: String.t(), channel: String.t()}
   @type result :: {:ok, map()} | {:error, atom() | {:property_version_conflict, map()}}
 
   @spec list(map()) :: {:ok, [map()]} | {:error, atom()}
   def list(filters) do
-    with {:ok, name, nil} <- RintoPMO.Properties.Text.filters(filters["name"], nil),
+    with {:ok, name, nil} <- Text.filters(filters["name"], nil),
          {:ok, id} <- filter_id(filters) do
       query = if id, do: where(Property, [p], p.id == ^id), else: Property
 

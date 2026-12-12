@@ -7,11 +7,16 @@ defmodule RintoPMOWeb.MCP.PropertyTools do
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
   @id Schema.uuid("Property UUID")
-  @name Schema.string("Property name (max 4096 UTF-8 bytes raw; 1..128 after trimming and PostgreSQL lower)")
+  @name Schema.string(
+          "Property name (max 4096 UTF-8 bytes raw; 1..128 after trimming and PostgreSQL lower)"
+        )
   @option Schema.object(
             %{
               "id" => Schema.uuid("Existing label UUID; omit for new values"),
-              "value" => Schema.string("Option value (max 4096 UTF-8 bytes raw; 1..256 after trimming and PostgreSQL lower)")
+              "value" =>
+                Schema.string(
+                  "Option value (max 4096 UTF-8 bytes raw; 1..256 after trimming and PostgreSQL lower)"
+                )
             },
             ["value"]
           )
