@@ -245,8 +245,8 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
   test "labels only bind existing items; label filtering precedes semantic retrieval", %{
     token: token
   } do
-    {:ok, one} = Labels.create("scope", "one")
-    {:ok, two} = Labels.create("scope", "two")
+    {:ok, one} = RintoPMO.PropertyFixture.label("scope", "one")
+    {:ok, two} = RintoPMO.PropertyFixture.label("scope", "two")
     {a, ar} = register(token, %{statement: "Both"})
     {b, br} = register(token, %{statement: "One", request_id: "second"})
     {_pending, _pr} = register(token, %{statement: "Unconfirmed", request_id: "third"})
@@ -260,8 +260,8 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert [^ar, ^ar] = changes(a, "label_bound")
 
-    assert refusal(token, "fact-bind_label", %{id: a, label_id: UUIDv7.generate()}) =~
-             "404 (not_found)"
+    assert JSON.decode!(refusal(token, "fact-bind_label", %{id: a, label_id: UUIDv7.generate()})) ==
+             %{"code" => "not_found"}
 
     assert_invalid(token, "fact-bind_label", %{
       id: a,
@@ -328,12 +328,12 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert refusal(token, "fact-show", %{id: habit}) =~ "404 (not_found)"
     assert refusal(token, "fact-show", %{id: habit, include_revisions: true}) =~ "404 (not_found)"
 
-    assert {:ok, label} = Labels.create("topic", "mixed")
+    assert {:ok, label} = RintoPMO.PropertyFixture.label("topic", "mixed")
     args = %{id: habit, label_id: label.id}
-    assert refusal(token, "fact-bind_label", args) =~ "404 (not_found)"
+    assert JSON.decode!(refusal(token, "fact-bind_label", args)) == %{"code" => "not_found"}
     assert {:ok, []} = Habits.list_labels(habit)
     assert {:ok, ^label} = Habits.bind_label(habit, {:id, label.id}, audit)
-    assert refusal(token, "fact-unbind_label", args) =~ "404 (not_found)"
+    assert JSON.decode!(refusal(token, "fact-unbind_label", args)) == %{"code" => "not_found"}
     assert {:ok, [^label]} = Habits.list_labels(habit)
 
     assert_hidden(token, "habit_show", %{id: habit})

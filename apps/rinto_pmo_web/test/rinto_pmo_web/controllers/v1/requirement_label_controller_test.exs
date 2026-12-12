@@ -6,8 +6,8 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
   alias RintoPMO.Requirements
 
   setup do
-    {:ok, api} = Labels.create("area", "API")
-    {:ok, ui} = Labels.create("area", "UI")
+    {:ok, api} = RintoPMO.PropertyFixture.label("area", "API")
+    {:ok, ui} = RintoPMO.PropertyFixture.label("area", "UI")
     %{api: api, ui: ui}
   end
 
@@ -59,9 +59,9 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
     api: api,
     ui: ui
   } do
-    {:ok, unrelated} = Labels.create("other area", "other project")
-    {:ok, archived} = Labels.create("area", "archived requirement")
-    {:ok, _unbound} = Labels.create("area", "unbound")
+    {:ok, unrelated} = RintoPMO.PropertyFixture.label("other area", "other project")
+    {:ok, archived} = RintoPMO.PropertyFixture.label("area", "archived requirement")
+    {:ok, _unbound} = RintoPMO.PropertyFixture.label("area", "unbound")
     root = fixture("root", 1, [api])
     fixture("child", 2, [api, ui], parent_id: root.id)
     fixture("archived", 3, [archived], archived_at: DateTime.utc_now())
@@ -79,7 +79,7 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
     assert response(get(build_conn(), path), 401)
   end
 
-  test "bind/unbind uses the shared catalogue and cleanup keeps bound pairs", %{
+  test "bind/unbind uses the shared catalogue and the catalogue survives unbinding", %{
     conn: conn,
     api: api
   } do
@@ -91,14 +91,14 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
     assert ids(conn, list, %{}) == []
 
     for _ <- 1..2 do
-      assert %{"data" => %{"id" => id, "name" => "area", "value" => "API"}} =
+      assert %{"data" => %{"id" => id, "name" => "area", "value" => "api"}} =
                conn |> put(binding, %{}) |> json_response(200)
 
       assert id == api.id
     end
 
     assert ids(conn, list, %{}) == [api.id]
-    assert {:ok, %{labels: []}} = Labels.cleanup(true, api.id)
+    assert [^api] = Labels.list(api.name, api.value)
     assert response(put(conn, ~p"/api/v1/requirements/#{archived.id}/labels/#{api.id}", %{}), 422)
 
     assert response(
@@ -115,7 +115,22 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
     for _ <- 1..2, do: assert(response(delete(conn, binding), 204) == "")
 
     assert ids(conn, list, %{}) == []
-    assert {:ok, %{labels: [^api]}} = Labels.cleanup(true, api.id)
+    assert [^api] = Labels.list(api.name, api.value)
+  end
+
+  test "closed requirements retain readable labels but reject both writes", %{
+    conn: conn,
+    api: api
+  } do
+    for status <- [:done, :cancelled] do
+      req = fixture("closed", 1, [api])
+      Repo.update!(Ecto.Changeset.change(req, status: status))
+      path = "/api/v1/requirements/#{req.id}/labels"
+      edge = path <> "/" <> api.id
+      assert response(put(conn, edge, %{}), 422)
+      assert response(delete(conn, edge), 422)
+      assert ids(conn, path, %{}) == [api.id]
+    end
   end
 
   test "rejects malformed list filters without silently broadening the selection", %{conn: conn} do

@@ -101,8 +101,10 @@ defmodule RintoPMOWeb.Router do
     get "/notifications/receipts/:id", NotificationController, :receipt
 
     get "/labels", LabelController, :label_list
-    post "/labels", LabelController, :label_create
-    post "/labels/cleanup", LabelController, :label_cleanup
+    get "/properties", PropertyController, :index
+    get "/properties/:id", PropertyController, :show
+    post "/properties", PropertyController, :create
+    patch "/properties/:id", PropertyController, :update
     get "/knowledge-library", KnowledgeLibraryController, :show
 
     resources "/worksets", WorksetController, only: [:index, :show, :create, :update, :delete]

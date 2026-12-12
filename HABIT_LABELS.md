@@ -1,6 +1,6 @@
 # Knowledge labels (RINTO-106)
 
-Habits, facts and skills share one label catalogue. Each case-sensitive `(name, value)` pair has a stable UUID until it is deleted. Explicit creation trims surrounding whitespace. Inputs must be nonblank and fit within 128 UTF-8 bytes for `name` and 256 for `value`. `project` is an ordinary label name: labels neither imply project ownership nor change permissions, and are not inherited from source records.
+Properties define one shared multi-select label catalogue for requirements, standalone documents, facts, habits and skills. Each option's stable UUID is its label ID. Names (globally) and values (within a key) are unique after trimming and applying the target PostgreSQL database's `lower`. Clients must not impose an additional Unicode case-folding rule. Renaming updates all references. Persisted keys and options cannot be deleted or archived. REST and MCP writes and text filters accept up to 4096 raw UTF-8 bytes per field (no NUL). After trimming and PostgreSQL `lower`, names must fit 1–128 bytes and values 1–256 bytes. Stored and returned values are lowercase. `project` is an ordinary label name: labels neither imply project ownership nor change permissions, and are not inherited from source records.
 
 ## MCP operations
 
@@ -8,25 +8,25 @@ Use a [scoped MCP credential](deploy/mcp-credentials.md) on `/mcp`. Each tool be
 
 | Tool | Example arguments and result |
 | --- | --- |
-| `label-list` | `{}`, `{"k":"topic"}`, or `{"k":"topic","v":"release"}`. Lists catalogue entries, including unbound labels, ordered by name and value. Filters are exact and case-sensitive. |
-| `label-create` | `{"name":"topic","value":"release"}`. Explicit governance; returns the existing entry if the pair already exists. |
-| `habit-bind_label` / `fact-bind_label` / `skill-bind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Binds the existing label and returns its catalogue entry. |
+| `label-list` | `{}`, `{"k":"topic"}`, or `{"k":"topic","v":"release"}`. Lists catalogue entries, including unbound labels, ordered by name, position, value and ID. Exact match after normalization; v requires k. Omit a filter to skip it; blank is invalid. |
+| `property-list` | `{}` or filter by `property_id` or `name`. Includes empty keys, versions and ordered options. When both filters are provided, a missing ID returns `not_found`; an existing ID with a different normalized name returns `{"properties":[]}`. |
+| `property-write` | `{"action":"create","name":"topic","options":[{"value":"release"}]}`. For update include `property_id` and `expected_lock_version`, and send a name and/or ordered options. Include every existing option ID exactly once; omit ID for additions. |
+| `habit-bind_label` / `fact-bind_label` / `skill-bind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Binds the existing label and returns only its id, name and value. |
 | `habit-unbind_label` / `fact-unbind_label` / `skill-unbind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Returns `{"unbound":true}` only when a binding was removed. |
 | `habit-show` / `fact-show` | `{"id":"<record_id>","view":"full"}`. Includes direct `labels` in the effective record; add `"include_revisions":true` when exact revision history is needed. |
 | `skill-show` | `{"id":"<record_id>"}`. Includes direct `labels` alongside current content and source references. |
 | `skill-export` | `{"id":"<skill_id>"}` exports the current `SKILL.md`; add `"format":"archive"` for a base64 ZIP. Does not export labels, source references, or attachments. Use `skill-show` to read labels. |
 | `habit-list` / `fact-list` / `skill-list` | `{"label_ids":["<label_id>"]}`. Returns an array of effective records or Skill summaries. Add `"label_match":"any"` to match any of several labels (default `all`). |
-| `label-cleanup` | `{}` to preview, or `{"execute":true}` to delete currently unused labels; add `id` to scope either operation to one UUID. |
 
 MCP list filters take a non-empty `label_ids` array; omit the property to leave the list unfiltered. A single valid but unknown label UUID matches nothing. The old underscore names and separate per-record label-list tools are retired. The current tools do not accept the former list parameters `label_id`, `archived`, `confirmed`, `include_pending` or `view:"effective"`. The Web projection below has its own management filters.
 
-The bearer-authenticated REST equivalents are `GET /api/v1/labels` (same `k`/`v` query filters), `POST /api/v1/labels` (`name`/`value` JSON), and `POST /api/v1/labels/cleanup` (same `id`/`execute` JSON). A used or missing ID matches nothing during cleanup; an invalid ID is rejected, never treated as a bulk request.
+The bearer-authenticated REST endpoints are `GET /api/v1/labels` (bare array, same k/v filters), `GET/POST /api/v1/properties` and `GET/PATCH /api/v1/properties/:id` (data envelope). See [OpenAPI](openapi.yaml) for examples. The old creation and cleanup endpoints have no compatibility period.
 
 Bind by existing label UUID only. If classification finds an unambiguous existing pair, look it up with `label-list` first. Creating an entry for an unknown label requires an explicitly authorized governance action; binding never creates one. Both the legacy REST write routes and the MCP bind-by-pair arguments have been removed.
 
 Binding is additive. Repeating a bind while the relation exists neither duplicates it nor records another binding event. The current MCP bind tools do not accept `request_id`; binding again after an unbind is a new binding. An unknown record or label at bind time returns `not_found`. Unbinding leaves the label in the catalogue.
 
-Cleanup previews do not reserve labels. Execution rechecks all three resource types atomically; a binding on an archived record still protects its label. Removing a binding changes neither the content or confirmation state nor the provenance of the resource.
+Removing a binding changes neither the content or confirmation state nor the provenance of the resource.
 
 ## Web observation
 

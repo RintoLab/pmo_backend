@@ -291,7 +291,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     end
   end
 
-  test "archived facts keep direct labels and protect them from cleanup", %{current_actor: agent} do
+  test "archived facts retain direct labels alongside unused catalogue items", %{
+    current_actor: agent
+  } do
     {id, _} = register_fact("archived-labelled")
     label = label("topic", "archived fact only")
     unused = label("topic", "unbound")
@@ -303,8 +305,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"records" => [^archived]} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
 
-    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label-cleanup", %{})
-    assert %{"labels" => [%{"id" => ^unused}]} = mcp_result("label-cleanup", %{execute: true})
+    assert [%{"id" => ^label}, %{"id" => ^unused}] = mcp_result("label-list", %{})
 
     assert %{"records" => [^archived]} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
@@ -616,7 +617,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     id
   end
 
-  defp label(name, value), do: mcp_result("label-create", %{name: name, value: value})["id"]
+  defp label(name, value) do
+    {:ok, label} = RintoPMO.PropertyFixture.label(name, value)
+    label.id
+  end
+
   defp fact_confirmation(id), do: "/api/v1/facts/#{id}/confirm"
   defp fact(id), do: (get(shared(), library("fact", id: id)) |> json_response(200))["detail"]
 

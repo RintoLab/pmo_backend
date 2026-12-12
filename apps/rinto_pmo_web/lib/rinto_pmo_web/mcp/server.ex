@@ -15,6 +15,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.HabitPrompts
   alias RintoPMOWeb.MCP.KnowledgeTools
   alias RintoPMOWeb.MCP.Planning
+  alias RintoPMOWeb.MCP.PropertyTools
   alias RintoPMOWeb.MCP.ReferenceTools
   alias RintoPMOWeb.MCP.RequirementTools
   alias RintoPMOWeb.MCP.Resources
@@ -32,7 +33,7 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:habit-list tool:habit-show tool:habit-list_candidates
     tool:habit-register tool:habit-propose_correction tool:habit-confirm tool:habit-reject
     tool:habit-bind_label tool:habit-unbind_label
-    tool:label-list tool:label-create tool:label-cleanup
+    tool:label-list tool:property-list tool:property-write
     tool:document-list tool:document-show tool:document-create tool:document-classify
     tool:document-get_content tool:document-update_content
     tool:document-list_proposals tool:document-get_proposal tool:document-pin_proposal
@@ -96,6 +97,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> ReferenceTools.register()
     |> Planning.register()
     |> KnowledgeTools.register()
+    |> PropertyTools.register()
     |> RevisionTools.register()
     |> SkillTools.register()
   end

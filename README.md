@@ -7,6 +7,8 @@ To start your Phoenix server:
 
 Run `mise run check` for the backend checks.
 
+RINTO-268: [properties define labels](HABIT_LABELS.md); PostgreSQL normalizes names and values to lowercase; resource bindings still use label UUIDs. All six label tables must be empty at cutover. This is a [hard cut with mandatory writer drain](deploy/compose/README.md#rinto-268), not a rolling deployment.
+
 Mise loads `.env` into the project terminal for shared values. Copy
 `.env.dev.example` to `.env.dev` for development overrides: every repository
 task extends the `development` task template, which sources `.env.dev` with

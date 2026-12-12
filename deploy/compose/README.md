@@ -2,6 +2,17 @@
 
 `compose.yaml` 是前后端共同的部署入口，无源码挂载、开发服务器或构建步骤。`api` 运行 Phoenix release，`web` 运行 Nginx 静态站点并按服务名代理 `/api/` 和 `/socket`。保留已有外部 PostgreSQL（含 pgvector），附件使用私有 S3 桶，不把数据库搬进新卷。两个 origin 默认仅发布到宿主机回环；TLS、域名、访问控制仍在可信前置代理。Gitea Actions 按下文的分支和标签规则自动构建并推送镜像；镜像发布不触发 Compose 部署或切换线上。
 
+## RINTO-268
+
+单次不兼容迁移，**禁止滚动混跑或直接套用下文日常更新**。仅限另经授权的发布人。旧 cleanup 能删除尚未绑定的标签，新外键和 NOT NULL 都挡不住。
+
+1. 冻结两端 digest、配置及授撤基线；维护模式封住代理和直连 REST、MCP、WS、通知、管理入口。停调度、队列消费、重试和自动重启。逐笔核对旧创建/清理在途请求结果，排空旧会话及任务，停全部旧 api、worker、旁路 release；核退出时间、副本数、systemd、旧 DB 连接及等待事务为零。证据不全、请求悬挂或标签 ID 异常减少立即停查。
+2. 停写后备份 DB、附件版本、匹配配置与密钥，校验并试恢复。实查 PG 版本、编码、provider、datcollate 和 datctype (LC_CTYPE)，匹配的隔离库完成下列验证。核对 RINTO-266 迁移 20261211184431：若待执行且 requirements（含归档）非空，立即停报 Kenton；不要扩大清理范围。若已执行，不要求需求表为空。确认本版迁移未提前执行且版本顺序正确后只用一个 N release 运行 `bin/pmo_backend eval 'RintoPMO.Release.migrate()'`，不跑带其他初始化写入的 prepare-db。RINTO-268 在事务内锁 labels 和五张绑定表，DDL 前须全部为空；非空立即回滚、保持封闭并上报 Kenton，绝不清理或迁入存量。核两张空目录表、五表约束及凭据不变。
+3. 仅启 N 配对版本；核节点与代理、唯一 worker 组、健康、只读目录、旧 POST 路由与 MCP 工具已移除且无旧节点回连。不能用 401 证明退役；拒调测试仅限隔离环境，不在生产试清理。放流后监控锁、死锁、错误及授撤变化。
+4. 迁后不得只退镜像或用 down。能证明零新写、零授撤时停应用、保全现场，在新目标恢复一致备份与 N−1 两端及配置，复核附件/数据/权限，隔离旧清理入口后再决定复流。已有写入或证据不明时停写，另存现场 DB 与附件，优先前向修复，逐笔核对补录和撤权；无数据负责人书面批准禁止快照覆盖。
+
+隔离复验（严禁用于生产）：专用空库迁至 20261211184431，psql -X -v ON_ERROR_STOP=1 运行 `test_support/property_migration.before.sql`，迁至 20261212072937 后运行 `test_support/property_migration.after.sql`，复跑 migrate 确认无增量。另取两个独立迁前空库，运行 before 时分别加 `-v nonempty=1`、`-v nonempty=1 -v bound=1`；核迁移失败且表结构、版本、原标签和边不变。分别在 en_US.utf8、C 和匹配目标 locale 的隔离库核验实际 PG lower 幂等、Unicode 空白、收缩与膨胀及四处查询。不得复用已执行旧草案的开发库。
+
 ## 构建与隔离复验
 
 需要 Linux Docker、Compose ≥2.30（`env_file.format: raw`）、两个匹配版本的 checkout。以下命令从后端仓库根目录运行；前端目录按需调整。

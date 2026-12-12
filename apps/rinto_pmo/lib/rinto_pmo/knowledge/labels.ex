@@ -1,5 +1,5 @@
 defmodule RintoPMO.Knowledge.Labels do
-  @moduledoc "The shared label catalogue, resource bindings, and label cleanup."
+  @moduledoc "Read-only label catalogue and direct resource bindings."
   use RintoPMO, :context
 
   alias RintoPMO.Documents.{Document, DocumentLabel}
@@ -15,12 +15,19 @@ defmodule RintoPMO.Knowledge.Labels do
     SkillLabel
   }
 
-  alias RintoPMO.Requirements.{Requirement, RequirementLabel}
+  alias RintoPMO.Properties.Property
+  alias RintoPMO.Requirements.{Lifecycle, Requirement, RequirementLabel, Tree}
 
   @type target :: :fact | :habit | :skill | :requirement | :document
 
-  @type label :: %{id: String.t(), name: String.t(), value: String.t()}
-  @type selector :: {:id, String.t()} | {:pair, String.t(), String.t()}
+  @type label :: %{
+          id: String.t(),
+          property_id: String.t(),
+          name: String.t(),
+          value: String.t(),
+          position: non_neg_integer()
+        }
+  @type selector :: {:id, String.t()}
 
   def list(k \\ nil, v \\ nil) do
     Label
@@ -82,13 +89,6 @@ defmodule RintoPMO.Knowledge.Labels do
     end
   end
 
-  @doc "Creates a catalogue entry only as a separately granted governance operation."
-  def create(name, value) do
-    Repo.transact(fn ->
-      with {:ok, label} <- resolve_label({:pair, name, value}), do: {:ok, Label.view(label)}
-    end)
-  end
-
   def bind(target, id, selector, audit \\ nil)
 
   def bind(target, id, {:id, label_id}, %{request_id: request_id} = audit)
@@ -100,7 +100,7 @@ defmodule RintoPMO.Knowledge.Labels do
     end)
   end
 
-  def bind(target, id, selector, audit), do: bind_once(target, id, selector, audit)
+  def bind(target, id, {:id, _} = selector, audit), do: bind_once(target, id, selector, audit)
 
   defp bind_once(target, id, selector, audit) do
     {binding, key} = binding_schema(target)
@@ -138,53 +138,23 @@ defmodule RintoPMO.Knowledge.Labels do
     Repo.delete_all(from b in binding, where: field(b, ^key) == ^id and b.label_id == ^label_id)
   end
 
-  def cleanup(execute, id \\ nil)
-
-  def cleanup(false, id) do
-    labels = Label |> match_field(:id, id) |> unbound() |> by_name_value() |> Repo.all()
-    {:ok, cleanup_result(false, labels)}
-  end
-
-  def cleanup(true, id) do
-    Repo.transact(fn ->
-      ids =
-        Label
-        |> match_field(:id, id)
-        |> unbound()
-        |> order_by([l], l.id)
-        |> select([l], l.id)
-        |> lock("FOR UPDATE")
-        |> Repo.all()
-
-      # A binder may have committed while the lock query was waiting. Recheck
-      # in a fresh statement while holding the locks that both bind paths need.
-      {_, deleted} =
-        from(l in Label, where: l.id in ^ids, select: l)
-        |> unbound()
-        |> Repo.delete_all()
-
-      {:ok, cleanup_result(true, Enum.sort_by(deleted, &{&1.name, &1.value}))}
-    end)
-  end
-
-  defp cleanup_result(execute, labels),
-    do: %{execute: execute, labels: Enum.map(labels, &Label.view/1)}
-
   defp resolve_label({:id, id}) do
-    case Repo.one(from l in Label, where: l.id == ^id, lock: "FOR KEY SHARE") do
+    # property_id is immutable. Lock the parent first, just like a rename,
+    # then recheck the label under SHARE (not the weaker KEY SHARE).
+    with property_id when not is_nil(property_id) <-
+           Repo.one(from l in Label, where: l.id == ^id, select: l.property_id),
+         %Property{} <-
+           Repo.one(from p in Property, where: p.id == ^property_id, lock: "FOR SHARE"),
+         %Label{} = label <-
+           Repo.one(
+             from l in Label,
+               where: l.id == ^id and l.property_id == ^property_id,
+               lock: "FOR SHARE"
+           ) do
+      {:ok, label}
+    else
       nil -> {:error, :not_found}
-      label -> {:ok, label}
     end
-  end
-
-  defp resolve_label({:pair, name, value}) do
-    # Return the existing row on conflict and lock it until the binding commits.
-    # A DO NOTHING followed by SELECT would leave a gap for cleanup to delete it.
-    Repo.insert(%Label{name: String.trim(name), value: String.trim(value)},
-      on_conflict: {:replace, [:name]},
-      conflict_target: [:name, :value],
-      returning: true
-    )
   end
 
   @doc false
@@ -203,7 +173,26 @@ defmodule RintoPMO.Knowledge.Labels do
   defp resource_query(:skill, id), do: from(s in Skill, where: s.id == ^id)
   defp resource_query(type, id), do: from(r in Fact.of_type(type), where: r.id == ^id)
 
-  defp lock_resource(target, id) do
+  defp lock_resource(:requirement, id) do
+    Lifecycle.lock_tree_for_read()
+
+    with {:ok, row} <- lock_row(:requirement, id) do
+      if Tree.open?(row) do
+        {:ok, row}
+      else
+        {:error,
+         Ecto.Changeset.add_error(
+           Ecto.Changeset.change(row),
+           :status,
+           "only open, unarchived requirements can be edited"
+         )}
+      end
+    end
+  end
+
+  defp lock_resource(target, id), do: lock_row(target, id)
+
+  defp lock_row(target, id) do
     case Repo.one(from r in resource_query(target, id), lock: "FOR UPDATE") do
       nil -> {:error, :not_found}
       row -> {:ok, row}
@@ -232,16 +221,5 @@ defmodule RintoPMO.Knowledge.Labels do
 
   defp binding_version(%Skill{} = row), do: %{"content_seq" => row.content_seq}
 
-  defp unbound(query) do
-    from l in query,
-      as: :label,
-      where:
-        not exists(from b in HabitLabel, where: b.label_id == parent_as(:label).id) and
-          not exists(from b in SkillLabel, where: b.label_id == parent_as(:label).id) and
-          not exists(from b in FactLabel, where: b.label_id == parent_as(:label).id) and
-          not exists(from b in RequirementLabel, where: b.label_id == parent_as(:label).id) and
-          not exists(from b in DocumentLabel, where: b.label_id == parent_as(:label).id)
-  end
-
-  defp by_name_value(query), do: order_by(query, [l], [l.name, l.value, l.id])
+  defp by_name_value(query), do: order_by(query, [l], [l.name, l.position, l.value, l.id])
 end

@@ -3,10 +3,75 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
   alias RintoPMO.AIMock
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Labels, Skills}
+  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits, Labels, Skill, Skills}
+  alias RintoPMO.Properties
 
   setup do
     %{audit: %{actor_id: insert(:multica_agent).id, channel: "mcp"}}
+  end
+
+  test "a lowercase rename follows all five edges without reopening closed resources", %{
+    audit: audit
+  } do
+    {fact, _} = register(Facts, audit)
+    {habit, _} = register(Habits, audit)
+
+    skill =
+      Repo.insert!(%Skill{
+        actor_id: audit.actor_id,
+        recorded_at: DateTime.utc_now(),
+        recorded_via: %{}
+      })
+
+    req = insert(:requirement)
+    doc = insert(:document)
+
+    assert {:ok, %{id: key, options: [%{id: id}]}} =
+             Properties.create_property(
+               %{"name" => "Platform", "options" => [%{"value" => "Web"}]},
+               audit
+             )
+
+    targets = [fact: fact, habit: habit, skill: skill.id]
+
+    for {type, target} <- targets, _ <- 1..2 do
+      assert {:ok, %{id: ^id, name: "platform", value: "web"}} =
+               Labels.bind(type, target, {:id, id}, audit)
+    end
+
+    assert {:ok, _} = Labels.bind(:requirement, req.id, {:id, id})
+    assert {:ok, _} = Labels.bind(:document, doc.id, {:id, id})
+    Repo.update!(Ecto.Changeset.change(req, status: :done, archived_at: DateTime.utc_now()))
+    Repo.update!(Ecto.Changeset.change(doc, archived_at: DateTime.utc_now()))
+
+    assert {:ok, _} =
+             Properties.update_property(
+               key,
+               %{
+                 "name" => " Channel ",
+                 "expected_lock_version" => 1,
+                 "options" => [%{"id" => id, "value" => "Browser"}]
+               },
+               audit
+             )
+
+    for {type, target} <- [{:requirement, req.id} | targets] do
+      assert {:ok, [%{id: ^id, name: "channel", value: "browser"}]} =
+               Labels.list_for(type, target)
+    end
+
+    for {type, target} <- [requirement: req.id, document: doc.id] do
+      assert {:error, _} = Labels.bind(type, target, {:id, id})
+      assert {:error, _} = Labels.unbind(type, target, id)
+    end
+
+    for {type, target} <- targets do
+      assert {:ok, %{unbound: true}} = Labels.unbind(type, target, id, audit)
+      assert {:ok, %{unbound: false}} = Labels.unbind(type, target, id, audit)
+      changes = Change.list(type, target) |> Enum.map(& &1.action)
+      assert Enum.count(changes, &(&1 == "label_bound")) == 1
+      assert Enum.count(changes, &(&1 == "label_unbound")) == 1
+    end
   end
 
   test "every entry point scopes list, candidates, IDs, approvals and tags in a mixed library", %{
@@ -57,7 +122,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
     assert {:ok, _} = confirm(Facts, fact, fr, nil, audit)
     assert {:ok, _} = confirm(Habits, habit, hr, nil, audit)
-    assert {:ok, label} = Labels.create("topic", "mixed records")
+    assert {:ok, label} = RintoPMO.PropertyFixture.label("topic", "mixed records")
 
     for {context, own, own_rev, other} <- [{Facts, fact, fr, habit}, {Habits, habit, hr, fact}] do
       assert {:ok, [%{revision_id: ^own_rev}]} = context.list()

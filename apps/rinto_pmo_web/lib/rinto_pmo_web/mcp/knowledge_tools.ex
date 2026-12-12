@@ -6,12 +6,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
 
   @tools [
     label_list:
-      {"List the shared catalogue; optionally filter by exact key (k) or key/value (k and v)",
-       true},
-    label_create: {"Governance: explicitly register a shared name/value pair", false},
-    label_cleanup:
-      {"Preview unused labels (optionally one id); execute=true deletes only still-unused labels",
-       false}
+      {"List labels by k or k and v. Exact after trimming and PostgreSQL lower (k: 1..128, v: 1..256 UTF-8 bytes).",
+       true}
   ]
 
   def register(server) do

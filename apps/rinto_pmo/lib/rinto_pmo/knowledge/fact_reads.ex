@@ -238,7 +238,7 @@ defmodule RintoPMO.Knowledge.FactReads do
       join: l in Label,
       on: l.id == b.label_id,
       where: field(b, ^key) in ^ids,
-      order_by: [l.name, l.value, l.id],
+      order_by: [l.name, l.position, l.value, l.id],
       select: {field(b, ^key), l}
     )
     |> Repo.all()

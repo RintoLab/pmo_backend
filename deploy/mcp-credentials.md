@@ -4,6 +4,10 @@
 
 > 签发和编辑均以当前 `/catalog` 为准。历史凭据仍可查看和撤销；未被编辑的授权记录不变。见 [发布及恢复手册](mcp-publication.md)。
 
+## RINTO-268 目录授权
+
+属性与标签读写均返回入库小写值。删除旧发布项 `tool:label-create`、`tool:label-cleanup`，历史凭据不改写、不映射、无需轮换即可继续使用其余有效 grant。按需在设置中分别显式授予 `tool:property-list`、`tool:property-write`。仅目录写不含目录读或任何绑定权；`tool:label-list` 与四类资源八个绑定授权互相独立。盘点并核对死键时不要套用下文草稿本键迁移。不存在清理权限。
+
 ## HTTP
 
 前缀 `/api/v1/mcp-tokens`；请求/响应使用 JSON，DELETE 成功无响应体。管理响应带 `Cache-Control: no-store`。

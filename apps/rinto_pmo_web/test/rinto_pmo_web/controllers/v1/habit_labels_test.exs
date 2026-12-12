@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
 
     assert %{"labels" => []} = get(shared(), detail <> first) |> json_response(200)
 
-    %{id: project, name: "project", value: "PMO"} = create_label(" project ", "PMO ")
+    %{id: project, name: "project", value: "pmo"} = create_label(" project ", "PMO ")
     %{id: topic} = create_label("topic", "review")
     bind(first, project)
     bind(first, project)
@@ -81,47 +81,19 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
              get(shared(), path <> "&label_id=#{missing}") |> json_response(200)
   end
 
-  test "REST and MCP share catalogue filters and only clean the selected unused labels" do
-    path = "/api/v1/labels"
-    cleanup = path <> "/cleanup"
+  test "REST and MCP share catalogue filters including unused options" do
     keep = create_label("topic", "alpha")
-    other = create_label("other", "beta")
     bind(register("protected"), keep.id)
-
-    assert %{"id" => id} =
-             post(shared(), path, %{name: "topic", value: "beta"}) |> json_response(200)
+    %{id: id} = create_label("topic", "beta")
 
     assert [%{"id" => first}, %{"id" => ^id}] =
-             get(shared(), path <> "?k=topic") |> json_response(200)
+             get(shared(), "/api/v1/labels?k=topic") |> json_response(200)
 
     assert first == keep.id
     assert {:ok, [%{id: ^id}]} = call(All, "label-list", %{"k" => "topic", "v" => "beta"})
 
     assert %{"error" => "validation_error"} =
-             get(shared(), path <> "?v=beta") |> json_response(422)
-
-    for bad <- [nil, "bad"] do
-      assert %{"error" => "validation_error"} =
-               post(shared(), cleanup, %{id: bad, execute: true}) |> json_response(422)
-    end
-
-    assert %{"labels" => [%{"id" => ^id}], "execute" => false} =
-             post(shared(), cleanup, %{id: id}) |> json_response(200)
-
-    assert {:ok, %{labels: []}} =
-             call(All, "label-cleanup", %{"id" => keep.id, "execute" => true})
-
-    assert {:ok, %{labels: [%{id: ^id}]}} =
-             call(All, "label-cleanup", %{"id" => id, "execute" => true})
-
-    assert %{"labels" => [%{"id" => remaining}]} =
-             post(shared(), cleanup, %{execute: true}) |> json_response(200)
-
-    assert remaining == other.id
-    assert {:ok, [^keep]} = call(All, "label-list", %{})
-
-    assert %{"error" => "unauthorized"} =
-             post(build_conn(), cleanup, %{execute: true}) |> json_response(401)
+             get(shared(), "/api/v1/labels?v=beta") |> json_response(422)
   end
 
   defp register(key) do
@@ -132,7 +104,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
   end
 
   defp create_label(name, value) do
-    assert {:ok, label} = call(All, "label-create", %{"name" => name, "value" => value})
+    assert {:ok, label} = RintoPMO.PropertyFixture.label(name, value)
     label
   end
 
