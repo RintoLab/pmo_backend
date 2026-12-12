@@ -33,13 +33,10 @@ defmodule RintoPMO.Knowledge.Input do
   defp value({:ok, nil}, {:nullable, _spec}), do: {:ok, nil}
   defp value(value, {:nullable, spec}), do: value(value, spec)
 
+  defp value({:ok, text}, :nonblank) when is_binary(text), do: validate_text(text, :nonblank)
+
   defp value({:ok, text}, {kind, max}) when kind in [:text, :nonblank] and is_binary(text) do
-    if byte_size(text) <= max and String.valid?(text) and
-         not String.contains?(text, <<0>>) and (kind == :text or String.trim(text) != "") do
-      {:ok, text}
-    else
-      :error
-    end
+    if byte_size(text) <= max, do: validate_text(text, kind), else: :error
   end
 
   defp value({:ok, id}, :id) when is_binary(id) and byte_size(id) == 36 do
@@ -90,6 +87,13 @@ defmodule RintoPMO.Knowledge.Input do
   end
 
   defp value(_value, _spec), do: :error
+
+  defp validate_text(text, kind) do
+    if String.valid?(text) and not String.contains?(text, <<0>>) and
+         (kind == :text or String.trim(text) != ""),
+       do: {:ok, text},
+       else: :error
+  end
 
   defp parse_revision_source(source, keys, fields) when is_map(source) do
     source |> Map.new(fn {key, value} -> {Map.get(keys, key, key), value} end) |> parse(fields)

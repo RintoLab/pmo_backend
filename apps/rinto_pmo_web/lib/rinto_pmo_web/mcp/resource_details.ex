@@ -10,7 +10,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.V1.{AnnotationJSON, RequirementJSON}
 
-  @knowledge %{"fact" => Facts, "habit" => Habits, "skill" => SkillRevisions}
+  @knowledge %{"fact" => Facts, "habit" => Habits}
 
   # These projections are reached only through an authorized resource template.
   def read("requirement", id, _parent, _selectors, _context) do
@@ -88,6 +88,10 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
       false -> {:error, :not_found}
       {:error, :proposal_expired, _} -> {:error, :not_found}
     end
+  end
+
+  def read("skill", id, _parent, selectors, _context) do
+    SkillRevisions.show(Map.put(selectors, :id, id))
   end
 
   def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do

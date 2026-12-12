@@ -1,6 +1,8 @@
 defmodule RintoPMO.Knowledge.SkillExport do
   @moduledoc false
 
+  alias RintoPMO.Knowledge.SkillFiles
+
   require Record
 
   Record.defrecordp(:file_info, Record.extract(:file_info, from_lib: "kernel/include/file.hrl"))
@@ -21,8 +23,13 @@ defmodule RintoPMO.Knowledge.SkillExport do
   end
 
   def render(skill, "archive") do
-    content = markdown(skill)
+    with {:ok, files} <- SkillFiles.validate_for_export(Map.get(skill, :files, [])) do
+      entries = [entry(@filename, markdown(skill)) | Enum.map(files, &entry(&1.path, &1.content))]
+      archive(entries)
+    end
+  end
 
+  defp entry(path, content) do
     # The two-element memory entry uses the current local time. Set both ZIP
     # metadata and storage method explicitly, and never touch the filesystem.
     info =
@@ -37,8 +44,11 @@ defmodule RintoPMO.Knowledge.SkillExport do
         gid: 0
       )
 
-    # OTP 29.0.4 accepts both three-element orders; use the public type spec's order.
-    case :zip.create(~c"skill.zip", [{String.to_charlist(@filename), content, info}], [
+    {String.to_charlist(path), content, info}
+  end
+
+  defp archive(entries) do
+    case :zip.create(~c"skill.zip", entries, [
            :memory,
            {:uncompress, :all},
            {:extra, []}

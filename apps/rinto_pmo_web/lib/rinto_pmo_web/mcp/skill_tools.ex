@@ -18,7 +18,7 @@ defmodule RintoPMOWeb.MCP.SkillTools do
   ]
 
   @keys Map.new(
-          ~w(skill_id base_revision_id name summary body sources id include_revisions
+          ~w(skill_id base_revision_id name summary body sources files id include_revisions
                     label_ids label_match label_id format)a,
           &{Atom.to_string(&1), &1}
         )
@@ -29,7 +29,7 @@ defmodule RintoPMOWeb.MCP.SkillTools do
   def register(server) do
     tools =
       Enum.map(@tools, fn {name, operation, description, read_only?} ->
-        Tool.new(name, fn args, ctx -> call(operation, args, ctx, read_only?) end,
+        Tool.new(name, fn args, ctx -> call(operation, args, ctx) end,
           description: description,
           input_schema: schema(operation),
           annotations: if(read_only?, do: Tool.read_only(), else: %{readOnlyHint: false})
@@ -56,6 +56,15 @@ defmodule RintoPMOWeb.MCP.SkillTools do
   defp export_validation_error(operation, next), do: next.(operation)
 
   defp schema(:create) do
+    file =
+      Schema.object(
+        %{
+          "path" => Schema.string("Relative UTF-8 path, 1–512 bytes. SKILL.md is reserved."),
+          "content" => Schema.string("Verbatim UTF-8 text without NUL; may be empty.")
+        },
+        ~w(path content)
+      )
+
     source =
       Schema.object(
         %{
@@ -71,7 +80,12 @@ defmodule RintoPMOWeb.MCP.SkillTools do
         "base_revision_id" => Schema.uuid("Required with skill_id; must still be current."),
         "name" => Schema.string("Skill name (1–512 UTF-8 bytes)."),
         "summary" => Schema.string("Standalone summary (1–2048 UTF-8 bytes)."),
-        "body" => Schema.string("Full Skill body in Markdown."),
+        "body" => Schema.string("Nonblank UTF-8 Markdown body without NUL."),
+        "files" =>
+          Schema.array(
+            "Complete file snapshot; [] clears. Omit to inherit on append or start empty.",
+            file
+          ),
         "sources" =>
           Schema.array("Exact source references used by this revision; defaults to [].", source)
       },
@@ -96,7 +110,7 @@ defmodule RintoPMOWeb.MCP.SkillTools do
         "id" => Schema.uuid("Stable Skill UUID."),
         "include_revisions" =>
           Schema.boolean(
-            "Include all saved revisions with bodies and source references, newest first."
+            "Include all saved revisions with bodies, files and source references, newest first."
           )
       },
       ["id"]
@@ -105,7 +119,10 @@ defmodule RintoPMOWeb.MCP.SkillTools do
 
   defp schema(:export) do
     format =
-      Schema.enum("SKILL.md text (default) or a base64-encoded skill.zip.", @export_formats)
+      Schema.enum(
+        "SKILL.md text (default) or a base64 ZIP including supporting files.",
+        @export_formats
+      )
       |> Map.put("default", @export_default)
 
     Schema.object(%{"id" => Schema.uuid("Stable Skill UUID."), "format" => format}, ["id"])
@@ -118,14 +135,14 @@ defmodule RintoPMOWeb.MCP.SkillTools do
     )
   end
 
-  defp call(operation, args, ctx, read_only?) do
+  defp call(operation, args, ctx) do
     input = Map.new(args, fn {key, value} -> {Map.get(@keys, key, key), value} end)
     audit = %{actor_id: Caller.actor(ctx).id, channel: "mcp"}
 
     Reply.run(fn ->
       result = execute(operation, input, audit)
 
-      if read_only? do
+      if operation == :list do
         KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
           protocol_version: ctx.negotiated_protocol_version
         )
