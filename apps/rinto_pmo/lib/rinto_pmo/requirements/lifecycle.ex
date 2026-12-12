@@ -8,10 +8,14 @@ defmodule RintoPMO.Requirements.Lifecycle do
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tree}
   alias RintoPMO.Requirements.Scheduling.Reservations
 
-  @open Requirement.open_statuses()
-  @path @open ++ [:completed]
+  @closed Requirement.closed_statuses()
+  @timed Requirement.timed_statuses()
+  @max_minutes 2_147_483_647
+  @command_fields ~w(command_id expected_sequence to_status minutes)
   @type channel :: :rest | :mcp
-  @type outcome :: {:ok, map()} | {:error, atom() | Ecto.Changeset.t()}
+  @type outcome :: {:ok, map()} | {:error, atom()} | {:error, :validation_error, map()}
+
+  def max_minutes, do: @max_minutes
 
   @spec transition(Ecto.UUID.t(), Actor.t(), channel(), map()) :: outcome()
   def transition(id, %Actor{} = actor, channel, attrs) do
@@ -22,7 +26,13 @@ defmodule RintoPMO.Requirements.Lifecycle do
         apply_command(current, actor, channel, command)
       end)
     end
+    |> unwrap_error()
   end
+
+  defp unwrap_error({:error, {:validation_error, details}}),
+    do: {:error, :validation_error, details}
+
+  defp unwrap_error(result), do: result
 
   # All hierarchy, lifecycle and planning writers take this transaction lock
   # before reading the tree or locking individual requirements. Tracking reads
@@ -47,7 +57,7 @@ defmodule RintoPMO.Requirements.Lifecycle do
       requirement_id: requirement.id,
       actor_id: actor_id,
       sequence: 1,
-      to_status: :waiting_analysis,
+      to_status: :backlog,
       occurred_at: requirement.inserted_at,
       leaf_at_transition: true,
       source: to_string(channel)
@@ -67,33 +77,52 @@ defmodule RintoPMO.Requirements.Lifecycle do
     end
   end
 
-  defp parse(
-         %{"command_id" => command_id, "expected_sequence" => expected, "to_status" => status} =
-           attrs
-       )
-       when is_integer(expected) and expected > 0 do
-    with {:ok, command_id} <- Ecto.UUID.cast(command_id),
-         {:ok, next} <- Ecto.Enum.cast_value(Requirement, :status, status),
-         {:ok, review} <- review_evidence(attrs["review_evidence"]) do
-      {:ok, %{id: command_id, expected: expected, next: next, review: review}}
-    else
-      _ -> {:error, :validation_error}
+  defp parse(attrs) when is_map(attrs) do
+    with :ok <- validate_fields(attrs),
+         {:ok, id} <- parse_id(attrs["command_id"]),
+         {:ok, expected} <- parse_sequence(attrs["expected_sequence"]),
+         {:ok, next} <- parse_status(attrs["to_status"]),
+         {:ok, minutes} <- parse_minutes(Map.fetch(attrs, "minutes")) do
+      {:ok, %{id: id, expected: expected, next: next, minutes: minutes}}
     end
   end
 
-  defp parse(_), do: {:error, :validation_error}
+  defp parse(_), do: invalid(:base, "must be an object")
 
-  defp review_evidence(nil), do: {:ok, nil}
+  defp validate_fields(attrs) do
+    if Map.keys(attrs) -- @command_fields == [],
+      do: :ok,
+      else:
+        invalid(:base, "send only command_id, expected_sequence, to_status and optional minutes")
+  end
 
-  defp review_evidence(%{"issue_id" => id, "evidence" => evidence})
-       when is_binary(evidence) and byte_size(evidence) in 1..16_384 do
-    with {:ok, id} <- Ecto.UUID.cast(id),
-         true <- String.trim(evidence) != "" and not String.contains?(evidence, <<0>>) do
-      {:ok, %{"issue_id" => id, "evidence" => evidence}}
+  defp parse_id(id) when is_binary(id) and byte_size(id) == 36 do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> {:ok, uuid}
+      :error -> invalid(:command_id, "must be a UUID")
     end
   end
 
-  defp review_evidence(_), do: :error
+  defp parse_id(_), do: invalid(:command_id, "must be a UUID")
+
+  defp parse_sequence(value) when is_integer(value) and value >= 1, do: {:ok, value}
+  defp parse_sequence(_), do: invalid(:expected_sequence, "must be a positive integer")
+
+  defp parse_status(value) do
+    case is_binary(value) && Ecto.Enum.cast_value(Requirement, :status, value) do
+      {:ok, status} -> {:ok, status}
+      _ -> invalid(:to_status, Requirement.status_values_message())
+    end
+  end
+
+  defp parse_minutes(:error), do: {:ok, nil}
+
+  defp parse_minutes({:ok, value}) when is_integer(value) and value in 0..@max_minutes,
+    do: {:ok, value}
+
+  defp parse_minutes(_), do: invalid(:minutes, "must be an integer from 0 to #{@max_minutes}")
+
+  defp invalid(field, message), do: {:error, {:validation_error, %{field => [message]}}}
 
   defp apply_command(current, actor, channel, command) do
     case Repo.get_by(StatusEntry, requirement_id: current.id, command_id: command.id) do
@@ -104,7 +133,7 @@ defmodule RintoPMO.Requirements.Lifecycle do
 
   defp replay(entry, actor, command) do
     if entry.sequence == command.expected + 1 and entry.actor_id == actor.id and
-         entry.to_status == command.next and entry.review_evidence == command.review do
+         entry.to_status == command.next and entry.reported_minutes == command.minutes do
       {:ok, StatusEntry.view(entry)}
     else
       {:error, :request_id_conflict}
@@ -112,12 +141,10 @@ defmodule RintoPMO.Requirements.Lifecycle do
   end
 
   defp new_command(current, actor, channel, command) do
-    leaf? = Tree.leaf?(current.id)
-
     with :ok <- writable(current),
          :ok <- expected_sequence(current, command),
-         :ok <- validate_edge(current, actor, command, leaf?) do
-      append(current, actor, channel, command, leaf?)
+         :ok <- validate_edge(current.status, command) do
+      append(current, actor, channel, command, Tree.leaf?(current.id))
     end
   end
 
@@ -128,56 +155,13 @@ defmodule RintoPMO.Requirements.Lifecycle do
   defp expected_sequence(%{status_sequence: n}, %{expected: n}), do: :ok
   defp expected_sequence(_, _), do: {:error, :requirement_version_conflict}
 
-  defp validate_edge(current, actor, %{next: next, review: review}, leaf?) do
-    with :ok <- validate_phase(current.status, next, actor, leaf?, review) do
-      validate_tree_edge(current, next, leaf?)
-    end
-  end
+  defp validate_edge(status, %{next: status}), do: {:error, :invalid_requirement_transition}
 
-  defp validate_phase(from, next, actor, leaf?, review) do
-    review_required? = leaf? and from == :executing and next == :waiting_acceptance
+  defp validate_edge(status, %{minutes: minutes})
+       when not is_nil(minutes) and status not in @timed,
+       do: invalid(:minutes, "can only be set when leaving in_design or in_progress")
 
-    cond do
-      not allowed?(from, next) -> {:error, :invalid_requirement_transition}
-      next == :completed and actor.source != :human -> {:error, :requirement_actor_forbidden}
-      review_required? != is_map(review) -> {:error, :requirement_review_evidence}
-      true -> :ok
-    end
-  end
-
-  defp validate_tree_edge(current, :completed, false) do
-    if open_descendant?(current), do: {:error, :requirement_open_descendants}, else: :ok
-  end
-
-  defp validate_tree_edge(%{status: :completed} = current, next, _) when next in @open do
-    if open_ancestors?(current), do: :ok, else: {:error, :invalid_requirement_transition}
-  end
-
-  defp validate_tree_edge(_, _, _), do: :ok
-
-  defp allowed?(from, :cancelled), do: from in @open
-  defp allowed?(:completed, next), do: next in [:waiting_execution, :executing]
-
-  defp allowed?(from, next) when from in @open and next in @path do
-    i = Enum.find_index(@path, &(&1 == from))
-    j = Enum.find_index(@path, &(&1 == next))
-    j < i or j == i + 1
-  end
-
-  defp allowed?(_, _), do: false
-
-  defp open_descendant?(current) do
-    Tree.load()
-    |> Tree.active_descendants(current.id)
-    |> Enum.any?(&Tree.open?/1)
-  end
-
-  defp open_ancestors?(current) do
-    Tree.load()
-    |> Tree.ancestry(current.id)
-    |> Enum.reject(&(&1.id == current.id))
-    |> Enum.all?(&Tree.open?/1)
-  end
+  defp validate_edge(_status, _command), do: :ok
 
   defp append(current, actor, channel, command, leaf?) do
     previous =
@@ -191,9 +175,9 @@ defmodule RintoPMO.Requirements.Lifecycle do
         from_status: current.status,
         to_status: command.next,
         occurred_at: cutoff([previous]),
-        source: if(command.review, do: "multica_review_pass", else: to_string(channel)),
+        source: to_string(channel),
         command_id: command.id,
-        review_evidence: command.review,
+        reported_minutes: command.minutes,
         leaf_at_transition: leaf?
       })
 
@@ -201,21 +185,16 @@ defmodule RintoPMO.Requirements.Lifecycle do
            current
            |> Ecto.Changeset.change(status: command.next, status_sequence: entry.sequence)
            |> Repo.update(),
-         :ok <- clear_closed_schedule(current, command.next),
+         :ok <- clear_closed_schedule(current, command.next, leaf?),
          :ok <- EventBus.record_requirement_status(entry.id, payload(current, entry)) do
       {:ok, StatusEntry.view(entry)}
     end
   end
 
-  defp clear_closed_schedule(current, status) when status in [:completed, :cancelled] do
-    # The tree write lock is also held by Scheduling. Include the node
-    # itself and all descendants, even those that are already closed.
-    ids = Tree.load() |> Tree.descendants([current.id])
+  defp clear_closed_schedule(current, status, true) when status in @closed,
+    do: Reservations.clear([current.id])
 
-    Reservations.clear(ids)
-  end
-
-  defp clear_closed_schedule(_current, _status), do: :ok
+  defp clear_closed_schedule(_current, _status, _leaf?), do: :ok
 
   defp payload(requirement, entry) do
     %{
@@ -225,6 +204,7 @@ defmodule RintoPMO.Requirements.Lifecycle do
       "from_status" => to_string(entry.from_status),
       "to_status" => to_string(entry.to_status),
       "sequence" => entry.sequence,
+      "reported_minutes" => entry.reported_minutes,
       "occurred_at" => DateTime.to_iso8601(entry.occurred_at)
     }
   end

@@ -422,7 +422,7 @@ defmodule RintoPMO.Requirements do
     Ecto.Changeset.add_error(
       changeset,
       :status,
-      "complete or cancel the requirement before archiving"
+      "mark the requirement Done or Cancelled before archiving"
     )
   end
 
@@ -445,15 +445,13 @@ defmodule RintoPMO.Requirements do
     |> Repo.one!()
   end
 
-  defp validate_editable(changeset, %Requirement{archived_at: nil, status: status})
-       when status in @open,
-       do: changeset
+  defp validate_editable(changeset, %Requirement{archived_at: nil}), do: changeset
 
   defp validate_editable(changeset, %Requirement{}) do
     Ecto.Changeset.add_error(
       changeset,
       :status,
-      "only open, unarchived requirements can be edited"
+      "archived requirements cannot be edited"
     )
   end
 end

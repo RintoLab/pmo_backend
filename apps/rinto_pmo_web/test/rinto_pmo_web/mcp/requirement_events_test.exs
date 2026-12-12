@@ -45,7 +45,7 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
     transition = %{
       "command_id" => Ecto.UUID.generate(),
       "expected_sequence" => 1,
-      "to_status" => "analyzing"
+      "to_status" => "in_design"
     }
 
     mcp_transition = Map.put(transition, "id", mcp_id)
@@ -80,9 +80,10 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
           "requirement.status_changed",
           Map.merge(identity, %{
             "is_leaf" => true,
-            "from_status" => "waiting_analysis",
-            "to_status" => "analyzing",
+            "from_status" => "backlog",
+            "to_status" => "in_design",
             "sequence" => 2,
+            "reported_minutes" => nil,
             "occurred_at" => occurred_at
           })
         )
@@ -118,7 +119,7 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
     stale = %{
       "command_id" => Ecto.UUID.generate(),
       "expected_sequence" => 2,
-      "to_status" => "analyzing"
+      "to_status" => "in_design"
     }
 
     assert %{"error" => "requirement_version_conflict"} =

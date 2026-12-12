@@ -71,7 +71,7 @@ defmodule RintoPMO.References.ResolverTest do
                state: :ok,
                type: "requirement",
                title: "登录",
-               subtitle: "waiting_analysis",
+               subtitle: "backlog",
                excerpt: "支持短信登录",
                archived: false
              } = resolve_one(target)

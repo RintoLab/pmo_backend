@@ -5,25 +5,24 @@ defmodule RintoPMO.Requirements.Requirement do
   use RintoPMO, :schema
 
   @type t :: %__MODULE__{}
-  @open_statuses [
-    :waiting_analysis,
-    :analyzing,
-    :waiting_execution,
-    :executing,
-    :waiting_acceptance,
-    :accepting
-  ]
-  @statuses @open_statuses ++ [:completed, :cancelled]
+  @open_statuses [:backlog, :in_design, :todo, :in_progress]
+  @closed_statuses [:done, :cancelled]
+  @statuses @open_statuses ++ @closed_statuses
+  @timed_statuses [:in_design, :in_progress]
 
   def statuses, do: @statuses
   def open_statuses, do: @open_statuses
+  def closed_statuses, do: @closed_statuses
+  def timed_statuses, do: @timed_statuses
+  def status_values, do: Enum.map(@statuses, &Atom.to_string/1)
+  def status_values_message, do: "must be one of: " <> Enum.join(status_values(), ", ")
 
   schema "requirements" do
     field :title, :string
     field :description, :string, default: ""
     field :priority, :integer, default: 3
 
-    field :status, Ecto.Enum, values: @statuses, default: :waiting_analysis
+    field :status, Ecto.Enum, values: @statuses, default: :backlog
     field :status_sequence, :integer, default: 1
     field :estimate_optimistic, :integer
     field :estimate_likely, :integer

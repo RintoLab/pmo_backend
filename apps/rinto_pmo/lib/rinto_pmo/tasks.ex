@@ -12,6 +12,8 @@ defmodule RintoPMO.Tasks do
   alias RintoPMO.References.Reference
   alias RintoPMO.References.Web
   alias RintoPMO.Requirements.Requirement
+
+  @open_requirement_statuses Requirement.open_statuses()
   alias RintoPMO.Schedule
   alias RintoPMO.Tasks.Behaviour
   alias RintoPMO.Tasks.Breakdown
@@ -903,7 +905,7 @@ defmodule RintoPMO.Tasks do
 
     case requirement do
       %Requirement{archived_at: nil, status: status}
-      when status not in [:completed, :cancelled] ->
+      when status in @open_requirement_statuses ->
         if Repo.exists?(
              from child in Requirement,
                where: child.parent_id == ^id and is_nil(child.archived_at)
