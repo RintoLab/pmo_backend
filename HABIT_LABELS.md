@@ -14,8 +14,8 @@ Use a [scoped MCP credential](deploy/mcp-credentials.md) on `/mcp`. Each tool be
 | `habit-bind_label` / `fact-bind_label` / `skill-bind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Binds the existing label and returns only its id, name and value. |
 | `habit-unbind_label` / `fact-unbind_label` / `skill-unbind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Returns `{"unbound":true}` only when a binding was removed. |
 | `habit-show` / `fact-show` | `{"id":"<record_id>","view":"full"}`. Includes direct `labels` in the effective record; add `"include_revisions":true` when exact revision history is needed. |
-| `skill-show` | `{"id":"<record_id>"}`. Includes direct `labels` alongside current content and source references. |
-| `skill-export` | `{"id":"<skill_id>"}` exports the current `SKILL.md`; add `"format":"archive"` for a base64 ZIP. Does not export labels, source references, or attachments. Use `skill-show` to read labels. |
+| `skill-show` | `{"id":"<record_id>"}`. Includes direct `labels` alongside current content, supporting `files` and source references. |
+| `skill-export` | `{"id":"<skill_id>"}` exports the current `SKILL.md`; add `"format":"archive"` for a base64 ZIP including all supporting files from the returned `revision_id`. Does not export labels, source references, or binary attachments. Use `skill-show` to read labels. |
 | `habit-list` / `fact-list` / `skill-list` | `{"label_ids":["<label_id>"]}`. Returns an array of effective records or Skill summaries. Add `"label_match":"any"` to match any of several labels (default `all`). |
 
 MCP list filters take a non-empty `label_ids` array; omit the property to leave the list unfiltered. A single valid but unknown label UUID matches nothing. The old underscore names and separate per-record label-list tools are retired. The current tools do not accept the former list parameters `label_id`, `archived`, `confirmed`, `include_pending` or `view:"effective"`. The Web projection below has its own management filters.

@@ -30,6 +30,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Skill,
     SkillLabel,
     SkillRevision,
+    SkillRevisionFile,
     SkillRevisionSource,
     Skills
   }
@@ -252,7 +253,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {:ok, label} = RintoPMO.PropertyFixture.label("scope", "A")
     value(call(base, token, "skill-bind_label", %{id: id, label_id: label.id}))
 
-    tables = [Skill, SkillRevision, SkillRevisionSource, SkillLabel, Receipt]
+    tables = [Skill, SkillRevision, SkillRevisionSource, SkillRevisionFile, SkillLabel, Receipt]
     snapshot = fn -> Enum.map(tables, &MapSet.new(Repo.all(&1))) end
     before = snapshot.()
     expected_content = "---\nname: current-skill\ndescription: 当前版本\n---\n" <> skill.body
@@ -342,7 +343,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              rejection(call(hidden, token, "unregistered_tool"))
   end
 
-  test "skill-export validates arguments and enforces the negotiated result size", %{base: base} do
+  test "skill-export preserves tool errors for invalid arguments", %{base: base} do
     agent = insert(:multica_agent)
     {_, token} = seed_grant(agent, ~w(tool:skill-create tool:skill-export))
 
@@ -358,65 +359,188 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         ] do
       assert tool_error(call(base, token, "skill-export", args)) =~ "(validation_error)"
     end
+  end
 
+  test "Skill file snapshots survive old clients, replacement and clearing", %{base: base} do
+    grants = [
+      resource_grant("skill")
+      | ~w(tool:skill-create tool:skill-show tool:skill-list tool:skill-export)
+    ]
+
+    {_, token} = seed_grant(insert(:multica_agent), grants)
+
+    file = %{
+      "path" => "SKILL.md.bak/a",
+      "content" => "---\r\n[missing](rinto://attachment/#{UUIDv7.generate()})\r\n"
+    }
+
+    doc = %{"path" => "references/配置.md", "content" => "old"}
+    script = %{"path" => "scripts/cleanup.sh", "content" => "echo never-run\n"}
+    input = %{name: "Sample", summary: "Files", body: "Body"}
+    create = fn attrs -> value(call(base, token, "skill-create", Map.merge(input, attrs))) end
+
+    assert %{"id" => id, "revision_id" => r1} = create.(%{files: [doc, file]})
+
+    assert %{"revision_id" => r2} =
+             create.(%{skill_id: id, base_revision_id: r1, body: "updated"})
+
+    new = [Map.put(file, "content", ""), script]
+    assert %{"revision_id" => r3} = create.(%{skill_id: id, base_revision_id: r2, files: new})
+    assert [row] = value(call(base, token, "skill-list"))
+    assert Enum.sort(Map.keys(row)) == ~w(content_seq id name revision_id summary)
+
+    assert %{"revision_id" => ^r3, "content_base64" => zip} =
+             value(call(base, token, "skill-export", %{id: id, format: "archive"}))
+
+    assert {:ok,
+            [
+              {~c"SKILL.md", _},
+              {~c"SKILL.md.bak/a", ""},
+              {~c"scripts/cleanup.sh", "echo never-run\n"}
+            ]} =
+             :zip.extract(Base.decode64!(zip), [:memory])
+
+    assert %{"revision_id" => r4} = create.(%{skill_id: id, base_revision_id: r3, files: []})
+    detail = value(call(base, token, "skill-show", %{id: id, include_revisions: true}))
+    uri = "rinto://skill/#{id}?include_revisions=true"
+    assert resource_value(base, token, uri, uri) == detail
+    assert %{"revision_id" => ^r4, "files" => [], "revisions" => history} = detail
+
+    assert Enum.map(history, &{&1["revision_id"], &1["files"]}) ==
+             [{r4, []}, {r3, new}, {r2, [file, doc]}, {r1, [file, doc]}]
+  end
+
+  test "skill-create rejects malformed snapshots before committing any change", %{base: base} do
+    token = issue_tool(base, insert(:multica_agent), "skill-create")
+    file = %{path: "keep", content: "old"}
+    input = %{name: "Name", summary: "Summary", body: "OK", files: [file]}
+    %{"id" => id, "revision_id" => revision} = value(call(base, token, "skill-create", input))
+    snapshot = skill_snapshot()
+
+    for attrs <- [input, Map.merge(input, %{skill_id: id, base_revision_id: revision})] do
+      submit = fn changes -> call(base, token, "skill-create", Map.merge(attrs, changes)) end
+
+      for invalid <- [
+            nil,
+            "x",
+            [%{}],
+            [%{path: "a"}],
+            [%{content: ""}],
+            [Map.put(file, :mode, 1)]
+          ] do
+        assert {_, -32_602} = rejection(submit.(%{files: invalid}))
+      end
+
+      for path <- ["SKILL.md/a.txt", "Skill.Md/sub/a", "keep/a", "KEEP", "../a"] do
+        error = tool_error(submit.(%{files: [file, %{file | path: path}]}))
+        assert error =~ "422 (validation_error)"
+        assert error =~ "files"
+      end
+
+      for invalid <- [
+            %{files: [%{file | content: "a\0"}]},
+            %{body: " "},
+            %{body: "x\0"},
+            %{name: String.duplicate("n", 513)},
+            %{summary: String.duplicate("s", 2049)}
+          ] do
+        assert tool_error(submit.(invalid)) =~ "422 (validation_error)"
+      end
+
+      assert tool_error(submit.(%{body: "[missing](rinto://attachment/#{UUIDv7.generate()})"})) =~
+               "unresolvable_references"
+
+      bad = %{source_id: UUIDv7.generate(), source_revision_id: UUIDv7.generate()}
+      assert tool_error(submit.(%{sources: [bad]})) =~ "skill_source_conflict"
+      assert skill_snapshot() == snapshot
+    end
+  end
+
+  defp skill_snapshot do
+    import Ecto.Query, only: [from: 2]
+    tables = [Skill, SkillRevision, SkillRevisionSource, SkillRevisionFile, Receipt, Oban.Job]
+    changes = Repo.all(from(c in "knowledge_changes", select: c.id))
+    {Enum.map(tables, &MapSet.new(Repo.all(&1))), MapSet.new(changes)}
+  end
+
+  test "MCP entry limit rejects oversized JSON before skill-create", %{} do
+    base = listen({FixtureEndpoint, server: All, max_body_bytes: 1024})
+    token = issue_tool(base, insert(:multica_agent), "skill-create")
+    attrs = %{name: "Name", summary: "Summary", body: String.duplicate("x", 1025)}
+    before = skill_snapshot()
+    assert %{status: 413} = call(base, token, "skill-create", attrs)
+    assert skill_snapshot() == before
+  end
+
+  test "only Skill details, resources and exports bypass knowledge budgets", %{base: base} do
+    agent = insert(:multica_agent)
+    audit = %{actor_id: agent.id, channel: "mcp"}
+    {fact, _} = skill_source(Facts, audit, "Fact")
+    {habit, _} = skill_source(Habits, audit, "Habit")
+
+    grants =
+      ~w(tool:skill-create tool:skill-show tool:skill-export tool:skill-list tool:fact-list tool:habit-list)
+
+    {_, token} = seed_grant(agent, grants ++ Enum.map(~w(skill fact habit), &resource_grant/1))
+    body = String.duplicate("a", 20_480)
+    text = String.duplicate("\"\n", 40_000)
+    # Leave room for the legacy transport's 4 MiB serialized SSE replay event.
+    files =
+      for i <- 100..164,
+          do: %{
+            "path" => "#{i}",
+            "content" => if(i < 104, do: String.duplicate("x", 80_000), else: "")
+          }
+
+    input = %{name: "N", summary: "S", body: body, files: files}
+    %{"id" => id, "revision_id" => old} = value(call(base, token, "skill-create", input))
+    append = Map.merge(input, %{skill_id: id, base_revision_id: old, body: text})
+    %{"revision_id" => latest} = value(call(base, token, "skill-create", append))
     key = RintoPMOWeb.KnowledgeAPI
     budget = Application.fetch_env!(:rinto_pmo_web, key)
     on_exit(fn -> Application.put_env(:rinto_pmo_web, key, budget) end)
 
-    assert %{status: 200, headers: %{"mcp-session-id" => [session]}} =
-             mcp(
-               base,
-               token,
-               "initialize",
-               %{
-                 "protocolVersion" => @legacy,
-                 "capabilities" => %{},
-                 "clientInfo" => %{"name" => "skill-export-test", "version" => "1"}
-               },
-               version: @legacy
-             )
+    for limit <- [:skill_client_bytes, :skill_server_bytes] do
+      Application.put_env(:rinto_pmo_web, key, Keyword.put(budget, limit, 1))
 
-    legacy_opts = [version: @legacy, session: session]
-
-    assert %{status: 202} =
-             mcp(
-               base,
-               token,
-               "notifications/initialized",
-               %{},
-               legacy_opts ++ [notification: true]
-             )
-
-    for opts <- [[version: @modern], legacy_opts], format <- ~w(markdown archive) do
-      Application.put_env(:rinto_pmo_web, key, budget)
-      params = %{"name" => "skill-export", "arguments" => %{id: id, format: format}}
-
-      request = fn ->
-        response = mcp(base, token, "tools/call", params, opts)
-        %{response | body: rpc_body(response.body)}
+      for tool <- ~w(skill-list fact-list habit-list) do
+        assert tool_error(call(base, token, tool)) =~ "knowledge_result_too_large"
       end
 
-      assert %{body: %{"result" => result}} = response = request.()
-      assert %{"format" => ^format} = value(response)
+      for uri <- ["rinto://fact/#{fact}", "rinto://habit/#{habit}"] do
+        assert {_, "Knowledge resource exceeds the read limit"} = resource_error(base, token, uri)
+      end
+    end
 
-      required = export_result_bytes(result, opts[:version])
+    Application.put_env(:rinto_pmo_web, key, Keyword.put(budget, :skill_client_bytes, 1))
 
-      set_limit = fn available ->
-        Application.put_env(
-          :rinto_pmo_web,
-          key,
-          Keyword.put(budget, :skill_client_bytes, available)
-        )
+    for opts <- [[version: @modern], legacy_session(base, token)] do
+      read = fn name, args ->
+        response = mcp(base, token, "tools/call", %{"name" => name, "arguments" => args}, opts)
+        value(%{response | body: rpc_body(response.body)})
       end
 
-      set_limit.(required)
-      assert %{body: %{"result" => ^result}} = request.()
+      current = read.("skill-show", %{id: id})
+      assert %{"body" => ^text, "revision_id" => ^latest, "files" => ^files} = current
+      uri = "rinto://skill/#{id}"
+      assert resource_value(base, token, uri, uri, opts) == current
+      detail = read.("skill-show", %{id: id, include_revisions: true})
+      history = uri <> "?include_revisions=true"
+      assert resource_value(base, token, history, history, opts) == detail
 
-      set_limit.(required - 1)
-      error = tool_error(request.())
-      assert error =~ "(knowledge_result_too_large)"
-      assert error =~ "required_bytes: #{required}"
-      assert error =~ "available_bytes: #{required - 1}"
+      assert [%{"files" => ^files, "body" => ^text}, %{"files" => ^files, "body" => ^body}] =
+               detail["revisions"]
+
+      before = skill_snapshot()
+      markdown = "---\nname: \"N\"\ndescription: S\n---\n" <> text
+      assert %{"content" => ^markdown} = read.("skill-export", %{id: id})
+      assert %{"content_base64" => archive} = read.("skill-export", %{id: id, format: "archive"})
+
+      assert {:ok, [{~c"SKILL.md", ^markdown} | entries]} =
+               :zip.extract(Base.decode64!(archive), [:memory])
+
+      assert entries == Enum.map(files, &{String.to_charlist(&1["path"]), &1["content"]})
+      assert skill_snapshot() == before
     end
   end
 
@@ -4902,18 +5026,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   end
 
   defp rpc_body(body) when is_map(body), do: body
-
-  defp export_result_bytes(result, @modern) do
-    # FastestMCP adds these transport fields after the tool result is budgeted.
-    assert %{"resultType" => "complete", "_meta" => %{"io.modelcontextprotocol/serverInfo" => _}} =
-             result
-
-    {_, result} = pop_in(result, ["_meta", "io.modelcontextprotocol/serverInfo"])
-    result = if result["_meta"] == %{}, do: Map.delete(result, "_meta"), else: result
-    result |> Map.delete("resultType") |> export_result_bytes(@legacy)
-  end
-
-  defp export_result_bytes(result, @legacy), do: byte_size(JSON.encode!(result))
 
   defp value(response) do
     assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => text}]}}} = response
