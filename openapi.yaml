@@ -935,10 +935,11 @@ paths:
   /labels:
     get:
       operationId: listLabels
-      summary: List the shared catalogue in name, position, value, ID order (exact, case-sensitive filters)
+      summary: List the shared catalogue in name, position, value, ID order (including unbound options)
+      description: Use k and optional v for exact matches after trimming and PostgreSQL lower. Maximum 4096 UTF-8 bytes per raw input, then 1..128 bytes for k and 1..256 for v. Omit to skip a filter; empty or blank is invalid.
       parameters:
-        - {in: query, name: k, schema: {type: string}, description: Label name}
-        - {in: query, name: v, schema: {type: string}, description: Label value (requires k)}
+        - {in: query, name: k, schema: {type: string}, description: Label name, example: ' Platform '}
+        - {in: query, name: v, schema: {type: string}, description: Label value (requires k), example: WeB}
       responses:
         '200':
           description: Matching labels (including unbound entries)
@@ -950,6 +951,7 @@ paths:
   /properties:
     get:
       operationId: listProperties
+      description: Optional exact name after trimming and PostgreSQL lower. Maximum 4096 UTF-8 bytes raw, then 1..128 bytes. Blank is invalid.
       parameters:
         - {in: query, name: name, schema: {type: string}}
       responses:
@@ -975,7 +977,7 @@ paths:
               required: [name]
               additionalProperties: false
               properties:
-                name: {type: string, description: Trimmed nonblank name up to 128 UTF-8 bytes}
+                name: {type: string, description: Up to 4096 raw UTF-8 bytes; stored after trimming and PostgreSQL lower (1..128 bytes)}
                 value_type: {type: string, enum: [multi_select], default: multi_select}
                 options:
                   type: array
@@ -985,8 +987,8 @@ paths:
                     required: [value]
                     additionalProperties: false
                     properties:
-                      value: {type: string, description: Trimmed nonblank value up to 256 UTF-8 bytes}
-            example: {name: Platform, options: [{value: Web}]}
+                      value: {type: string, description: Up to 4096 raw UTF-8 bytes; stored after trimming and PostgreSQL lower (1..256 bytes)}
+            example: {name: ' Platform ', options: [{value: ' Web '}]}
       responses:
         '201': {$ref: '#/components/responses/PropertyResult'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -1018,7 +1020,7 @@ paths:
                 - required: [options]
               properties:
                 expected_lock_version: {type: integer, minimum: 1}
-                name: {type: string, description: Trimmed nonblank name up to 128 UTF-8 bytes}
+                name: {type: string, description: Up to 4096 raw UTF-8 bytes; stored after trimming and PostgreSQL lower (1..128 bytes)}
                 options:
                   type: array
                   items:
@@ -1027,7 +1029,7 @@ paths:
                     required: [value]
                     properties:
                       id: {type: string, format: uuid}
-                      value: {type: string, description: Trimmed nonblank value up to 256 UTF-8 bytes}
+                      value: {type: string, description: Up to 4096 raw UTF-8 bytes; stored after trimming and PostgreSQL lower (1..256 bytes)}
             example: {expected_lock_version: 1, name: Channel}
       responses:
         '200': {$ref: '#/components/responses/PropertyResult'}
@@ -6165,7 +6167,7 @@ components:
             properties:
               data: {$ref: '#/components/schemas/PropertyKey'}
           example:
-            data: {id: '018ed000-0000-7000-8000-000000000001', name: Platform, value_type: multi_select, lock_version: 1, options: [{id: '018ed000-0000-7000-8000-000000000002', property_id: '018ed000-0000-7000-8000-000000000001', value: Web, position: 0}]}
+            data: {id: '018ed000-0000-7000-8000-000000000001', name: platform, value_type: multi_select, lock_version: 1, options: [{id: '018ed000-0000-7000-8000-000000000002', property_id: '018ed000-0000-7000-8000-000000000001', value: web, position: 0}]}
     PropertyConflict:
       description: Name taken, or stale PATCH version with latest definition in details.current
       content:
@@ -6184,9 +6186,9 @@ components:
             error: property_version_conflict
             message: Property version changed.
             details:
-              current: {id: '018ed000-0000-7000-8000-000000000001', name: Channel, value_type: multi_select, lock_version: 2, options: [{id: '018ed000-0000-7000-8000-000000000002', property_id: '018ed000-0000-7000-8000-000000000001', value: Web, position: 0}]}
+              current: {id: '018ed000-0000-7000-8000-000000000001', name: channel, value_type: multi_select, lock_version: 2, options: [{id: '018ed000-0000-7000-8000-000000000002', property_id: '018ed000-0000-7000-8000-000000000001', value: web, position: 0}]}
     PropertyValidation:
-      description: Missing existing options, foreign or unknown IDs, or malformed input including duplicate IDs or values
+      description: Missing existing options, foreign or unknown IDs, or malformed input including duplicate IDs or values after normalization, blank text or byte overflow
       content:
         application/json:
           schema:
@@ -6196,7 +6198,12 @@ components:
               error: {type: string, enum: [incomplete_option_set, property_option_mismatch, validation_error]}
               message: {type: string}
               details: {type: object}
-          example: {error: incomplete_option_set, message: Include every existing option., details: {}}
+          examples:
+            missing:
+              value: {error: incomplete_option_set, message: Include every existing option., details: {}}
+            invalid:
+              summary: Options Web and web collide after lower, or normalized name exceeds 128 bytes
+              value: {error: validation_error, message: Validation failed., details: {}}
     KnowledgeValidationError:
       description: "validation_error: request fields are invalid."
       content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
@@ -6849,6 +6856,7 @@ components:
         source: {"type": "string", "nullable": true}
       required: ["channel", "actor_id"]
     PropertyKey:
+      description: Persisted lowercase name and ordered lowercase option values.
       type: object
       required: [id, name, value_type, lock_version, options]
       properties:
@@ -6867,6 +6875,7 @@ components:
               value: {type: string}
               position: {type: integer, minimum: 0}
     KnowledgeLabel:
+      description: Name and value are persisted using PostgreSQL lower.
       type: object
       properties:
         id: {type: string, format: uuid}

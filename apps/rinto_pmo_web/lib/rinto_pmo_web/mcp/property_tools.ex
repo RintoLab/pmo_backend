@@ -7,11 +7,11 @@ defmodule RintoPMOWeb.MCP.PropertyTools do
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
   @id Schema.uuid("Property UUID")
-  @name Schema.string("Property name (1..128 UTF-8 bytes after trimming)")
+  @name Schema.string("Property name (max 4096 UTF-8 bytes raw; 1..128 after trimming and PostgreSQL lower)")
   @option Schema.object(
             %{
               "id" => Schema.uuid("Existing label UUID; omit for new values"),
-              "value" => Schema.string("Option value (1..256 UTF-8 bytes after trimming)")
+              "value" => Schema.string("Option value (max 4096 UTF-8 bytes raw; 1..256 after trimming and PostgreSQL lower)")
             },
             ["value"]
           )
@@ -20,7 +20,7 @@ defmodule RintoPMOWeb.MCP.PropertyTools do
     Tool.register(server, [
       Tool.new("property-list", &list/2,
         description: "Read complete multi-select definitions including empty keys and versions.",
-        input_schema: Schema.object(%{"property_id" => @id, "name" => @name}),
+        input_schema: Schema.object(%{"property_id" => @id, "name" => Schema.nullable(@name)}),
         annotations: Tool.read_only()
       ),
       Tool.new("property-write", &write/2,
