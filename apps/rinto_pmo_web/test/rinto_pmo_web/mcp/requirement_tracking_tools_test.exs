@@ -41,13 +41,13 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
              |> post(~p"/api/v1/requirements/#{id}/transitions", %{
                command_id: Ecto.UUID.generate(),
                expected_sequence: 1,
-               to_status: "analyzing"
+               to_status: "in_design"
              })
              |> json_response(200)
 
     assert %{
              "data" => %{
-               "status" => "analyzing",
+               "status" => "in_design",
                "tracking" => %{"kind" => "leaf"},
                "multica_issues" => refs
              }
@@ -56,7 +56,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
 
     assert {:ok,
             %{
-              "status" => "analyzing",
+              "status" => "in_design",
               "tracking" => %{"kind" => "leaf"},
               "multica_issues" => ^refs
             }} =

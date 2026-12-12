@@ -124,10 +124,12 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
              reservations |> Map.values() |> List.flatten() |> Enum.sort_by(& &1.day, Date)
   end
 
-  for first <- [:schedule, :close] do
+  for first <- [:schedule, :close], subject <- [:subtree, :leaf] do
     @first first
-    test "a racing subtree close and drag leave no date when #{@first} takes the lock first" do
+    @subject subject
+    test "racing #{@subject} close and drag with #{@first} taking the lock first" do
       {actor, root, leaf} = closing_fixture()
+      closed = if @subject == :subtree, do: root, else: leaf
       caller = self()
 
       operations = %{
@@ -135,7 +137,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
           Scheduling.request(leaf.id, %{"planned_start_on" => "2026-10-16"})
         end,
         close: fn ->
-          Lifecycle.transition(root.id, actor, :rest, %{
+          Lifecycle.transition(closed.id, actor, :rest, %{
             "command_id" => Ecto.UUID.generate(),
             "expected_sequence" => 1,
             "to_status" => "cancelled"
@@ -176,10 +178,19 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
       end
 
       db(fn ->
-        assert Repo.reload!(root).status == :cancelled
-        assert Repo.reload!(leaf).status == :waiting_analysis
-        assert Repo.reload!(leaf).planned_start_on == nil
-        assert Scheduling.by_requirement(~D[2026-10-16], ~D[2026-10-20]) == %{}
+        assert Repo.reload!(closed).status == :cancelled
+        if @subject == :subtree, do: assert(Repo.reload!(leaf).status == :backlog)
+
+        bookings = Scheduling.by_requirement(~D[2026-10-16], ~D[2026-10-20])
+        leaf_id = leaf.id
+
+        if @first == :schedule and @subject == :subtree do
+          assert Repo.reload!(leaf).planned_start_on == ~D[2026-10-16]
+          assert %{^leaf_id => [%{day: ~D[2026-10-16], minutes: 10}]} = bookings
+        else
+          assert Repo.reload!(leaf).planned_start_on == nil
+          assert bookings == %{}
+        end
       end)
     end
   end

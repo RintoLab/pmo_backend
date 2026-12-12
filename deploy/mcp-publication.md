@@ -94,12 +94,14 @@ ID 使用 UUID。不存在、已归档或属于需求的文档不可操作；绑
 | `requirement-list` | `tool:requirement_list` | 按层级、名称、状态、优先级、标签和实际排期日查摘要及规范 URI；不接收 `project_slug` |
 | `requirement-create` | `tool:requirement_create` | 省略 `parent_id` 创建根需求；指定开放父需求则创建子需求 |
 | `requirement-update` | `tool:requirement_update` | 仅编辑标题、描述和优先级；含状态字段的请求整笔拒绝 |
-| `requirement-transition` | `tool:requirement_transition` | 显式流转，按命令 UUID 和期望状态序号重试 |
+| `requirement-transition` | `tool:requirement_transition` | 六态间显式流转；仅离开计时态可填分钟；超时以原命令 ID 核对 |
 | `requirement-schedule` | `tool:requirement-schedule` | 用 RINTO-131 的共享容量为已估开放叶子入排，不建 Task、不推进状态 |
 | `requirement-set_estimate` | `tool:requirement_set_estimate` | 最后一次成功提交覆盖整组：乐观、最可能、悲观、难度和复杂度 |
 | `requirement-bind_multica_issue` | `tool:bind_requirement_issue` | 沿用 RINTO-129，只登记已知 issue；同一对 ID 重试不新增、不改工作区 |
 
-清单默认查各层级，`parent_id: "none"` 只查根项，指定父 ID 只查直接子项。`label_ids` 接逗号分隔的标签 UUID；`label_match` 可取 `any` 或 `all`。例如 `{"name":"安全","status":"waiting_analysis","sort":"priority","limit":3,"scheduled_from":"2026-10-19","scheduled_to":"2026-10-19"}` 只取该日实际排入且符合条件的前三项。`status` 可传单个状态或非空数组，例如 `["waiting_analysis","analyzing"]`；数组内任一状态命中即满足状态条件，与其余条件取交集。未知状态或空数组拒绝，不改变 REST 的单值契约。日期范围为闭区间，两端须同时传；跨日分配只列同一需求一次，不传范围则也包含 Backlog。`planned_start_on` 是最早起排日，实际落日看所查询范围内的 `allocations`。
+六态为 `backlog / in_design / todo / in_progress / done / cancelled`，旧专属值和 `failed` 不兼容，禁止映射为取消。流转可选 `minutes`，仅离开 `in_design` 或 `in_progress` 时可带；留空省略，`0` 合法。MCP 超时应重连刷新 schema，并由有权限的调用方按原 `command_id` 查 REST 状态日志。查无或无权核对时停写，不换号、不由当前态推断结果；见[恢复约定](requirement-lifecycle.md)。
+
+清单默认查各层级，`parent_id: "none"` 只查根项，指定父 ID 只查直接子项。`label_ids` 接逗号分隔的标签 UUID；`label_match` 可取 `any` 或 `all`。例如 `{"name":"安全","status":"backlog","sort":"priority","limit":3,"scheduled_from":"2026-10-19","scheduled_to":"2026-10-19"}` 只取该日实际排入且符合条件的前三项。`status` 可传单个状态或非空数组，例如 `["backlog","in_design"]`；数组内任一状态命中即满足状态条件，与其余条件取交集。未知状态或空数组拒绝，不改变 REST 的单值契约。日期范围为闭区间，两端须同时传；跨日分配只列同一需求一次，不传范围则也包含 Backlog。`planned_start_on` 是最早起排日，实际落日看所查询范围内的 `allocations`。
 
 `requirement-schedule` 可传 `planned_start_on`，省略时从 PMO 业务当天（上海日期）找位置。看 `added_count` 和 `skipped` 区分真实新增与已排、未估、无容量；不修改已有排期。估时使用主线五字段契约（含 `complexity` 1–5），详见 [需求生命周期](requirement-lifecycle.md)。
 

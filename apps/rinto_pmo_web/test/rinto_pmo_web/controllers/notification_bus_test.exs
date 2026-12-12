@@ -1294,7 +1294,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     {:ok, root} = Requirements.create_requirement(%{title: "Root"})
     assert [%Receipt{type: "requirement.created"}] = Repo.all(Receipt)
 
-    command = %{command_id: Ecto.UUID.generate(), expected_sequence: 1, to_status: "analyzing"}
+    command = %{command_id: Ecto.UUID.generate(), expected_sequence: 1, to_status: "in_design"}
     path = "/api/v1/requirements/#{root.id}/transitions"
     event = conn |> post(path, command) |> json_response(200) |> Map.fetch!("data")
     assert conn |> post(path, command) |> json_response(200) |> Map.fetch!("data") == event
@@ -1320,8 +1320,9 @@ defmodule RintoPMOWeb.NotificationBusTest do
                "requirement_id" => root.id,
                "parent_id" => nil,
                "is_leaf" => true,
-               "from_status" => "waiting_analysis",
-               "to_status" => "analyzing",
+               "from_status" => "backlog",
+               "reported_minutes" => nil,
+               "to_status" => "in_design",
                "sequence" => event["sequence"],
                "occurred_at" => event["occurred_at"]
              }

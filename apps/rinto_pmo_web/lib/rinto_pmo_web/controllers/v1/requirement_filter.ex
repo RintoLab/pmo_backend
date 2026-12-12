@@ -149,6 +149,9 @@ defmodule RintoPMOWeb.V1.RequirementFilter do
   defp textual_uuid(id) when byte_size(id) == 36, do: Ecto.UUID.cast(id)
   defp textual_uuid(_id), do: :error
 
+  defp invalid(:status),
+    do: {:error, :bad_request, %{status: [Requirement.status_values_message()]}}
+
   defp invalid(field), do: {:error, :bad_request, %{field => ["is invalid"]}}
 
   defp sort(value) when value in [nil, "created"], do: {:ok, :created}

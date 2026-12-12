@@ -21,7 +21,7 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
     leaf = fixture("REF% leaf", 3, [api, ui], parent_id: child.id)
     unlabelled = fixture("REF% no label", 4, [])
     fixture("REF% bad priority", 5, [api, ui], priority: 2)
-    fixture("REF% bad status", 6, [api, ui], status: :analyzing)
+    fixture("REF% bad status", 6, [api, ui], status: :in_design)
     fixture("REFX not a literal match", 7, [api, ui])
     fixture("REF% archived", 8, [api, ui], archived_at: DateTime.utc_now())
     other = fixture("REF% other root", 9, [ui])
@@ -29,7 +29,7 @@ defmodule RintoPMOWeb.V1.RequirementLabelControllerTest do
     path = ~p"/api/v1/requirements"
     any = [other.id, leaf.id, child.id, root.id]
 
-    filters = %{parent_id: "all", name: " ref% ", priority: 1, status: "waiting_analysis"}
+    filters = %{parent_id: "all", name: " ref% ", priority: 1, status: "backlog"}
     selected = Map.put(filters, :label_ids, Enum.join([api.id, ui.id, api.id], ","))
 
     for {mode, expected} <- [{"all", [leaf.id, root.id]}, {"any", any}] do

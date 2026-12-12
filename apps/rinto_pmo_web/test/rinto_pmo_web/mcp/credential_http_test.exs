@@ -37,7 +37,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
   alias RintoPMO.Reviews.Review
-  alias RintoPMO.Tasks.Task
+  alias RintoPMO.Tasks.Task, as: PMOTask
 
   alias RintoPMOWeb.MCP.{
     Capabilities,
@@ -2255,12 +2255,32 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_, token} = seed_grant(insert(:multica_agent), Enum.map(@requirement_grants, &elem(&1, 1)))
     stub(RintoPMO.DocumentsMock, :list_documents, fn _ -> [] end)
 
-    assert %{"id" => root, "status" => "waiting_analysis"} =
+    assert %{"id" => root, "status" => "backlog"} =
              value(
                call(base, token, "requirement-create", %{
                  title: "Root"
                })
              )
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "status" => "backlog",
+                 "status_sequence" => 1,
+                 "effective_minutes" => +0.0,
+                 "entries" => [
+                   %{
+                     "sequence" => 1,
+                     "from_status" => nil,
+                     "to_status" => "backlog",
+                     "source" => "mcp",
+                     "reported_minutes" => nil
+                   }
+                 ]
+               }
+             }
+           } = web(base, :get, "/api/v1/requirements/#{root}/status-log")
 
     assert %{
              "id" => child,
@@ -2274,11 +2294,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                call(base, token, "requirement-update", %{
                  id: child,
                  title: "Rejected",
-                 status: "analyzing"
+                 status: "in_design"
                })
              )
 
-    assert %{title: "Leaf", status: :waiting_analysis, status_sequence: 1} =
+    assert %{title: "Leaf", status: :backlog, status_sequence: 1} =
              Repo.get!(Requirement, child)
 
     assert %{"status_sequence" => 1, "priority" => 1} =
@@ -2294,11 +2314,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       id: child,
       command_id: UUIDv7.generate(),
       expected_sequence: 1,
-      to_status: "analyzing"
+      to_status: "in_design"
     }
 
     first = value(call(base, token, "requirement-transition", args))
-    assert %{"sequence" => 2, "to_status" => "analyzing"} = first
+    assert %{"sequence" => 2, "to_status" => "in_design"} = first
     assert value(call(base, token, "requirement-transition", args)) == first
     assert Enum.map(Requirements.Lifecycle.entries(child), & &1.sequence) == [1, 2]
 
@@ -2329,7 +2349,169 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              Requirements.list_multica_issues(requirement)
 
     assert issue == binding.issue_id
-    assert %{status: :analyzing, status_sequence: 2} = requirement
+    assert %{status: :in_design, status_sequence: 2} = requirement
+  end
+
+  test "MCP discovers six states and REST can verify the original reported command", %{
+    base: base
+  } do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:requirement_transition"])
+    {_, read_only} = seed_grant(insert(:multica_agent), [resource_grant("requirement")])
+    id = create_requirement_http(base, %{title: "MCP transition contract"})
+    log_path = "/api/v1/requirements/#{id}/status-log"
+    tool = "requirement-transition"
+    statuses = ~w(backlog in_design todo in_progress done cancelled)
+
+    assert %{status: 200, body: %{"result" => %{"tools" => [descriptor]}}} =
+             mcp(base, token, "tools/list")
+
+    assert %{
+             "name" => ^tool,
+             "annotations" => %{"idempotentHint" => true},
+             "inputSchema" => %{
+               "additionalProperties" => false,
+               "required" => required,
+               "properties" =>
+                 %{
+                   "to_status" => %{"enum" => enum},
+                   "minutes" => %{"minimum" => 0, "maximum" => 2_147_483_647}
+                 } = props
+             }
+           } = descriptor
+
+    assert Enum.sort(enum) == Enum.sort(statuses)
+    refute "minutes" in required
+    refute Map.has_key?(props, "review_evidence")
+
+    args = %{id: id, command_id: UUIDv7.generate(), expected_sequence: 1, to_status: "in_design"}
+    assert names(mcp(base, read_only, "tools/list")) == []
+
+    assert rejection(call(base, read_only, tool, args)) ==
+             rejection(call(base, read_only, "unregistered_tool", args))
+
+    for invalid <-
+          ~w(waiting_analysis analyzing waiting_execution executing waiting_acceptance accepting completed failed) do
+      rejected = tool_error(call(base, token, tool, %{args | to_status: invalid}))
+      assert rejected =~ "422 (validation_error)"
+      assert rejected =~ "must be one of: " <> Enum.join(statuses, ", ")
+    end
+
+    assert {200, -32_602} =
+             rejection(call(base, token, tool, Map.put(args, :review_evidence, %{})))
+
+    assert {200, -32_602} = rejection(call(base, token, tool, Map.put(args, :minutes, nil)))
+    assert %{"sequence" => 2} = value(call(base, token, tool, args))
+
+    command_id = UUIDv7.generate()
+    close = %{args | command_id: command_id, expected_sequence: 2, to_status: "done"}
+    close = Map.put(close, :minutes, 0)
+
+    assert %{"sequence" => 3, "reported_minutes" => 0, "source" => "mcp"} =
+             receipt = value(call(base, token, tool, close))
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "status_sequence" => 3,
+                 "effective_minutes" => +0.0,
+                 "entries" => entries
+               }
+             }
+           } = web(base, :get, log_path)
+
+    assert Enum.filter(entries, &(&1["command_id"] == command_id)) == [receipt]
+  end
+
+  test "unknown MCP outcome: stop writing on denied or missing receipts, then find the late original",
+       %{base: base} do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:requirement_transition"])
+    id = create_requirement_http(base, %{title: "Late MCP transition"})
+    path = "/api/v1/requirements/#{id}"
+    log = path <> "/status-log"
+    open = %{command_id: UUIDv7.generate(), expected_sequence: 1, to_status: "in_design"}
+    assert %{status: 200} = web(base, :post, path <> "/transitions", open)
+
+    command_id = UUIDv7.generate()
+
+    close = %{
+      id: id,
+      command_id: command_id,
+      expected_sequence: 2,
+      to_status: "todo",
+      minutes: 25
+    }
+
+    attempts = :atomics.new(1, [])
+    client = self()
+    delayed = delayed_transition_endpoint(client, attempts)
+
+    # The caller's deadline expires after HTTP ingress, before dispatch. The
+    # transport still owns the original request; never use its reply to reconcile.
+    transport =
+      Task.Supervisor.async(start_supervised!(Task.Supervisor), fn ->
+        call(delayed, token, "requirement-transition", close)
+        :reply_discarded
+      end)
+
+    assert_receive {:transition_pending, handler}, 5_000
+    assert Task.yield(transport, 0) == nil
+
+    assert names(mcp(delayed, token, "tools/list")) == ["requirement-transition"]
+    assert %{status: 401} = web(delayed, :get, log, nil, nil)
+    assert :atomics.get(attempts, 1) == 1
+
+    assert %{status: 200, body: %{"data" => %{"status_sequence" => 2, "entries" => earlier}}} =
+             web(delayed, :get, log)
+
+    refute Enum.any?(earlier, &(&1["command_id"] == command_id))
+    assert :atomics.get(attempts, 1) == 1
+
+    send(handler, :deliver_original)
+    assert Task.await(transport, 5_000) == :reply_discarded
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "entries" => entries,
+                 "status_sequence" => 3,
+                 "effective_minutes" => 25.0
+               }
+             }
+           } = web(delayed, :get, log)
+
+    assert [
+             %{
+               "sequence" => 3,
+               "source" => "mcp",
+               "to_status" => "todo",
+               "reported_minutes" => 25
+             } = receipt
+           ] =
+             Enum.filter(entries, &(&1["command_id"] == command_id))
+
+    assert entries == earlier ++ [receipt]
+    assert :atomics.get(attempts, 1) == 1
+  end
+
+  # Count at the HTTP boundary, not from log rows: an idempotent retry
+  # would also produce just one row. Hold only the first tools/call.
+  defp delayed_transition_endpoint(client, attempts) do
+    listen(fn conn, _opts ->
+      if Plug.Conn.get_req_header(conn, "mcp-method") == ["tools/call"] and
+           :atomics.add_get(attempts, 1, 1) == 1 do
+        send(client, {:transition_pending, self()})
+
+        receive do
+          :deliver_original -> :ok
+        after
+          10_000 -> raise "timed out waiting to release the original MCP request"
+        end
+      end
+
+      @endpoint.call(conn, @endpoint.init([]))
+    end)
   end
 
   test "MCP status arrays match any listed status before sorting and pagination", %{base: base} do
@@ -2339,18 +2521,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       insert(:requirement, title: title, status: status, priority: priority).id
     end
 
-    first = seed.("Status filter A", :analyzing, 2)
-    second = seed.("Status filter B", :waiting_analysis, 3)
-    seed.("Status filter C", :completed, 1)
-    seed.("Status filter D", :cancelled, 1)
-    seed.("Other name", :analyzing, 1)
+    first = seed.("Status filter A", :in_design, 2)
+    second = seed.("Status filter B", :backlog, 3)
+    seed.("Status filter C", :done, 1)
+    cancelled = seed.("Status filter D", :cancelled, 1)
+    seed.("Other name", :in_design, 1)
 
     tool = "requirement-list"
 
     filters = %{
       name: "Status filter",
       sort: "priority",
-      status: ["waiting_analysis", "analyzing"]
+      status: ["backlog", "in_design"]
     }
 
     assert %{"requirements" => [%{"id" => ^first}, %{"id" => ^second}]} =
@@ -2363,14 +2545,27 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              value(call(base, token, tool, Map.merge(filters, %{limit: 1, offset: 1})))
 
     assert %{"requirements" => [%{"id" => ^second}]} =
-             value(call(base, token, tool, %{filters | status: "waiting_analysis"}))
+             value(call(base, token, tool, %{filters | status: "backlog"}))
 
-    for invalid <- [[], ["analyzing", "unknown"], ["analyzing", nil], nil] do
+    assert %{"requirements" => [%{"id" => ^cancelled}]} =
+             value(call(base, token, tool, %{filters | status: "cancelled"}))
+
+    for invalid <- [
+          [],
+          ["in_design", "unknown"],
+          ["in_design", nil],
+          nil,
+          "failed",
+          ["cancelled", "failed"],
+          "completed",
+          ["done", "waiting_analysis"],
+          List.duplicate("todo", 7)
+        ] do
       assert {200, -32_602} = rejection(call(base, token, tool, %{filters | status: invalid}))
     end
 
     assert %{status: 400} =
-             web(base, :get, "/api/v1/requirements?status%5B%5D=analyzing")
+             web(base, :get, "/api/v1/requirements?status%5B%5D=in_design")
   end
 
   test "MCP schedules a taskless leaf once and lists the same daily allocations as REST", %{
@@ -2428,7 +2623,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     filters = %{
       name: "SECURITY",
-      status: "waiting_analysis",
+      status: "backlog",
       label_ids: label.id,
       sort: "priority"
     }
@@ -2441,7 +2636,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     query =
       Map.merge(filters, %{
-        status: ["waiting_analysis", "analyzing"],
+        status: ["backlog", "in_design"],
         scheduled_from: requested,
         scheduled_to: finish,
         limit: 1
@@ -2483,8 +2678,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert tool_error(call(base, token, "requirement-list", %{scheduled_from: requested})) =~
              "supply scheduled_from and scheduled_to together"
 
-    assert %{status: :waiting_analysis, status_sequence: 1} = Repo.get!(Requirement, id)
-    refute Repo.exists?(Task)
+    assert %{status: :backlog, status_sequence: 1} = Repo.get!(Requirement, id)
+    refute Repo.exists?(PMOTask)
   end
 
   test "two granted MCP writers replace a leaf estimate read through real REST HTTP", %{
@@ -2536,7 +2731,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
        %{base: base} do
     {_id, token} = seed_grant(insert(:multica_agent), [resource_grant("requirement")])
     # Pin the observation to a single instant with the last log entry in the
-    # future. The accepting and completed entries have the same timestamp.
+    # future. The in_progress and done entries have the same timestamp.
     start = DateTime.add(DateTime.utc_now(), 1, :day)
 
     for {estimated?, expected, missing} <- [{true, 100, 0}, {false, 40, 1}] do
@@ -2547,13 +2742,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       if estimated?, do: set_estimate_http(base, a, 60)
       set_estimate_http(base, b, 40)
 
-      advance_to_accepting(base, a, start)
+      advance_through_execution(base, a, start)
       before = requirement_tracking_http(base, token, parent)
+      refute Map.has_key?(before, "failed_leaves")
 
       assert %{
                "effective_minutes" => 60.0,
                "total_leaves" => 2,
                "completed_leaves" => 0,
+               "cancelled_leaves" => 0,
                "missing_estimates" => ^missing,
                "estimate" => estimate
              } = before
@@ -2565,10 +2762,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                "expected" => expected
              }
 
-      transition_at(base, a, 6, "completed", DateTime.add(start, 60, :minute))
+      transition_at(base, a, 6, "done", DateTime.add(start, 60, :minute))
       assert requirement_tracking_http(base, token, parent) == %{before | "completed_leaves" => 1}
 
-      assert %{status: 200, body: %{"data" => %{"status" => "completed", "tracking" => leaf}}} =
+      assert %{status: 200, body: %{"data" => %{"status" => "done", "tracking" => leaf}}} =
                web(base, :get, "/api/v1/requirements/#{a}")
 
       assert is_nil(leaf["estimate"]) == not estimated?
@@ -2687,10 +2884,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert {:ok, _} = Requirements.archive_requirement(Repo.get!(Requirement, archived))
 
-    # Parent completion has no leaf review evidence and is not a sample.
+    # Parent completion is not a calibration sample.
     for {status, seq} <-
           Enum.with_index(
-            ~w(analyzing waiting_execution executing waiting_acceptance accepting completed),
+            ~w(in_design todo in_progress todo in_progress done),
             1
           ) do
       attrs = %{command_id: Ecto.UUID.generate(), expected_sequence: seq, to_status: status}
@@ -2743,7 +2940,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert before_query == {Repo.all(Requirement), Repo.all(StatusEntry)}
 
     # Reopen a different leaf. A previous completion is not a sample.
-    transition_at(base, other, 7, "executing", DateTime.add(accepting, 30, :minute))
+    transition_at(base, other, 7, "in_progress", DateTime.add(accepting, 30, :minute))
 
     assert %{"overall" => %{"total" => 3}} =
              value(call(base, token, @calibration, filters))
@@ -2752,9 +2949,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     # of the original window and the new window includes the rework.
     set_estimate_http(base, other, 40)
     next_day = DateTime.add(accepting, 1, :day)
-    transition_at(base, other, 8, "waiting_acceptance", DateTime.add(accepting, 40, :minute))
-    transition_at(base, other, 9, "accepting", next_day)
-    transition_at(base, other, 10, "completed", next_day)
+    transition_at(base, other, 8, "todo", DateTime.add(accepting, 40, :minute))
+    transition_at(base, other, 9, "in_progress", next_day)
+    transition_at(base, other, 10, "done", next_day)
 
     assert %{"overall" => %{"total" => 3}} =
              value(call(base, token, @calibration, filters))
@@ -2876,11 +3073,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
            } = report
 
     # Only the late cohort gains another 15 effective minutes on the same UTC date.
-    transition_at(base, late, 7, "executing", DateTime.add(late_accepting, 1, :hour))
+    transition_at(base, late, 7, "in_progress", DateTime.add(late_accepting, 1, :hour))
     worked = DateTime.add(late_accepting, 75, :minute)
-    transition_at(base, late, 8, "waiting_acceptance", worked)
-    transition_at(base, late, 9, "accepting", worked)
-    transition_at(base, late, 10, "completed", worked)
+    transition_at(base, late, 8, "todo", worked)
+    transition_at(base, late, 9, "in_progress", worked)
+    transition_at(base, late, 10, "done", worked)
 
     assert %{
              "backtest" => %{
@@ -2950,12 +3147,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     analyzed = DateTime.add(start, analysis, :minute)
 
     steps = [
-      {"analyzing", start},
-      {"waiting_execution", analyzed},
-      {"executing", analyzed},
-      {"waiting_acceptance", DateTime.add(analyzed, execution, :minute)},
-      {"accepting", accepting},
-      {"completed", DateTime.add(accepting, acceptance, :minute)}
+      {"in_design", start},
+      {"todo", analyzed},
+      {"in_progress", analyzed},
+      {"todo", DateTime.add(analyzed, execution, :minute)},
+      {"in_progress", accepting},
+      {"done", DateTime.add(accepting, acceptance, :minute)}
     ]
 
     for {{status, at}, seq} <- Enum.with_index(steps, 1),
@@ -2979,13 +3176,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              web(base, :put, "/api/v1/requirements/#{id}/estimate", group)
   end
 
-  defp advance_to_accepting(base, id, start) do
+  defp advance_through_execution(base, id, start) do
     steps = [
-      {"analyzing", 0},
-      {"waiting_execution", 15},
-      {"executing", 15},
-      {"waiting_acceptance", 60},
-      {"accepting", 60}
+      {"in_design", 0},
+      {"todo", 15},
+      {"in_progress", 15},
+      {"todo", 60},
+      {"in_progress", 60}
     ]
 
     for {{status, minutes}, sequence} <- Enum.with_index(steps, 1) do
@@ -2995,16 +3192,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   defp transition_at(base, id, seq, status, timestamp) do
     attrs = %{command_id: Ecto.UUID.generate(), expected_sequence: seq, to_status: status}
-
-    attrs =
-      if status == "waiting_acceptance" do
-        Map.put(attrs, :review_evidence, %{
-          issue_id: Ecto.UUID.generate(),
-          evidence: "Verified whole leaf"
-        })
-      else
-        attrs
-      end
 
     assert %{status: 200, body: %{"data" => %{"id" => entry_id}}} =
              web(base, :post, "/api/v1/requirements/#{id}/transitions", attrs)
@@ -3020,7 +3207,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{
              status: 200,
-             body: %{"data" => %{"status" => "waiting_analysis", "tracking" => ^tracking}}
+             body: %{"data" => %{"status" => "backlog", "tracking" => ^tracking}}
            } =
              web(base, :get, path)
 
@@ -3903,7 +4090,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert rejection(call(base, token, "task_start", %{"task_id" => task.id})) ==
              rejection(call(base, token, "unregistered_tool"))
 
-    assert Repo.get!(Task, task.id).status == :open
+    assert Repo.get!(PMOTask, task.id).status == :open
   end
 
   test "public MCP exposes only explicit document grants and dispatches draft/formal updates",

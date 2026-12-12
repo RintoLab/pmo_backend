@@ -19,7 +19,11 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
                      tracking planned_start_on allocations)
 
   @doc false
-  def register(server), do: Tool.register(server, tools() ++ RequirementTrackingTools.tools())
+  def register(server) do
+    server
+    |> Tool.register(tools())
+    |> RequirementTrackingTools.register()
+  end
 
   @doc false
   def tools do
@@ -37,7 +41,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
       Tool.new("requirement-create", &__MODULE__.requirement_create/2,
         title: "Create a requirement",
         description:
-          "Creates a requirement in waiting_analysis, either a root or under an open parent. " <>
+          "Creates a requirement in backlog, either a root or under an open parent. " <>
             "`priority` is 1 (highest) to 5.",
         input_schema:
           Schema.object(
