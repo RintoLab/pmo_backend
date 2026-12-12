@@ -737,6 +737,31 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
+  test "property-list distinguishes a missing ID from a mismatched name", %{base: base} do
+    {_, reader} = seed_grant(insert(:multica_agent), ["tool:property-list"])
+    {:ok, %{property_id: key, id: option}} = RintoPMO.PropertyFixture.label("Platform", "Web")
+    {:ok, _} = RintoPMO.PropertyFixture.label("Other", "Mobile")
+    list = fn args -> call(base, reader, "property-list", args) end
+
+    assert %{
+             "properties" => [
+               %{"id" => ^key, "name" => "platform", "options" => [%{"id" => ^option}]}
+             ]
+           } =
+             value(list.(%{property_id: key, name: " Platform "}))
+
+    for name <- ["Other", "missing"] do
+      response = list.(%{property_id: key, name: name})
+      refute response.body["result"]["isError"]
+      assert %{"properties" => []} = value(response)
+    end
+
+    missing = UUIDv7.generate()
+    assert tool_error(list.(%{property_id: missing, name: "Platform"})) =~ "404 (not_found)"
+    assert tool_error(list.(%{property_id: missing})) =~ "404 (not_found)"
+    assert tool_error(list.(%{property_id: key, name: "  "})) =~ "422 (validation_error)"
+  end
+
   test "REST and MCP round-trip normalized values using the actual database locale", %{base: base} do
     {_, token} =
       seed_grant(

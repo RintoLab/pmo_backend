@@ -7,6 +7,7 @@ defmodule RintoPMO.Knowledge.Label do
     field :position, :integer
     field :name, :string
     field :value, :string
+    timestamps()
   end
 
   def view(%__MODULE__{} = label),

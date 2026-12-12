@@ -9,7 +9,7 @@ Use a [scoped MCP credential](deploy/mcp-credentials.md) on `/mcp`. Each tool be
 | Tool | Example arguments and result |
 | --- | --- |
 | `label-list` | `{}`, `{"k":"topic"}`, or `{"k":"topic","v":"release"}`. Lists catalogue entries, including unbound labels, ordered by name, position, value and ID. Exact match after normalization; v requires k. Omit a filter to skip it; blank is invalid. |
-| `property-list` | `{}` or filter by `property_id` or `name`. Includes empty keys, versions and ordered options. |
+| `property-list` | `{}` or filter by `property_id` or `name`. Includes empty keys, versions and ordered options. When both filters are provided, a missing ID returns `not_found`; an existing ID with a different normalized name returns `{"properties":[]}`. |
 | `property-write` | `{"action":"create","name":"topic","options":[{"value":"release"}]}`. For update include `property_id` and `expected_lock_version`, and send a name and/or ordered options. Include every existing option ID exactly once; omit ID for additions. |
 | `habit-bind_label` / `fact-bind_label` / `skill-bind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Binds the existing label and returns only its id, name and value. |
 | `habit-unbind_label` / `fact-unbind_label` / `skill-unbind_label` | `{"id":"<record_id>","label_id":"<label_id>"}`. Returns `{"unbound":true}` only when a binding was removed. |

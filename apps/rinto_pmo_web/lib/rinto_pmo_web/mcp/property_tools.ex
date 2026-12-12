@@ -24,7 +24,8 @@ defmodule RintoPMOWeb.MCP.PropertyTools do
   def register(server) do
     Tool.register(server, [
       Tool.new("property-list", &list/2,
-        description: "Read complete multi-select definitions including empty keys and versions.",
+        description:
+          "Read complete definitions including empty keys and versions. Missing ID: not_found. A mismatched name returns an empty list.",
         input_schema: Schema.object(%{"property_id" => @id, "name" => Schema.nullable(@name)}),
         annotations: Tool.read_only()
       ),

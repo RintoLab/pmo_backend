@@ -13,17 +13,21 @@ defmodule RintoPMO.Properties do
   def list(filters) do
     with {:ok, name, nil} <- Text.filters(filters["name"], nil),
          {:ok, id} <- filter_id(filters) do
-      query = if id, do: where(Property, [p], p.id == ^id), else: Property
+      list_matching(id, name)
+    end
+  end
 
-      query =
-        if name,
-          do: where(query, [p], p.name == ^name),
-          else: query
+  defp list_matching(nil, nil), do: {:ok, definitions(Property)}
 
-      case definitions(query) do
-        [] when not is_nil(id) -> {:error, :not_found}
-        keys -> {:ok, keys}
-      end
+  defp list_matching(nil, name) do
+    {:ok, definitions(where(Property, [p], p.name == ^name))}
+  end
+
+  defp list_matching(id, name) do
+    # Only a missing ID is an error. Compare the normalized name against
+    # the same snapshot as the version and options, even during a rename.
+    with {:ok, key} <- get(id) do
+      if is_nil(name) or key.name == name, do: {:ok, [key]}, else: {:ok, []}
     end
   end
 
@@ -121,6 +125,14 @@ defmodule RintoPMO.Properties do
     with :ok <- check_ids(old, changes.options),
          :ok <- check_values(changes.options),
          {:ok, saved} <- save_key(key, changes.name) do
+      # ON UPDATE CASCADE copies the name, but not the parent's updated_at.
+      # A full option edit already stamps every existing row below.
+      if is_nil(changes.options) and key.name != saved.name do
+        Repo.update_all(from(l in Label, where: l.property_id == ^saved.id),
+          set: [updated_at: saved.updated_at]
+        )
+      end
+
       save_options(saved, changes.options)
       get(saved.id)
     end
@@ -171,7 +183,7 @@ defmodule RintoPMO.Properties do
     {new, existing} =
       options |> Enum.with_index() |> Enum.split_with(fn {o, _} -> is_nil(o.id) end)
 
-    update_existing(key.id, existing)
+    update_existing(key, existing)
 
     # Bound the number of PostgreSQL parameters even for large initial imports.
     new |> Enum.chunk_every(1000) |> Enum.each(&insert_options(key, &1))
@@ -186,7 +198,9 @@ defmodule RintoPMO.Properties do
           property_id: key.id,
           name: key.name,
           value: o.value,
-          position: position
+          position: position,
+          inserted_at: key.updated_at,
+          updated_at: key.updated_at
         }
       end)
     )
@@ -194,18 +208,18 @@ defmodule RintoPMO.Properties do
 
   defp update_existing(_, []), do: :ok
 
-  defp update_existing(id, existing) do
+  defp update_existing(key, existing) do
     ids = Enum.map(existing, fn {o, _} -> Ecto.UUID.dump!(o.id) end)
     values = Enum.map(existing, fn {o, _} -> o.value end)
     positions = Enum.map(existing, &elem(&1, 1))
 
     Repo.query!(
       """
-      UPDATE labels l SET value = edits.value, position = edits.position, updated_at = now()
+      UPDATE labels l SET value = edits.value, position = edits.position, updated_at = $5
       FROM unnest($1::uuid[], $2::text[], $3::integer[]) edits(id,value,position)
       WHERE l.id = edits.id AND l.property_id = $4
       """,
-      [ids, values, positions, Ecto.UUID.dump!(id)]
+      [ids, values, positions, Ecto.UUID.dump!(key.id), key.updated_at]
     )
   end
 end

@@ -62,6 +62,10 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
            } =
              get(conn, labels) |> json_response(200)
 
+    # A full reconciliation timestamps both existing and new rows with the key.
+    assert [_, _, _] = audit = label_audit(id)
+    for row <- audit, do: assert([_, "platform", _, updated, updated] = row)
+
     assert %{"error" => "property_version_conflict", "details" => %{"current" => ^current}} =
              patch(conn, path, edit) |> json_response(409)
 
@@ -181,6 +185,50 @@ defmodule RintoPMOWeb.V1.PropertyControllerTest do
       assert %{"error" => "validation_error"} =
                post(conn, @path, %{name: name}) |> json_response(422)
     end
+  end
+
+  test "a name-only PATCH timestamps the cascade without touching unrelated labels", %{conn: conn} do
+    {:ok, %{property_id: key}} = RintoPMO.PropertyFixture.label("Platform", "Web")
+    {:ok, _} = RintoPMO.PropertyFixture.label("Platform", "Mobile")
+    {:ok, %{property_id: other}} = RintoPMO.PropertyFixture.label("Other", "Desktop")
+    before = label_audit(key)
+    unrelated = label_audit(other)
+
+    path = @path <> "/" <> key
+
+    assert %{"data" => %{"lock_version" => 3}} =
+             patch(conn, path, %{expected_lock_version: 2, name: " Channel "})
+             |> json_response(200)
+
+    renamed = label_audit(key)
+    assert length(renamed) == 2
+
+    for {[id, _, created, prev, _], row} <- Enum.zip(before, renamed) do
+      assert [^id, "channel", ^created, updated, updated] = row
+      assert DateTime.after?(updated, prev)
+    end
+
+    assert %{"error" => "property_name_conflict"} =
+             patch(conn, path, %{expected_lock_version: 3, name: "Other"}) |> json_response(409)
+
+    assert label_audit(key) == renamed
+
+    assert %{"data" => %{"lock_version" => 4}} =
+             patch(conn, path, %{expected_lock_version: 3, name: "CHANNEL"}) |> json_response(200)
+
+    assert Enum.map(label_audit(key), &Enum.take(&1, 4)) == Enum.map(renamed, &Enum.take(&1, 4))
+    assert label_audit(other) == unrelated
+  end
+
+  defp label_audit(key) do
+    Repo.query!(
+      """
+      SELECT l.id, l.name, l.inserted_at, l.updated_at, p.updated_at
+      FROM labels l JOIN properties p ON p.id = l.property_id
+      WHERE p.id = $1 ORDER BY l.id
+      """,
+      [Ecto.UUID.dump!(key)]
+    ).rows
   end
 
   test "a case-only rename updates the version, not the identity", %{conn: conn} do
