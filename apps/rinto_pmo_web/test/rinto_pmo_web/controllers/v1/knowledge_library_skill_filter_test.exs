@@ -15,8 +15,9 @@ defmodule RintoPMOWeb.V1.KnowledgeLibrarySkillFilterTest do
                audit
              )
 
-    assert {:ok, %{id: a}} = Labels.bind(:habit, habit_id, {:pair, "topic", "A"}, audit)
-    assert {:ok, %{id: b}} = Labels.create("topic", "B")
+    {:ok, %{id: a}} = RintoPMO.PropertyFixture.label("topic", "A")
+    assert {:ok, %{id: ^a}} = Labels.bind(:habit, habit_id, {:id, a}, audit)
+    assert {:ok, %{id: b}} = RintoPMO.PropertyFixture.label("topic", "B")
 
     sources = [%{habit_id: habit_id, content_seq: 1, fully_covered: true}]
     a_only = submit_skill("A only", [], audit)

@@ -2,6 +2,10 @@ defmodule RintoPMOWeb.ErrorJSON do
   @moduledoc false
 
   @errors %{
+    property_name_conflict: {409, "Property name already exists."},
+    property_version_conflict: {409, "Property version changed."},
+    incomplete_option_set: {422, "Include every existing option."},
+    property_option_mismatch: {422, "Unknown option for this property."},
     bad_request: {400, "The request is invalid."},
     chat_invalid_request:
       {422, "The chat request, submission ID, or resource references are invalid."},

@@ -78,7 +78,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            fact-unbind_label
                            habit-list habit-show habit-list_candidates habit-register
                            habit-propose_correction habit-confirm habit-reject habit-bind_label
-                           habit-unbind_label label-list label-create label-cleanup
+                           habit-unbind_label label-list property-list property-write
                            document-list document-show document-create document-classify
                            document-get_content document-update_content document-list_proposals
                            document-get_proposal document-pin_proposal document-list_backlinks
@@ -249,7 +249,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{"id" => ^id, "revision_id" => r2} =
              value(call(base, token, "skill-create", skill))
 
-    {:ok, label} = Labels.create("scope", "A")
+    {:ok, label} = RintoPMO.PropertyFixture.label("scope", "A")
     value(call(base, token, "skill-bind_label", %{id: id, label_id: label.id}))
 
     tables = [Skill, SkillRevision, SkillRevisionSource, SkillLabel, Receipt]
@@ -545,8 +545,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       refute Enum.any?(card.elements, &(&1.tag == "action"))
     end
 
-    assert {:ok, a} = Labels.create("scope", "A")
-    assert {:ok, b} = Labels.create("scope", "B")
+    assert {:ok, a} = RintoPMO.PropertyFixture.label("scope", "A")
+    assert {:ok, b} = RintoPMO.PropertyFixture.label("scope", "B")
     catalog = Labels.list()
 
     for {skill, label} <- [{id, a.id}, {id, a.id}, {id, b.id}, {other, a.id}] do
@@ -700,27 +700,98 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  test "label catalogue tools are discoverable and callable with explicit grants", %{base: base} do
-    labels = ~w(label-cleanup label-create label-list)
-    {_, token} = seed_grant(insert(:multica_agent), Enum.map(labels, &"tool:#{&1}"))
-    assert names(mcp(base, token, "tools/list")) == labels
+  test "catalogue grants never imply one another or binding rights", %{base: base} do
+    agent = insert(:multica_agent)
+    {id, old} = seed_grant(agent, [])
 
-    assert %{"id" => id} =
-             value(call(base, token, "label-create", %{name: "topic", value: "release"}))
+    Repo.get!(Credential, id)
+    |> Ecto.Changeset.change(capability_keys: ~w(tool:label-create tool:label-cleanup))
+    |> Repo.update!()
 
-    assert [%{"id" => ^id}] = value(call(base, token, "label-list", %{k: "topic", v: "release"}))
+    assert names(mcp(base, old, "tools/list")) == []
+    unknown = rejection(call(base, old, "unregistered_tool"))
 
-    assert %{"labels" => [%{"id" => ^id}]} =
-             value(call(base, token, "label-cleanup", %{id: id, execute: true}))
+    for name <- ~w(label-create label-cleanup property-cleanup property-write property-list) do
+      assert rejection(call(base, old, name)) == unknown
+    end
 
-    assert [] = value(call(base, token, "label-list"))
+    for grant <- ~w(property-list label-list property-write fact-bind_label) do
+      {_, token} = seed_grant(agent, ["tool:" <> grant])
+      assert names(mcp(base, token, "tools/list")) == [grant]
+
+      for denied <-
+            ~w(property-list label-list property-write fact-bind_label document-bind_label) --
+              [grant] do
+        assert rejection(call(base, token, denied)) == unknown
+      end
+    end
+  end
+
+  test "property-write reveals only submitted fields and target version", %{base: base} do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:property-write"])
+    write = fn args -> call(base, token, "property-write", args) end
+    create = %{action: "create", name: "Secret"}
+
+    assert %{"property" => %{"id" => key, "lock_version" => 1, "options" => []}} =
+             value(write.(create))
+
+    assert %{"property" => %{}} = value(write.(%{create | name: "Other"}))
+    assert value(write.(create)) == %{"code" => "property_name_conflict"}
+    args = %{action: "update", property_id: key, expected_lock_version: 1}
+    assert value(write.(Map.put(args, :name, "other"))) == %{"code" => "property_name_conflict"}
+
+    empty = write.(Map.put(args, :options, []))
+    refute JSON.encode!(empty.body) =~ "Secret"
+
+    assert value(empty) == %{
+             "property_id" => key,
+             "options" => [],
+             "value_type" => "multi_select",
+             "lock_version" => 2
+           }
+
+    stale = write.(Map.put(args, :name, "stale"))
+    assert stale.body["result"]["isError"]
+    refute JSON.encode!(stale.body) =~ "Secret"
+
+    assert value(stale) == %{
+             "code" => "property_version_conflict",
+             "property_id" => key,
+             "current_lock_version" => 2
+           }
+
+    add = Map.merge(args, %{expected_lock_version: 2, options: [%{value: "Unsubmitted"}]})
+    assert %{"options" => [%{"id" => option}]} = value(write.(add))
+    update = %{args | expected_lock_version: 3}
+    assert value(write.(Map.put(update, :options, []))) == %{"code" => "incomplete_option_set"}
+    dup = [%{id: option, value: "one"}, %{id: option, value: "two"}]
+    assert value(write.(Map.put(update, :options, dup))) == %{"code" => "validation_error"}
+
+    for invalid <- [%{action: "delete"}, Map.put(update, :delete_option_ids, [option])] do
+      assert write.(invalid).body["error"]
+    end
+
+    renamed = write.(Map.put(update, :name, "Renamed"))
+    refute JSON.encode!(renamed.body) =~ "Unsubmitted"
+
+    assert value(renamed) == %{
+             "property_id" => key,
+             "name" => "Renamed",
+             "value_type" => "multi_select",
+             "lock_version" => 4
+           }
+
+    {_, reader} = seed_grant(insert(:multica_agent), ["tool:property-list"])
+
+    assert %{"properties" => [%{"name" => "Renamed", "lock_version" => 4}]} =
+             value(call(base, reader, "property-list", %{property_id: key}))
   end
 
   test "document label tools manage direct bindings over /mcp without changing the catalogue",
        %{base: base} do
     document_id = insert(:document_revision).document_id
-    assert {:ok, %{id: label_id}} = Labels.create("area", "API")
-    assert {:ok, _unused_label} = Labels.create("area", "Unused")
+    assert {:ok, %{id: label_id}} = RintoPMO.PropertyFixture.label("area", "API")
+    assert {:ok, _unused_label} = RintoPMO.PropertyFixture.label("area", "Unused")
     args = %{document_id: document_id, label_id: label_id}
     label = %{"id" => label_id, "name" => "area", "value" => "API"}
 
@@ -739,6 +810,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     list = %{document_id: document_id}
+    label = Map.merge(label, %{"property_id" => hd(catalogue).property_id, "position" => 0})
     assert %{"labels" => [label]} == value(call(base, token, "document-list_labels", list))
     assert %{"labels" => [label]} == value(call(base, token, "document-list_label_candidates"))
     assert %{"unbound" => true} == value(call(base, token, "document-unbind_label", args))
@@ -752,7 +824,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_, token} =
       seed_grant(insert(:multica_agent), Enum.map(@document_label_tools, &"tool:#{&1}"))
 
-    assert {:ok, %{id: label_id}} = Labels.create("area", "Restricted")
+    assert {:ok, %{id: label_id}} = RintoPMO.PropertyFixture.label("area", "Restricted")
 
     archived = insert(:document_revision).document
     artifact = insert(:document_revision).document
@@ -770,7 +842,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                "404 (not_found)"
 
       for name <- ~w(document-bind_label document-unbind_label) do
-        assert tool_error(call(base, token, name, args)) =~ "404 (not_found)"
+        assert value(call(base, token, name, args)) == %{"code" => "not_found"}
       end
     end
 
@@ -778,8 +850,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     missing_label = %{document_id: id, label_id: UUIDv7.generate()}
     invalid_label = %{document_id: id, label_id: "0123456789abcdef"}
 
-    assert tool_error(call(base, token, "document-bind_label", missing_label)) =~
-             "404 (not_found)"
+    assert value(call(base, token, "document-bind_label", missing_label)) == %{
+             "code" => "not_found"
+           }
 
     assert tool_error(call(base, token, "document-bind_label", invalid_label)) =~
              "400 (bad_request)"
@@ -791,7 +864,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   test "a document label read grant cannot discover or call other label tools", %{base: base} do
     {credential_id, token} = seed_grant(insert(:multica_agent), ["tool:document-list_labels"])
     document_id = insert(:document_revision).document_id
-    assert {:ok, %{id: label_id}} = Labels.create("area", "Not writable")
+    assert {:ok, %{id: label_id}} = RintoPMO.PropertyFixture.label("area", "Not writable")
     args = %{document_id: document_id, label_id: label_id}
 
     assert names(mcp(base, token, "tools/list")) == ["document-list_labels"]
@@ -1844,7 +1917,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                )
 
       pending = pending_resource_revision(domain, audit, id, current, "Pending")
-      {:ok, label} = Labels.create("topic", "test full projection")
+      {:ok, label} = RintoPMO.PropertyFixture.label("topic", "test full projection")
       assert {:ok, _} = domain.bind_label(id, {:id, label.id}, audit)
       label_id = label.id
 
@@ -2382,8 +2455,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     leaf = insert(:requirement, attrs ++ [title: "Security export", priority: 2])
     backlog = insert(:requirement, attrs ++ [title: "Security follow-up", priority: 2])
     other = insert(:requirement, attrs ++ [title: "Security review", priority: 1])
-    assert {:ok, label} = Labels.create("area", "security")
-    assert {:ok, review} = Labels.create("phase", "review")
+    assert {:ok, label} = RintoPMO.PropertyFixture.label("area", "security")
+    assert {:ok, review} = RintoPMO.PropertyFixture.label("phase", "review")
 
     for requirement <- [leaf, backlog, other],
         do: assert({:ok, _} = Requirements.bind_label(requirement.id, label.id))
@@ -2658,8 +2731,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     base: base
   } do
     {_id, token} = seed_grant(insert(:multica_agent), [@calibration_grant])
-    {:ok, api} = Labels.create("area", "API")
-    {:ok, ui} = Labels.create("area", "UI")
+    {:ok, api} = RintoPMO.PropertyFixture.label("area", "API")
+    {:ok, ui} = RintoPMO.PropertyFixture.label("area", "UI")
     day = Date.add(Date.utc_today(), 2)
     start = DateTime.new!(Date.add(day, -1), ~T[15:00:00.000000])
     accepting = DateTime.new!(day, ~T[08:00:00.000000])
@@ -3790,12 +3863,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {other_id, other_token} = seed_grant(agent, initial_keys)
     sibling = Repo.get!(Credential, other_id)
 
-    create_args = %{name: "topic", value: "scope update"}
+    create_args = %{action: "create", name: "topic", options: [%{value: "scope update"}]}
     unavailable = rejection(call(base, token, "unregistered_tool"))
     assert [] = value(call(base, token, "label-list"))
-    assert rejection(call(base, token, "label-create", create_args)) == unavailable
+    assert rejection(call(base, token, "property-write", create_args)) == unavailable
 
-    keys = ["tool:label-cleanup", "tool:label-create"]
+    keys = ["tool:property-list", "tool:property-write"]
     expected = %{issued | "capability_keys" => keys}
 
     assert %{
@@ -3808,18 +3881,20 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Repo.get!(Credential, id) == %{original | capability_keys: keys}
     assert Repo.get!(Credential, other_id) == sibling
 
-    assert %{"id" => label_id} = value(call(base, token, "label-create", create_args))
+    assert %{"property" => %{"options" => [%{"id" => label_id}]}} =
+             value(call(base, token, "property-write", create_args))
+
     assert rejection(call(base, token, "label-list")) == unavailable
 
     assert [%{"id" => ^label_id}] =
              value(call(base, other_token, "label-list", %{k: "topic", v: "scope update"}))
 
-    assert rejection(call(base, other_token, "label-create", create_args)) == unavailable
+    assert rejection(call(base, other_token, "property-write", create_args)) == unavailable
 
     assert %{status: 200, body: cleared} = web(base, :patch, path, %{capability_keys: []})
     assert cleared == %{"credential" => %{issued | "capability_keys" => []}}
     assert names(mcp(base, token, "tools/list")) == []
-    assert rejection(call(base, token, "label-create", create_args)) == unavailable
+    assert rejection(call(base, token, "property-write", create_args)) == unavailable
     assert names(mcp(base, other_token, "tools/list")) == ["label-list"]
 
     assert %{status: 200, body: %{"tokens" => tokens}} = web(base, :get, @management)

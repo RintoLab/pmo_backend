@@ -151,5 +151,6 @@ defmodule RintoPMOWeb.MCP.SkillTools do
     end
   end
 
-  defp execute(operation, input, audit), do: SkillRevisions.label(operation, input, audit)
+  defp execute(operation, input, audit),
+    do: Reply.label_write(SkillRevisions.label(operation, input, audit))
 end

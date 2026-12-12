@@ -3,7 +3,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
   alias RintoPMO.AIMock
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Labels, Skills}
+  alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Skills}
 
   setup do
     %{audit: %{actor_id: insert(:multica_agent).id, channel: "mcp"}}
@@ -57,7 +57,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
     assert {:ok, _} = confirm(Facts, fact, fr, nil, audit)
     assert {:ok, _} = confirm(Habits, habit, hr, nil, audit)
-    assert {:ok, label} = Labels.create("topic", "mixed records")
+    assert {:ok, label} = RintoPMO.PropertyFixture.label("topic", "mixed records")
 
     for {context, own, own_rev, other} <- [{Facts, fact, fr, habit}, {Habits, habit, hr, fact}] do
       assert {:ok, [%{revision_id: ^own_rev}]} = context.list()

@@ -16,10 +16,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def fields(:habit_confirm), do: [id: :id, expected_content_seq: @sequence]
 
   def fields(:label_list), do: [k: optional(@label_name), v: optional(@label_value)]
-  def fields(:label_create), do: [name: @label_name, value: @label_value]
   def fields(:fact_label_unbind), do: [id: :id, label_id: :id]
-
-  def fields(:label_cleanup), do: [execute: {:default, :boolean, false}, id: {:default, :id, nil}]
 
   def fields(:skill_confirm), do: [id: :id, expected_content_seq: @sequence]
 
@@ -68,15 +65,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     required =
       for {key, spec} <- specs, not match?({:default, _, _}, spec), do: to_string(key)
 
-    properties
-    |> Schema.object(required)
-    |> constrain_schema(operation)
+    Schema.object(properties, required)
   end
-
-  defp constrain_schema(schema, :label_cleanup),
-    do: put_in(schema, ["properties", "execute", "default"], false)
-
-  defp constrain_schema(schema, _operation), do: schema
 
   defp parse(params, specs) do
     known = Map.new(specs, fn {key, _spec} -> {to_string(key), key} end)
@@ -99,7 +89,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   defp description(:id), do: "The record ID."
   defp description(:label_id), do: "Stable label UUID."
-  defp description(:execute), do: "Set true to delete labels after rechecking bindings."
   defp description(:request_id), do: "Client-generated idempotency key."
 
   defp description(:applies_to), do: "Applicable version or condition."
@@ -122,12 +111,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     do: Input.invalid(:k, "is required with v")
 
   defp execute(:label_list, attrs, _audit, _transport), do: {:ok, Labels.list(attrs.k, attrs.v)}
-
-  defp execute(:label_create, attrs, _audit, _transport),
-    do: Labels.create(attrs.name, attrs.value)
-
-  defp execute(:label_cleanup, attrs, _audit, _transport),
-    do: Labels.cleanup(attrs.execute, attrs.id)
 
   defp execute(:skill_confirm, attrs, audit, _transport), do: Skills.confirm(attrs, audit)
 

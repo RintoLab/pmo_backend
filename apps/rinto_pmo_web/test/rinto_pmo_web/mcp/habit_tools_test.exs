@@ -1,7 +1,6 @@
 defmodule RintoPMOWeb.MCP.HabitToolsTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.Knowledge.Labels
   alias RintoPMO.MCPCredentials
 
   @version "2026-07-28"
@@ -149,7 +148,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     token = issue(context, @fact_names ++ @habit_names)
     assert tools(token) == Enum.sort(@fact_names ++ @habit_names)
 
-    assert {:ok, label} = Labels.create("topic", "typed")
+    assert {:ok, label} = RintoPMO.PropertyFixture.label("topic", "typed")
     input = %{subject: "Subject", statement: "Statement", request_id: "same-key"}
 
     assert %{"habit_id" => habit, "pending_revision_id" => hr} =
@@ -235,7 +234,11 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]}} =
              call(token, name, args)
 
-    assert text =~ "404 (not_found)"
+    if String.ends_with?(name, "_label") do
+      assert JSON.decode!(text) == %{"code" => "not_found"}
+    else
+      assert text =~ "404 (not_found)"
+    end
   end
 
   defp call(token, name, arguments),

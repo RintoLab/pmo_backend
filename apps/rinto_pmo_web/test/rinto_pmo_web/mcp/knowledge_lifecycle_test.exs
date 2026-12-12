@@ -222,8 +222,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
     refute Map.has_key?(Repo.get!(Fact, id), :project_id)
 
-    assert {:ok, %{id: label}} =
-             call(All, "label-create", %{"name" => "topic", "value" => "release"})
+    assert {:ok, %{id: label}} = RintoPMO.PropertyFixture.label("topic", "release")
 
     for fact <- [id, other, archived] do
       assert {:ok, %{"id" => ^label}} =
@@ -287,7 +286,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
     assert {:ok, %{markdown: "", count: 0}} = FactIndex.temporary_skill(label, nil)
 
-    assert {:ok, %{execute: true, labels: []}} = call(All, "label-cleanup", %{"execute" => true})
+    assert {:ok, [%{id: ^label}]} = call(All, "label-list", %{})
     assert Enum.count(receipts(id), &(&1.payload["change"] == "label_bound")) == 1
   end
 

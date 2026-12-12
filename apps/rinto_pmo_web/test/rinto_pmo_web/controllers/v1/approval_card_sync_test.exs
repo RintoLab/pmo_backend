@@ -165,7 +165,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       refute_received {:post, _, _, _}
       refute_received {:patch, _, _}
 
-      assert {:ok, label} = Labels.create("priority", "high")
+      assert {:ok, label} = RintoPMO.PropertyFixture.label("priority", "high")
       assert {:ok, _} = Labels.bind(type, a.id, {:id, label.id}, audit())
       assert {:ok, _} = Labels.unbind(type, a.id, label.id, audit())
       assert {:ok, _} = context.archive(%{ids: [a.id]}, audit())

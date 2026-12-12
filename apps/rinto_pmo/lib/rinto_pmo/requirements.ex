@@ -60,7 +60,7 @@ defmodule RintoPMO.Requirements do
                 binding.label_id == parent_as(:label).id and
                   binding.requirement_id in subquery(scope)
           ),
-        order_by: [label.name, label.value, label.id]
+        order_by: [label.name, label.position, label.value, label.id]
     )
     |> Enum.map(&Label.view/1)
   end
@@ -71,41 +71,13 @@ defmodule RintoPMO.Requirements do
   @spec bind_label(Ecto.UUID.t(), Ecto.UUID.t()) ::
           {:ok, Labels.label()} | {:error, :not_found | Ecto.Changeset.t()}
   def bind_label(requirement_id, label_id) do
-    change_label_binding(requirement_id, fn ->
-      Labels.bind(:requirement, requirement_id, {:id, label_id})
-    end)
+    Labels.bind(:requirement, requirement_id, {:id, label_id})
   end
 
   @spec unbind_label(Ecto.UUID.t(), Ecto.UUID.t()) ::
           {:ok, %{unbound: boolean()}} | {:error, :not_found | Ecto.Changeset.t()}
   def unbind_label(requirement_id, label_id) do
-    change_label_binding(requirement_id, fn ->
-      Labels.unbind(:requirement, requirement_id, label_id)
-    end)
-  end
-
-  defp change_label_binding(requirement_id, change) do
-    Repo.transact(fn ->
-      with %Requirement{} = requirement <- Repo.get(Requirement, requirement_id),
-           :ok <- lock_editable_requirement(requirement) do
-        change.()
-      else
-        nil -> {:error, :not_found}
-        {:error, _} = error -> error
-      end
-    end)
-  end
-
-  defp lock_editable_requirement(requirement) do
-    Lifecycle.lock_tree_for_read()
-    current = lock_requirement!(requirement)
-
-    changeset =
-      current
-      |> Ecto.Changeset.change()
-      |> validate_editable(current)
-
-    if changeset.valid?, do: :ok, else: {:error, changeset}
+    Labels.unbind(:requirement, requirement_id, label_id)
   end
 
   @spec get_requirement!(UUIDv7.t()) :: Requirement.t()

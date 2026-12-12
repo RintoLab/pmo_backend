@@ -584,7 +584,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     old_label = bind(:habit, h, "环境", "生产")
     bind(:habit, h, "环境", "预发")
     bind(:habit, other, "不相关", "不得出现")
-    assert {:ok, _} = Labels.create("目录", "未绑定")
+    assert {:ok, _} = RintoPMO.PropertyFixture.label("目录", "未绑定")
     drain()
 
     expected = %{
@@ -621,7 +621,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert_receive {:patch, ^fact_msg, fact_terminal}
     assert_receive {:patch, ^habit_msg, habit_terminal}
     assert label_lines(fact_terminal) == ["环境：测试", "项目：甲"]
-    assert label_lines(habit_terminal) == ["环境：开发", "环境：预发", "项目：乙"]
+    assert label_lines(habit_terminal) == ["环境：预发", "环境：开发", "项目：乙"]
     assert_terminal(fact_terminal, fr, "已通过")
     assert_terminal(habit_terminal, hr, "已通过")
     assert Jason.encode!(habit_terminal) =~ "Habit A"
@@ -666,7 +666,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     current_actor: agent
   } do
     {id, _} = register_revision(:habit, Habits, "Habit A", %{actor_id: agent.id, channel: "mcp"})
-    complete = String.duplicate("值", 90)
+    complete = String.duplicate("值", 85)
     for i <- 1..10, do: bind(:habit, id, "k#{String.pad_leading(to_string(i), 2, "0")}", complete)
     drain()
     assert_receive {:card, _, card}
@@ -1134,7 +1134,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   end
 
   defp bind(type, id, name, value) do
-    assert {:ok, %{id: label}} = Labels.bind(type, id, {:pair, name, value})
+    {:ok, %{id: label}} = RintoPMO.PropertyFixture.label(name, value)
+    assert {:ok, %{id: ^label}} = Labels.bind(type, id, {:id, label})
     label
   end
 

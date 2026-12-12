@@ -13,8 +13,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     HabitIndex,
     HabitLabel,
     HabitManagement,
-    Habits,
-    Label
+    Habits
   }
 
   alias RintoPMO.Repo
@@ -24,7 +23,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     @kind kind
     @index index
     test "#{kind} assembly and effective reads keep all qualified results, not just the first rerank batch" do
-      label = Repo.insert!(%Label{name: "topic", value: "target"}).id
+      {:ok, %{id: label}} = RintoPMO.PropertyFixture.label("topic", "target")
       for index <- 1..51, do: stored(@kind, "good #{index}", label, vector())
       edge = stored(@kind, "threshold-match", label, vector())
       stored(@kind, "weak score", label, vector())

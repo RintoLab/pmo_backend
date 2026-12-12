@@ -15,8 +15,10 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     {both, both_revision} = register(context, tab, "A and B", audit)
     {unlabeled, _} = register(context, tab, "Unlabeled", audit)
 
-    assert {:ok, %{id: a}} = Labels.bind(tab, a_only, {:pair, "topic", "A"}, audit)
-    assert {:ok, %{id: b}} = Labels.bind(tab, b_only, {:pair, "topic", "B"}, audit)
+    {:ok, %{id: a}} = RintoPMO.PropertyFixture.label("topic", "A")
+    assert {:ok, %{id: ^a}} = Labels.bind(tab, a_only, {:id, a}, audit)
+    {:ok, %{id: b}} = RintoPMO.PropertyFixture.label("topic", "B")
+    assert {:ok, %{id: ^b}} = Labels.bind(tab, b_only, {:id, b}, audit)
     assert {:ok, _} = Labels.bind(tab, both, {:id, a}, audit)
     assert {:ok, _} = Labels.bind(tab, both, {:id, b}, audit)
 

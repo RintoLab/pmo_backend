@@ -171,10 +171,11 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     end
   end
 
-  test "only the REST owner can read and maintain bindings; cleanup keeps bound labels", %{
-    conn: conn,
-    current_actor: owner
-  } do
+  test "only the REST owner can read and maintain bindings; unbinding retains catalogue entries",
+       %{
+         conn: conn,
+         current_actor: owner
+       } do
     api = label("API")
     rev = fixture("Document", 1)
     id = rev.document_id
@@ -204,7 +205,7 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     bind(conn, id, api.id)
     assert label_ids(conn, labels) == [api.id]
     assert label_ids(conn, @candidates) == [api.id]
-    assert {:ok, %{labels: []}} = Labels.cleanup(true, api.id)
+    assert [^api] = Labels.list(api.name, api.value)
     assert response(delete(build_conn(), binding), 401)
     assert page(conn, %{label_ids: api.id}) == {[id], 1}
 
@@ -212,7 +213,7 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
 
     assert page(conn, %{label_ids: api.id}) == {[], 0}
     assert label_ids(conn, @candidates) == []
-    assert {:ok, %{labels: [^api]}} = Labels.cleanup(true, api.id)
+    assert [^api] = Labels.list(api.name, api.value)
   end
 
   test "rejects malformed filters instead of dropping them and broadening the list", %{conn: conn} do
@@ -247,7 +248,7 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
   defp at(day), do: DateTime.add(~U[2026-01-01 00:00:00.000000Z], day, :day)
 
   defp label(value) do
-    assert {:ok, label} = Labels.create("area", value)
+    assert {:ok, label} = RintoPMO.PropertyFixture.label("area", value)
     label
   end
 

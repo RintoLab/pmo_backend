@@ -115,7 +115,7 @@ defmodule RintoPMO.Documents do
                 binding.label_id == parent_as(:label).id and
                   binding.document_id in subquery(scope)
           ),
-        order_by: [label.name, label.value, label.id]
+        order_by: [label.name, label.position, label.value, label.id]
     )
     |> Enum.map(&Label.view/1)
   end

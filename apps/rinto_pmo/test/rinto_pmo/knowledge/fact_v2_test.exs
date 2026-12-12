@@ -431,8 +431,8 @@ defmodule RintoPMO.Knowledge.FactV2Test do
   end
 
   test "label filtering happens before recall of 50, then rerank defaults to 10", %{a: audit} do
-    {:ok, one} = Labels.create("x", "one")
-    {:ok, two} = Labels.create("x", "two")
+    {:ok, one} = RintoPMO.PropertyFixture.label("x", "one")
+    {:ok, two} = RintoPMO.PropertyFixture.label("x", "two")
 
     target =
       Enum.map(1..51, fn i ->
