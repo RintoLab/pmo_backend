@@ -16,11 +16,11 @@ defmodule RintoPMOWeb.NotificationBusTest do
   @gitea_completed "gitea.workflow_run.completed"
   @gitea_fixture Path.expand("../../fixtures/gitea_workflow_run.json", __DIR__)
 
-  setup do
+  setup context do
+    plug = if context[:framing], do: observe_transport(self()), else: RintoPMOWeb.Endpoint
+
     server =
-      start_supervised!(
-        {Bandit, ip: {127, 0, 0, 1}, port: 0, startup_log: false, plug: RintoPMOWeb.Endpoint}
-      )
+      start_supervised!({Bandit, ip: {127, 0, 0, 1}, port: 0, startup_log: false, plug: plug})
 
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
     %{ingress: "http://127.0.0.1:#{port}/webhook"}
@@ -175,19 +175,36 @@ defmodule RintoPMOWeb.NotificationBusTest do
       refute Repo.exists?(Oban.Job)
     end
 
-    test "the 16 KiB budget applies to each complete HTTP body", %{ingress: url} do
-      for original <- [agent_event("cleanup"), event("issue")] do
-        event = Map.put(original, "event_id", Ecto.UUID.generate())
-        json = Jason.encode!(event)
-        full = json <> String.duplicate(" ", 16_384 - byte_size(json))
-        headers = [{"content-type", "application/json"}]
+    for type <- [:agent, :conversation], framing <- [:content_length, :chunked] do
+      @tag framing: framing, event_type: type
+      test "16 KiB HTTP/1.1 boundary and keep-alive for #{type} via #{framing}", context do
+        event = if context.event_type == :agent, do: agent_event("cleanup"), else: event("issue")
 
-        assert %{status: 422, body: %{"error" => error}} =
-                 Req.post!(url, headers: headers, body: full <> " ")
+        request =
+          Req.new(
+            url: context.ingress,
+            headers: [{"content-type", "application/json"}],
+            retry: false,
+            finch: [size: 1]
+          )
 
-        assert error["code"] == "invalid_fields"
-        refute Map.has_key?(error, "details")
-        assert %{status: 202} = Req.post!(url, headers: headers, body: full)
+        # A client reconnect would hide a broken drain after either kind of overflow.
+        {peer, response} = post_sized(request, event, context.framing, 16_383)
+        accepted_receipt(response)
+
+        for {overflow, next_size} <- [{16_385, 16_384}, {16_386, 512}] do
+          assert {^peer, %{status: 422, body: %{"error" => error}}} =
+                   post_sized(request, event, context.framing, overflow)
+
+          assert error["code"] == "invalid_fields"
+          refute Map.has_key?(error, "details")
+
+          assert {^peer, next} = post_sized(request, event, context.framing, next_size)
+          accepted_receipt(next)
+        end
+
+        assert Repo.aggregate(Receipt, :count) == 3
+        assert Repo.aggregate(Oban.Job, :count) == 3
       end
     end
 
@@ -310,6 +327,33 @@ defmodule RintoPMOWeb.NotificationBusTest do
         refute_received {:patch_card, _, _}
       end
     end
+  end
+
+  defp observe_transport(owner) do
+    fn conn, _opts ->
+      send(
+        owner,
+        {:transport, get_peer_data(conn).port, get_http_protocol(conn),
+         get_req_header(conn, "content-length"), get_req_header(conn, "transfer-encoding")}
+      )
+
+      RintoPMOWeb.Endpoint.call(conn, RintoPMOWeb.Endpoint.init([]))
+    end
+  end
+
+  defp post_sized(request, event, framing, size) do
+    json = Jason.encode!(%{event | "event_id" => Ecto.UUID.generate()})
+    padding = String.duplicate(" ", size - byte_size(json))
+
+    {body, length, encoding} =
+      case framing do
+        :content_length -> {json <> padding, [Integer.to_string(size)], []}
+        :chunked -> {Stream.map([json, padding], & &1), [], ["chunked"]}
+      end
+
+    response = Req.post!(request, body: body)
+    assert_receive {:transport, port, :"HTTP/1.1", ^length, ^encoding}
+    {port, response}
   end
 
   defp agent_event(name) do
