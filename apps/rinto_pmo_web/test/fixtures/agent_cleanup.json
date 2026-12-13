@@ -1,0 +1,25 @@
+{
+  "source": "multica",
+  "event_id": "example-cleanup-001",
+  "type": "agent.notification",
+  "payload": {
+    "card": {
+      "schema": "2.0",
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "Sandbox 有待人工清理的资源"
+        },
+        "template": "orange"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "markdown",
+            "content": "**示例任务**：请核实实例专属对象前缀，保留共享 Bucket。"
+          }
+        ]
+      }
+    }
+  }
+}

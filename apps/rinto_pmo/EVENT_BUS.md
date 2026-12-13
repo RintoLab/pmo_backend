@@ -1,13 +1,13 @@
 # Unified notifications (RINTO-53 v3 / RINTO-60 backend handoff v1)
 
-`POST /webhook` is the legacy **intranet-only** conversation JSON endpoint. Restrict it at the network boundary before exposing this release. It accepts a declaration, not a verified identity. It needs neither an actor token nor a signature. `POST /notify` and setting a default bot are retired; callers must change **both** URL and payload. Historical relay and binding-test receipts remain at `GET /notify/{id}`. See [bot onboarding](../../deploy/notify-relay.md) and [OpenAPI](../../openapi.yaml).
+`POST /webhook` is the **intranet-only** JSON endpoint for conversation and Agent notifications. Restrict it at the network boundary before exposing this release. It accepts a declaration, not a verified identity. It needs neither an actor token nor a signature. `POST /notify` and setting a default bot are retired; callers must change **both** URL and payload. Historical relay and binding-test receipts remain at `GET /notify/{id}`. See [bot onboarding](../../deploy/notify-relay.md) and [OpenAPI](../../openapi.yaml).
 
 ## What is sent
 
 * `requirement.status_changed` is a PMO-originated webhook-only event in `GET /api/v1/notifications/events`. Real transitions (including rework and reopening) write the log, receipt and routing job in one transaction. Creation, rejected commands, replays and metadata edits do not publish a status event. Hierarchy and state are frozen at commit; external consumers may deduplicate by `(source, event_id)` and use `sequence` to check the per-requirement log for gaps. This is a fact, not a trigger to start spec, estimation or implementation.
 * `requirement.created`, `requirement.updated` and `requirement.archived` are also PMO-originated, opt-in webhook-only facts. REST and MCP create/edit share the same transaction and payload; archive is currently REST-only. The payload contains `requirement_id` and `parent_id` (`null` at the root). An update also includes the sorted `changed_fields` names, not their values. Only an actual metadata change or first archival emits an event; rejected writes, rollbacks and no-ops leave no receipt or routing job. Creation has no client idempotency key: two successful creates are two different requirements and events. Estimates, scheduling and association operations keep their existing behavior.
 * A successful document creation, including an empty draft, emits exactly one `document.created`, never a publication. Document events and their routing jobs commit in the document transaction (also for atomic multi-document publication). A publication is an **operation**, not a revision: `result` is `published` or `already_applied`. A new operation gets a new event ID, even at the same `revision_id`. The legacy publication webhook keeps its own rules: none are copied or enabled by this change. Configuring both mechanisms explicitly for the same receiver may notify it twice.
-* An external caller reports a completed conversation turn. Omit `summary` or use a string (including `""`). Nonblank source, event ID, context kind (`issue` or `chat`), context ID and agent ID are required. Do not send destination URLs, bot IDs, card bodies, or link fields. Example:
+* For `conversation.stage_completed` only, an external caller reports a completed conversation turn. Omit `summary` or use a string (including `""`). Nonblank source, event ID, context kind (`issue` or `chat`), context ID and agent ID are required. Do not send destination URLs, bot IDs, card bodies, or link fields. Example:
 
 ```sh
 curl -i "$PMO/webhook" -H 'Content-Type: application/json' -d '{"source":"multica","event_id":"turn-42","type":"conversation.stage_completed","payload":{"context":{"type":"issue","id":"issue-9"},"agent_id":"agent-2"}}'
@@ -25,7 +25,57 @@ The selected webhook receives `Content-Type: application/json`, a stable per-tar
 {"source":"external/multica","event_id":"turn-42","type":"conversation.stage_completed","payload":{"context":{"type":"issue","id":"issue-9"},"agent_id":"agent-2"}}
 ```
 
-A selected Feishu bot receives a private interactive card. Document cards identify the document and, for publication, the result. Conversation cards identify the issue or chat, agent and summary if present. Neither has action buttons. Native Gitea Actions cards can include read-only links under the rules below.
+A selected Feishu bot receives a private interactive card. Document cards identify the document and, for publication, the result. Conversation cards identify the issue or chat, agent and summary if present. Neither has action buttons. Agent notifications pass the caller's complete card through unchanged. Native Gitea Actions cards can include read-only links under the rules below.
+
+## Agent notification (RINTO-280)
+
+Send a complete Feishu JSON 2.0 display card. No Issue, Chat, agent ID, template or business callback is required. For example, save either body as `event.json` and use `curl -i "$PMO/webhook" -H 'Content-Type: application/json' --data-binary @event.json` **only on the trusted network**. The declaration is not authentication.
+
+A cleanup checklist:
+
+```json
+{"source":"multica","event_id":"example-cleanup-001","type":"agent.notification","payload":{"card":{"schema":"2.0","header":{"title":{"tag":"plain_text","content":"Sandbox 有待人工清理的资源"},"template":"orange"},"body":{"elements":[{"tag":"markdown","content":"**示例任务**：请核实实例专属对象前缀，保留共享 Bucket。"}]}}}}
+```
+
+Jump buttons are direct elements, not children of a legacy action wrapper:
+
+```json
+{"source":"multica","event_id":"example-link-001","type":"agent.notification","payload":{"card":{"schema":"2.0","config":{"update_multi":true},"header":{"title":{"tag":"plain_text","content":"环境已交付"},"template":"green"},"body":{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"**示例任务**：实例 i-123 已就绪。"}},{"tag":"button","type":"primary","text":{"tag":"plain_text","content":"打开 Issue"},"behaviors":[{"type":"open_url","default_url":"https://multica.example/issues/01a26e69-e08a-7c2b-bdf3-255c96e14884"}]},{"tag":"button","type":"default","text":{"tag":"plain_text","content":"打开 Sandbox"},"behaviors":[{"type":"open_url","default_url":"https://sandbox.example/i/123","pc_url":"https://sandbox.example/i/123","android_url":"","ios_url":""}]}]}}}}
+```
+
+* Use exactly the four keys above. Source must be `multica`; the nonblank event ID is at most 512 UTF-8 bytes. No NULs. Payload contains only `card`, an object. The **complete raw request**, including whitespace and escapes, is limited to 16,384 bytes for both event types. This is not a per-card allowance or a guarantee of Feishu acceptance.
+* Require `schema: "2.0"` and at least a valid `header.title` or nonempty `body.elements`. If present, header needs a title with tag `plain_text` or `lark_md` and string content; body needs an elements array. PMO does not validate the full display schema.
+* At any depth, reject tags `form`, `interactive_container` (even for navigation; use buttons in columns), `input`, `textarea`, `select`, `select_static`, `select_person`, `select_img`, `multi_select`, `multi_select_static`, `multi_select_person`, `checker`, `picker`, `picker_time`, `picker_datetime`, `date_picker`, `overflow` and legacy `action`. No `name` on tagged components, `form_action_type` anywhere, or behaviors other than `open_url`. Buttons must have a nonempty behaviors array and no `value`, `confirm` (even redundant confirmation), `url` or `multi_url`.
+* Each button behavior requires `default_url`; root `card_link`, if present, requires `url`. These must start with HTTP(S), case-insensitively. For either, `pc_url`, `android_url` and `ios_url` may override with HTTP(S); omit or use an empty string for the default, **not** to disable navigation. No `lark://` overrides. Markdown links and arbitrary display fields such as table column `resource_url` are not parsed.
+* In Notifications → Rules, select Multica → Agent notification and an existing ready bot. Save `inputs:[{"source_id":null,"type":"agent.notification"}]` with name, enabled and selected target_ids. No inbound source or default recipient. A matched Feishu target receives exactly the stored card as interactive content (delivery ID as UUID), without a conversation wrapper, extra buttons or later PATCH. A matched webhook receives the envelope with source `external/multica`. Card links never select delivery targets.
+
+### Responses and recovery
+
+Store the receipt ID; after acceptance the caller is done. No polling is required. These are example HTTP statuses and bodies. Both successes set `Location: /api/v1/notifications/receipts/6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77`.
+
+```text
+202 {"receipt_id":"6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77","duplicate":false}
+200 {"receipt_id":"6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77","duplicate":true}
+409 {"error":{"code":"idempotency_conflict","message":"This source and event ID were accepted with different content.","request_id":"example"}}
+422 {"error":{"code":"invalid_fields","message":"The request fields are invalid.","request_id":"example","details":{"card":"callback_not_supported"}}}
+422 {"error":{"code":"invalid_fields","message":"The notification payload is too large.","request_id":"example"}}
+```
+
+The key is (normalized source, event_id), shared with conversation events. Changing the type, a button URL, array order or other payload content conflicts; object key order does not. A replay does not enqueue again. On 503 retry with the same key and body. For card validation, `error.details.card` is one of `missing`, `unexpected_field`, `not_object`, `invalid_json`, `invalid_schema`, `invalid_header`, `invalid_body`, `empty_card`, `legacy_structure`, `callback_not_supported`, `button_without_url`, `url_scheme_unsupported`. Bad source, envelope and oversized bodies have no card details. Malformed JSON is a separate 400.
+
+Use Notifications → Rules → Query by receipt ID, **not** rule history, or:
+
+```sh
+curl -i "$PMO/api/v1/notifications/receipts/$RECEIPT_ID" -H "Authorization: Bearer $RINTO_TOKEN"
+```
+
+Example 200 (Cache-Control: no-store) for the second card:
+
+```json
+{"receipt_id":"6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77","accepted_at":"2026-12-13T08:00:00Z","processing":{"state":"matched","reason":null,"next_attempt_at":null},"deliveries":[{"rule_id":"0d2f4e6a-8b1c-4d3e-9f0a-1b2c3c4d5e6f","delivery_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","target_id":"3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f","version_id":"4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a","channel":"feishu","state":"succeeded","attempts":1,"reason":null,"uncertain":false,"next_attempt_at":null}],"approval_sync":null,"accepted_event":{"source":"multica","event_id":"example-link-001","type":"agent.notification","payload":{"card":{"schema":"2.0","config":{"update_multi":true},"header":{"title":{"tag":"plain_text","content":"环境已交付"},"template":"green"},"body":{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"**示例任务**：实例 i-123 已就绪。"}},{"tag":"button","type":"primary","text":{"tag":"plain_text","content":"打开 Issue"},"behaviors":[{"type":"open_url","default_url":"https://multica.example/issues/01a26e69-e08a-7c2b-bdf3-255c96e14884"}]},{"tag":"button","type":"default","text":{"tag":"plain_text","content":"打开 Sandbox"},"behaviors":[{"type":"open_url","default_url":"https://sandbox.example/i/123","pc_url":"https://sandbox.example/i/123","android_url":"","ios_url":""}]}]}}}}}
+```
+
+An installation token grants access to all receipts (missing/wrong: 401; invalid/unknown UUID: 404). Only `external/multica` + `agent.notification` exposes a non-null `accepted_event`, reconstructed with declared source `multica`, not original bytes or key order. Do not include secrets. The envelope is available before routing, on `processing.state=no_match` with no deliveries, during retries and after failure. An empty list alone does not mean no match. Matched is not sent or read. Inspect individual deliveries: an explicit first rejection or persistent 429 ends failed; sustained uncertain 5xx/transport failures end unconfirmed. Attempts are counts; only rule history includes `attempt_log`.
 
 ## Configure, then observe
 

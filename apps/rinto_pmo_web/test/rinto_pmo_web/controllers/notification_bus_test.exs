@@ -66,6 +66,256 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert %{"processing" => %{"state" => "no_match"}, "deliveries" => []} = status(receipt)
   end
 
+  describe "agent.notification" do
+    test "stores the envelope before routing and retains it without a matching rule", %{
+      ingress: url
+    } do
+      cleanup = agent_event("cleanup")
+      body_only = update_in(cleanup, ["payload", "card"], &Map.delete(&1, "header"))
+      title_only = update_in(cleanup, ["payload", "card"], &Map.delete(&1, "body"))
+
+      for event <- [
+            cleanup,
+            agent_event("link"),
+            %{body_only | "event_id" => "body-only"},
+            %{title_only | "event_id" => "title-only"}
+          ] do
+        response = Req.post!(url, json: event)
+        id = accepted_receipt(response)
+        path = @base <> "/receipts/" <> id
+        assert Req.Response.get_header(response, "location") == [path]
+        receipt = Repo.get!(Receipt, id)
+        assert receipt.source == "external/multica"
+        assert receipt.payload == event["payload"]
+        assert %{"processing" => %{"state" => "pending"}, "accepted_event" => ^event} = status(id)
+
+        assert %{success: 1} = drain()
+        conn = build_conn() |> authenticate() |> get(path)
+        assert get_resp_header(conn, "cache-control") == ["no-store"]
+
+        assert %{
+                 "processing" => %{"state" => "no_match"},
+                 "deliveries" => [],
+                 "accepted_event" => ^event
+               } = json_response(conn, 200)
+      end
+    end
+
+    test "protects raw JSON even when a receipt exists", %{ingress: url} do
+      event = agent_event("cleanup")
+      id = submit(url, event)
+      path = @base <> "/receipts/" <> id
+
+      for conn <- [build_conn(), put_req_header(build_conn(), "authorization", "Bearer wrong")] do
+        response = get(conn, path)
+        assert get_resp_header(response, "cache-control") == ["no-store"]
+        assert %{"error" => "unauthorized"} = json_response(response, 401)
+        refute response.resp_body =~ event["event_id"]
+      end
+
+      for missing <- ["not-a-uuid", Ecto.UUID.generate()] do
+        conn = build_conn() |> authenticate() |> get(@base <> "/receipts/" <> missing)
+        assert get_resp_header(conn, "cache-control") == ["no-store"]
+        assert %{"error" => %{"code" => "not_found"}} = json_response(conn, 404)
+      end
+
+      assert %{"accepted_event" => nil} = status(submit(url, event("chat")))
+      Repo.update_all(from(r in Receipt, where: r.id == ^id), set: [failed: true])
+      assert %{"processing" => %{"state" => "failed"}, "accepted_event" => ^event} = status(id)
+      Repo.update_all(from(r in Receipt, where: r.id == ^id), set: [source: "external/other"])
+      assert %{"accepted_event" => nil} = status(id)
+    end
+
+    test "rejects invalid declarations before reserving a key", %{ingress: url} do
+      event = agent_event("cleanup")
+      callback = %{"tag" => "button", "behaviors" => [%{"type" => "callback"}]}
+
+      nested = %{
+        "tag" => "column_set",
+        "columns" => [%{"tag" => "column", "elements" => [callback]}]
+      }
+
+      for {payload, reason} <- [
+            {%{}, "missing"},
+            {%{"card" => nil}, "not_object"},
+            {Map.put(event["payload"], "target_id", "bot"), "unexpected_field"},
+            {%{"card" => %{"schema" => "2.0"}}, "empty_card"},
+            {%{"card" => %{"schema" => "2.0", "body" => %{"elements" => [nested]}}},
+             "callback_not_supported"},
+            {put_in(event["payload"], ["card", "header", "title", "content"], "a\0b"),
+             "invalid_json"}
+          ] do
+        assert %{
+                 status: 422,
+                 body: %{
+                   "error" => %{"code" => "invalid_fields", "details" => %{"card" => ^reason}}
+                 }
+               } =
+                 Req.post!(url, json: %{event | "payload" => payload})
+      end
+
+      for {bad, code} <- [
+            {Map.put(event, "bot", "B"), "invalid_fields"},
+            {Map.delete(event, "source"), "invalid_fields"},
+            {%{event | "source" => "external/multica"}, "invalid_fields"},
+            {%{event | "type" => "bogus"}, "unknown_event"},
+            {%{event | "event_id" => " "}, "invalid_fields"},
+            {%{event | "event_id" => String.duplicate("a", 513)}, "invalid_event_id"},
+            {%{event | "event_id" => "a\0b"}, "invalid_event_id"},
+            {put_in(event("issue"), ["payload", "card"], event["payload"]["card"]),
+             "invalid_fields"}
+          ] do
+        assert %{status: 422, body: %{"error" => %{"code" => ^code} = error}} =
+                 Req.post!(url, json: bad)
+
+        refute Map.has_key?(error, "details")
+      end
+
+      refute Repo.exists?(Receipt)
+      refute Repo.exists?(Oban.Job)
+    end
+
+    test "the 16 KiB budget applies to each complete HTTP body", %{ingress: url} do
+      for original <- [agent_event("cleanup"), event("issue")] do
+        event = Map.put(original, "event_id", Ecto.UUID.generate())
+        json = Jason.encode!(event)
+        full = json <> String.duplicate(" ", 16_384 - byte_size(json))
+        headers = [{"content-type", "application/json"}]
+
+        assert %{status: 422, body: %{"error" => error}} =
+                 Req.post!(url, headers: headers, body: full <> " ")
+
+        assert error["code"] == "invalid_fields"
+        refute Map.has_key?(error, "details")
+        assert %{status: 202} = Req.post!(url, headers: headers, body: full)
+      end
+    end
+
+    test "type-level rule fans out unmodified cards and preserves history on replay", %{
+      ingress: url
+    } do
+      configure_bots()
+      hook = register(%{channel: "webhook", name: "Relay", destination_url: receiver()})
+      target = register(%{channel: "feishu", bot_id: bot("A").id})
+      stub_feishu()
+      events = build_conn() |> authenticate() |> get(@base <> "/events") |> json_response(200)
+      assert %{"type" => "agent.notification", "source" => "external/multica"} in events["events"]
+
+      inputs = [%{"source_id" => nil, "type" => "agent.notification"}]
+
+      assert %{"id" => rule, "inputs" => ^inputs, "events" => ["agent.notification"]} =
+               scoped_rule(inputs, [target, hook])
+
+      assert %{
+               "rules" => [
+                 %{"id" => ^rule, "inputs" => ^inputs, "enabled" => true, "target_ids" => ids}
+               ]
+             } =
+               build_conn() |> authenticate() |> get(@base <> "/rules") |> json_response(200)
+
+      assert Enum.sort(ids) == Enum.sort([target, hook])
+
+      for event <- [agent_event("cleanup"), agent_event("link")] do
+        card = event["payload"]["card"]
+        envelope = %{event | "source" => "external/multica"}
+        id = submit(url, event)
+        refute_received {:card, _, _, _}
+        assert %{success: 3} = drain()
+        assert_receive {:card, "A", uuid, ^card}
+        assert_receive {:hook, ^envelope, _}
+        refute_received {:patch_card, _, _}
+
+        assert %{
+                 "accepted_event" => ^event,
+                 "processing" => %{"state" => "matched"},
+                 "deliveries" => rows
+               } =
+                 status(id)
+
+        assert length(rows) == 2
+
+        assert Enum.all?(
+                 rows,
+                 &(&1["state"] == "succeeded" and not Map.has_key?(&1, "attempt_log"))
+               )
+
+        assert Enum.any?(rows, &(&1["delivery_id"] == uuid and &1["target_id"] == target))
+
+        [latest | _] = history(rule)
+        assert latest["receipt_id"] == id
+        refute Map.has_key?(latest, "accepted_event")
+        assert Enum.all?(latest["deliveries"], &(length(&1["attempt_log"]) == 1))
+
+        # Change object order on the wire without changing array order.
+        reordered = card |> Enum.sort(:desc) |> Jason.OrderedObject.new()
+        replay = Req.post!(url, json: put_in(event, ["payload", "card"], reordered))
+        assert %{status: 200, body: %{"receipt_id" => ^id, "duplicate" => true}} = replay
+        assert Req.Response.get_header(replay, "location") == [@base <> "/receipts/" <> id]
+        assert %{success: 0} = drain()
+        assert status(id)["deliveries"] == rows
+        refute_received {:card, _, _, _}
+        refute_received {:hook, _, _}
+      end
+    end
+
+    test "content and type participate in the digest but not the event key", %{ingress: url} do
+      agent = agent_event("link")
+      conversation = Map.put(event("chat"), "event_id", agent["event_id"])
+      elements = ["payload", "card", "body", "elements"]
+      link = elements ++ [Access.at(1), "behaviors", Access.at(0), "default_url"]
+      id = submit(url, agent)
+
+      for conflict <- [
+            conversation,
+            put_in(agent, link, "https://other.example"),
+            update_in(agent, elements, &Enum.reverse/1)
+          ] do
+        assert %{status: 409, body: %{"error" => %{"code" => "idempotency_conflict"}}} =
+                 Req.post!(url, json: conflict)
+      end
+
+      assert status(id)["accepted_event"] == agent
+      submit(url, %{conversation | "event_id" => "conversation-first"})
+      assert %{status: 409} = Req.post!(url, json: %{agent | "event_id" => "conversation-first"})
+    end
+
+    for {failure, terminal, attempts} <- [
+          {400, "failed", 1},
+          {429, "failed", 5},
+          {503, "unconfirmed", 5},
+          {:timeout, "unconfirmed", 5},
+          {:once, "succeeded", 2}
+        ] do
+      @tag failure: failure, terminal: terminal, attempts: attempts
+      test "keeps the card readable across Feishu #{failure}", context do
+        configure_bots()
+        target = register(%{channel: "feishu", bot_id: bot("B").id})
+        stub_feishu(if(context.failure == :once, do: 429, else: {:always, context.failure}))
+        rule([target], ["agent.notification"])
+        event = agent_event("link")
+        id = submit(context.ingress, event)
+        assert %{success: 1} = Oban.drain_queue(queue: :default)
+        assert %{"deliveries" => [%{"delivery_id" => uuid}]} = status(id)
+
+        for n <- 1..context.attempts do
+          Oban.drain_queue(queue: :default, with_scheduled: true)
+          assert_receive {:card, "B", ^uuid, card}
+          assert card == event["payload"]["card"]
+          assert %{"accepted_event" => ^event, "deliveries" => [row]} = status(id)
+          assert row["attempts"] == n
+          assert row["state"] == if(n == context.attempts, do: context.terminal, else: "retrying")
+          assert row["uncertain"] == (context.terminal == "unconfirmed")
+        end
+
+        refute_received {:patch_card, _, _}
+      end
+    end
+  end
+
+  defp agent_event(name) do
+    Path.expand("../../fixtures/agent_#{name}.json", __DIR__) |> File.read!() |> Jason.decode!()
+  end
+
   test "only management can create distinct inbound addresses; unknown IDs never admit", %{
     ingress: url
   } do
@@ -1537,7 +1787,10 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
         "/open-apis/im/v1/messages" ->
           {:ok, body, conn} = Plug.Conn.read_body(conn)
-          %{"uuid" => uuid, "receive_id" => bot, "content" => card} = Jason.decode!(body)
+
+          %{"uuid" => uuid, "receive_id" => bot, "content" => card, "msg_type" => "interactive"} =
+            Jason.decode!(body)
+
           send(parent, {:card, bot, uuid, Jason.decode!(card)})
 
           message_result(conn, bot, counter, failure)
@@ -1552,6 +1805,15 @@ defmodule RintoPMOWeb.NotificationBusTest do
           Req.Test.json(conn, %{code: 0, data: %{}})
       end
     end)
+  end
+
+  defp message_result(conn, _bot, _counter, {:always, :timeout}),
+    do: Req.Test.transport_error(conn, :timeout)
+
+  defp message_result(conn, _bot, _counter, {:always, status}) do
+    conn
+    |> put_status(status)
+    |> Req.Test.json(if(status == 400, do: %{code: 230_025}, else: %{}))
   end
 
   defp message_result(conn, bot, counter, failure) do

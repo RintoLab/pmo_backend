@@ -18,9 +18,8 @@ defmodule RintoPMO.EventBusConcurrencyTest do
 
   test "separate database transactions racing on one key enqueue exactly once" do
     key = Ecto.UUID.generate()
-    query = from r in Receipt, where: r.source == "external/test-adapter" and r.event_id == ^key
 
-    envelope = %{
+    assert_one_receipt(%{
       "source" => "test-adapter",
       "type" => "conversation.stage_completed",
       "event_id" => key,
@@ -28,7 +27,24 @@ defmodule RintoPMO.EventBusConcurrencyTest do
         "agent_id" => "agent-1",
         "context" => %{"type" => "issue", "id" => "issue-1"}
       }
-    }
+    })
+  end
+
+  test "concurrent agent notification replays enqueue once" do
+    assert_one_receipt(%{
+      "source" => "multica",
+      "type" => "agent.notification",
+      "event_id" => Ecto.UUID.generate(),
+      "payload" => %{
+        "card" => %{"schema" => "2.0", "body" => %{"elements" => [%{"tag" => "hr"}]}}
+      }
+    })
+  end
+
+  defp assert_one_receipt(envelope) do
+    source = "external/" <> envelope["source"]
+    key = envelope["event_id"]
+    query = from r in Receipt, where: r.source == ^source and r.event_id == ^key
 
     on_exit(fn ->
       Sandbox.unboxed_run(Repo, fn ->

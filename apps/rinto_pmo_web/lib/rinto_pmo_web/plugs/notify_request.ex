@@ -10,6 +10,7 @@ defmodule RintoPMOWeb.Plugs.NotifyRequest do
       parsers: [:json],
       pass: ["*/*"],
       length: 16_384,
+      body_reader: {__MODULE__, :read_notification, []},
       json_decoder: Phoenix.json_library()
     )
   end
@@ -20,12 +21,23 @@ defmodule RintoPMOWeb.Plugs.NotifyRequest do
   rescue
     _error in Plug.Parsers.ParseError ->
       reply(conn, 400, :invalid_json, "The JSON request is malformed.")
-
-    _error in Plug.Parsers.RequestTooLargeError ->
-      reply(conn, 422, :invalid_fields, "The notification payload is too large.")
   end
 
   def call(conn, _options), do: conn
+
+  # Plug.Parsers raises on :more and discards the updated connection. Reply
+  # here so Bandit drains only unread bytes before the next keep-alive request.
+  @doc false
+  def read_notification(conn, opts) do
+    case read_body(conn, opts) do
+      {:more, _, conn} ->
+        halted = reply(conn, 422, :invalid_fields, "The notification payload is too large.")
+        {:ok, "", halted}
+
+      result ->
+        result
+    end
+  end
 
   defp reply(conn, status, code, message) do
     conn

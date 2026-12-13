@@ -11,22 +11,27 @@ defmodule RintoPMOWeb.Router do
   end
 
   scope "/", RintoPMOWeb do
-    post "/webhook", WebhookController, :create
+    post "/webhook", WebhookController, :create, log: false
     post "/webhooks/:id", WebhookController, :inbound
     get "/notify/:id", NotifyController, :show
   end
 
-  pipeline :reference_no_store do
-    plug :put_reference_cache_control
+  pipeline :no_store do
+    plug :put_cache_control
   end
 
   scope "/api/v1/references", RintoPMOWeb.V1 do
     # Include the header on refusals from :api as well as on successful targets.
-    pipe_through [:reference_no_store, :api]
+    pipe_through [:no_store, :api]
     get "/target/:type/:id", ReferenceController, :target
   end
 
-  defp put_reference_cache_control(conn, _opts),
+  scope "/api/v1/notifications", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+    get "/receipts/:id", NotificationController, :receipt
+  end
+
+  defp put_cache_control(conn, _opts),
     do: Plug.Conn.put_resp_header(conn, "cache-control", "no-store")
 
   pipeline :mcp_token_management do
@@ -98,7 +103,6 @@ defmodule RintoPMOWeb.Router do
     delete "/notifications/rules/:id", NotificationController, :delete_rule
     get "/notifications/rules/:id/history", NotificationController, :history
     post "/notifications/rules/:id/deliveries/:delivery_id/retry", NotificationController, :retry
-    get "/notifications/receipts/:id", NotificationController, :receipt
 
     get "/labels", LabelController, :label_list
     get "/properties", PropertyController, :index

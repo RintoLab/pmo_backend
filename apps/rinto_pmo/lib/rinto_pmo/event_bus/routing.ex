@@ -20,7 +20,8 @@ defmodule RintoPMO.EventBus.Routing do
              %{
                "document.created" => "pmo",
                "document.published" => "pmo",
-               "conversation.stage_completed" => "external/multica"
+               "conversation.stage_completed" => "external/multica",
+               "agent.notification" => "external/multica"
              },
              Map.new(
                Enum.map(Gitea.event_types(), &{&1, "external/gitea"}) ++
