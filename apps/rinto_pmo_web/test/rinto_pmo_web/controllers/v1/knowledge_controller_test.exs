@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
-  alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Skills}
+  alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Labels, Skills}
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -305,9 +305,26 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"records" => [^archived]} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
 
-    assert [%{"id" => ^label}, %{"id" => ^unused}] = mcp_result("label-list", %{})
+    assert mcp_result("label-list", %{}) ==
+             %{"topic" => %{"archived fact only" => label, "unbound" => unused}}
 
-    assert %{"records" => [^archived]} =
+    rows = Labels.list("topic", nil)
+
+    assert [
+             %{
+               id: ^label,
+               name: "topic",
+               value: "archived fact only",
+               property_id: key,
+               position: 0
+             },
+             %{id: ^unused, name: "topic", value: "unbound", property_id: key, position: 1}
+           ] = rows
+
+    expected = stringify(rows)
+    assert get(shared(), "/api/v1/labels?k=topic") |> json_response(200) == expected
+
+    assert %{"records" => [^archived], "labels" => ^expected} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
   end
 

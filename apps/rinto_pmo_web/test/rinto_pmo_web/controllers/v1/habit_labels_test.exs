@@ -90,7 +90,9 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
              get(shared(), "/api/v1/labels?k=topic") |> json_response(200)
 
     assert first == keep.id
-    assert {:ok, [%{id: ^id}]} = call(All, "label-list", %{"k" => "topic", "v" => "beta"})
+
+    assert call(All, "label-list", %{"k" => "topic", "v" => "beta"}) ==
+             {:ok, %{"topic" => %{"beta" => id}}}
 
     assert %{"error" => "validation_error"} =
              get(shared(), "/api/v1/labels?v=beta") |> json_response(422)
