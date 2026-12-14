@@ -8,7 +8,7 @@
 
 ## RINTO-268 单调属性目录
 
-`property-list` 读目录定义（含空 key、版本、有序选项）；`property-list` 的 name、`label-list` 的 k/v 与写入同样先验原文 ≤4096B、UTF-8、无 NUL，去首尾空白后按 PostgreSQL lower 转换，再验名 1–128B、值 1–256B，精确匹配小写值。`label-list` 要求有 v 必有 k，仅见构建出的标签（含 property_id、position）。`property-write` 只接受 create/update，保守标注 destructiveHint=true 因为改名和调序覆盖所有引用的展示；不能删、不能绑定。update 必带 property_id 和 expected_lock_version；省略 options 仅改名，传 options 时旧 ID 各一次，新项不传 ID。create 或同时传 name/options 返 property；部分更新只返 property_id、value_type、lock_version 及本次提交字段。重名拒绝仅 code；过期仅 code、property_id、current_lock_version，不回传 current。绑定写仅回 id/name/value，解绑只回 unbound，错误不附目录数据。
+`property-list` 读目录定义（含空 key、版本、有序选项）；`property-list` 的 name、`label-list` 的 k/v 与写入同样先验原文 ≤4096B、UTF-8、无 NUL，去首尾空白后按 PostgreSQL lower 转换，再验名 1–128B、值 1–256B，精确匹配小写值。`label-list` 要求有 v 必有 k，返回 `{属性名: {选项值: Label UUID}}`，含未绑定选项，不含空属性；单项仍保留两层，无匹配返回 `{}`。UUID 即绑定和 `label_ids` 筛选使用的选项 ID，管理字段与顺序见 `property-list`。`property-write` 只接受 create/update，保守标注 destructiveHint=true 因为改名和调序覆盖所有引用的展示；不能删、不能绑定。update 必带 property_id 和 expected_lock_version；省略 options 仅改名，传 options 时旧 ID 各一次，新项不传 ID。create 或同时传 name/options 返 property；部分更新只返 property_id、value_type、lock_version 及本次提交字段。重名拒绝仅 code；过期仅 code、property_id、current_lock_version，不回传 current。绑定写仅回 id/name/value，解绑只回 unbound，错误不附目录数据。
 
 ## RINTO-204 按地址读取 Resources（v1.2）
 

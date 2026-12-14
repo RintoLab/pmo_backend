@@ -6,7 +6,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
 
   @tools [
     label_list:
-      {"List labels by k or k and v. Exact after trimming and PostgreSQL lower (k: 1..128, v: 1..256 UTF-8 bytes).",
+      {"Return {property name: {option value: label UUID}} for all options, including unbound ones, or {} if none match. " <>
+         "Optionally filter by k or k and v. Exact after trimming and PostgreSQL lower (k: 1..128, v: 1..256 UTF-8 bytes).",
        true}
   ]
 
@@ -25,12 +26,22 @@ defmodule RintoPMOWeb.MCP.KnowledgeTools do
     Tool.register(server, tools)
   end
 
-  defp call(operation, args, ctx) do
+  defp call(:label_list, args, ctx) do
     audit = %{
       actor_id: Caller.actor(ctx).id,
       channel: "mcp"
     }
 
-    Reply.run(fn -> KnowledgeAPI.call(operation, args, audit, :mcp) end)
+    Reply.run(fn ->
+      with {:ok, labels} <- KnowledgeAPI.call(:label_list, args, audit, :mcp) do
+        {:ok, label_index(labels)}
+      end
+    end)
+  end
+
+  defp label_index(labels) do
+    Enum.reduce(labels, %{}, fn %{name: name, value: value, id: id}, index ->
+      Map.update(index, name, %{value => id}, &Map.put(&1, value, id))
+    end)
   end
 end

@@ -286,8 +286,35 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
     assert {:ok, %{markdown: "", count: 0}} = FactIndex.temporary_skill(label, nil)
 
-    assert {:ok, [%{id: ^label}]} = call(All, "label-list", %{})
+    assert call(All, "label-list", %{}) == {:ok, %{"topic" => %{"release" => label}}}
     assert Enum.count(receipts(id), &(&1.payload["change"] == "label_bound")) == 1
+  end
+
+  test "label-list IDs can bind and filter confirmed facts" do
+    [bound, _other] =
+      for request <- ["bound", "other"] do
+        {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
+          register(All, request, request, "evidence")
+
+        assert {:ok, %{status: "confirmed"}} =
+                 call(All, "fact-confirm", %{
+                   "id" => id,
+                   "revision_id" => revision,
+                   "expected_current_revision_id" => nil
+                 })
+
+        id
+      end
+
+    {:ok, option} = RintoPMO.PropertyFixture.label("topic", "release")
+    assert {:ok, catalogue} = call(All, "label-list", %{})
+    label = catalogue["topic"]["release"]
+    assert label == option.id
+
+    assert {:ok, %{id: ^label}} =
+             call(All, "fact-bind_label", %{"id" => bound, "label_id" => label})
+
+    assert {:ok, [%{fact_id: ^bound}]} = call(All, "fact-list", %{"label_ids" => [label]})
   end
 
   test "a human MCP token with a creation grant is still not an agent", %{human_actor: human} do

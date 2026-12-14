@@ -886,6 +886,45 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert tool_error(list.(%{property_id: key, name: "  "})) =~ "422 (validation_error)"
   end
 
+  test "label-list returns the same dictionary in text and structured content", %{base: base} do
+    {_, token} = seed_grant(insert(:multica_agent), ["tool:label-list"])
+    {:ok, project} = RintoPMO.PropertyFixture.label("project", "pmo")
+    {:ok, scope} = RintoPMO.PropertyFixture.label("scope", "pmo")
+    {:ok, general} = RintoPMO.PropertyFixture.label("scope", "general")
+
+    single = %{"project" => %{"pmo" => project.id}}
+    all = Map.put(single, "scope", %{"pmo" => scope.id, "general" => general.id})
+
+    for opts <- [[version: @modern], legacy_session(base, token)],
+        {args, expected} <- [
+          {%{}, all},
+          {%{k: " Project ", v: "PMO"}, single},
+          {%{k: "missing"}, %{}}
+        ] do
+      params = %{"name" => "label-list", "arguments" => args}
+      assert %{status: 200, body: body} = mcp(base, token, "tools/call", params, opts)
+      assert %{"result" => result} = rpc_body(body)
+      refute result["isError"]
+      assert [%{"type" => "text", "text" => text}] = result["content"]
+      assert JSON.decode!(text) == expected
+      assert result["structuredContent"] == expected
+    end
+  end
+
+  test "label-list rejects unknown parameters and unauthenticated requests", %{base: base} do
+    {id, token} = seed_grant(insert(:multica_agent), ["tool:label-list"])
+
+    for args <- [%{view: "full"}, %{compact: true}, %{version: 1}] do
+      assert {200, -32_602} = rejection(call(base, token, "label-list", args))
+    end
+
+    assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
+
+    for invalid <- [nil, "invalid", token] do
+      assert %{status: 401} = call(base, invalid, "label-list")
+    end
+  end
+
   test "REST and MCP round-trip normalized values using the actual database locale", %{base: base} do
     {_, token} =
       seed_grant(
@@ -919,11 +958,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         assert %{"properties" => [^current]} =
                  value(call(base, token, "property-list", %{name: name}))
 
-        assert [%{"id" => ^id, "value" => ^val, "name" => ^key} = row] =
-                 value(call(base, token, "label-list", %{k: name, v: option}))
+        assert value(call(base, token, "label-list", %{k: name, v: option})) ==
+                 %{key => %{val => id}}
 
         assert %{body: %{"data" => [^current]}} =
                  web(base, :get, "/api/v1/properties?" <> URI.encode_query(%{name: name}))
+
+        row = Map.put(hd(current["options"]), "name", key)
 
         assert %{body: [^row]} =
                  web(base, :get, "/api/v1/labels?" <> URI.encode_query(%{k: name, v: option}))
@@ -946,7 +987,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       )
 
     assert %{"properties" => []} = value(call(base, token, "property-list", %{name: nil}))
-    assert [] = value(call(base, token, "label-list", %{k: nil, v: nil}))
+    assert value(call(base, token, "label-list", %{k: nil, v: nil})) == %{}
     invalid_filter(base, token, "label-list", %{v: "web"})
 
     for text <- ["", "   ", "\u00A0", "\u3000", String.pad_leading("x", 4097), "x\0"] do
@@ -4394,7 +4435,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     create_args = %{action: "create", name: "topic", options: [%{value: "scope update"}]}
     unavailable = rejection(call(base, token, "unregistered_tool"))
-    assert [] = value(call(base, token, "label-list"))
+    assert value(call(base, token, "label-list")) == %{}
     assert rejection(call(base, token, "property-write", create_args)) == unavailable
 
     keys = ["tool:property-list", "tool:property-write"]
@@ -4415,8 +4456,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert rejection(call(base, token, "label-list")) == unavailable
 
-    assert [%{"id" => ^label_id}] =
-             value(call(base, other_token, "label-list", %{k: "topic", v: "scope update"}))
+    assert value(call(base, other_token, "label-list", %{k: "topic", v: "scope update"})) ==
+             %{"topic" => %{"scope update" => label_id}}
 
     assert rejection(call(base, other_token, "property-write", create_args)) == unavailable
 

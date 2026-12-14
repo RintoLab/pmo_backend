@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
   import RintoPMOWeb.MCPHelpers
+  alias RintoPMO.PropertyFixture
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @read ~w(habit-list habit-show habit-list_candidates skill-list skill-show skill-export fact-list fact-show fact-list_candidates label-list property-list)
@@ -22,6 +23,30 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     refute Map.has_key?(tools, "confirmation_session")
   end
 
+  test "label-list indexes only existing options, preserving both keys after filtering" do
+    assert call(All, "label-list", %{}) == {:ok, %{}}
+
+    assert {:ok, %{property: %{options: []}}} =
+             call(All, "property-write", %{"action" => "create", "name" => "empty"})
+
+    {:ok, project} = PropertyFixture.label("project", "pmo")
+    {:ok, scope} = PropertyFixture.label("scope", "pmo")
+    {:ok, general} = PropertyFixture.label("scope", "general")
+
+    options = %{"pmo" => scope.id, "general" => general.id}
+    catalogue = %{"project" => %{"pmo" => project.id}, "scope" => options}
+
+    assert call(All, "label-list", %{}) == {:ok, catalogue}
+    assert call(All, "label-list", %{"k" => nil, "v" => nil}) == {:ok, catalogue}
+    assert call(All, "label-list", %{"k" => " Scope "}) == {:ok, %{"scope" => options}}
+
+    assert call(All, "label-list", %{"k" => "project", "v" => " PMO "}) ==
+             {:ok, %{"project" => %{"pmo" => project.id}}}
+
+    assert call(All, "label-list", %{"k" => "empty"}) == {:ok, %{}}
+    assert call(All, "label-list", %{"k" => "project", "v" => "general"}) == {:ok, %{}}
+  end
+
   # RINTO-222 review: keeps the label invariants the retired `*_label_*` tools used to cover.
   test "property-write trims and creates options; bind_label binds an existing label by id" do
     server = All
@@ -36,16 +61,17 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
                "expected_current_revision_id" => nil
              })
 
-    assert {:ok, %{property: %{options: [%{id: id}]}}} =
+    assert {:ok, %{property: %{options: [%{id: option_id}]}}} =
              call(server, "property-write", %{
                "action" => "create",
                "name" => " topic ",
                "options" => [%{"value" => " release "}]
              })
 
-    assert {:ok, [%{id: ^id, position: 0}]} =
-             call(server, "label-list", %{"k" => "topic", "v" => "release"})
+    assert {:ok, catalogue} = call(server, "label-list", %{"k" => "topic", "v" => "release"})
+    assert catalogue == %{"topic" => %{"release" => option_id}}
 
+    id = catalogue["topic"]["release"]
     label = %{id: id, name: "topic", value: "release"}
 
     # Binding resolves the label by id without creating one, and is idempotent.
