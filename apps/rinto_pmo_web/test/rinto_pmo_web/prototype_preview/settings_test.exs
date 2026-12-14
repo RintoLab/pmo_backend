@@ -10,6 +10,48 @@ defmodule RintoPMOWeb.PrototypePreview.SettingsTest do
     port: 4101
   ]
 
+  test "binds to IPv4 loopback by default and for blank values" do
+    assert Settings.bind_ip!(Settings.build!(@config)) == {127, 0, 0, 1}
+
+    for value <- [nil, "", " \t\n"] do
+      settings = Settings.build!(Keyword.put(@config, :bind_ip, value))
+      assert Settings.bind_ip!(settings) == {127, 0, 0, 1}
+    end
+  end
+
+  test "accepts trimmed IPv4 and IPv6 literals" do
+    for {value, expected} <- [
+          {"0.0.0.0", {0, 0, 0, 0}},
+          {" 192.0.2.10 ", {192, 0, 2, 10}},
+          {"\t2001:db8::1 ", {0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}}
+        ] do
+      settings = Settings.build!(Keyword.put(@config, :bind_ip, value))
+      assert Settings.bind_ip!(settings) == expected
+    end
+  end
+
+  test "rejects invalid bind addresses without disclosing the configured value" do
+    for value <- [
+          "localhost",
+          "https://user:secret@preview.test",
+          "127.0.0.1:4101",
+          "[::1]",
+          "127.1",
+          "0177.0.0.1",
+          "256.0.0.1",
+          "fe80::1%eth0",
+          "fe80::1%1",
+          {127, 0, 0, 1},
+          false
+        ] do
+      assert_raise RuntimeError,
+                   "RINTO_PROTOTYPE_PREVIEW_BIND_IP must be a valid IP address",
+                   fn ->
+                     Settings.build!(Keyword.put(@config, :bind_ip, value))
+                   end
+    end
+  end
+
   test "accepts a distinct HTTPS site or the documented pair of local hosts" do
     assert %Settings{origin: "https://preview.test", frame_origin: "https://app.pmo.test"} =
              Settings.build!(@config)
@@ -41,6 +83,10 @@ defmodule RintoPMOWeb.PrototypePreview.SettingsTest do
 
     assert %Settings{dev_instance: "sample", host: "sample-preview.dev.kenton.wang"} =
              Settings.build!(dev)
+
+    assert_raise RuntimeError, ~r/RINTO_PROTOTYPE_PREVIEW_BIND_IP/, fn ->
+      Settings.build!(Keyword.put(dev, :bind_ip, "not-an-ip"))
+    end
 
     for invalid <- [
           [origin: "https://sample.dev.kenton.wang"],

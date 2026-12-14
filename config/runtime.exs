@@ -55,6 +55,7 @@ if config_env() != :test do
         origin: origin,
         frame_origin: System.get_env("RINTO_PROTOTYPE_FRAME_ORIGIN"),
         api_host: System.get_env("PHX_HOST", "localhost"),
+        bind_ip: System.get_env("RINTO_PROTOTYPE_PREVIEW_BIND_IP"),
         port: String.to_integer(System.get_env("RINTO_PROTOTYPE_PREVIEW_PORT", "4101")),
         dev_instance: dev_instance
 
