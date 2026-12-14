@@ -83,15 +83,34 @@ export RINTO_PROTOTYPE_PREVIEW_PORT=4101
 ```
 
 Open the frontend and call the API through `localhost`, **not** `127.0.0.1`.
-Run `mise run dev` on the backend after running the Ecto migrations. The preview
-listener binds only loopback IPv4. The single permitted frontend origin includes
-its port and must match the actual embedding page.
+Run `mise run dev` on the backend after running the Ecto migrations. The single
+permitted frontend origin includes its port and must match the actual embedding
+page.
+
+## Preview listener address
+
+With previews enabled, `RINTO_PROTOTYPE_PREVIEW_BIND_IP` selects the local
+address for the preview listener only. Unset, empty or whitespace-only values
+default to `127.0.0.1`. Use a plain IPv4 or IPv6 address (for example,
+`192.0.2.10` or `::1`), without a scheme, brackets, port or zone ID. Surrounding
+whitespace is ignored. An invalid value prevents startup. When previews are
+disabled, the setting is ignored. It does not change the public preview origin
+or the port.
+
+For Docker bridge networking with Nginx on a separate machine, set
+`RINTO_PROTOTYPE_PREVIEW_BIND_IP=0.0.0.0` inside the container and publish the
+preview port on the Docker host's private interface. **For any non-loopback
+binding, restrict access with a firewall or security group so only the trusted
+reverse proxy can reach the listener.** Check that Docker's port forwarding
+does not bypass this restriction. Do not expose the preview port publicly.
 
 For a temporary Docker + Traefik integration instance, see the
 [development overlay](dev/README.md#optional-workset-prototype-previews-through-traefik).
 That explicit development-only profile permits the paired HTTPS hosts under
-`*.dev.kenton.wang` and verifies the browser sends no PMO credentials. Outside
-this profile the listener still binds to loopback.
+`*.dev.kenton.wang` and verifies the browser sends no PMO credentials. With
+`RINTO_PROTOTYPE_DEV_INSTANCE` set in development, the listener still resolves
+`preview-<instance>` instead of using the configured IP. The IP setting must
+still be valid if supplied.
 
 For production deployment (not part of RINTO-112), the preview origin must be
 HTTPS on a dedicated cookie domain distinct from **both** the frontend and API.

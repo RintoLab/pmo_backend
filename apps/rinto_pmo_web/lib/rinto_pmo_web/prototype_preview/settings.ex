@@ -1,7 +1,10 @@
 defmodule RintoPMOWeb.PrototypePreview.Settings do
   @moduledoc false
 
-  defstruct [:origin, :host, :frame_origin, :port, :dev_instance]
+  @default_bind_ip {127, 0, 0, 1}
+  @invalid_bind_ip "RINTO_PROTOTYPE_PREVIEW_BIND_IP must be a valid IP address"
+
+  defstruct [:origin, :host, :frame_origin, :port, :dev_instance, bind_ip: @default_bind_ip]
 
   @dev_suffix "dev.kenton.wang"
   @dev_instance ~r/\A[a-z0-9](?:[a-z0-9-]{0,53}[a-z0-9])?\z/
@@ -39,12 +42,13 @@ defmodule RintoPMOWeb.PrototypePreview.Settings do
       origin: URI.to_string(preview),
       host: preview.host,
       frame_origin: URI.to_string(frame),
+      bind_ip: parse_bind_ip!(config[:bind_ip]),
       port: port,
       dev_instance: dev_instance
     }
   end
 
-  def bind_ip!(%__MODULE__{dev_instance: nil}), do: {127, 0, 0, 1}
+  def bind_ip!(%__MODULE__{dev_instance: nil, bind_ip: ip}), do: ip
 
   def bind_ip!(%__MODULE__{dev_instance: instance}) do
     case :inet.getaddr(String.to_charlist("preview-#{instance}"), :inet) do
@@ -55,6 +59,26 @@ defmodule RintoPMOWeb.PrototypePreview.Settings do
         raise "Cannot resolve the container's preview interface: #{inspect(reason)}"
     end
   end
+
+  defp parse_bind_ip!(nil), do: @default_bind_ip
+
+  defp parse_bind_ip!(value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        @default_bind_ip
+
+      address ->
+        # OTP accepts some IPv6 zone IDs but the address tuple cannot retain the scope.
+        with false <- String.contains?(address, "%"),
+             {:ok, ip} <- :inet.parse_strict_address(:binary.bin_to_list(address)) do
+          ip
+        else
+          _ -> raise @invalid_bind_ip
+        end
+    end
+  end
+
+  defp parse_bind_ip!(_), do: raise(@invalid_bind_ip)
 
   defp validate_sites!(preview, frame, api_host, nil) do
     unless separate_site?(preview.host, frame.host) and separate_site?(preview.host, api_host) do
