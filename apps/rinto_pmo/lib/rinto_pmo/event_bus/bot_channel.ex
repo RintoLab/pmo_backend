@@ -20,17 +20,16 @@ defmodule RintoPMO.EventBus.BotChannel do
   @impl true
   def send_event(target_id, delivery_id, %{source: "pmo", type: type} = event)
       when type in @knowledge_types do
-    with {:ok, bot} <- ready_binding(target_id),
-         {:ok, token} <- Tokens.get(bot.id),
-         {:ok, bot} <- ready_binding(target_id),
-         {:ok, card} <- KnowledgeCard.render(event, delivery_id) do
-      case Feishu.send_card(bot, delivery_id, card, token) do
-        {:token_invalid, _detail} -> refresh(bot, token)
-        {result, _detail} -> outcome(result)
-      end
-    else
-      error -> outcome(error)
-    end
+    send_card(target_id, delivery_id, fn -> KnowledgeCard.render(event, delivery_id) end)
+  end
+
+  def send_event(target_id, delivery_id, %{
+        source: "external/multica",
+        type: "agent.notification",
+        payload: %{"card" => card}
+      })
+      when is_map(card) do
+    send_card(target_id, delivery_id, fn -> {:ok, card} end)
   end
 
   def send_event(target_id, delivery_id, event) do
@@ -45,6 +44,20 @@ defmodule RintoPMO.EventBus.BotChannel do
       case Feishu.send_message(bot, %{id: delivery_id, payload: card}, token) do
         :token_invalid -> refresh(bot, token)
         result -> outcome(result)
+      end
+    else
+      error -> outcome(error)
+    end
+  end
+
+  defp send_card(target_id, delivery_id, render) do
+    with {:ok, bot} <- ready_binding(target_id),
+         {:ok, token} <- Tokens.get(bot.id),
+         {:ok, bot} <- ready_binding(target_id),
+         {:ok, card} <- render.() do
+      case Feishu.send_card(bot, delivery_id, card, token) do
+        {:token_invalid, _detail} -> refresh(bot, token)
+        {result, _detail} -> outcome(result)
       end
     else
       error -> outcome(error)

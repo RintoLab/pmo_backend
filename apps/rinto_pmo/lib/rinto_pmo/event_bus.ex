@@ -11,6 +11,7 @@ defmodule RintoPMO.EventBus do
   import Ecto.Query
 
   alias RintoPMO.EventBus.{
+    AgentNotification,
     Conversation,
     Gitea,
     GiteaContext,
@@ -105,16 +106,34 @@ defmodule RintoPMO.EventBus do
         %{"source" => source, "event_id" => id, "type" => type, "payload" => payload} = envelope
       )
       when map_size(envelope) == 4 do
-    cond do
-      not Conversation.identifier?(source) -> {:error, :invalid_fields}
-      type != "conversation.stage_completed" -> {:error, :unknown_event}
-      not Conversation.valid_payload?(payload) -> {:error, :invalid_fields}
-      not is_binary(id) or String.trim(id) == "" -> {:error, :invalid_fields}
-      true -> admit("external/" <> source, id, type, payload)
+    with true <- Conversation.identifier?(source),
+         :ok <- validate_declared(source, type, payload),
+         true <- is_binary(id) and String.trim(id) != "" do
+      admit("external/" <> source, id, type, payload)
+    else
+      false -> {:error, :invalid_fields}
+      {:error, _} = error -> error
     end
   end
 
   def submit_declared(_), do: {:error, :invalid_fields}
+
+  defp validate_declared(_, "conversation.stage_completed", payload) do
+    if Conversation.valid_payload?(payload), do: :ok, else: {:error, :invalid_fields}
+  end
+
+  defp validate_declared("multica", "agent.notification", payload) do
+    result =
+      if json?(payload), do: AgentNotification.validate(payload), else: {:error, :invalid_json}
+
+    case result do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:invalid_fields, %{card: reason}}}
+    end
+  end
+
+  defp validate_declared(_, "agent.notification", _), do: {:error, :invalid_fields}
+  defp validate_declared(_, _, _), do: {:error, :unknown_event}
 
   @doc "Uses the address for routing and the incoming event header to identify the provider."
   @spec submit_inbound(String.t(), [{String.t(), String.t()}], map()) :: admission() | :ignored

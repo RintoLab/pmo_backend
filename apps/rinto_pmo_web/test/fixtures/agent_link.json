@@ -1,0 +1,62 @@
+{
+  "source": "multica",
+  "event_id": "example-link-001",
+  "type": "agent.notification",
+  "payload": {
+    "card": {
+      "schema": "2.0",
+      "config": {
+        "update_multi": true
+      },
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "环境已交付"
+        },
+        "template": "green"
+      },
+      "body": {
+        "elements": [
+          {
+            "tag": "div",
+            "text": {
+              "tag": "lark_md",
+              "content": "**示例任务**：实例 i-123 已就绪。"
+            }
+          },
+          {
+            "tag": "button",
+            "type": "primary",
+            "text": {
+              "tag": "plain_text",
+              "content": "打开 Issue"
+            },
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://multica.example/issues/01a26e69-e08a-7c2b-bdf3-255c96e14884"
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "type": "default",
+            "text": {
+              "tag": "plain_text",
+              "content": "打开 Sandbox"
+            },
+            "behaviors": [
+              {
+                "type": "open_url",
+                "default_url": "https://sandbox.example/i/123",
+                "pc_url": "https://sandbox.example/i/123",
+                "android_url": "",
+                "ios_url": ""
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -34,7 +34,16 @@ defmodule RintoPMO.EventBus.Status do
           on: card_job.id == card.job_id,
           order_by: [d.id, card.target_id, card.delivery_id],
           select: {
-            struct(r, [:id, :accepted_at, :routing_error, :failed]),
+            struct(r, [
+              :id,
+              :accepted_at,
+              :routing_error,
+              :failed,
+              :source,
+              :type,
+              :event_id,
+              :payload
+            ]),
             struct(p, [:state, :scheduled_at]),
             struct(i, [:result]),
             decision,
@@ -61,12 +70,20 @@ defmodule RintoPMO.EventBus.Status do
          %{
            receipt_id: r.id,
            accepted_at: r.accepted_at,
+           accepted_event: accepted_event(r),
            processing: processing(r, instance, job, synced),
            deliveries: Enum.uniq_by(ordinary, & &1.delivery_id),
            approval_sync: approval_sync(decision, synced)
          }}
     end
   end
+
+  # Only this declared event exposes its payload, never the normalized routing source.
+  defp accepted_event(%Receipt{source: "external/multica", type: "agent.notification"} = r) do
+    %{source: "multica", event_id: r.event_id, type: r.type, payload: r.payload}
+  end
+
+  defp accepted_event(_), do: nil
 
   defp approval_sync(nil, _cards), do: nil
 

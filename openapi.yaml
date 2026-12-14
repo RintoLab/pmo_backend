@@ -177,19 +177,48 @@ paths:
       tags: [Notifications]
       operationId: submitBusinessEvent
       summary: Accept a declared external event; does not confirm delivery
+      description: >
+        Intranet only; the source declaration is not authentication. The complete JSON request
+        is limited to 16,384 bytes including whitespace and escapes. Idempotency is scoped to
+        normalized source and event_id, not type. The same type and canonical payload replay the
+        original receipt; changing type, card data or array order conflicts. No polling needed.
       servers: [{url: '/'}]
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/ConversationEvent'}
+            schema:
+              oneOf:
+                - {$ref: '#/components/schemas/ConversationEvent'}
+                - {$ref: '#/components/schemas/AgentNotificationEvent'}
       responses:
         '202': {$ref: '#/components/responses/NotificationAccepted'}
         '200': {$ref: '#/components/responses/NotificationAccepted'}
         '400': {$ref: '#/components/responses/NotifyError'}
         '409': {$ref: '#/components/responses/NotifyError'}
-        '422': {$ref: '#/components/responses/NotifyError'}
+        '422':
+          description: >
+            Unknown type (unknown_event), invalid event ID (invalid_event_id) or invalid_fields.
+            Only agent.notification card validation errors include error.details.card.
+            Invalid envelopes, invalid sources and requests over 16,384 raw bytes have no details.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/NotifyError'}
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          details:
+                            type: object
+                            required: [card]
+                            properties:
+                              card:
+                                type: string
+                                enum: [missing, unexpected_field, not_object, invalid_json, invalid_schema, invalid_header, invalid_body, empty_card, legacy_structure, callback_not_supported, button_without_url, url_scheme_unsupported]
         '503': {$ref: '#/components/responses/NotifyError'}
   /webhooks/{id}:
     post:
@@ -405,6 +434,8 @@ paths:
         either or both. `*.updated` covers metadata changes, and `*.created`
         is no longer a selectable Fact/Habit type. Revision-level and
         resource-level exploration types and Skill events remain unchanged.
+        The `external/multica` source supports `agent.notification` and
+        `conversation.stage_completed` as separate type-level selectors (source_id null).
         The `pmo` requirement types `requirement.created`, `requirement.updated`,
         `requirement.archived` and `requirement.status_changed` are webhook-only.
       responses:
@@ -672,16 +703,23 @@ paths:
     get:
       tags: [Notifications]
       operationId: getBusReceipt
-      summary: Read routing and per-target results
+      summary: Read receipt status and the accepted Multica agent notification, if applicable
+      description: >
+        Requires the installation token. Use the receipt UUID, not the sender's event_id.
+        Returns Cache-Control no-store. Original event data is available even before routing,
+        with no match or after failed delivery; other events expose status only.
       parameters:
         - {$ref: '#/components/parameters/NotifyID'}
       responses:
         '200':
           description: Read routing and per-target results
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/BusReport'}
-        '401': {$ref: '#/components/responses/NotifyError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotifyError'}
   /habits/{id}/confirm:
     post:
@@ -6487,6 +6525,33 @@ components:
           type: array
           minItems: 1
           items: {type: string, format: uuid}
+    AgentNotificationEvent:
+      type: object
+      additionalProperties: false
+      required: [source, event_id, type, payload]
+      properties:
+        source: {type: string, enum: [multica], description: 'Declared source; routes as external/multica.'}
+        event_id: {type: string, minLength: 1, description: 'Nonblank, no NUL, up to 512 UTF-8 bytes.'}
+        type: {type: string, enum: [agent.notification]}
+        payload:
+          type: object
+          additionalProperties: false
+          required: [card]
+          properties:
+            card:
+              type: object
+              description: >
+                Complete Feishu JSON 2.0 display card, sent without a template. The entire HTTP
+                request must fit in 16,384 bytes. No NUL in keys or strings. Include a header
+                title (plain_text or lark_md with string content) or nonempty body.elements.
+                If present, header must have a valid title and body must have an elements array.
+                No forms, callback components, interactive_container, legacy action wrappers,
+                form_action_type, named components or behaviors other than open_url at any depth.
+                Buttons require behaviors with default_url; no value, confirm, url or multi_url.
+                Only button behavior default_url and card_link.url are checked for a nonempty
+                HTTP(S) address, plus their pc_url, android_url and ios_url overrides (omitted
+                or empty means use the default). No Markdown or display data URL checks.
+                See EVENT_BUS.md for the component list. Acceptance is not Feishu validation.
     ConversationEvent:
       type: object
       additionalProperties: false
@@ -6554,7 +6619,7 @@ components:
     BusEventType:
       oneOf:
         - {$ref: '#/components/schemas/BusGiteaEventType'}
-        - {type: string, enum: [conversation.stage_completed, document.created, document.published, requirement.status_changed, requirement.created, requirement.updated, requirement.archived, fact.resource_exploration_requested, habit.resource_exploration_requested]}
+        - {type: string, enum: [conversation.stage_completed, agent.notification, document.created, document.published, requirement.status_changed, requirement.created, requirement.updated, requirement.archived, fact.resource_exploration_requested, habit.resource_exploration_requested]}
     BusInboundWebhook:
       type: object
       required: [id, name, path, url, supported_events]
@@ -6648,7 +6713,10 @@ components:
         reason: {type: string, nullable: true}
         uncertain: {type: boolean}
         next_attempt_at: {type: string, format: date-time, nullable: true}
-        attempt_log: {type: array, items: {$ref: '#/components/schemas/BusAttempt'}}
+        attempt_log:
+          description: Only populated in rule history; omitted from receipt reports.
+          type: array
+          items: {$ref: '#/components/schemas/BusAttempt'}
     BusApprovalSyncCard:
       type: object
       required: [target_id, version_id, delivery_id, message_id, state, attempts, uncertain, reason, next_attempt_at]
@@ -6674,10 +6742,17 @@ components:
         cards: {type: array, items: {$ref: '#/components/schemas/BusApprovalSyncCard'}}
     BusReport:
       type: object
-      required: [receipt_id, accepted_at, processing, deliveries, approval_sync]
+      required: [receipt_id, accepted_at, accepted_event, processing, deliveries, approval_sync]
       properties:
         receipt_id: {type: string, format: uuid}
         accepted_at: {type: string, format: date-time}
+        accepted_event:
+          description: >
+            The accepted envelope reconstructed from stored fields, not a byte-for-byte copy.
+            Only for external/multica + agent.notification; null for every other receipt.
+          oneOf:
+            - {$ref: '#/components/schemas/AgentNotificationEvent'}
+            - {type: object, nullable: true, enum: [null]}
         processing:
           type: object
           required: [state, reason, next_attempt_at]
