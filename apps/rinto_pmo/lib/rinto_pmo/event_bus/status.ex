@@ -1,19 +1,44 @@
 defmodule RintoPMO.EventBus.Status do
   @moduledoc "Read-only receipt and target evidence for trusted in-process callers."
   import Ecto.Query
-  alias RintoPMO.EventBus.{ApprovalCard, ApprovalDecision, Delivery, Instance, Receipt, Target}
+
+  alias RintoPMO.EventBus.{
+    ApprovalCard,
+    ApprovalDecision,
+    Delivery,
+    Identity,
+    InboundWebhook,
+    Instance,
+    Receipt,
+    Target
+  }
+
   alias RintoPMO.Repo
 
-  def lookup({source, event_id}),
-    do: fetch(from r in Receipt, where: r.source == ^source and r.event_id == ^event_id)
+  def lookup({nil, source, event_id}),
+    do: fetch(from r in by_event(source, event_id), where: is_nil(r.inbound_webhook_id))
+
+  def lookup({id, source, event_id}),
+    do: fetch(from r in by_event(source, event_id), where: r.inbound_webhook_id == ^id)
+
+  def lookup({source, event_id}) do
+    # Bound candidate receipts, never the rows joined to their deliveries.
+    ids = from r in by_event(source, event_id), limit: 2, select: r.id
+    fetch(from r in Receipt, where: r.id in subquery(ids))
+  end
 
   def lookup(id), do: fetch(from r in Receipt, where: r.id == ^id)
+
+  defp by_event(source, event_id),
+    do: from(r in Receipt, where: r.source == ^source and r.event_id == ^event_id)
 
   # Read the entire report from a single snapshot, even while workers commit.
   defp fetch(receipts) do
     rows =
       Repo.all(
         from r in receipts,
+          left_join: w in InboundWebhook,
+          on: w.id == r.inbound_webhook_id,
           left_join: p in Oban.Job,
           on: p.id == r.job_id,
           left_join: i in Instance,
@@ -36,6 +61,7 @@ defmodule RintoPMO.EventBus.Status do
           select: {
             struct(r, [
               :id,
+              :inbound_webhook_id,
               :accepted_at,
               :routing_error,
               :failed,
@@ -44,7 +70,7 @@ defmodule RintoPMO.EventBus.Status do
               :event_id,
               :payload
             ]),
-            struct(p, [:state, :scheduled_at]),
+            {w.name, struct(p, [:state, :scheduled_at])},
             struct(i, [:result]),
             decision,
             {d, struct(j, [:state, :scheduled_at]), t.logical_id},
@@ -52,11 +78,14 @@ defmodule RintoPMO.EventBus.Status do
           }
       )
 
-    case rows do
+    case Enum.uniq_by(rows, fn {r, _, _, _, _, _} -> r.id end) do
       [] ->
         {:error, :not_found}
 
-      [{r, job, instance, decision, _, _} | _] ->
+      [_, _ | _] ->
+        {:error, :ambiguous}
+
+      [{r, {name, job}, instance, decision, _, _}] ->
         # The two collections are independent even when both have multiple rows.
         ordinary =
           for {_, _, _, _, {%Delivery{} = d, j, logical}, _} <- rows,
@@ -69,6 +98,12 @@ defmodule RintoPMO.EventBus.Status do
         {:ok,
          %{
            receipt_id: r.id,
+           inbound_webhook_id: r.inbound_webhook_id,
+           inbound_webhook_name: name,
+           source: r.source,
+           type: r.type,
+           event_id: r.event_id,
+           original_event_id: Identity.original(r, r.payload["run_id"], r.payload["run_attempt"]),
            accepted_at: r.accepted_at,
            accepted_event: accepted_event(r),
            processing: processing(r, instance, job, synced),

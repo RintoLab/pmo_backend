@@ -16,61 +16,79 @@ defmodule RintoPMO.EventBusConcurrencyTest do
     Targets
   }
 
-  test "separate database transactions racing on one key enqueue exactly once" do
-    key = Ecto.UUID.generate()
+  test "the contender can take over when the insert winner rolls back" do
+    id = address()
+    event = agent()
 
-    assert_one_receipt(%{
-      "source" => "test-adapter",
-      "type" => "conversation.stage_completed",
-      "event_id" => key,
-      "payload" => %{
-        "agent_id" => "agent-1",
-        "context" => %{"type" => "issue", "id" => "issue-1"}
-      }
-    })
+    assert {:error, contender} =
+             db(fn ->
+               Repo.transact(fn ->
+                 Repo.insert!(%Receipt{
+                   source: "external/multica",
+                   type: event["type"],
+                   event_id: event["event_id"],
+                   inbound_webhook_id: id,
+                   payload: event["payload"],
+                   accepted_at: DateTime.utc_now(),
+                   digest: <<1>>
+                 })
+
+                 {:error, during_transaction(fn -> EventBus.submit_inbound(id, [], event) end)}
+               end)
+             end)
+
+    assert {:ok, %{duplicate: false, receipt_id: receipt}} = Task.await(contender)
+
+    assert {:ok, %{duplicate: true, receipt_id: ^receipt}} =
+             db(fn -> EventBus.submit_inbound(id, [], event) end)
+
+    assert {:error, {:notification_in_use, %{blockers: %{receipts: 1}}}} =
+             db(fn -> InboundWebhooks.delete(id) end)
   end
 
-  test "concurrent agent notification replays enqueue once" do
-    assert_one_receipt(%{
+  test "enable cannot use stale selections while a replacement is committing" do
+    target = target_fixture()
+    attrs = rule_attrs(target)
+    {:ok, %{id: id}} = db(fn -> Routing.create(attrs) end)
+
+    assert {:ok, enable} =
+             transaction(fn ->
+               assert {:ok, _} =
+                        Routing.update(id, %{
+                          attrs
+                          | "events" => ["document.published"],
+                            "enabled" => false
+                        })
+
+               during_transaction(fn -> Routing.toggle(id, %{"enabled" => true}) end)
+             end)
+
+    assert {:error, :invalid_fields} = Task.await(enable)
+    refute db(fn -> Repo.get!(NotificationRule, id).enabled end)
+  end
+
+  defp address do
+    {:ok, %{id: id}} = db(fn -> InboundWebhooks.create(%{"name" => "Concurrent"}) end)
+
+    on_exit(fn ->
+      db(fn ->
+        delete_receipts(from r in Receipt, where: r.inbound_webhook_id == ^id)
+        Repo.delete_all(from w in InboundWebhook, where: w.id == ^id)
+      end)
+    end)
+
+    id
+  end
+
+  defp agent do
+    %{
       "source" => "multica",
       "type" => "agent.notification",
       "event_id" => Ecto.UUID.generate(),
       "payload" => %{
         "card" => %{"schema" => "2.0", "body" => %{"elements" => [%{"tag" => "hr"}]}}
       }
-    })
-  end
-
-  defp assert_one_receipt(envelope) do
-    source = "external/" <> envelope["source"]
-    key = envelope["event_id"]
-    query = from r in Receipt, where: r.source == ^source and r.event_id == ^key
-
-    on_exit(fn ->
-      Sandbox.unboxed_run(Repo, fn ->
-        ids = Repo.all(from r in query, select: r.job_id)
-        Repo.delete_all(from j in Oban.Job, where: j.id in ^ids)
-        Repo.delete_all(query)
-      end)
-    end)
-
-    replies =
-      1..10
-      |> Task.async_stream(
-        fn _ -> Sandbox.unboxed_run(Repo, fn -> EventBus.submit_declared(envelope) end) end,
-        max_concurrency: 10
-      )
-      |> Enum.map(fn {:ok, {:ok, ack}} -> ack end)
-
-    assert [%{receipt_id: id}] = Enum.reject(replies, & &1.duplicate)
-    assert Enum.count(replies, &(&1.receipt_id == id and &1.duplicate)) == 9
-
-    Sandbox.unboxed_run(Repo, fn ->
-      assert Repo.aggregate(query, :count) == 1
-
-      assert Repo.aggregate(from(j in Oban.Job, where: j.args == ^%{"receipt_id" => id}), :count) ==
-               1
-    end)
+    }
   end
 
   test "inbound admission waiting on a deleted address returns not_found without enqueuing" do
@@ -122,22 +140,18 @@ defmodule RintoPMO.EventBusConcurrencyTest do
   end
 
   test "routing with a stale selection cannot reserve a delivery for a deleted rule" do
+    address = address()
     target = target_fixture()
 
-    assert {:ok, %{id: rule}} = db(fn -> Routing.create(rule_attrs(target)) end)
+    attrs =
+      rule_attrs(target)
+      |> Map.delete("events")
+      |> Map.put("inputs", [%{"source_id" => address, "type" => "agent.notification"}])
+
+    assert {:ok, %{id: rule}} = db(fn -> Routing.create(attrs) end)
 
     assert {:ok, %{receipt_id: receipt}} =
-             db(fn ->
-               EventBus.submit_declared(%{
-                 "source" => "multica",
-                 "event_id" => Ecto.UUID.generate(),
-                 "type" => "conversation.stage_completed",
-                 "payload" => %{
-                   "context" => %{"type" => "issue", "id" => "fixture"},
-                   "agent_id" => "fixture"
-                 }
-               })
-             end)
+             db(fn -> EventBus.submit_inbound(address, [], agent()) end)
 
     # ExUnit runs on_exit callbacks in reverse order; clear evidence before the target.
     on_exit(fn -> db(fn -> delete_receipts(from r in Receipt, where: r.id == ^receipt) end) end)
@@ -159,7 +173,7 @@ defmodule RintoPMO.EventBusConcurrencyTest do
     %{
       "name" => "Race test",
       "enabled" => true,
-      "events" => ["conversation.stage_completed"],
+      "events" => ["document.created"],
       "target_ids" => [target]
     }
   end

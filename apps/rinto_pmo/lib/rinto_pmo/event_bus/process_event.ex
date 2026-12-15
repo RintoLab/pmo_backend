@@ -11,6 +11,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
     Instance,
     NotificationRule,
     Receipt,
+    Routing,
     Rule,
     Target
   }
@@ -41,7 +42,8 @@ defmodule RintoPMO.EventBus.ProcessEvent do
     Repo.transact(fn ->
       receipt = Repo.one!(from r in Receipt, where: r.id == ^id, lock: "FOR UPDATE")
 
-      unless receipt.failed or Repo.exists?(from i in Instance, where: i.receipt_id == ^id) do
+      unless receipt.failed or receipt.type == "conversation.stage_completed" or
+               Repo.exists?(from i in Instance, where: i.receipt_id == ^id) do
         materialize(receipt, insert_job)
       end
 
@@ -83,7 +85,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
         where:
           r.source == ^receipt.source and r.type == ^receipt.type and r.enabled and t.enabled and
             (is_nil(r.rule_id) or g.enabled),
-        where: ^matching_ingress(receipt.inbound_webhook_id),
+        where: ^matching_ingress(receipt),
         where: ^matching_channel(receipt.type),
         distinct: true,
         select: {r.rule_id, t}
@@ -95,10 +97,21 @@ defmodule RintoPMO.EventBus.ProcessEvent do
 
   defp matching_channel(_), do: true
 
-  defp matching_ingress(nil), do: dynamic([r], is_nil(r.inbound_webhook_id))
+  defp matching_ingress(%{source: source, type: type, inbound_webhook_id: id}) do
+    case Routing.source(type) do
+      "pmo" when source == "pmo" and is_nil(id) ->
+        dynamic([r], is_nil(r.inbound_webhook_id))
 
-  defp matching_ingress(id),
-    do: dynamic([r], is_nil(r.inbound_webhook_id) or r.inbound_webhook_id == ^id)
+      ^source when not is_nil(id) and source in ["external/gitea", "external/multica"] ->
+        dynamic([r], r.inbound_webhook_id == ^id)
+
+      nil when source not in ["pmo", "external/gitea", "external/multica"] and is_nil(id) ->
+        dynamic([r], is_nil(r.inbound_webhook_id))
+
+      _ ->
+        false
+    end
+  end
 
   # A route can have read the old rule just before the user removed its bot.
   # Keep the routing snapshot, but fence delivery reservation against deletion.

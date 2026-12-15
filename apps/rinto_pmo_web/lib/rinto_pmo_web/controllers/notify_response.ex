@@ -12,7 +12,8 @@ defmodule RintoPMOWeb.NotifyResponse do
     invalid_fields: {422, "The request fields are invalid."},
     invalid_link: {422, "The link must use an allowed HTTPS origin."},
     not_found: {404, "The requested record does not exist."},
-    idempotency_conflict: {409, "This source and event ID were accepted with different content."},
+    idempotency_conflict:
+      {409, "This event ID was accepted with different content for this address and source."},
     default_bot_not_ready: {503, "The default Feishu bot is not ready."},
     admission_unavailable:
       {503, "The notification could not be accepted. Retry with the same key."},

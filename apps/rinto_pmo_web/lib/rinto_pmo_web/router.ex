@@ -11,8 +11,7 @@ defmodule RintoPMOWeb.Router do
   end
 
   scope "/", RintoPMOWeb do
-    post "/webhook", WebhookController, :create, log: false
-    post "/webhooks/:id", WebhookController, :inbound
+    post "/webhooks/:id", WebhookController, :inbound, log: false
     get "/notify/:id", NotifyController, :show
   end
 

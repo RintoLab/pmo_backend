@@ -71,6 +71,8 @@ defmodule RintoPMO.EventBus.Deliver do
     end
   end
 
+  defp prepare_delivery(_, _, %Receipt{type: "conversation.stage_completed"}), do: {:ok, :skip}
+
   defp prepare_delivery(
          %Delivery{channel: "feishu"} = d,
          job,

@@ -45,7 +45,14 @@ defmodule RintoPMOWeb.V1.NotificationController do
 
   def delete_target(conn, %{"id" => id}), do: respond(conn, Targets.delete(id), 204)
   def test_target(conn, %{"id" => id}), do: respond(conn, Targets.test(id), 200)
-  def rules(conn, _), do: json(conn, %{rules: Routing.rules()})
+
+  def rules(conn, _) do
+    case Routing.rules() do
+      {:error, reason} -> NotifyResponse.error(conn, reason)
+      rules -> json(conn, %{rules: rules})
+    end
+  end
+
   def create(conn, _), do: respond(conn, Routing.create(conn.body_params), 201)
   def update(conn, %{"id" => id}), do: respond(conn, Routing.update(id, conn.body_params), 200)
   def toggle(conn, %{"id" => id}), do: respond(conn, Routing.toggle(id, conn.body_params), 200)

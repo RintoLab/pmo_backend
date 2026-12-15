@@ -20,7 +20,6 @@ defmodule RintoPMO.EventBus.Routing do
              %{
                "document.created" => "pmo",
                "document.published" => "pmo",
-               "conversation.stage_completed" => "external/multica",
                "agent.notification" => "external/multica"
              },
              Map.new(
@@ -32,12 +31,24 @@ defmodule RintoPMO.EventBus.Routing do
                  )
              )
            )
+  def source(type), do: Map.get(@sources, type)
   def events, do: Enum.map(@sources, fn {type, source} -> %{source: source, type: type} end)
 
   def rules do
-    rows = Repo.all(from r in NotificationRule, order_by: r.id, preload: [:selections])
-    latest = History.latest()
-    Enum.map(rows, &Map.put(view(&1), :latest, latest[&1.id]))
+    rows =
+      Repo.all(
+        from r in NotificationRule,
+          left_join: s in assoc(r, :selections),
+          order_by: r.id,
+          preload: [selections: s]
+      )
+
+    if Enum.all?(rows, &representable?(&1.selections)) do
+      latest = History.latest()
+      Enum.map(rows, &Map.put(view(&1), :latest, latest[&1.id]))
+    else
+      {:error, :invalid_fields}
+    end
   end
 
   def create(params), do: save(nil, params)
@@ -101,7 +112,7 @@ defmodule RintoPMO.EventBus.Routing do
   end
 
   defp parse_input(%{"source_id" => id, "type" => type} = input) when map_size(input) == 2 do
-    with true <- Map.has_key?(@sources, type),
+    with true <- valid_selector?(source(type), id),
          {:ok, source_id} <- if(is_nil(id), do: {:ok, nil}, else: cast_id(id)) do
       {:ok, {source_id, type}}
     end
@@ -140,12 +151,52 @@ defmodule RintoPMO.EventBus.Routing do
     end
   end
 
-  # A legacy editor cannot round-trip concrete selectors; do not let it broaden them.
-  defp compatible_update?(:legacy, %{id: id}) when not is_nil(id) do
-    not Repo.exists?(from r in Rule, where: r.rule_id == ^id and not is_nil(r.inbound_webhook_id))
+  defp valid_selector?("pmo", nil), do: true
+
+  defp valid_selector?(source, id) when source in ["external/gitea", "external/multica"],
+    do: not is_nil(id)
+
+  defp valid_selector?(_, _), do: false
+
+  defp compatible_update?(_, %{id: nil}), do: true
+
+  defp compatible_update?(mode, %{id: id}) do
+    rows = selections(id)
+
+    representable?(rows) and
+      (mode == :explicit or Enum.all?(rows, &(&1.source == "pmo" and not retired?(&1))))
   end
 
-  defp compatible_update?(_, _), do: true
+  defp selections(id) do
+    Repo.all(from r in Rule, where: r.rule_id == ^id, order_by: r.id)
+  end
+
+  # Flatten only a lossless rectangle. Duplicate pairs must not hide holes.
+  defp representable?([]), do: false
+
+  defp representable?(rows) do
+    targets = MapSet.new(rows, & &1.target_id)
+
+    rows
+    |> Enum.group_by(&{&1.inbound_webhook_id, &1.type})
+    |> Enum.all?(fn {_, group} ->
+      MapSet.new(group, & &1.target_id) == targets and
+        Enum.all?(group, &valid_row?/1) and
+        length(Enum.uniq_by(group, &{&1.source, &1.enabled})) == 1
+    end)
+  end
+
+  defp valid_row?(%{type: "conversation.stage_completed"}), do: true
+
+  defp valid_row?(row) do
+    source(row.type) == row.source and
+      (retired?(row) or (row.enabled and valid_selector?(row.source, row.inbound_webhook_id)))
+  end
+
+  defp retired?(%{type: "conversation.stage_completed"}), do: true
+
+  defp retired?(row),
+    do: is_nil(row.inbound_webhook_id) and row.source in ["external/gitea", "external/multica"]
 
   defp valid_sources?(inputs) do
     concrete = for {id, _} = input <- inputs, not is_nil(id), do: input
@@ -187,18 +238,40 @@ defmodule RintoPMO.EventBus.Routing do
   end
 
   def toggle(id, %{"enabled" => enabled} = p) when is_boolean(enabled) and map_size(p) == 1 do
-    with {:ok, uuid} <- cast_id(id),
-         {1, _} <-
-           Repo.update_all(from(r in NotificationRule, where: r.id == ^uuid),
-             set: [enabled: enabled]
-           ) do
-      {:ok, %{id: uuid, enabled: enabled}}
-    else
-      _ -> {:error, :not_found}
+    with {:ok, uuid} <- cast_id(id) do
+      Repo.transact(fn -> set_enabled(uuid, enabled) end)
     end
   end
 
   def toggle(_, _), do: {:error, :invalid_fields}
+
+  defp set_enabled(id, false) do
+    with {:ok, rule} <- locked(id), do: switch(rule, false)
+  end
+
+  defp set_enabled(id, true) do
+    # Bot retirement locks bots before rules. Recheck the entire selection
+    # after acquiring the parent lock, not just the subset we pre-locked.
+    before = selections(id)
+    ids = before |> Enum.map(& &1.target_id) |> Enum.uniq()
+    Targets.lock_selected_bots(ids)
+
+    with {:ok, rule} <- locked(id),
+         true <- before == selections(id) and representable?(before),
+         inputs = for(row <- before, not retired?(row), do: {row.inbound_webhook_id, row.type}),
+         true <- inputs != [] and valid_sources?(inputs),
+         true <- Targets.selectable?(ids) and valid_channels?(inputs, ids) do
+      switch(rule, true)
+    else
+      false -> {:error, :invalid_fields}
+      error -> error
+    end
+  end
+
+  defp switch(rule, enabled) do
+    Repo.update!(Ecto.Changeset.change(rule, enabled: enabled))
+    {:ok, %{id: rule.id, enabled: enabled}}
+  end
 
   def name(value) when is_binary(value) and byte_size(value) in 1..255 do
     if String.trim(value) != "" and not String.contains?(value, <<0>>),
@@ -220,7 +293,7 @@ defmodule RintoPMO.EventBus.Routing do
   defp view(rule) do
     inputs =
       rule.selections
-      |> Enum.map(&%{source_id: &1.inbound_webhook_id, type: &1.type})
+      |> Enum.map(&%{source_id: &1.inbound_webhook_id, source: &1.source, type: &1.type})
       |> Enum.uniq()
       |> Enum.sort_by(&{&1.source_id, &1.type})
 
@@ -229,7 +302,13 @@ defmodule RintoPMO.EventBus.Routing do
       name: rule.name,
       enabled: rule.enabled,
       inputs: inputs,
-      events: for(%{source_id: nil, type: type} <- inputs, do: type),
+      retired_inputs:
+        for(
+          row <- inputs,
+          retired?(Map.put(row, :inbound_webhook_id, row.source_id)),
+          do: Map.take(row, [:source_id, :type])
+        ),
+      events: for(%{source: "pmo", type: type} <- inputs, source(type) == "pmo", do: type),
       target_ids: rule.selections |> Enum.map(& &1.target_id) |> Enum.uniq() |> Enum.sort()
     }
   end
