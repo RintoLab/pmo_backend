@@ -272,7 +272,11 @@ config :phoenix, :filter_parameters, [
   "device_code",
   "verification_url",
   "app_secret",
-  "content_base64"
+  "content_base64",
+  "snapshot",
+  "case_refs",
+  "change_note",
+  "request_id"
 ]
 
 # of this file so it overrides the configuration defined above.

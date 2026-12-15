@@ -23,6 +23,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     reference-resolve
     label-list property-list property-write
     skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label
+    case-list case-show case-history case-register case-revise
+    habit-list_cases case-list_habit_revisions
     fact-list fact-show fact-list_candidates fact-register fact-propose_correction
     fact-confirm fact-reject fact-bind_label fact-unbind_label
     habit-list habit-show habit-list_candidates habit-register habit-propose_correction

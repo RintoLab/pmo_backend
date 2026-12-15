@@ -20,6 +20,21 @@ defmodule RintoPMOWeb.Router do
     plug :put_cache_control
   end
 
+  scope "/api/v1", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+
+    get "/cases", CaseController, :list, log: false
+    post "/cases", CaseController, :register, log: false
+    get "/cases/:case_id", CaseController, :show, log: false
+    get "/cases/:case_id/revisions", CaseController, :history, log: false
+    get "/cases/:case_id/revisions/:revision_id", CaseController, :show, log: false
+    post "/cases/:case_id/revisions", CaseController, :revise, log: false
+    get "/cases/:case_id/habit-revisions", CaseController, :reverse, log: false
+
+    get "/habits/:habit_id/revisions/:habit_revision_id/cases", CaseController, :forward,
+      log: false
+  end
+
   scope "/api/v1/references", RintoPMOWeb.V1 do
     # Include the header on refusals from :api as well as on successful targets.
     pipe_through [:no_store, :api]

@@ -129,8 +129,8 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @doc false
   def within_budget(answer, error, serializer_opts \\ []) do
     with {:ok, result} <- answer do
-      required = result |> encoded_result(serializer_opts) |> IO.iodata_length()
-      available = min(config(:skill_server_bytes), config(:skill_client_bytes))
+      required = encoded_size(result, serializer_opts)
+      available = result_budget()
 
       if required <= available do
         {:ok, result}
@@ -138,6 +138,14 @@ defmodule RintoPMOWeb.KnowledgeAPI do
         {:error, error, %{required_bytes: required, available_bytes: available}}
       end
     end
+  end
+
+  @doc false
+  def result_budget, do: min(config(:skill_server_bytes), config(:skill_client_bytes))
+
+  @doc false
+  def encoded_size(result, serializer_opts) do
+    result |> encoded_result(serializer_opts) |> IO.iodata_length()
   end
 
   defp encoded_result(result, serializer_opts) do

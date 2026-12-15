@@ -10,9 +10,8 @@ defmodule RintoPMO.Knowledge.Cases.Citations do
   # A trusted adapter supplies the admission check only after authorizing the
   # whole operation. Absence must not add even an empty key to old fingerprints.
   def extract(:habit, %{case_refs: rows} = p, admit) when is_function(admit, 1) do
-    with {:ok, refs} <- Input.citations(rows) do
-      {:ok, Map.delete(p, :case_refs), Enum.map(refs, &pick/1)}
-    else
+    case Input.citations(rows) do
+      {:ok, refs} -> {:ok, Map.delete(p, :case_refs), Enum.map(refs, &pick/1)}
       {:error, {code, details}} -> {:error, code, details}
     end
   end

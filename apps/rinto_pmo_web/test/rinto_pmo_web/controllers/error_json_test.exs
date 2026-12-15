@@ -153,6 +153,8 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     skill_artifact_conflict:
       {409, "The artifact is already registered with different sources.", %{}},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly.", %{}},
+    case_forbidden: {403, "This operation is not available.", %{}},
+    case_revision_conflict: {409, "The case has a newer revision.", %{current_revision_id: "id"}},
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
     requirement_version_conflict:
       {409, "Read the current requirement status sequence before retrying.", %{}},

@@ -100,7 +100,9 @@ defmodule RintoPMO.Knowledge.Cases.Reads do
     with {:ok, c} <- root(id) do
       q =
         from r in Revision,
-          where: r.case_id == ^id,
+          join: tip in Revision,
+          on: tip.id == ^c.current_revision_id,
+          where: r.case_id == ^id and r.version <= tip.version,
           order_by: [desc: r.version],
           select:
             struct(r, [

@@ -52,9 +52,19 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 3. 三个知识类 `show` 本次均保留。Fact、Habit 退役前分别通过完整性验收并取得实际调用方迁移确认；Skill 无需 `view=full`，其等价读取仍须调用方确认迁移。条件齐备并获批后，再逐项移除对应发布身份、注册及专用 MCP 适配，保留各领域读取实现及其他工具。重启后验证遗留 grant 不能发现或调用旧名且资源仍可读，再由管理者按需回收旧 grant。**保留 `document-show` 与 `document-get_content` 原行为**：文档 Resource 不是版本/工作副本索引，也不读历史。
 4. 切换测试不通过则停止清退，消费方继续使用仍有效的旧入口。清退后回退需恢复相应定义与发布条目、重启并让消费方重新发现；已经回收的旧 grant 由管理者单独审批恢复。若只回退 Resources 发布，则撤回相应模板发布条目即可拒绝两种地址，不改凭据库、不恢复隐藏工具或关闭认证。
 
+## 判断案例与 Habit 修订依据
+
+新增七个独立同名 `tool:<name>`（旧凭据不扩权，无新增资源模板）：
+
+- `case-register` 只登记，`case-list` 限非空分类范围，`case-show` 读当前或指定版，`case-history` 列目录；`case-revise` 另需 `case-show`。仅记录本人参与并核对归属的一次判断；明确确认可长期共享的最小摘要与定位。旧版不可抹除，不录转录、私聊定位或机密。人工决策者和陈述者可显式写 `human`，不是默认值。新增或改变内部定位另需 `draft_book-show_document` 或 `document-get_content`；读原文始终另行鉴权，草稿当前版不代替历史。
+- `habit-list_cases`、`case-list_habit_revisions` 均另需 `habit-show` 和 `case-show`。按精确修订查；主题为空或规范化后超过 512 字节时 `habit_subject: null`，用 ID、序号定位。参数、响应及错误见 [OpenAPI](../openapi.yaml)，路径键平铺，label_ids 传数组；原条件逐页回传 next_cursor 至 null。单项及分页均计结构与文本回退，最多 65536 字节。
+- `habit-register` 显式 case_refs 另需 `case-show`；`habit-propose_correction` 显式时另需 `habit-list_cases` 及其两项读取权。提供完整数组（至多 32 项，同案不重复，含 case_id、case_revision_id、impact_note、change_kind，effect 可不填），[] 清空。与正式、待审依次比较正文及集合。省略只比较正文，未命中才继承正式依据，不继承待审独有项；保留待审独有项须明确重提完整集合和正文。重复原请求请沿用原键。案例或引用不代替审批。
+
+**切换和回退**：先冻结并排空 Case 和 Habit 所有写入、审批、卡片与异步执行，备份并验证恢复，限时迁移；旧节点即使不发布案例也不会继承依据，须全部隔离。核齐兼容后端、工具目录、日志脱敏及匹配 Web 后再授权开放。已开放显式写或不能证明为空时保留增量表、请求和指针，不能退到无引用语义的应用；前向修复或回兼容版，重放核对后再恢复。调整序列化、预算、协议或投影之前须重验存量单项及最宽继承页。
+
 ## RINTO-221 习惯修订
 
-发布九个 `habit-*` 工具：`list`、`show`、`list_candidates`、`register`、`propose_correction`、`confirm`、`reject`、`bind_label`、`unbind_label`。每项使用独立同名 `tool:<name>` 授权；Fact 授权和旧 `habit_*` 授权不迁移、不映射。类型由工具名确定，不接收 `type` 参数，也不开放旧 Habit 工具或 Prompt。
+基础九个 `habit-*` 工具：`list`、`show`、`list_candidates`、`register`、`propose_correction`、`confirm`、`reject`、`bind_label`、`unbind_label`。每项使用独立同名 `tool:<name>` 授权；Fact 授权和旧 `habit_*` 授权不迁移、不映射。类型由工具名确定，不接收 `type` 参数，也不开放旧 Habit 工具或 Prompt。
 
 操作与 [Fact v2](mcp-fact-v2.md) 对齐，但沿用 Habit 数据契约：登记和空基准重提必填 `statement`、选填 `subject`；修订读取返回 `habit_id` 和 `content_seq`。登记只产生候选，默认 `list` / `show` 只返回生效版；须确认指定修订后才可见，拒绝后续修订不改变生效版。标签变更只作用于 Habit，使用已存在的目录项。
 

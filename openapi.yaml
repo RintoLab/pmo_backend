@@ -721,6 +721,162 @@ paths:
               schema: {$ref: '#/components/schemas/BusReport'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotifyError'}
+  /cases:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: listCases
+      summary: "Current Cases only; literal q and paired workspace_id / issue_id narrow the required scope."
+      security: [{ActorToken: []}]
+      parameters:
+        - {"in":"query","name":"label_ids","required":true,"schema":{"type":"array","items":{"type":"string","format":"uuid"},"minItems":1,"maxItems":32},"style":"form","explode":false}
+        - {"in":"query","name":"label_match","required":false,"schema":{"type":"string","enum":["all","any"],"default":"all"}}
+        - {"in":"query","name":"q","required":false,"schema":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}
+        - {"in":"query","name":"workspace_id","required":false,"schema":{"type":"string","format":"uuid"}}
+        - {"in":"query","name":"issue_id","required":false,"schema":{"type":"string","format":"uuid"}}
+        - {"in":"query","name":"limit","required":false,"schema":{"type":"integer","minimum":1,"maximum":50,"default":20}}
+        - {"in":"query","name":"cursor","required":false,"schema":{"type":"string","maxLength":512}}
+      responses:
+        "200":
+          description: Exact target. For pages follow next_cursor until null, even on short pages.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseList"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
+    post:
+      tags: ["Knowledge Library"]
+      operationId: registerCase
+      summary: "Record one participated decision with permanently shareable summaries only."
+      security: [{ActorToken: []}]
+      requestBody:
+        required: true
+        content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseRegister"}}}
+      responses:
+        "200":
+          description: Atomic receipt. A retry with the same actor, operation, target and normalized command replays it.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseReceipt"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {$ref: '#/components/responses/CaseConflict'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
+  /cases/{case_id}:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: getCase
+      summary: "Read the current decision snapshot."
+      security: [{ActorToken: []}]
+      parameters:
+        - {"in":"path","name":"case_id","schema":{"type":"string","format":"uuid"},"required":true}
+      responses:
+        "200":
+          description: Exact target. For pages follow next_cursor until null, even on short pages.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseDetail"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
+  /cases/{case_id}/revisions:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: listCaseHistory
+      summary: "Read immutable revision metadata, newest first."
+      security: [{ActorToken: []}]
+      parameters:
+        - {"in":"path","name":"case_id","schema":{"type":"string","format":"uuid"},"required":true}
+        - {"in":"query","name":"limit","required":false,"schema":{"type":"integer","minimum":1,"maximum":50,"default":20}}
+        - {"in":"query","name":"cursor","required":false,"schema":{"type":"string","maxLength":512}}
+      responses:
+        "200":
+          description: Exact target. For pages follow next_cursor until null, even on short pages.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseHistory"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
+    post:
+      tags: ["Knowledge Library"]
+      operationId: reviseCase
+      summary: "Submit a complete correction against the current revision, never overwrite history."
+      security: [{ActorToken: []}]
+      parameters:
+        - {"in":"path","name":"case_id","schema":{"type":"string","format":"uuid"},"required":true}
+      requestBody:
+        required: true
+        content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseRevise"}}}
+      responses:
+        "200":
+          description: Atomic receipt. A retry with the same actor, operation, target and normalized command replays it.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseReceipt"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {$ref: '#/components/responses/CaseConflict'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
+  /cases/{case_id}/revisions/{revision_id}:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: getCaseRevision
+      summary: "Read exactly this revision without current fallback."
+      security: [{ActorToken: []}]
+      parameters:
+        - {"in":"path","name":"case_id","schema":{"type":"string","format":"uuid"},"required":true}
+        - {"in":"path","name":"revision_id","schema":{"type":"string","format":"uuid"},"required":true}
+      responses:
+        "200":
+          description: Exact target. For pages follow next_cursor until null, even on short pages.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseDetail"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
+  /cases/{case_id}/habit-revisions:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: listCaseHabitRevisions
+      summary: "Require case_revision_id unless all_versions=true, in which case omit it."
+      security: [{ActorToken: []}]
+      parameters:
+        - {"in":"path","name":"case_id","schema":{"type":"string","format":"uuid"},"required":true}
+        - {"in":"query","name":"case_revision_id","required":false,"schema":{"type":"string","format":"uuid"}}
+        - {"in":"query","name":"all_versions","required":false,"schema":{"type":"boolean","default":false}}
+        - {"in":"query","name":"limit","required":false,"schema":{"type":"integer","minimum":1,"maximum":50,"default":20}}
+        - {"in":"query","name":"cursor","required":false,"schema":{"type":"string","maxLength":512}}
+      responses:
+        "200":
+          description: Exact target. For pages follow next_cursor until null, even on short pages.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/CaseHabitPage"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
+  /habits/{habit_id}/revisions/{habit_revision_id}/cases:
+    get:
+      tags: ["Knowledge Library"]
+      operationId: listHabitCases
+      summary: "Read the cited versions in Case ID order; request the base separately."
+      security: [{ActorToken: []}]
+      parameters:
+        - {"in":"path","name":"habit_id","schema":{"type":"string","format":"uuid"},"required":true}
+        - {"in":"path","name":"habit_revision_id","schema":{"type":"string","format":"uuid"},"required":true}
+        - {"in":"query","name":"limit","required":false,"schema":{"type":"integer","minimum":1,"maximum":50,"default":20}}
+        - {"in":"query","name":"cursor","required":false,"schema":{"type":"string","maxLength":512}}
+      responses:
+        "200":
+          description: Exact target. For pages follow next_cursor until null, even on short pages.
+          content: {"application/json":{"schema":{"$ref":"#/components/schemas/HabitCasePage"}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/CaseForbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "422": {$ref: '#/components/responses/CaseInvalid'}
   /habits/{id}/confirm:
     post:
       tags: ["Knowledge Library"]
@@ -6242,6 +6398,15 @@ components:
             invalid:
               summary: Options Web and web collide after lower, or normalized name exceeds 128 bytes
               value: {error: validation_error, message: Validation failed., details: {}}
+    CaseForbidden:
+      description: case_forbidden; required capability unavailable.
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+    CaseInvalid:
+      description: validation_error; details maps safe dot paths (zero-based) to short codes. All snapshots and single rows must also fit the 65536-byte MCP budget.
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
+    CaseConflict:
+      description: case_revision_conflict includes current_revision_id in details. request_id_conflict has empty details.
+      content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
     KnowledgeValidationError:
       description: "validation_error: request fields are invalid."
       content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
@@ -6348,6 +6513,227 @@ components:
           schema:
             "$ref": "#/components/schemas/APIError"
   schemas:
+    CaseActor:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name]
+      properties:
+        id: {"type":"string","format":"uuid"}
+        kind: {"type":"string","enum":["human","agent"]}
+        name: {"type":"string"}
+    CaseOption:
+      type: object
+      additionalProperties: false
+      required: [key, summary, tradeoff]
+      properties:
+        key: {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}
+        summary: {"type":"string","description":"Nonblank; at most 512 UTF-8 bytes after normalization."}
+        tradeoff: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}
+    CaseLabel:
+      type: object
+      additionalProperties: false
+      required: [id, property_id, name, value]
+      properties:
+        id: {"type":"string","format":"uuid"}
+        property_id: {"type":"string","format":"uuid"}
+        name: {"type":"string"}
+        value: {"type":"string"}
+    CaseSourceInput:
+      oneOf:
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["discussion"]}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","workspace_id","issue_id","description_revision"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["issue"]},"workspace_id":{"type":"string","format":"uuid"},"issue_id":{"type":"string","format":"uuid"},"description_revision":{"type":"integer","minimum":1,"maximum":9007199254740991},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","workspace_id","issue_id","comment_id","comment_revision"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["issue"]},"workspace_id":{"type":"string","format":"uuid"},"issue_id":{"type":"string","format":"uuid"},"comment_id":{"type":"string","format":"uuid"},"comment_revision":{"type":"integer","minimum":1,"maximum":9007199254740991},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","draft_book_id","document_id","version"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["draft_book"]},"draft_book_id":{"type":"string","format":"uuid"},"document_id":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1,"maximum":2147483647},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","document_id","revision_id"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["document"]},"document_id":{"type":"string","format":"uuid"},"revision_id":{"type":"string","format":"uuid"},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","record_key","record_version"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["external"]},"record_key":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."},"record_version":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+    CaseReasonInput:
+      oneOf:
+        - {"type":"object","additionalProperties":false,"required":["key","kind","source_key","text","actor_id"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"kind":{"type":"string","enum":["stated"]},"source_key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"text":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"actor_id":{"type":"string","format":"uuid"}}}
+        - {"type":"object","additionalProperties":false,"required":["key","kind","text"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"kind":{"type":"string","enum":["inferred"]},"text":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","kind"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"kind":{"type":"string","enum":["unknown"]}}}
+    CaseSnapshotInput:
+      type: object
+      additionalProperties: false
+      required: [subject, background, conditions, decision, decided_at, options, selected_key, decision_kind, attribution_basis, label_ids, decider_ids, reasons, sources]
+      properties:
+        subject: {"type":"string","description":"Nonblank; at most 256 UTF-8 bytes after normalization."}
+        background: {"type":"string","description":"Nonblank; at most 2048 UTF-8 bytes after normalization."}
+        conditions: {"type":"string","description":"Nonblank; at most 2048 UTF-8 bytes after normalization."}
+        decision: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}
+        decided_at: {"type":"string","format":"date-time","nullable":true}
+        options: {"type":"array","items":{"$ref":"#/components/schemas/CaseOption"},"minItems":1,"maxItems":12}
+        selected_key: {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}
+        decision_kind: {"type":"string","enum":["human","agent","joint"]}
+        attribution_basis: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}
+        label_ids: {"type":"array","items":{"type":"string","format":"uuid"},"minItems":1,"maxItems":32}
+        decider_ids: {"type":"array","items":{"type":"string","format":"uuid"},"minItems":1,"maxItems":8}
+        reasons: {"type":"array","items":{"$ref":"#/components/schemas/CaseReasonInput"},"minItems":1,"maxItems":12}
+        sources: {"type":"array","items":{"$ref":"#/components/schemas/CaseSourceInput"},"minItems":1,"maxItems":12}
+    CaseSource:
+      oneOf:
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["discussion"]}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","workspace_id","issue_id","description_revision"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["issue"]},"workspace_id":{"type":"string","format":"uuid"},"issue_id":{"type":"string","format":"uuid"},"description_revision":{"type":"integer","minimum":1,"maximum":9007199254740991},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","workspace_id","issue_id","comment_id","comment_revision"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["issue"]},"workspace_id":{"type":"string","format":"uuid"},"issue_id":{"type":"string","format":"uuid"},"comment_id":{"type":"string","format":"uuid"},"comment_revision":{"type":"integer","minimum":1,"maximum":9007199254740991},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","draft_book_id","document_id","version","revision_id"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["draft_book"]},"draft_book_id":{"type":"string","format":"uuid"},"document_id":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1,"maximum":2147483647},"revision_id":{"type":"string","format":"uuid"},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","document_id","revision_id"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["document"]},"document_id":{"type":"string","format":"uuid"},"revision_id":{"type":"string","format":"uuid"},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+        - {"type":"object","additionalProperties":false,"required":["key","purpose","summary","kind","record_key","record_version"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"purpose":{"type":"string","enum":["conditions","options","decision"]},"summary":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"kind":{"type":"string","enum":["external"]},"record_key":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."},"record_version":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."},"anchor":{"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}}}
+    CaseReason:
+      oneOf:
+        - {"type":"object","additionalProperties":false,"required":["key","kind","source_key","text","actor"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"kind":{"type":"string","enum":["stated"]},"source_key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"text":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"actor":{"$ref":"#/components/schemas/CaseActor"}}}
+        - {"type":"object","additionalProperties":false,"required":["key","kind","text","inferred_by"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"kind":{"type":"string","enum":["inferred"]},"text":{"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."},"inferred_by":{"$ref":"#/components/schemas/CaseActor"}}}
+        - {"type":"object","additionalProperties":false,"required":["key","kind"],"properties":{"key":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"},"kind":{"type":"string","enum":["unknown"]}}}
+    CaseSnapshot:
+      type: object
+      additionalProperties: false
+      required: [subject, background, conditions, decision, decided_at, options, selected_key, decision_kind, attribution_basis, labels, deciders, reasons, sources]
+      properties:
+        subject: {"type":"string","description":"Nonblank; at most 256 UTF-8 bytes after normalization."}
+        background: {"type":"string","description":"Nonblank; at most 2048 UTF-8 bytes after normalization."}
+        conditions: {"type":"string","description":"Nonblank; at most 2048 UTF-8 bytes after normalization."}
+        decision: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}
+        decided_at: {"type":"string","format":"date-time","nullable":true}
+        options: {"type":"array","items":{"$ref":"#/components/schemas/CaseOption"},"minItems":1,"maxItems":12}
+        selected_key: {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}
+        decision_kind: {"type":"string","enum":["human","agent","joint"]}
+        attribution_basis: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}
+        labels: {"type":"array","items":{"$ref":"#/components/schemas/CaseLabel"},"minItems":1,"maxItems":32}
+        deciders: {"type":"array","items":{"$ref":"#/components/schemas/CaseActor"},"minItems":1,"maxItems":8}
+        reasons: {"type":"array","items":{"$ref":"#/components/schemas/CaseReason"},"minItems":1,"maxItems":12}
+        sources: {"type":"array","items":{"$ref":"#/components/schemas/CaseSource"},"minItems":1,"maxItems":12}
+    CaseRegister:
+      type: object
+      additionalProperties: false
+      required: [request_id, participation_confirmed, sharing_confirmed, snapshot]
+      properties:
+        request_id: {"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}
+        participation_confirmed: {"type":"boolean","enum":[true]}
+        sharing_confirmed: {"type":"boolean","enum":[true]}
+        snapshot: {"$ref":"#/components/schemas/CaseSnapshotInput"}
+    CaseRevise:
+      type: object
+      additionalProperties: false
+      required: [request_id, participation_confirmed, sharing_confirmed, snapshot, expected_revision_id, change_note]
+      properties:
+        request_id: {"type":"string","description":"Nonblank; at most 128 UTF-8 bytes after normalization."}
+        participation_confirmed: {"type":"boolean","enum":[true]}
+        sharing_confirmed: {"type":"boolean","enum":[true]}
+        snapshot: {"$ref":"#/components/schemas/CaseSnapshotInput"}
+        expected_revision_id: {"type":"string","format":"uuid"}
+        change_note: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}
+    CaseReceipt:
+      type: object
+      additionalProperties: false
+      required: [case_id, revision_id, version, status]
+      properties:
+        case_id: {"type":"string","format":"uuid"}
+        revision_id: {"type":"string","format":"uuid"}
+        version: {"type":"integer","minimum":1,"maximum":9007199254740991}
+        status: {"type":"string","enum":["created","unchanged","revised"]}
+    CaseHistoryEntry:
+      type: object
+      additionalProperties: false
+      required: [case_id, revision_id, version, authored_at, authored_via, authored_by, change_note]
+      properties:
+        case_id: {"type":"string","format":"uuid"}
+        revision_id: {"type":"string","format":"uuid"}
+        version: {"type":"integer","minimum":1,"maximum":9007199254740991}
+        authored_at: {"type":"string","format":"date-time"}
+        authored_via: {"type":"string","enum":["mcp","http_api"]}
+        authored_by: {"$ref":"#/components/schemas/CaseActor"}
+        change_note: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization.","nullable":true}
+    CaseDetail:
+      type: object
+      additionalProperties: false
+      required: [case_id, revision_id, version, authored_at, authored_via, authored_by, change_note, current_revision_id, previous_revision_id, registered_at, registered_via, registered_by, snapshot]
+      properties:
+        case_id: {"type":"string","format":"uuid"}
+        revision_id: {"type":"string","format":"uuid"}
+        version: {"type":"integer","minimum":1,"maximum":9007199254740991}
+        authored_at: {"type":"string","format":"date-time"}
+        authored_via: {"type":"string","enum":["mcp","http_api"]}
+        authored_by: {"$ref":"#/components/schemas/CaseActor"}
+        change_note: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization.","nullable":true}
+        current_revision_id: {"type":"string","format":"uuid"}
+        previous_revision_id: {"type":"string","format":"uuid","nullable":true}
+        registered_at: {"type":"string","format":"date-time"}
+        registered_via: {"type":"string","enum":["mcp","http_api"]}
+        registered_by: {"$ref":"#/components/schemas/CaseActor"}
+        snapshot: {"$ref":"#/components/schemas/CaseSnapshot"}
+    CaseSummary:
+      type: object
+      additionalProperties: false
+      required: [case_id, revision_id, version, subject, selected_key, selected_summary, decision, decision_kind, decided_at, updated_at]
+      properties:
+        case_id: {"type":"string","format":"uuid"}
+        revision_id: {"type":"string","format":"uuid"}
+        version: {"type":"integer","minimum":1,"maximum":9007199254740991}
+        subject: {"type":"string"}
+        selected_key: {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}
+        selected_summary: {"type":"string"}
+        decision: {"type":"string"}
+        decision_kind: {"type":"string","enum":["human","agent","joint"]}
+        decided_at: {"type":"string","format":"date-time","nullable":true}
+        updated_at: {"type":"string","format":"date-time"}
+    CaseCitation:
+      type: object
+      additionalProperties: false
+      required: [habit_id, habit_revision_id, base_revision_id, content_seq, habit_subject, classification, archived_at, case_id, case_revision_id, case_version, case_current_revision_id, case_subject, selected_key, selected_summary, conditions, decision, impact_note, change_kind, effect]
+      properties:
+        habit_id: {"type":"string","format":"uuid"}
+        habit_revision_id: {"type":"string","format":"uuid"}
+        base_revision_id: {"type":"string","format":"uuid","nullable":true}
+        content_seq: {"type":"integer","minimum":1,"maximum":9007199254740991}
+        habit_subject: {"type":"string","nullable":true,"description":"Exact revision subject, null if empty or over 512 UTF-8 bytes. Use ID and content_seq instead."}
+        classification: {"type":"string","enum":["current_confirmed","historical_confirmed","current_pending","rejected","superseded"]}
+        archived_at: {"type":"string","format":"date-time","nullable":true}
+        case_id: {"type":"string","format":"uuid"}
+        case_revision_id: {"type":"string","format":"uuid"}
+        case_version: {"type":"integer","minimum":1,"maximum":9007199254740991}
+        case_current_revision_id: {"type":"string","format":"uuid"}
+        case_subject: {"type":"string"}
+        selected_key: {"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"}
+        selected_summary: {"type":"string"}
+        conditions: {"type":"string"}
+        decision: {"type":"string"}
+        impact_note: {"type":"string","description":"Nonblank; at most 1024 UTF-8 bytes after normalization."}
+        change_kind: {"type":"string","enum":["condition","preference","both","unclear","initial"]}
+        effect: {"type":"string","enum":["support","exception","narrow","expand","overturn",null],"nullable":true}
+    CaseList:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items: {"type":"array","items":{"$ref":"#/components/schemas/CaseSummary"}}
+        next_cursor: {"type":"string","maxLength":512,"nullable":true}
+    CaseHistory:
+      type: object
+      additionalProperties: false
+      required: [case_id, current_revision_id, items, next_cursor]
+      properties:
+        case_id: {"type":"string","format":"uuid"}
+        current_revision_id: {"type":"string","format":"uuid"}
+        items: {"type":"array","items":{"$ref":"#/components/schemas/CaseHistoryEntry"}}
+        next_cursor: {"type":"string","maxLength":512,"nullable":true}
+    HabitCasePage:
+      type: object
+      additionalProperties: false
+      required: [habit_id, habit_revision_id, base_revision_id, items, next_cursor]
+      properties:
+        habit_id: {"type":"string","format":"uuid"}
+        habit_revision_id: {"type":"string","format":"uuid"}
+        base_revision_id: {"type":"string","format":"uuid","nullable":true}
+        items: {"type":"array","items":{"$ref":"#/components/schemas/CaseCitation"}}
+        next_cursor: {"type":"string","maxLength":512,"nullable":true}
+    CaseHabitPage:
+      type: object
+      additionalProperties: false
+      required: [case_id, case_revision_id, all_versions, items, next_cursor]
+      properties:
+        case_id: {"type":"string","format":"uuid"}
+        case_revision_id: {"type":"string","format":"uuid","nullable":true}
+        all_versions: {"type":"boolean"}
+        items: {"type":"array","items":{"$ref":"#/components/schemas/CaseCitation"}}
+        next_cursor: {"type":"string","maxLength":512,"nullable":true}
     WorksetPrototype:
       type: object
       required: [id, workset_id, title, entry_path, ready, file_count, byte_size, inserted_at, updated_at]
@@ -10620,6 +11006,9 @@ components:
       description: Stable machine-readable error code.
       enum:
       - bad_request
+      - case_forbidden
+      - case_revision_conflict
+      - request_id_conflict
       - unauthorized
       - token_not_configured
       - not_found

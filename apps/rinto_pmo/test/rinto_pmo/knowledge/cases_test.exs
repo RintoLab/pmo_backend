@@ -123,6 +123,59 @@ defmodule RintoPMO.Knowledge.CasesTest do
              Habits.approval(%{id: id, revision_id: changed})
   end
 
+  test "a complete set compares unordered, rejects a bad last item and never leaks into resubmission",
+       %{ctx: ctx, input: p} do
+    audit = Map.take(ctx, [:actor_id, :channel])
+
+    refs =
+      for key <- ["one", "two"] do
+        {:ok, %{"case_id" => id, "revision_id" => v}} =
+          Cases.call(:register, %{p | "request_id" => key}, ctx)
+
+        %{"case_id" => id, "case_revision_id" => v, "impact_note" => key, "change_kind" => "both"}
+      end
+
+    [one, two] = refs
+    register = %{request_id: "register", case_refs: refs, statement: "A"}
+    admit = fn _ -> true end
+
+    send_cmd = fn rows ->
+      RevisionWrites.register(:habit, %{register | case_refs: rows}, audit, admit)
+    end
+
+    assert {:error, :validation_error, %{"case_refs.1.case_id" => ["duplicate"]}} =
+             send_cmd.([one, one])
+
+    assert {:error, :validation_error, %{"case_refs.1.case_revision_id" => ["unavailable"]}} =
+             send_cmd.([one, %{two | "case_revision_id" => one["case_revision_id"]}])
+
+    assert {:ok, %{"habit_id" => h, "pending_revision_id" => a} = receipt} = send_cmd.(refs)
+    assert {:ok, ^receipt} = send_cmd.(Enum.reverse(refs))
+    assert {:ok, _} = Habits.reject(%{id: h, revision_id: a}, audit)
+    no_base = %{id: h, base_revision_id: nil, request_id: "retry"}
+    assert {:error, :validation_error, _} = Habits.propose(no_base, audit)
+    retry = Map.put(no_base, :statement, "A")
+    assert {:ok, %{"revision_id" => b}} = Habits.propose(retry, audit)
+
+    assert {:ok, %{items: []}} =
+             Cases.call(:forward, %{"habit_id" => h, "habit_revision_id" => b}, ctx)
+
+    assert {:ok, %{items: [%{classification: "rejected"}, %{classification: "rejected"}]}} =
+             Cases.call(:forward, %{"habit_id" => h, "habit_revision_id" => a}, ctx)
+
+    explicit = Map.merge(retry, %{request_id: "explicit", case_refs: refs})
+    assert {:ok, %{"revision_id" => v}} = RevisionWrites.propose(:habit, explicit, audit, admit)
+    refute v == b
+
+    assert {:ok, %{"revision_id" => ^v, "status" => "unchanged"}} =
+             RevisionWrites.propose(
+               :habit,
+               %{explicit | request_id: "unordered", case_refs: Enum.reverse(refs)},
+               audit,
+               admit
+             )
+  end
+
   test "corrections preserve the original classification, recorder and inference", %{
     input: input,
     ctx: ctx,

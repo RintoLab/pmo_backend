@@ -14,7 +14,25 @@ defmodule RintoPMO.Knowledge.Cases.Snapshot do
   # Check the submitted base, never the newest document or Case. This must run
   # on replay as well, but does not consult a source for an unchanged pin.
   def authorize(s, old, ctx) do
-    if Enum.all?(s["sources"], &allowed?(&1, old, ctx)), do: :ok, else: {:error, :case_forbidden}
+    cond do
+      not Enum.all?(s["sources"], &allowed?(&1, old, ctx)) -> {:error, :case_forbidden}
+      ctx.channel == "http_api" -> reject_selectors(s)
+      true -> :ok
+    end
+  end
+
+  # This is a channel restriction, so it must apply before cross-channel replay.
+  defp reject_selectors(s) do
+    cond do
+      "human" in s["decider_ids"] ->
+        Input.invalid("snapshot.decider_ids")
+
+      index = Enum.find_index(s["reasons"], &(&1["actor_id"] == "human")) ->
+        Input.invalid("snapshot.reasons.#{index}.actor_id")
+
+      true ->
+        :ok
+    end
   end
 
   defp allowed?(%{"kind" => kind} = source, old, ctx) when kind in ["draft_book", "document"],

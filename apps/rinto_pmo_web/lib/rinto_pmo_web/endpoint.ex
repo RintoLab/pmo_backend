@@ -75,6 +75,24 @@ defmodule RintoPMOWeb.Endpoint do
                  [parsers: [:urlencoded, :multipart, {:json, length: @mcp_json_limit}]] ++
                    @parser_options
                )
+  defp parse_request_body(%{private: %{case_request: true}} = conn, _opts) do
+    Plug.Parsers.call(conn, @default_parsers)
+  rescue
+    _ in [
+      Plug.Parsers.ParseError,
+      Plug.Parsers.BadEncodingError,
+      Plug.Conn.InvalidQueryError,
+      Plug.Parsers.RequestTooLargeError
+    ] ->
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(
+        400,
+        JSON.encode!(RintoPMOWeb.ErrorJSON.render("400.json", %{code: :bad_request}))
+      )
+      |> halt()
+  end
+
   defp parse_request_body(%{method: "POST", request_path: "/mcp"} = conn, _opts),
     do: Plug.Parsers.call(conn, @mcp_parsers)
 
@@ -84,10 +102,19 @@ defmodule RintoPMOWeb.Endpoint do
   # and signed download responses must not be published as event metadata.
   @request_telemetry Plug.Telemetry.init(event_prefix: [:phoenix, :endpoint])
   defp instrument_request(conn, _opts) do
-    if CredentialIngress.surface(conn) in [:management, :mcp] do
-      conn
-    else
-      Plug.Telemetry.call(conn, @request_telemetry)
+    cond do
+      CredentialIngress.surface(conn) in [:management, :mcp] ->
+        conn
+
+      case_path?(Enum.map(conn.path_info, &URI.decode/1)) ->
+        conn |> put_resp_header("cache-control", "no-store") |> put_private(:case_request, true)
+
+      true ->
+        Plug.Telemetry.call(conn, @request_telemetry)
     end
   end
+
+  defp case_path?(["api", "v1", "cases" | _]), do: true
+  defp case_path?(["api", "v1", "habits", _, "revisions", _, "cases"]), do: true
+  defp case_path?(_), do: false
 end

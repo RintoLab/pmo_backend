@@ -10,6 +10,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.AttachmentTools
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
+  alias RintoPMOWeb.MCP.CaseTools
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.DraftBookTools
   alias RintoPMOWeb.MCP.HabitPrompts
@@ -27,6 +28,8 @@ defmodule RintoPMOWeb.MCP.Server do
   # stay private until an approved release explicitly adds their identities here.
   @published ~w(
     tool:attachment-prepare_upload tool:attachment-get_download_url
+    tool:case-list tool:case-show tool:case-history tool:case-register tool:case-revise
+    tool:habit-list_cases tool:case-list_habit_revisions
     tool:fact-list tool:fact-show tool:fact-list_candidates
     tool:fact-register tool:fact-propose_correction tool:fact-confirm tool:fact-reject
     tool:fact-bind_label tool:fact-unbind_label
@@ -97,6 +100,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> ReferenceTools.register()
     |> Planning.register()
     |> KnowledgeTools.register()
+    |> CaseTools.register()
     |> PropertyTools.register()
     |> RevisionTools.register()
     |> SkillTools.register()

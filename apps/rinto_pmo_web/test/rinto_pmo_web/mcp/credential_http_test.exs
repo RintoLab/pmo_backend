@@ -77,6 +77,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                          ~w(fact-list fact-show fact-list_candidates fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
                            fact-unbind_label
+                           case-register case-revise case-list case-show case-history
+                           case-list_habit_revisions habit-list_cases
                            habit-list habit-show habit-list_candidates habit-register
                            habit-propose_correction habit-confirm habit-reject habit-bind_label
                            habit-unbind_label label-list property-list property-write
@@ -162,6 +164,142 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     requirement_estimate_request_show requirement_estimate_resolve requirement_estimate_retry
     requirement_list requirement_set_estimate requirement_transition requirement_update
   )
+
+  test "real REST and both MCP protocols agree on inherited evidence until access is revoked", %{
+    base: base,
+    current_actor: owner
+  } do
+    agent = insert(:multica_agent)
+
+    grants =
+      ~w(tool:habit-register tool:habit-show tool:case-show tool:habit-list_cases tool:case-list_habit_revisions)
+
+    {credential, token} = seed_grant(agent, grants)
+    {_, writer} = seed_grant(agent, ~w(tool:habit-propose_correction tool:habit-confirm))
+    legacy = legacy_session(base, token)
+
+    {:ok, %{options: [%{id: label}]}} =
+      RintoPMO.Properties.create_property(
+        %{"name" => "decision", "options" => [%{"value" => "platform"}]},
+        %{actor_id: owner.id, channel: "http_api"}
+      )
+
+    x = fn n -> "a" <> String.duplicate(<<1>>, n - 2) <> "b" end
+    marker = "CASE-PROBE-PRIVATE-286"
+
+    input = %{
+      request_id: "live",
+      sharing_confirmed: true,
+      participation_confirmed: true,
+      snapshot: %{
+        label_ids: [label],
+        subject: x.(256),
+        background: marker,
+        conditions: x.(2048),
+        decision: x.(650),
+        decided_at: nil,
+        options: [%{key: "a", summary: x.(512), tradeoff: "none"}],
+        selected_key: "a",
+        decision_kind: "human",
+        decider_ids: [owner.id],
+        attribution_basis: "explicit",
+        reasons: [%{key: "r", kind: "unknown"}],
+        sources: [%{key: "s", kind: "discussion", purpose: "decision", summary: "ok"}]
+      }
+    }
+
+    logs =
+      capture_log([level: :debug], fn ->
+        assert %{status: 200, body: %{"case_id" => c, "revision_id" => r}} =
+                 web(base, :post, "/api/v1/cases", input)
+
+        assert %{status: 200} = web(base, :get, "/api/v1/cases?q=#{marker}&label_ids=#{label}")
+
+        assert %{status: 422} =
+                 web(base, :post, "/api/v1/cases", %{input | sharing_confirmed: false})
+
+        %{"habit_id" => h, "pending_revision_id" => a} =
+          value(
+            call(base, token, "habit-register", %{
+              statement: "example",
+              request_id: "live-habit",
+              case_refs: [
+                %{
+                  case_id: c,
+                  case_revision_id: r,
+                  impact_note: x.(851),
+                  change_kind: "preference",
+                  effect: "exception"
+                }
+              ]
+            })
+          )
+
+        value(
+          call(base, writer, "habit-confirm", %{
+            id: h,
+            revision_id: a,
+            expected_current_revision_id: nil
+          })
+        )
+
+        %{"revision_id" => n} =
+          value(
+            call(base, writer, "habit-propose_correction", %{
+              id: h,
+              base_revision_id: a,
+              subject: x.(512),
+              request_id: "live-next"
+            })
+          )
+
+        forward = %{habit_id: h, habit_revision_id: n}
+
+        assert %{status: 200, body: %{"items" => [row]}} =
+                 web(base, :get, "/api/v1/habits/#{h}/revisions/#{n}/cases")
+
+        assert row["habit_subject"] == x.(512) and row["impact_note"] == x.(851)
+
+        for opts <- [[], legacy],
+            {name, args} <- [
+              {"habit-list_cases", forward},
+              {"case-list_habit_revisions", %{case_id: c, case_revision_id: r}},
+              {"case-list_habit_revisions", %{case_id: c, all_versions: true}}
+            ] do
+          result = invoke_case(base, token, name, args, opts)
+
+          assert %{
+                   "structuredContent" => %{"items" => [^row]} = data,
+                   "content" => [%{"text" => text}]
+                 } = result
+
+          assert JSON.decode!(text) == data
+          assert byte_size(JSON.encode!(result)) <= 65_536
+        end
+
+        assert {:ok, _} =
+                 MCPCredentials.replace_capabilities(
+                   owner,
+                   credential,
+                   grants -- ["tool:case-show"]
+                 )
+
+        assert %{"isError" => true} =
+                 invoke_case(base, token, "habit-list_cases", forward, legacy)
+
+        assert :ok = MCPCredentials.revoke(owner, credential)
+        assert %{status: 401} = call(base, token, "habit-list_cases", forward)
+      end)
+
+    refute logs =~ marker
+  end
+
+  defp invoke_case(base, token, name, args, opts) do
+    %{status: 200, body: body} =
+      mcp(base, token, "tools/call", %{"name" => name, "arguments" => args}, opts)
+
+    rpc_body(body)["result"]
+  end
 
   test "tools/list paginates the credential's exact authorized tool set" do
     allowed = for n <- 1..101, do: "pagination-fixture-#{1000 + 2 * n}"

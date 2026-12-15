@@ -2,6 +2,8 @@ defmodule RintoPMO.Knowledge.Request do
   @moduledoc false
   use RintoPMO, :context
 
+  @private [log: false, telemetry_event: nil]
+
   # The unique key reserves the request inside the business transaction.
   # Contenders wait for the winner, and rollback releases a failed reservation.
   def run(operation, scope, request_id, input, write) do
@@ -22,7 +24,7 @@ defmodule RintoPMO.Knowledge.Request do
   end
 
   defp store_result(key, {:ok, result}) do
-    Repo.update_all(lookup(key), set: [result: result])
+    Repo.update_all(lookup(key), [set: [result: result]], @private)
     {:ok, {:created, result}}
   end
 
@@ -42,7 +44,7 @@ defmodule RintoPMO.Knowledge.Request do
   end
 
   defp fetch_success(key, fingerprint) do
-    case Repo.one(select(lookup(key), [r], {r.fingerprint, r.result})) do
+    case Repo.one(select(lookup(key), [r], {r.fingerprint, r.result}), @private) do
       {^fingerprint, result} when not is_nil(result) -> {:ok, result}
       _ -> :miss
     end
@@ -53,6 +55,8 @@ defmodule RintoPMO.Knowledge.Request do
 
   defp reserve(key, fingerprint) do
     Repo.insert_all("knowledge_requests", [Map.put(key, :fingerprint, fingerprint)],
+      log: false,
+      telemetry_event: nil,
       on_conflict: :nothing,
       conflict_target: [:operation, :scope, :request_id]
     )

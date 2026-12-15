@@ -54,6 +54,8 @@ defmodule RintoPMOWeb.ErrorJSON do
     knowledge_agent_required: {403, "Creation requires an eligible agent's MCP credential."},
     skill_artifact_conflict: {409, "The artifact is already registered with different sources."},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly."},
+    case_forbidden: {403, "This operation is not available."},
+    case_revision_conflict: {409, "The case has a newer revision."},
     request_id_conflict: {409, "This request ID is already used with different parameters."},
     ineligible_exploration_actor: {422, "Select an active Multica agent for exploration."},
     requirement_version_conflict:

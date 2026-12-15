@@ -1,9 +1,10 @@
 defmodule RintoPMOWeb.MCP.RevisionTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{Facts, Habits, Input}
+  alias RintoPMO.Knowledge.{Facts, Habits, Input, RevisionWrites}
+  alias RintoPMOWeb.CaseAPI
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
+  alias RintoPMOWeb.MCP.{Caller, CaseTools, Reply, Schema, Tool}
 
   defp tools(type) do
     [
@@ -29,7 +30,7 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
   @argument_keys Map.new(
                    ~w(id view label_ids label_match label_id q limit include_revisions status
                       base_revision_id revision_id expected_current_revision_id request_id
-                      subject applies_to statement evidence)a,
+                      subject applies_to statement evidence case_refs)a,
                    &{Atom.to_string(&1), &1}
                  )
 
@@ -42,7 +43,7 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
           fn args, ctx ->
             call(context, operation, args, ctx, read_only?)
           end,
-          description: description,
+          description: description <> evidence_hint(type, operation),
           input_schema: schema(operation, type),
           annotations: if(read_only?, do: Tool.read_only(), else: %{readOnlyHint: false})
         )
@@ -50,6 +51,14 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
 
     Tool.register(server, tools)
   end
+
+  defp evidence_hint(:habit, :register), do: " Explicit case_refs requires case-show."
+
+  defp evidence_hint(:habit, :propose_correction),
+    do:
+      " Omitted case_refs compares text only: same text leaves pending untouched, new text inherits confirmed evidence only. To keep pending-only evidence submit the complete set explicitly. Even [] requires habit-list_cases, habit-show, case-show."
+
+  defp evidence_hint(_, _), do: ""
 
   defp schema(:list, _type) do
     Schema.object(%{
@@ -115,7 +124,9 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
   defp schema(:register, :fact), do: KnowledgeAPI.schema(:fact_register)
 
   defp schema(:register, :habit) do
-    update_in(schema(:register, :fact), ["required"], &List.delete(&1, "subject"))
+    schema(:register, :fact)
+    |> update_in(["required"], &List.delete(&1, "subject"))
+    |> put_in(["properties", "case_refs"], CaseTools.citations())
   end
 
   defp schema(:confirm, _type), do: KnowledgeAPI.schema(:fact_confirm)
@@ -144,7 +155,7 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
     audit = %{actor_id: Caller.actor(ctx).id, channel: "mcp"}
 
     Reply.run(fn ->
-      result = execute(context, operation, input, audit)
+      result = dispatch(context, operation, input, audit, ctx)
 
       if read_only? do
         KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
@@ -155,6 +166,23 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
       end
     end)
   end
+
+  defp dispatch(Habits, op, %{case_refs: _} = input, audit, ctx)
+       when op in [:register, :propose_correction] do
+    permission = if op == :register, do: :habit_register, else: op
+
+    with :ok <- CaseTools.authorize(permission, ctx) do
+      case op do
+        :register ->
+          RevisionWrites.register(:habit, input, audit, &CaseAPI.fits_citation?/1)
+
+        :propose_correction ->
+          RevisionWrites.propose(:habit, input, audit, &CaseAPI.fits_citation?/1)
+      end
+    end
+  end
+
+  defp dispatch(context, op, input, audit, _ctx), do: execute(context, op, input, audit)
 
   defp execute(context, operation, input, _audit)
        when operation in [:list, :show, :list_candidates],
