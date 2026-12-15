@@ -52,7 +52,7 @@ Before applying migration `20261201190530`, back up the database and stop all ol
 
 ## Unified notifications
 
-See [event contracts, rule configuration, and local verification](apps/rinto_pmo/EVENT_BUS.md). The internal event intakes are `POST /webhook` (conversation events and Multica Agent cards) and `POST /webhooks/:id` ([configured Gitea Actions ingress](apps/rinto_pmo/EVENT_BUS.md#接入-gitea-actions-rinto-69)); neither chooses a default bot.
+See [event contracts, rule configuration, and local verification](apps/rinto_pmo/EVENT_BUS.md). `POST /webhooks/:id` is the only internal intake for Gitea Actions and Multica Agent notifications. Each external rule must select specific addresses. Read the [cutover requirements](deploy/inbound-cutover.md) before migrating; old receipt writers are incompatible.
 
 ## Document publication webhooks
 

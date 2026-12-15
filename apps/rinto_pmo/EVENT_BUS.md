@@ -1,19 +1,16 @@
-# Unified notifications (RINTO-53 v3 / RINTO-60 backend handoff v1)
+# Unified notifications
 
-`POST /webhook` is the **intranet-only** JSON endpoint for conversation and Agent notifications. Restrict it at the network boundary before exposing this release. It accepts a declaration, not a verified identity. It needs neither an actor token nor a signature. `POST /notify` and setting a default bot are retired; callers must change **both** URL and payload. Historical relay and binding-test receipts remain at `GET /notify/{id}`. See [bot onboarding](../../deploy/notify-relay.md) and [OpenAPI](../../openapi.yaml).
+`POST /webhooks/:id` is the **only** intranet JSON intake for native Gitea and Multica Agent events. Keep existing names, IDs and URLs. The address selects a channel, not a provider, identity or recipient. Restrict it to the trusted network. Never log request bodies, credentials or complete URLs. The fixed POST route is gone (404, no redirect); conversation events are history only. Historical relay and binding-test receipts remain at `GET /notify/{id}`. See [bot onboarding](../../deploy/notify-relay.md), [OpenAPI](../../openapi.yaml) and the [required maintenance window](../../deploy/inbound-cutover.md).
 
 ## What is sent
 
 * `requirement.status_changed` is a PMO-originated webhook-only event in `GET /api/v1/notifications/events`. Real transitions (including rework and reopening) write the log, receipt and routing job in one transaction. Creation, rejected commands, replays and metadata edits do not publish a status event. Hierarchy and state are frozen at commit; external consumers may deduplicate by `(source, event_id)` and use `sequence` to check the per-requirement log for gaps. This is a fact, not a trigger to start spec, estimation or implementation.
 * `requirement.created`, `requirement.updated` and `requirement.archived` are also PMO-originated, opt-in webhook-only facts. REST and MCP create/edit share the same transaction and payload; archive is currently REST-only. The payload contains `requirement_id` and `parent_id` (`null` at the root). An update also includes the sorted `changed_fields` names, not their values. Only an actual metadata change or first archival emits an event; rejected writes, rollbacks and no-ops leave no receipt or routing job. Creation has no client idempotency key: two successful creates are two different requirements and events. Estimates, scheduling and association operations keep their existing behavior.
 * A successful document creation, including an empty draft, emits exactly one `document.created`, never a publication. Document events and their routing jobs commit in the document transaction (also for atomic multi-document publication). A publication is an **operation**, not a revision: `result` is `published` or `already_applied`. A new operation gets a new event ID, even at the same `revision_id`. The legacy publication webhook keeps its own rules: none are copied or enabled by this change. Configuring both mechanisms explicitly for the same receiver may notify it twice.
-* For `conversation.stage_completed` only, an external caller reports a completed conversation turn. Omit `summary` or use a string (including `""`). Nonblank source, event ID, context kind (`issue` or `chat`), context ID and agent ID are required. Do not send destination URLs, bot IDs, card bodies, or link fields. Example:
-
-```sh
-curl -i "$PMO/webhook" -H 'Content-Type: application/json' -d '{"source":"multica","event_id":"turn-42","type":"conversation.stage_completed","payload":{"context":{"type":"issue","id":"issue-9"},"agent_id":"agent-2"}}'
-```
-
-`202 {"receipt_id":"<uuid>","duplicate":false}` means **accepted**, not delivered. Identical replay within a source returns `200`, the original UUID, and `duplicate:true`; same key with different content returns `409` (`error.code: idempotency_conflict`). Unknown type returns `422 unknown_event`, missing required fields `422 invalid_fields`, malformed JSON `400 invalid_json`. Persisted source is `external/<declaration>` even if the caller declares `pmo`; internal `pmo` is never selected this way.
+* Each address supports `gitea.workflow_run.started`, `gitea.workflow_run.completed` and `agent.notification`. Explicit subscription is still required. Never send a target, bot or recipient.
+* Require an application/json object; do not merge query parameters. Invalid JSON → 400 invalid_json; the Agent byte limit is enforced before address lookup. Unknown or deleted address → 404 even for otherwise ignored events. Non-object, duplicate keys or non-JSON media → 422 invalid_fields.
+* A Gitea event header conflicting with a top-level Multica source, Agent/retired type or complete external envelope, mutually different event headers (including comma-joined values), or a Multica declaration mixed with native delivery headers → 422 invalid_fields with `error.details.protocol=conflict`, **before** native ignores. Blank event header or no event header and no source → protocol=missing. Delivery IDs alone never select a parser. Non-conflicting identical repeated event headers and other native event types → 204, no receipt. See Gitea below.
+* Without the event header only the Multica declaration below is accepted. Unsupported source (including pmo), missing/extra fields, blank/missing/non-string event ID → 422 invalid_fields. ID over 512 bytes or containing NUL → 422 invalid_event_id. Unknown or retired type (including `conversation.stage_completed`) → 422 unknown_event. Validation precedes replay. Ignored/rejected requests create no new receipt or job.
 
 The selected webhook receives `Content-Type: application/json`, a stable per-target `Idempotency-Key`, and one structured envelope, for example:
 
@@ -22,14 +19,14 @@ The selected webhook receives `Content-Type: application/json`, a stable per-tar
 {"source":"pmo","event_id":"018e3b16-8720-7d51-98a2-f68a04760a9c","type":"requirement.updated","payload":{"requirement_id":"018e3b16-8720-7d51-98a2-f68a04760a9b","parent_id":null,"changed_fields":["priority","title"]}}
 {"source":"pmo","event_id":"create-op-1","type":"document.created","payload":{"document_id":"doc-1"}}
 {"source":"pmo","event_id":"publish-op-2","type":"document.published","payload":{"document_id":"doc-1","revision_id":"rev-7","result":"already_applied"}}
-{"source":"external/multica","event_id":"turn-42","type":"conversation.stage_completed","payload":{"context":{"type":"issue","id":"issue-9"},"agent_id":"agent-2"}}
+{"source":"external/multica","event_id":"sample-1","type":"agent.notification","payload":{"card":{"schema":"2.0","header":{"title":{"tag":"plain_text","content":"Example"}}}}}
 ```
 
-A selected Feishu bot receives a private interactive card. Document cards identify the document and, for publication, the result. Conversation cards identify the issue or chat, agent and summary if present. Neither has action buttons. Agent notifications pass the caller's complete card through unchanged. Native Gitea Actions cards can include read-only links under the rules below.
+A selected Feishu bot receives a private interactive card. Document cards identify the document and, for publication, the result. Agent notifications pass the caller's complete card through unchanged. Native Gitea Actions cards can include read-only links under the rules below.
 
 ## Agent notification (RINTO-280)
 
-Send a complete Feishu JSON 2.0 display card. No Issue, Chat, agent ID, template or business callback is required. For example, save either body as `event.json` and use `curl -i "$PMO/webhook" -H 'Content-Type: application/json' --data-binary @event.json` **only on the trusted network**. The declaration is not authentication.
+Send a complete Feishu JSON 2.0 display card. No Issue, Chat, agent ID, template or business callback is required. For example, save either body as `event.json` and use `curl -i "$PMO_WEBHOOK_URL" -H 'Content-Type: application/json' --data-binary @event.json` **only on the trusted network**. The declaration is not authentication. Set `PMO_WEBHOOK_URL` to the complete URL copied from Notifications → Input sources. Never append a path or switch addresses during retry.
 
 A cleanup checklist:
 
@@ -43,11 +40,11 @@ Jump buttons are direct elements, not children of a legacy action wrapper:
 {"source":"multica","event_id":"example-link-001","type":"agent.notification","payload":{"card":{"schema":"2.0","config":{"update_multi":true},"header":{"title":{"tag":"plain_text","content":"环境已交付"},"template":"green"},"body":{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"**示例任务**：实例 i-123 已就绪。"}},{"tag":"button","type":"primary","text":{"tag":"plain_text","content":"打开 Issue"},"behaviors":[{"type":"open_url","default_url":"https://multica.example/issues/01a26e69-e08a-7c2b-bdf3-255c96e14884"}]},{"tag":"button","type":"default","text":{"tag":"plain_text","content":"打开 Sandbox"},"behaviors":[{"type":"open_url","default_url":"https://sandbox.example/i/123","pc_url":"https://sandbox.example/i/123","android_url":"","ios_url":""}]}]}}}}
 ```
 
-* Use exactly the four keys above. Source must be `multica`; the nonblank event ID is at most 512 UTF-8 bytes. No NULs. Payload contains only `card`, an object. The **complete raw request**, including whitespace and escapes, is limited to 16,384 bytes for both event types. This is not a per-card allowance or a guarantee of Feishu acceptance.
+* Use exactly the four keys above. Source must be `multica`; the nonblank event ID is at most 512 UTF-8 bytes. No NULs. Payload contains only `card`, an object. The **complete raw request**, including whitespace and escapes, is limited to 16,384 bytes for Agent notifications. This is not a per-card allowance or a guarantee of Feishu acceptance.
 * Require `schema: "2.0"` and at least a valid `header.title` or nonempty `body.elements`. If present, header needs a title with tag `plain_text` or `lark_md` and string content; body needs an elements array. PMO does not validate the full display schema.
 * At any depth, reject tags `form`, `interactive_container` (even for navigation; use buttons in columns), `input`, `textarea`, `select`, `select_static`, `select_person`, `select_img`, `multi_select`, `multi_select_static`, `multi_select_person`, `checker`, `picker`, `picker_time`, `picker_datetime`, `date_picker`, `overflow` and legacy `action`. No `name` on tagged components, `form_action_type` anywhere, or behaviors other than `open_url`. Buttons must have a nonempty behaviors array and no `value`, `confirm` (even redundant confirmation), `url` or `multi_url`.
 * Each button behavior requires `default_url`; root `card_link`, if present, requires `url`. These must start with HTTP(S), case-insensitively. For either, `pc_url`, `android_url` and `ios_url` may override with HTTP(S); omit or use an empty string for the default, **not** to disable navigation. No `lark://` overrides. Markdown links and arbitrary display fields such as table column `resource_url` are not parsed.
-* In Notifications → Rules, select Multica → Agent notification and an existing ready bot. Save `inputs:[{"source_id":null,"type":"agent.notification"}]` with name, enabled and selected target_ids. No inbound source or default recipient. A matched Feishu target receives exactly the stored card as interactive content (delivery ID as UUID), without a conversation wrapper, extra buttons or later PATCH. A matched webhook receives the envelope with source `external/multica`. Card links never select delivery targets.
+* In Notifications → Rules, select the saved address → Multica → Agent notification and an existing ready bot. Save `inputs:[{"source_id":"<address UUID>","type":"agent.notification"}]` with name, enabled and selected target_ids. No default recipient. A matched Feishu target receives exactly the stored card as interactive content (delivery ID as UUID), without a conversation wrapper, extra buttons or later PATCH. A matched webhook receives the envelope with source `external/multica`. Card links never select delivery targets.
 
 ### Responses and recovery
 
@@ -56,12 +53,12 @@ Store the receipt ID; after acceptance the caller is done. No polling is require
 ```text
 202 {"receipt_id":"6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77","duplicate":false}
 200 {"receipt_id":"6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77","duplicate":true}
-409 {"error":{"code":"idempotency_conflict","message":"This source and event ID were accepted with different content.","request_id":"example"}}
+409 {"error":{"code":"idempotency_conflict","message":"This event ID was accepted with different content for this address and source.","request_id":"example"}}
 422 {"error":{"code":"invalid_fields","message":"The request fields are invalid.","request_id":"example","details":{"card":"callback_not_supported"}}}
-422 {"error":{"code":"invalid_fields","message":"The notification payload is too large.","request_id":"example"}}
+422 {"error":{"code":"invalid_fields","message":"The request fields are invalid.","request_id":"example"}}
 ```
 
-The key is (normalized source, event_id), shared with conversation events. Changing the type, a button URL, array order or other payload content conflicts; object key order does not. A replay does not enqueue again. On 503 retry with the same key and body. For card validation, `error.details.card` is one of `missing`, `unexpected_field`, `not_object`, `invalid_json`, `invalid_schema`, `invalid_header`, `invalid_body`, `empty_card`, `legacy_structure`, `callback_not_supported`, `button_without_url`, `url_scheme_unsupported`. Bad source, envelope and oversized bodies have no card details. Malformed JSON is a separate 400.
+The key is (address UUID, normalized source, event_id). Changing the type, a button URL, array order or other payload content conflicts; object key order does not. A replay does not enqueue again. On 503 admission_unavailable or a lost response, retain the original request. Only for transient faults retry at most once with the same address, key and bytes; no redirection, new key or fallback. Never retry 409. For card validation, `error.details.card` is one of `missing`, `unexpected_field`, `not_object`, `invalid_json`, `invalid_schema`, `invalid_header`, `invalid_body`, `empty_card`, `legacy_structure`, `callback_not_supported`, `button_without_url`, `url_scheme_unsupported`. Bad source, envelope and oversized bodies have no card details. Malformed JSON is a separate 400.
 
 Use Notifications → Rules → Query by receipt ID, **not** rule history, or:
 
@@ -72,7 +69,7 @@ curl -i "$PMO/api/v1/notifications/receipts/$RECEIPT_ID" -H "Authorization: Bear
 Example 200 (Cache-Control: no-store) for the second card:
 
 ```json
-{"receipt_id":"6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77","accepted_at":"2026-12-13T08:00:00Z","processing":{"state":"matched","reason":null,"next_attempt_at":null},"deliveries":[{"rule_id":"0d2f4e6a-8b1c-4d3e-9f0a-1b2c3c4d5e6f","delivery_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","target_id":"3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f","version_id":"4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a","channel":"feishu","state":"succeeded","attempts":1,"reason":null,"uncertain":false,"next_attempt_at":null}],"approval_sync":null,"accepted_event":{"source":"multica","event_id":"example-link-001","type":"agent.notification","payload":{"card":{"schema":"2.0","config":{"update_multi":true},"header":{"title":{"tag":"plain_text","content":"环境已交付"},"template":"green"},"body":{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"**示例任务**：实例 i-123 已就绪。"}},{"tag":"button","type":"primary","text":{"tag":"plain_text","content":"打开 Issue"},"behaviors":[{"type":"open_url","default_url":"https://multica.example/issues/01a26e69-e08a-7c2b-bdf3-255c96e14884"}]},{"tag":"button","type":"default","text":{"tag":"plain_text","content":"打开 Sandbox"},"behaviors":[{"type":"open_url","default_url":"https://sandbox.example/i/123","pc_url":"https://sandbox.example/i/123","android_url":"","ios_url":""}]}]}}}}}
+{"inbound_webhook_id":"98c85ee8-a04d-49be-b8fc-e39395f093a5","inbound_webhook_name":"Operations","source":"external/multica","type":"agent.notification","event_id":"example-link-001","original_event_id":"example-link-001","receipt_id":"6b1f0c2e-7d3a-4c1e-9a5b-2f0d8e4c1a77","accepted_at":"2026-12-13T08:00:00Z","processing":{"state":"matched","reason":null,"next_attempt_at":null},"deliveries":[{"rule_id":"0d2f4e6a-8b1c-4d3e-9f0a-1b2c3c4d5e6f","delivery_id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","target_id":"3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f","version_id":"4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a","channel":"feishu","state":"succeeded","attempts":1,"reason":null,"uncertain":false,"next_attempt_at":null}],"approval_sync":null,"accepted_event":{"source":"multica","event_id":"example-link-001","type":"agent.notification","payload":{"card":{"schema":"2.0","config":{"update_multi":true},"header":{"title":{"tag":"plain_text","content":"环境已交付"},"template":"green"},"body":{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"**示例任务**：实例 i-123 已就绪。"}},{"tag":"button","type":"primary","text":{"tag":"plain_text","content":"打开 Issue"},"behaviors":[{"type":"open_url","default_url":"https://multica.example/issues/01a26e69-e08a-7c2b-bdf3-255c96e14884"}]},{"tag":"button","type":"default","text":{"tag":"plain_text","content":"打开 Sandbox"},"behaviors":[{"type":"open_url","default_url":"https://sandbox.example/i/123","pc_url":"https://sandbox.example/i/123","android_url":"","ios_url":""}]}]}}}}}
 ```
 
 An installation token grants access to all receipts (missing/wrong: 401; invalid/unknown UUID: 404). Only `external/multica` + `agent.notification` exposes a non-null `accepted_event`, reconstructed with declared source `multica`, not original bytes or key order. Do not include secrets. The envelope is available before routing, on `processing.state=no_match` with no deliveries, during retries and after failure. An empty list alone does not mean no match. Matched is not sent or read. Inspect individual deliveries: an explicit first rejection or persistent 429 ends failed; sustained uncertain 5xx/transport failures end unconfirmed. Attempts are counts; only rule history includes `attempt_log`.
@@ -86,7 +83,7 @@ api="$PMO/api/v1/notifications"
 auth=(-H "Authorization: Bearer $RINTO_TOKEN" -H 'Content-Type: application/json')
 hook=$(curl -fsS "${auth[@]}" "$api/targets" -d '{"channel":"webhook","name":"Operations","destination_url":"https://receiver.example/events"}' | jq -r .id)
 bot=$(curl -fsS "${auth[@]}" "$api/targets" -d "{\"channel\":\"feishu\",\"bot_id\":\"$READY_BOT_ID\"}" | jq -r .id)
-body=$(jq -nc --arg hook "$hook" --arg bot "$bot" '{name:"Operations",enabled:true,events:["conversation.stage_completed","document.published"],target_ids:[$hook,$bot]}')
+body=$(jq -nc --arg hook "$hook" --arg bot "$bot" --arg address "$ADDRESS_ID" '{name:"Operations",enabled:true,inputs:[{source_id:$address,type:"agent.notification"},{source_id:null,type:"document.published"}],target_ids:[$hook,$bot]}')
 rule=$(curl -fsS "${auth[@]}" "$api/rules" -d "$body" | jq -r .id)
 curl -fsS "${auth[@]}" "$api/receipts/$RECEIPT_ID"
 curl -fsS "${auth[@]}" "$api/rules/$rule/history?offset=0"
@@ -94,13 +91,13 @@ curl -fsS "${auth[@]}" "$api/rules/$rule/history?offset=0"
 
 | Action | Contract (all paths relative to `/api/v1/notifications`) |
 |---|---|
-| Discover events | `GET /events` → `{events:[{source,type}]}`. The types belong to normalized sources: `pmo` for requirements and documents, `external/multica` for stage completion, and `external/gitea` for workflow runs. A declaration from another source cannot match this catalog entry. |
+| Discover events | `GET /events` → `{events:[{source,type}]}`. PMO documents, requirements and knowledge (Fact, Habit and Skill); `external/multica` Agent notification and `external/gitea` workflow runs. Use the event catalog, not a hardcoded subset. |
 | Create / list inbound sources | `POST /inbound-webhooks` with `{name:"Frontend CI"}` → 201; `GET /inbound-webhooks` → `{inbound_webhooks:[...]}`. Both return the same source representation `{id,name,path,url,supported_events}` with `Cache-Control: no-store`. `url` is complete and can be copied directly. Supported events are capabilities, not subscriptions. The request header identifies the native provider, not the saved address. |
 | List / create targets | `GET /targets` → `{targets:[{id,version_id,channel,name,ready,enabled,host,bot_id,binding_version,last_test,rule_count}]}`. Use logical `id` in rules. `POST /targets`: webhook `{channel,name,destination_url}` or Feishu `{channel,bot_id}` → 201 target. Registering the same ready bot binding returns the same ID. For a newly tested bot obtain its target ID this way; binding/test details stay under `/api/v1/notify`. |
 | Edit / test a webhook | `PUT /targets/{id}` accepts `{name,destination_url?}`; omitting the URL retains it. Only the host is readable. Changing the URL creates a new immutable version, retaining the logical target and rule subscriptions. Already routed sends/retries keep the original version. `POST /targets/{id}/test` sends **only** `{"test":true,"test_id":"<uuid>"}` to its current URL, returning `{at,succeeded,http_status? ,reason?}`; it records the latest probe on that version without creating a business delivery. |
-| List / create / edit rules | `GET /rules` → `{rules:[{id,name,enabled,inputs,events,target_ids,latest}]}`; `latest` is null before a trigger, otherwise has trigger summary (no deliveries). `POST /rules` creates, `PUT /rules/{id}` replaces **only this rule**, both with `{name,enabled,inputs:[{source_id,type}],target_ids}`. Both lists must be nonempty. `source_id` is a saved source supporting that type, or `null` for a type-level selector. Requests can send legacy `events` **instead of** `inputs`, but cannot edit a rule that already has concrete inputs that way. Responses always include `inputs`; the response's `events` lists only type-level selectors. `PATCH /rules/{id}` with `{"enabled":false}` stops new matches without erasing history. |
-| Read history | `GET /rules/{id}/history?offset=0` → `{offset,triggers:[...]}`, newest first, 50 per page. Each trigger identifies `instance_id,receipt_id,source,type,event_id,triggered_at`, counts `succeeded,total`, aggregate `state`, and `deliveries`. Per target: stable delivery ID, logical target and concrete version, channel, state, attempts, and chronological `attempt_log` with timestamps, result, reason and available HTTP status / message ID. |
-| Retry a failure | `POST /rules/{id}/deliveries/{delivery_id}/retry` → 202; same target version and downstream idempotency key. A second click, a success, an uncertain outcome or an active automatic retry returns 409 `not_retryable`; a different rule returns 404. Histories retain all attempts, including manual retries after Oban prunes an earlier job. |
+| List / create / edit rules | `GET /rules` → `{rules:[{id,name,enabled,inputs,retired_inputs,events,target_ids,latest}]}`. POST and full PUT take only name, enabled, nonempty inputs of `{source_id,type}` and nonempty target_ids. External: valid UUID required. PMO: null required. Legacy `events` replaces `inputs` only for pure internal rules. On read, inputs include source and retired selections; subtract retired_inputs by exact (source_id,type) and strip source before explicit replacement. events summarizes PMO only. PATCH enabled never restores retired inputs; false preserves references. Invalid writes and inconsistent stored pairs return 422; reload and investigate rather than guessing. |
+| Read history | `GET /rules/{id}/history?offset=0` → `{offset,triggers:[...]}`, newest first, 50 per page. Each trigger identifies `instance_id,receipt_id,inbound_webhook_id,inbound_webhook_name,source,type,event_id,original_event_id,triggered_at`, counts `succeeded,total`, aggregate `state`, and `deliveries`. Per target: stable delivery ID, logical target and concrete version, channel, state, attempts, and chronological `attempt_log` with timestamps, result, reason and available HTTP status / message ID. |
+| Retry a failure | `POST /rules/{id}/deliveries/{delivery_id}/retry` → 202; same target version and downstream idempotency key. Retired conversation attempts, a second click, a success, an uncertain outcome or an active automatic retry returns 409 `not_retryable`; a different rule returns 404. Histories retain all attempts, including manual retries after Oban prunes an earlier job. |
 
 ### Delete unused notification configuration (RINTO-98)
 
@@ -116,11 +113,13 @@ A `rule_selections` count measures stored input–target selections, not distinc
 
 To remove a bot from PMO, use `DELETE /api/v1/notify/bots/{id}` with its **bot ID** (not a target ID) and the actor token; no body is needed. Success is `204`, and an unknown or already removed bot is `404`. A `409 bot_in_use` lists **all** referencing rules, including disabled ones. A `409 bot_delivery_in_flight` indicates an outstanding business delivery or bot test. Both errors include `error.details: {rules:[{id,name,enabled}],in_flight:boolean}`; when both conditions apply, the code is `bot_in_use` and `in_flight` is true. Remove or replace the target in each referencing rule (this does not change the bot binding), let outstanding work settle, then retry deletion. Removal does not call Feishu or alter any rules, and historical IDs, receipts, states and attempt logs remain readable. Existing failed sends cannot be requeued to a removed bot.
 
-The processor matches **any selected (source, event) → all selected targets**. Duplicate inputs, repeated target IDs, or a concrete and a type-level input matching the same receipt do not double-send within a rule. Two named rules selecting the same bot still yield two deliveries, distinct downstream UUIDs and two rule histories. Replaying the same inbound event does neither. RINTO-53's ungrouped trusted routes retain their original per-target deduplication. Existing type-level selectors keep matching their normalized source and type (for Gitea, all Gitea instances). Receipts accepted before RINTO-88 have no historical instance ID and can match only type-level selectors if still pending. The instance ID is used internally for routing and is not added to downstream envelopes or history.
+The processor matches **any selected (address, event) → all selected targets**. Duplicate inputs and repeated target IDs do not double-send in one rule. Two matching rules to the same bot produce independent delivery UUIDs and histories. Ungrouped legacy external selections are subject to the same address requirement. No matching targets still yields an accepted receipt. Do not deduplicate outbound calls by source and event ID alone: the four-field outbound envelope does not include the inbound address.
+
+Receipt, history trigger and non-null latest summary identify the actual receipt via receipt_id, inbound_webhook_id and inbound_webhook_name (nullable), source, type, event_id and original_event_id. Agent IDs are unmodified. Gitea event_id is the lowercase SHA-256 of `address_uuid:run_id:run_attempt:type`; the last three components form original_event_id (attempt defaults to zero on admission). Missing evidence stays null; never infer it from current subscriptions. Latest omits deliveries. Only the authorized no-store receipt endpoint returns accepted_event.
 
 Webhooks reuse `RINTO_WEBHOOK_SECRET_KEY_BASE`/`SECRET_KEY_BASE` encryption and the `RINTO_WEBHOOK_TRUSTED_HOSTS` private-host allowlist. Redirects are not followed. A revoked or unavailable bot binding does not fall back to another recipient.
 
-An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched receipts report each target separately; for example, one row may show `state: succeeded, attempts: 1` while another shows `state: retrying, reason: temporary`. Oban retries the latter delivery ID only. A lost confirmation can yield `unconfirmed`; this is not proof the recipient didn't see the message. There is no cross-system exactly-once guarantee. See OpenAPI `BusReport` for fields. The in-process `EventBus.lookup/1` also accepts `{normalized_source, event_id}`. The pre-existing `submit_verified/2` API remains unchanged.
+An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched receipts report each target separately; for example, one row may show `state: succeeded, attempts: 1` while another shows `state: retrying, reason: temporary`. Oban retries the latter delivery ID only. A lost confirmation can yield `unconfirmed`; this is not proof the recipient didn't see the message. There is no cross-system exactly-once guarantee. See OpenAPI `BusReport` for fields. The in-process `EventBus.lookup/1` also accepts exact `{address_or_nil, normalized_source, event_id}` and cross-address `{normalized_source, event_id}` (not_found for zero, ambiguous for multiple distinct receipts). `submit_verified/2` cannot bypass reserved sources or types.
 
 ## 接入 Gitea Actions（RINTO-69 / RINTO-88 / RINTO-103）
 
@@ -135,8 +134,8 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
    source=$(curl -fsS "${auth[@]}" "$api/inbound-webhooks" -d '{"name":"前端 CI"}')
    source_id=$(jq -er .id <<<"$source")
    url=$(jq -er .url <<<"$source")
-   printf '%s\n' "$url"
-   curl -fsS "${auth[@]}" "$api/inbound-webhooks"
+   # Keep the URL private; never print the list to a shared log.
+   curl -fsS "${auth[@]}" "$api/inbound-webhooks" | jq '.inbound_webhooks[] | {id,name,supported_events}'
    ```
 
 3. 在获准的测试仓库 **Settings → Webhooks → Add Webhook → Gitea** 中填入上一步的地址，选择 `POST` 和 `application/json`。在自定义触发事件里只选 **Workflow Run** 并启用。若 Gitea 拒绝向私网地址发送，请让 Gitea 管理员在 `[webhook] ALLOWED_HOST_LIST` 的现有值中仅追加该 PMO 主机，不要放开整个私网。无需配置验签密钥、自定义请求头或编辑正文。Gitea 的 **Test Delivery** 是示例事件，不替代该仓库的一次真实工作流运行。
@@ -150,7 +149,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
    curl -fsS "${auth[@]}" "$api/rules/$rule/history"
    ```
 
-仅在可信内网放行 `POST /webhooks/:id`；地址用于选择配置，**不是身份证明**。未知地址返回 404，不会发通知。配置的 `source` 决定解析方式，正文里的 `source` 不参与。Gitea 自带的 `X-Gitea-Event` 仅区分事件类型，不需要配置自定义头。如果代理丢掉这个头，PMO 返回 422，不会按正文猜事件类型，也不会建回执或发通知。不同地址独立去重；用 `inputs` 选择具体 ID 进行分流。原有类型级规则保持原匹配范围，不自动迁移到某个具体地址。不要给同一 Gitea 事件重复配置多个入口；不同入口是不同实例。
+仅在可信内网放行 `POST /webhooks/:id`。同址也可收 Agent；Gitea 保留原生头和正文，冲突信号先于忽略拒绝。每项必须显式指定地址，旧全局选择不会触发，新地址也不会自动订阅。
 
 以 [Gitea 1.27.1 载荷](https://github.com/go-gitea/gitea/blob/v1.27.1/modules/structs/hook.go)为准：只有单个 `X-Gitea-Event: workflow_run` 才会进入运行事件解析。明确为 job/step 等非订阅事件时，即使正文看起来是运行事件，也返回 204。排队 `requested`（也接受 `queued` / `waiting`）同样返回 204；这两类情况均不建回执、不发通知。`in_progress` 通知开始，`completed` 按 `success`、`failure`、`cancelled`、`skipped` 通知结果。以地址、Gitea 运行 ID、重跑序号和阶段去重，不依赖投递头；漏掉开始不拦截完成。相同规范化事件重放返回 200 和原回执；同一阶段出现冲突内容返回 409，不重发。首次持久接收返回 202，随后通过 `Location` 查回执。支持的通知事件缺少必需字段或结论不受支持时返回 422。
 
@@ -158,7 +157,7 @@ An unmatched receipt shows `processing.state: no_match, deliveries: []`. Matched
 
 对于同一入口、仓库、运行 ID、重跑序号、规则（包括 legacy 桶）和目标绑定版本，开始卡的飞书 `message_id` 随成功记录一起持久化；正常完成 PATCH 原卡而不重发。各阶段仍各自匹配规则，不跨规则或绑定更新；完成先到时独立建终态并抑制后来匹配的开始卡。在途开始结算后再决定更新或新建。没有可用开始卡，或已确认更新未执行（确定拒绝或明确临时失败的预算耗尽）且原绑定仍允许发送，才用同一完成 delivery UUID 独立发送一次终态投递意图。超时、连接中断、5xx 等未知结果只重试原 ID；最后仍未知为 `unconfirmed`，不补发、不准手动重试。PATCH 和独立 POST 各最多五次自动尝试，使用连续的同一投递历史；只允许确定失败沿持久模式在原绑定重试。普通 webhook 和其他卡片不调用 PATCH。
 
-上线先迁移数据库，再排空或替换旧 Gitea worker 后启用 v2 接收；旧回执的既有投递仍可读，已发旧卡不更新。回退先停 v2 接收并结算在途投递，保留迁移表与历史，不让旧 worker 重跑 v2 完成事件。
+切换必须先隔离全部旧写者和 worker，再换索引；见[切换手册](../../deploy/inbound-cutover.md)。不得新旧混跑。
 
 不接真实 Gitea/飞书也可验证：[构造样本](../rinto_pmo_web/test/fixtures/gitea_workflow_run.json)发到本地地址：
 
@@ -175,7 +174,7 @@ curl -i "$url" -H 'Content-Type: application/json' \
 Use the repository's Elixir/OTP, disposable PostgreSQL with pgvector, `.env` / `.env.dev` (`DB_HOST`, `DB_USER`, `DB_PASSWORD`), migrations and dependencies. From the umbrella root:
 
 ```sh
-mise exec -- mix test apps/rinto_pmo_web/test/rinto_pmo_web/controllers/{notification_bus,notify_controller}_test.exs
+mise exec -- mix test apps/rinto_pmo_web/test/rinto_pmo_web/controllers/{notification_bus,inbound_race,notify_controller}_test.exs
 mise exec -- mix test apps/rinto_pmo/test/rinto_pmo/event_bus{,_concurrency}_test.exs
 mise exec -- mix test apps/rinto_pmo/test/rinto_pmo/gitea{_context,_delivery}_test.exs
 mise run check
