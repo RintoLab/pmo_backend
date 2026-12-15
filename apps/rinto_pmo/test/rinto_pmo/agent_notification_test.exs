@@ -1,5 +1,5 @@
 defmodule RintoPMO.EventBus.AgentNotificationTest do
-  use ExUnit.Case, async: true
+  use RintoPMO.DataCase, async: true
 
   alias RintoPMO.EventBus
   alias RintoPMO.EventBus.AgentNotification
@@ -44,6 +44,8 @@ defmodule RintoPMO.EventBus.AgentNotificationTest do
   end
 
   test "rejects invalid keys and text before persisting or hashing" do
+    {:ok, address} = EventBus.InboundWebhooks.create(%{"name" => "Validation"})
+
     for element <- [
           %{tag: "hr"},
           %{"k\0" => 1},
@@ -51,7 +53,7 @@ defmodule RintoPMO.EventBus.AgentNotificationTest do
           "\0"
         ] do
       assert {:error, {:invalid_fields, %{card: :invalid_json}}} =
-               EventBus.submit_declared(%{
+               EventBus.submit_inbound(address.id, [], %{
                  "source" => "multica",
                  "event_id" => "invalid",
                  "type" => "agent.notification",

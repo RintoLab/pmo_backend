@@ -217,18 +217,6 @@ defmodule RintoPMO.EventBus.BotChannel do
        }),
        do: informational("探索请求已提交", "习惯 · #{id}")
 
-  defp card(%{type: "conversation.stage_completed", payload: p}) do
-    %{"type" => kind, "id" => id} = p["context"]
-
-    body =
-      Enum.join(
-        Enum.reject(["#{kind} #{id} · #{p["agent_id"]} 本轮说完了", p["summary"]], &(&1 in [nil, ""])),
-        "\n"
-      )
-
-    informational("阶段性对话完成", body)
-  end
-
   defp card(%{type: type, payload: p})
        when type in ["gitea.workflow_run.started", "gitea.workflow_run.completed"] do
     status = gitea_status(p["status"])

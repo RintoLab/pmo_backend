@@ -6,7 +6,7 @@ info:
 
 
     Endpoints under /api/v1 require the actor token as `Authorization: Bearer <token>`.
-    POST /webhook, POST /webhooks/{id}, and legacy GET /notify/{id} use trusted internal ingress only.
+    POST /webhooks/{id}, and legacy GET /notify/{id} use trusted internal ingress only.
 
 
     The token is configuration, not something this API issues: one value agreed
@@ -172,36 +172,55 @@ paths:
         '400': {description: Missing Markdown}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {description: Invalid Markdown or unresolvable references}
-  /webhook:
+  /webhooks/{id}:
     post:
       tags: [Notifications]
-      operationId: submitBusinessEvent
-      summary: Accept a declared external event; does not confirm delivery
+      operationId: receiveInboundWebhook
+      summary: Accept Gitea or Multica at a saved intranet address
       description: >
-        Intranet only; the source declaration is not authentication. The complete JSON request
-        is limited to 16,384 bytes including whitespace and escapes. Idempotency is scoped to
-        normalized source and event_id, not type. The same type and canonical payload replay the
-        original receipt; changing type, card data or array order conflicts. No polling needed.
+        Trusted network only; neither the UUID nor protocol markers authenticate.
+        After parsing, an unknown address returns 404. Require a JSON object without
+        duplicate envelope or card keys. Do not merge query parameters.
+        A single X-Gitea-Event workflow_run accepts in_progress or completed
+        (success/failure/cancelled/skipped). Other events, identical repeated headers
+        and requested/queued/waiting are ignored. Conflicting headers or simultaneous
+        native and declared markers are rejected BEFORE ignoring. X-Gitea-Delivery
+        alone cannot select a protocol. Without the event header require exactly the
+        Multica Agent envelope (16384 raw bytes including whitespace and escapes).
+        Deduplicate by address, normalized source and event ID, not type. Gitea retains
+        the SHA-256 of address:run_id:run_attempt:type; Agent retains the sender ID.
+        Replay returns the original receipt; changed content yields 409 idempotency_conflict.
+        Only retry transient failures at this same address with identical content and ID.
       servers: [{url: '/'}]
       security: []
+      parameters:
+        - {$ref: '#/components/parameters/NotifyID'}
+        - {in: header, name: X-Gitea-Event, required: false, schema: {type: string}}
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              oneOf:
-                - {$ref: '#/components/schemas/ConversationEvent'}
+              anyOf:
                 - {$ref: '#/components/schemas/AgentNotificationEvent'}
+                - {type: object, description: Native Gitea body with event header}
+            examples:
+              agent:
+                value: {source: multica, type: agent.notification, event_id: example-1, payload: {card: {schema: '2.0', header: {title: {tag: plain_text, content: Example}}}}}
+              started:
+                value: {action: in_progress, repository: {full_name: org/repo}, workflow: {name: CI}, workflow_run: {id: 41}}
       responses:
         '202': {$ref: '#/components/responses/NotificationAccepted'}
         '200': {$ref: '#/components/responses/NotificationAccepted'}
-        '400': {$ref: '#/components/responses/NotifyError'}
+        '204': {description: Native event ignored; no receipt or notification}
+        '400': {description: Malformed JSON (invalid_json), content: {application/json: {schema: {$ref: '#/components/schemas/NotifyError'}}}}
+        '404': {$ref: '#/components/responses/NotifyError'}
         '409': {$ref: '#/components/responses/NotifyError'}
         '422':
           description: >
-            Unknown type (unknown_event), invalid event ID (invalid_event_id) or invalid_fields.
-            Only agent.notification card validation errors include error.details.card.
-            Invalid envelopes, invalid sources and requests over 16,384 raw bytes have no details.
+            unknown_event (including retired conversation), invalid_event_id or invalid_fields.
+            Only protocol and card errors carry their respective details. An oversized Agent
+            envelope is invalid_fields without a card reason.
           content:
             application/json:
               schema:
@@ -214,43 +233,11 @@ paths:
                         properties:
                           details:
                             type: object
-                            required: [card]
                             properties:
+                              protocol: {type: string, enum: [missing, conflict]}
                               card:
                                 type: string
                                 enum: [missing, unexpected_field, not_object, invalid_json, invalid_schema, invalid_header, invalid_body, empty_card, legacy_structure, callback_not_supported, button_without_url, url_scheme_unsupported]
-        '503': {$ref: '#/components/responses/NotifyError'}
-  /webhooks/{id}:
-    post:
-      tags: [Notifications]
-      operationId: receiveInboundWebhook
-      summary: Accept a native event at a configured internal ingress address
-      description: >
-        The address ID selects the routing scope; the incoming header selects the parser. This
-        intranet-only endpoint does not authenticate the sender. Gitea supplies
-        X-Gitea-Event natively. A missing event header returns 422; the body is
-        not used to infer the event type. Only a single workflow_run header
-        value is eligible for admission; other event types are ignored (204).
-        Only starts and completed runs with a supported conclusion are accepted.
-      servers: [{url: '/'}]
-      security: []
-      parameters:
-        - {$ref: '#/components/parameters/NotifyID'}
-        - {in: header, name: X-Gitea-Event, required: true, schema: {type: string}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, additionalProperties: true}
-      responses:
-        '202': {$ref: '#/components/responses/NotificationAccepted'}
-        '200': {$ref: '#/components/responses/NotificationAccepted'}
-        '204':
-          description: Event ignored; no receipt or notification
-        '400': {$ref: '#/components/responses/NotifyError'}
-        '404': {$ref: '#/components/responses/NotifyError'}
-        '409': {$ref: '#/components/responses/NotifyError'}
-        '422': {$ref: '#/components/responses/NotifyError'}
         '503': {$ref: '#/components/responses/NotifyError'}
   /notify/{id}:
     get:
@@ -434,8 +421,8 @@ paths:
         either or both. `*.updated` covers metadata changes, and `*.created`
         is no longer a selectable Fact/Habit type. Revision-level and
         resource-level exploration types and Skill events remain unchanged.
-        The `external/multica` source supports `agent.notification` and
-        `conversation.stage_completed` as separate type-level selectors (source_id null).
+        All addresses support external/gitea workflow start and completion and
+        external/multica agent.notification. Availability is not a subscription.
         The `pmo` requirement types `requirement.created`, `requirement.updated`,
         `requirement.archived` and `requirement.status_changed` are webhook-only.
       responses:
@@ -443,7 +430,7 @@ paths:
           description: Read predefined event keys and normalized sources
           content:
             application/json:
-              schema: {type: object, required: [events], properties: {events: {type: array, items: {type: object, required: [source, type], properties: {source: {type: string}, type: {type: string}}}}}}
+              schema: {type: object, required: [events], properties: {events: {type: array, items: {type: object, required: [source, type], properties: {source: {type: string}, type: {$ref: '#/components/schemas/BusEventType'}}}}}}
         '401': {$ref: '#/components/responses/NotifyError'}
   /notifications/inbound-webhooks:
     get:
@@ -593,6 +580,11 @@ paths:
             application/json:
               schema: {type: object, required: [rules], properties: {rules: {type: array, items: {$ref: '#/components/schemas/BusRule'}}}}
         '401': {$ref: '#/components/responses/NotifyError'}
+        '422':
+          description: Inconsistent saved input/target pairs. Do not overwrite or enable; reload and verify configuration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
     post:
       tags: [Notifications]
       operationId: createNotificationRule
@@ -610,13 +602,13 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/BusRule'}
         '401': {$ref: '#/components/responses/NotifyError'}
-        '422': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/InvalidNotificationRule'}
   /notifications/rules/{id}:
     put:
       tags: [Notifications]
       operationId: updateNotificationRule
       summary: Replace this rule only
-      description: A rule with concrete source selectors must be edited using inputs; legacy events-only edits are rejected.
+      description: Full replacement. Confirm removal of retired selectors first. Legacy events may only replace pure PMO rules.
       parameters:
         - {$ref: '#/components/parameters/NotifyID'}
       requestBody:
@@ -632,18 +624,18 @@ paths:
               schema: {$ref: '#/components/schemas/BusRule'}
         '401': {$ref: '#/components/responses/NotifyError'}
         '404': {$ref: '#/components/responses/NotifyError'}
-        '422': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/InvalidNotificationRule'}
     patch:
       tags: [Notifications]
       operationId: toggleNotificationRule
-      summary: Enable or disable this rule without deleting history
+      summary: Toggle only valid routes; cannot enable a retired-only rule
       parameters:
         - {$ref: '#/components/parameters/NotifyID'}
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}
+            schema: {type: object, additionalProperties: false, required: [enabled], properties: {enabled: {type: boolean}}}
       responses:
         '200':
           description: Enable or disable this rule without deleting history
@@ -652,7 +644,7 @@ paths:
               schema: {type: object, required: [id, enabled], properties: {id: {type: string, format: uuid}, enabled: {type: boolean}}}
         '401': {$ref: '#/components/responses/NotifyError'}
         '404': {$ref: '#/components/responses/NotifyError'}
-        '422': {$ref: '#/components/responses/NotifyError'}
+        '422': {$ref: '#/components/responses/InvalidNotificationRule'}
     delete:
       tags: [Notifications]
       operationId: deleteNotificationRule
@@ -6158,6 +6150,12 @@ components:
                 properties:
                   id: {type: string, format: uuid}
                   status: {type: string, enum: [queued]}
+    InvalidNotificationRule:
+      description: Invalid selection, legacy override or no active path to enable. No partial update.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/NotifyError'}
+          example: {error: {code: invalid_fields, message: The request fields are invalid., request_id: example}}
     NotificationAccepted:
       description: Stored (202) or identical replay (200); not a delivery report
       headers:
@@ -6552,28 +6550,6 @@ components:
                 HTTP(S) address, plus their pc_url, android_url and ios_url overrides (omitted
                 or empty means use the default). No Markdown or display data URL checks.
                 See EVENT_BUS.md for the component list. Acceptance is not Feishu validation.
-    ConversationEvent:
-      type: object
-      additionalProperties: false
-      required: [source, event_id, type, payload]
-      properties:
-        source: {type: string, minLength: 1, description: Nonblank declaration; not an authenticated identity}
-        event_id: {type: string, minLength: 1, description: Sender key (up to 512 UTF-8 bytes)}
-        type: {type: string, enum: [conversation.stage_completed]}
-        payload:
-          type: object
-          additionalProperties: false
-          required: [context, agent_id]
-          properties:
-            context:
-              type: object
-              additionalProperties: false
-              required: [type, id]
-              properties:
-                type: {type: string, enum: [issue, chat]}
-                id: {type: string, minLength: 1}
-            agent_id: {type: string, minLength: 1}
-            summary: {type: string}
     BusTargetInput:
       oneOf:
         - type: object
@@ -6613,13 +6589,19 @@ components:
         bot_id: {type: string, format: uuid, nullable: true}
         binding_version: {type: integer, nullable: true}
         last_test: {$ref: '#/components/schemas/BusProbe'}
-    BusGiteaEventType:
+    BusExternalEvent:
       type: string
-      enum: [gitea.workflow_run.started, gitea.workflow_run.completed]
+      enum: [gitea.workflow_run.started, gitea.workflow_run.completed, agent.notification]
+    BusInternalEvent:
+      type: string
+      enum: [document.created, document.published, requirement.status_changed, requirement.created, requirement.updated, requirement.archived,
+             habit.revision_proposed, habit.revision_decided, habit.updated, habit.exploration_requested,
+             fact.revision_proposed, fact.revision_decided, fact.updated, fact.exploration_requested,
+             skill.created, skill.updated, skill.source_review_needed, fact.resource_exploration_requested, habit.resource_exploration_requested]
     BusEventType:
       oneOf:
-        - {$ref: '#/components/schemas/BusGiteaEventType'}
-        - {type: string, enum: [conversation.stage_completed, agent.notification, document.created, document.published, requirement.status_changed, requirement.created, requirement.updated, requirement.archived, fact.resource_exploration_requested, habit.resource_exploration_requested]}
+        - {$ref: '#/components/schemas/BusExternalEvent'}
+        - {$ref: '#/components/schemas/BusInternalEvent'}
     BusInboundWebhook:
       type: object
       required: [id, name, path, url, supported_events]
@@ -6631,18 +6613,27 @@ components:
           type: string
           format: uri
           description: Absolute trusted-intranet sender URL. Uses RINTO_INBOUND_WEBHOOK_ORIGIN when set, otherwise the configured Phoenix endpoint URL. Not derived from the request host.
-        supported_events: {type: array, items: {$ref: '#/components/schemas/BusGiteaEventType'}}
+        supported_events: {type: array, uniqueItems: true, minItems: 3, maxItems: 3, items: {$ref: '#/components/schemas/BusExternalEvent'}}
     BusRuleSelector:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [source_id, type]
+          properties:
+            source_id: {type: string, format: uuid}
+            type: {$ref: '#/components/schemas/BusExternalEvent'}
+        - type: object
+          additionalProperties: false
+          required: [source_id, type]
+          properties:
+            source_id: {type: string, nullable: true, enum: [null]}
+            type: {$ref: '#/components/schemas/BusInternalEvent'}
+    BusInputKey:
       type: object
-      additionalProperties: false
       required: [source_id, type]
       properties:
-        source_id:
-          type: string
-          format: uuid
-          nullable: true
-          description: Saved inbound source ID supporting this event. Null selects all events of this type from its normalized source, as in legacy rules.
-        type: {$ref: '#/components/schemas/BusEventType'}
+        source_id: {type: string, format: uuid, nullable: true}
+        type: {type: string, description: Includes historical types on reads only}
     BusRuleInput:
       type: object
       additionalProperties: false
@@ -6657,34 +6648,52 @@ components:
         events:
           type: array
           minItems: 1
-          description: Legacy type-level selectors only. Submit either inputs or events, not both.
-          items: {$ref: '#/components/schemas/BusEventType'}
+          description: PMO only. Cannot replace a rule with concrete or retired inputs.
+          items: {$ref: '#/components/schemas/BusInternalEvent'}
         target_ids: {type: array, minItems: 1, items: {type: string, format: uuid}}
     BusRule:
       type: object
-      required: [id, name, enabled, inputs, events, target_ids]
+      required: [id, name, enabled, inputs, retired_inputs, events, target_ids]
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
         enabled: {type: boolean}
-        inputs: {type: array, minItems: 1, items: {$ref: '#/components/schemas/BusRuleSelector'}}
+        inputs:
+          type: array
+          minItems: 1
+          description: All saved selectors, including retired ones. Do not echo read-only fields on writes.
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/BusInputKey'}
+              - {type: object, required: [source], properties: {source: {type: string, readOnly: true}}}
+        retired_inputs:
+          type: array
+          description: Inactive subset by (source_id, type). Never selected by toggling the rule.
+          items: {$ref: '#/components/schemas/BusInputKey'}
         events:
           type: array
-          description: Contains only type-level selectors for legacy readers. Use inputs to round-trip all selectors.
-          items: {$ref: '#/components/schemas/BusEventType'}
+          description: Non-retired PMO summary only. Earlier fact.created and habit.created subscriptions are readable but cannot be submitted again.
+          items:
+            oneOf:
+              - {$ref: '#/components/schemas/BusInternalEvent'}
+              - {type: string, enum: [fact.created, habit.created]}
         target_ids: {type: array, minItems: 1, items: {type: string, format: uuid}}
         latest: {$ref: '#/components/schemas/BusTrigger'}
     BusTrigger:
       type: object
+      required: [rule_id, instance_id, triggered_at, receipt_id, source, type, event_id, inbound_webhook_id, inbound_webhook_name, original_event_id, state, total, succeeded]
       nullable: true
       properties:
         rule_id: {type: string, format: uuid}
         instance_id: {type: string, format: uuid}
         triggered_at: {type: string, format: date-time}
         receipt_id: {type: string, format: uuid}
+        inbound_webhook_id: {type: string, format: uuid, nullable: true}
+        inbound_webhook_name: {type: string, nullable: true}
+        original_event_id: {type: string, nullable: true, description: 'Original Agent ID or recoverable run_id:run_attempt:type; otherwise null.'}
         source: {type: string}
         type: {type: string}
-        event_id: {type: string}
+        event_id: {type: string, description: Stored ID (address-scoped hash for Gitea)}
         state: {type: string, enum: [processing, succeeded, failed, partial_failure]}
         total: {type: integer}
         succeeded: {type: integer}
@@ -6742,10 +6751,16 @@ components:
         cards: {type: array, items: {$ref: '#/components/schemas/BusApprovalSyncCard'}}
     BusReport:
       type: object
-      required: [receipt_id, accepted_at, accepted_event, processing, deliveries, approval_sync]
+      required: [receipt_id, source, type, event_id, inbound_webhook_id, inbound_webhook_name, original_event_id, accepted_at, accepted_event, processing, deliveries, approval_sync]
       properties:
         receipt_id: {type: string, format: uuid}
         accepted_at: {type: string, format: date-time}
+        inbound_webhook_id: {type: string, format: uuid, nullable: true}
+        inbound_webhook_name: {type: string, nullable: true}
+        original_event_id: {type: string, nullable: true, description: 'Original Agent ID or recoverable run_id:run_attempt:type; otherwise null.'}
+        source: {type: string}
+        type: {type: string}
+        event_id: {type: string, description: Stored ID (address-scoped hash for Gitea)}
         accepted_event:
           description: >
             The accepted envelope reconstructed from stored fields, not a byte-for-byte copy.

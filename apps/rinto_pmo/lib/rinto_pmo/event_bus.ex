@@ -1,7 +1,7 @@
 defmodule RintoPMO.EventBus do
   @moduledoc """
   Event admission. A receipt acknowledges storage, not routing or delivery.
-  Intranet webhooks use either a legacy declaration or a saved inbound source.
+  Intranet webhooks require a saved inbound address and explicit protocol markers.
 
   An authenticated external adapter supplies its verified source separately.
   Configure `:external_events` under this module as a map from {source, type}
@@ -12,9 +12,9 @@ defmodule RintoPMO.EventBus do
 
   alias RintoPMO.EventBus.{
     AgentNotification,
-    Conversation,
     Gitea,
     GiteaContext,
+    InboundProtocol,
     InboundWebhooks,
     ProcessEvent,
     Receipt,
@@ -24,7 +24,9 @@ defmodule RintoPMO.EventBus do
   alias RintoPMO.References.{Reference, Web}
   alias RintoPMO.Repo
 
-  @type admission :: {:ok, %{receipt_id: Ecto.UUID.t(), duplicate: boolean()}} | {:error, atom()}
+  @type admission ::
+          {:ok, %{receipt_id: Ecto.UUID.t(), duplicate: boolean()}}
+          | {:error, atom() | {:invalid_fields, map()}}
 
   # Knowledge writes already own the outer transaction; the receipt and job
   # are an outbox for that commit, not a second best-effort submission.
@@ -57,7 +59,12 @@ defmodule RintoPMO.EventBus do
     with {:ok, _receipt} <- persist("pmo", event_id, type, payload), do: :ok
   end
 
+  @reserved_types Gitea.event_types() ++ ~w(agent.notification conversation.stage_completed)
   @spec submit_verified(String.t(), map()) :: admission()
+  def submit_verified(source, %{"type" => type})
+      when source in ["gitea", "multica"] or type in @reserved_types,
+      do: {:error, :unknown_event}
+
   def submit_verified(source, %{"type" => type, "event_id" => id, "payload" => payload}) do
     validators =
       Keyword.get(Application.get_env(:rinto_pmo, __MODULE__, []), :external_events, %{})
@@ -102,47 +109,39 @@ defmodule RintoPMO.EventBus do
     with {:ok, _receipt} <- persist("pmo", event_id, type, payload), do: :ok
   end
 
-  def submit_declared(
-        %{"source" => source, "event_id" => id, "type" => type, "payload" => payload} = envelope
-      )
-      when map_size(envelope) == 4 do
-    with true <- Conversation.identifier?(source),
-         :ok <- validate_declared(source, type, payload),
-         true <- is_binary(id) and String.trim(id) != "" do
-      admit("external/" <> source, id, type, payload)
-    else
-      false -> {:error, :invalid_fields}
-      {:error, _} = error -> error
+  defp submit_agent(
+         webhook_id,
+         %{"source" => "multica", "type" => type, "event_id" => id, "payload" => payload} =
+           envelope
+       )
+       when map_size(envelope) == 4 and is_binary(id) and is_binary(type) do
+    cond do
+      String.trim(id) == "" -> {:error, :invalid_fields}
+      type != "agent.notification" -> {:error, :unknown_event}
+      true -> admit_agent(webhook_id, id, payload)
     end
   end
 
-  def submit_declared(_), do: {:error, :invalid_fields}
+  defp submit_agent(_, _), do: {:error, :invalid_fields}
 
-  defp validate_declared(_, "conversation.stage_completed", payload) do
-    if Conversation.valid_payload?(payload), do: :ok, else: {:error, :invalid_fields}
-  end
-
-  defp validate_declared("multica", "agent.notification", payload) do
+  defp admit_agent(webhook_id, id, payload) do
     result =
       if json?(payload), do: AgentNotification.validate(payload), else: {:error, :invalid_json}
 
     case result do
-      :ok -> :ok
+      :ok -> admit("external/multica", id, "agent.notification", payload, {webhook_id, nil})
       {:error, reason} -> {:error, {:invalid_fields, %{card: reason}}}
     end
   end
-
-  defp validate_declared(_, "agent.notification", _), do: {:error, :invalid_fields}
-  defp validate_declared(_, _, _), do: {:error, :unknown_event}
 
   @doc "Uses the address for routing and the incoming event header to identify the provider."
   @spec submit_inbound(String.t(), [{String.t(), String.t()}], map()) :: admission() | :ignored
   def submit_inbound(webhook_id, headers, body) do
     with {:ok, webhook} <- InboundWebhooks.fetch(webhook_id) do
-      if List.keymember?(headers, "x-gitea-event", 0) do
-        submit_gitea_event(webhook.id, headers, body)
-      else
-        {:error, :invalid_fields}
+      case InboundProtocol.identify(headers, body) do
+        :multica -> submit_agent(webhook.id, body)
+        :gitea -> submit_gitea_event(webhook.id, headers, body)
+        other -> other
       end
     end
   rescue
@@ -194,6 +193,10 @@ defmodule RintoPMO.EventBus do
 
   defp receipt_attrs(attrs, nil), do: Map.put(attrs, :digest, digest(attrs.type, attrs.payload))
 
+  defp receipt_attrs(attrs, {id, nil}) do
+    attrs |> receipt_attrs(nil) |> Map.put(:inbound_webhook_id, id)
+  end
+
   defp receipt_attrs(attrs, {id, normalize}) do
     context = normalize.(:native)
 
@@ -211,14 +214,32 @@ defmodule RintoPMO.EventBus do
     with {:ok, _} <- InboundWebhooks.lock_for_admission(id), do: :ok
   end
 
-  defp insert_receipt(attrs, gitea) do
+  # The conflict predicate and the subsequent READ COMMITTED statement must
+  # select the same domain. Old Gitea hashes already contain the address.
+  defp insert_receipt(attrs, context) do
+    {target, domain} = domain(attrs)
+
+    # SQL debug logging includes bound values, including the complete Agent card.
     case Repo.insert_all(Receipt, [attrs],
            on_conflict: :nothing,
-           conflict_target: [:source, :event_id]
+           conflict_target: target,
+           log: false
          ) do
       {1, _} -> enqueue(attrs.id)
-      {0, _} -> replay(attrs, gitea)
+      {0, _} -> replay(domain, attrs, context)
     end
+  end
+
+  defp domain(%{inbound_webhook_id: id, source: source}) when source != "external/gitea" do
+    {{:unsafe_fragment,
+      "(inbound_webhook_id, source, event_id) WHERE inbound_webhook_id IS NOT NULL AND source <> 'external/gitea'"},
+     from(r in Receipt, where: r.inbound_webhook_id == ^id and r.source != "external/gitea")}
+  end
+
+  defp domain(_) do
+    {{:unsafe_fragment,
+      "(source, event_id) WHERE inbound_webhook_id IS NULL OR source = 'external/gitea'"},
+     from(r in Receipt, where: is_nil(r.inbound_webhook_id) or r.source == "external/gitea")}
   end
 
   defp enqueue(id) do
@@ -232,13 +253,21 @@ defmodule RintoPMO.EventBus do
     end
   end
 
-  defp replay(attrs, gitea) do
-    original = Repo.get_by!(Receipt, source: attrs.source, event_id: attrs.event_id)
+  defp replay(domain, attrs, context) do
+    original = Repo.get_by(domain, source: attrs.source, event_id: attrs.event_id)
 
-    if original.digest == replay_digest(original, attrs, gitea) do
-      {:ok, %{receipt_id: original.id, duplicate: true}}
-    else
-      {:error, :idempotency_conflict}
+    cond do
+      is_nil(original) ->
+        {:error, :admission_unavailable}
+
+      original.inbound_webhook_id not in [nil, attrs[:inbound_webhook_id]] ->
+        {:error, :idempotency_conflict}
+
+      original.digest == replay_digest(original, attrs, context) ->
+        {:ok, %{receipt_id: original.id, duplicate: true}}
+
+      true ->
+        {:error, :idempotency_conflict}
     end
   end
 

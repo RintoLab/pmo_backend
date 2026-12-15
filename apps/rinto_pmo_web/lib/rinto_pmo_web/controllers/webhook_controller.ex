@@ -3,10 +3,8 @@ defmodule RintoPMOWeb.WebhookController do
   alias RintoPMO.EventBus
   alias RintoPMOWeb.NotifyResponse
 
-  def create(conn, _params), do: respond(conn, EventBus.submit_declared(conn.body_params))
-
   def inbound(%Plug.Conn{path_params: %{"id" => id}} = conn, _params) do
-    respond(conn, EventBus.submit_inbound(id, conn.req_headers, conn.body_params))
+    respond(conn, EventBus.submit_inbound(id, conn.req_headers, conn.assigns.inbound_body))
   end
 
   defp respond(conn, {:ok, receipt}) do

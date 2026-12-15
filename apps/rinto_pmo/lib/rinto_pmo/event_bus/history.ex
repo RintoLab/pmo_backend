@@ -7,6 +7,8 @@ defmodule RintoPMO.EventBus.History do
     BotChannel,
     Deliver,
     Delivery,
+    Identity,
+    InboundWebhook,
     Instance,
     NotificationRule,
     Receipt,
@@ -52,12 +54,18 @@ defmodule RintoPMO.EventBus.History do
       on: i.id == d.instance_id,
       join: r in Receipt,
       on: r.id == i.receipt_id,
+      left_join: w in InboundWebhook,
+      on: w.id == r.inbound_webhook_id,
       where: not is_nil(d.rule_id),
       select: %{
         rule_id: d.rule_id,
         instance_id: i.id,
         triggered_at: i.triggered_at,
         receipt_id: r.id,
+        inbound_webhook_id: r.inbound_webhook_id,
+        inbound_webhook_name: w.name,
+        run_id: r.payload["run_id"],
+        run_attempt: r.payload["run_attempt"],
         event_id: r.event_id,
         source: r.source,
         type: r.type
@@ -115,8 +123,11 @@ defmodule RintoPMO.EventBus.History do
         &(&1.state in ["failed", "unconfirmed", "stopped", "unconfirmed_no_active_job"])
       )
 
+    original = Identity.original(trigger, trigger.run_id, trigger.run_attempt)
+
     report =
-      Map.merge(trigger, %{
+      Map.merge(Map.drop(trigger, [:run_id, :run_attempt]), %{
+        original_event_id: original,
         state: aggregate(length(ds), success, failed),
         total: length(ds),
         succeeded: success
@@ -143,10 +154,20 @@ defmodule RintoPMO.EventBus.History do
     end
   end
 
+  defp retired?(instance_id) do
+    Repo.exists?(
+      from i in Instance,
+        join: r in Receipt,
+        on: r.id == i.receipt_id,
+        where: i.id == ^instance_id and r.type == "conversation.stage_completed"
+    )
+  end
+
   defp retry_failed(nil), do: {:error, :not_found}
 
   defp retry_failed(%Delivery{outcome: "failed"} = d) do
-    with true <- retry_target?(d),
+    with false <- retired?(d.instance_id),
+         true <- retry_target?(d),
          {:ok, job} <- Oban.insert(Deliver.new(%{delivery_id: d.id}, max_attempts: 1)) do
       Repo.update!(
         Ecto.Changeset.change(d,
@@ -160,7 +181,7 @@ defmodule RintoPMO.EventBus.History do
 
       {:ok, %{delivery_id: d.id, state: "pending"}}
     else
-      false -> {:error, :not_retryable}
+      blocked when is_boolean(blocked) -> {:error, :not_retryable}
       error -> error
     end
   end

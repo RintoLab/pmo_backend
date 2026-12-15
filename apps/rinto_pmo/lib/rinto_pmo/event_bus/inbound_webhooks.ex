@@ -10,7 +10,7 @@ defmodule RintoPMO.EventBus.InboundWebhooks do
     Repo.all(from w in InboundWebhook, order_by: [asc: w.inserted_at, asc: w.id])
   end
 
-  def supported_events, do: Gitea.event_types()
+  def supported_events, do: Gitea.event_types() ++ ["agent.notification"]
 
   @spec create(map()) :: {:ok, InboundWebhook.t()} | {:error, :invalid_fields}
   def create(%{"name" => name} = attrs) when map_size(attrs) == 1 do

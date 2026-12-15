@@ -1,0 +1,272 @@
+{
+  "inbound_webhooks": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "A",
+      "path": "/webhooks/00000000-0000-4000-8000-000000000001",
+      "url": "http://127.0.0.1:4000/webhooks/00000000-0000-4000-8000-000000000001",
+      "supported_events": [
+        "gitea.workflow_run.started",
+        "gitea.workflow_run.completed",
+        "agent.notification"
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "B",
+      "path": "/webhooks/00000000-0000-4000-8000-000000000002",
+      "url": "http://127.0.0.1:4000/webhooks/00000000-0000-4000-8000-000000000002",
+      "supported_events": [
+        "gitea.workflow_run.started",
+        "gitea.workflow_run.completed",
+        "agent.notification"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "name": "Delivery",
+      "enabled": false,
+      "target_ids": [
+        "00000000-0000-4000-8000-000000000003"
+      ],
+      "id": "00000000-0000-4000-8000-000000000006",
+      "inputs": [
+        {
+          "source_id": null,
+          "type": "gitea.workflow_run.completed",
+          "source": "external/gitea"
+        }
+      ],
+      "retired_inputs": [
+        {
+          "source_id": null,
+          "type": "gitea.workflow_run.completed"
+        }
+      ],
+      "events": [],
+      "latest": {
+        "receipt_id": "00000000-0000-4000-8000-000000000005",
+        "rule_id": "00000000-0000-4000-8000-000000000006",
+        "instance_id": "00000000-0000-4000-8000-000000000007",
+        "triggered_at": "2026-12-15T10:00:00.000000Z",
+        "inbound_webhook_id": "00000000-0000-4000-8000-000000000002",
+        "inbound_webhook_name": "B",
+        "source": "external/gitea",
+        "type": "gitea.workflow_run.completed",
+        "event_id": "57ad398b39e38aaa4b8642e81964749bde1a2112ac3dff0d7a95d85b95f4fe01",
+        "original_event_id": "41:0:gitea.workflow_run.completed",
+        "state": "succeeded",
+        "total": 1,
+        "succeeded": 1
+      }
+    },
+    {
+      "name": "Delivery",
+      "enabled": true,
+      "target_ids": [
+        "00000000-0000-4000-8000-000000000003"
+      ],
+      "id": "00000000-0000-4000-8000-000000000008",
+      "inputs": [
+        {
+          "source_id": null,
+          "type": "gitea.workflow_run.completed",
+          "source": "external/gitea"
+        },
+        {
+          "source_id": "00000000-0000-4000-8000-000000000001",
+          "type": "gitea.workflow_run.completed",
+          "source": "external/gitea"
+        },
+        {
+          "source_id": null,
+          "type": "document.created",
+          "source": "pmo"
+        }
+      ],
+      "retired_inputs": [
+        {
+          "source_id": null,
+          "type": "gitea.workflow_run.completed"
+        }
+      ],
+      "events": [
+        "document.created"
+      ],
+      "latest": null
+    },
+    {
+      "name": "Delivery",
+      "enabled": false,
+      "target_ids": [
+        "00000000-0000-4000-8000-000000000003"
+      ],
+      "id": "00000000-0000-4000-8000-000000000009",
+      "inputs": [
+        {
+          "source_id": "00000000-0000-4000-8000-000000000001",
+          "type": "agent.notification",
+          "source": "external/multica"
+        }
+      ],
+      "retired_inputs": [],
+      "events": [],
+      "latest": null
+    }
+  ],
+  "replacement": {
+    "name": "Delivery",
+    "enabled": false,
+    "target_ids": [
+      "00000000-0000-4000-8000-000000000003"
+    ],
+    "inputs": [
+      {
+        "source_id": "00000000-0000-4000-8000-000000000001",
+        "type": "agent.notification"
+      },
+      {
+        "source_id": "00000000-0000-4000-8000-000000000001",
+        "type": "gitea.workflow_run.completed"
+      },
+      {
+        "source_id": null,
+        "type": "document.created"
+      }
+    ]
+  },
+  "history": {
+    "triggers": [
+      {
+        "receipt_id": "00000000-0000-4000-8000-000000000005",
+        "rule_id": "00000000-0000-4000-8000-000000000006",
+        "instance_id": "00000000-0000-4000-8000-000000000007",
+        "triggered_at": "2026-12-15T10:00:00.000000Z",
+        "inbound_webhook_id": "00000000-0000-4000-8000-000000000002",
+        "inbound_webhook_name": "B",
+        "source": "external/gitea",
+        "type": "gitea.workflow_run.completed",
+        "event_id": "57ad398b39e38aaa4b8642e81964749bde1a2112ac3dff0d7a95d85b95f4fe01",
+        "original_event_id": "41:0:gitea.workflow_run.completed",
+        "state": "succeeded",
+        "total": 1,
+        "succeeded": 1,
+        "deliveries": [
+          {
+            "rule_id": "00000000-0000-4000-8000-000000000006",
+            "delivery_id": "00000000-0000-4000-8000-000000000010",
+            "target_id": "00000000-0000-4000-8000-000000000003",
+            "version_id": "00000000-0000-4000-8000-000000000003",
+            "channel": "webhook",
+            "state": "succeeded",
+            "attempts": 1,
+            "uncertain": false,
+            "reason": null,
+            "next_attempt_at": null,
+            "attempt_log": [
+              {
+                "number": 1,
+                "started_at": "2026-12-15T10:00:00.000000Z",
+                "finished_at": "2026-12-15T10:00:00.000000Z",
+                "state": "succeeded",
+                "reason": null,
+                "detail": {
+                  "http_status": 200
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "offset": 0
+  },
+  "reports": [
+    {
+      "receipt_id": "00000000-0000-4000-8000-000000000004",
+      "source": "external/multica",
+      "type": "agent.notification",
+      "inbound_webhook_id": "00000000-0000-4000-8000-000000000001",
+      "inbound_webhook_name": "A",
+      "event_id": "example-1",
+      "original_event_id": "example-1",
+      "accepted_at": "2026-12-15T10:00:00.000000Z",
+      "accepted_event": {
+        "source": "multica",
+        "type": "agent.notification",
+        "event_id": "example-1",
+        "payload": {
+          "card": {
+            "schema": "2.0",
+            "header": {
+              "title": {
+                "tag": "plain_text",
+                "content": "Example"
+              }
+            }
+          }
+        }
+      },
+      "processing": {
+        "state": "no_match",
+        "reason": null,
+        "next_attempt_at": null
+      },
+      "deliveries": [],
+      "approval_sync": null
+    },
+    {
+      "receipt_id": "00000000-0000-4000-8000-000000000011",
+      "source": "external/gitea",
+      "type": "gitea.workflow_run.completed",
+      "inbound_webhook_id": null,
+      "inbound_webhook_name": null,
+      "event_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "original_event_id": null,
+      "accepted_at": "2026-12-15T10:00:00.000000Z",
+      "accepted_event": null,
+      "processing": {
+        "state": "no_match",
+        "reason": null,
+        "next_attempt_at": null
+      },
+      "deliveries": [],
+      "approval_sync": null
+    }
+  ],
+  "agent": {
+    "source": "multica",
+    "type": "agent.notification",
+    "event_id": "example-1",
+    "payload": {
+      "card": {
+        "schema": "2.0",
+        "header": {
+          "title": {
+            "tag": "plain_text",
+            "content": "Example"
+          }
+        }
+      }
+    }
+  },
+  "accepted": {
+    "receipt_id": "00000000-0000-4000-8000-000000000004",
+    "duplicate": false
+  },
+  "replay": {
+    "receipt_id": "00000000-0000-4000-8000-000000000004",
+    "duplicate": true
+  },
+  "rejected": {
+    "error": {
+      "code": "invalid_fields",
+      "message": "The request fields are invalid.",
+      "request_id": "example",
+      "details": {
+        "protocol": "conflict"
+      }
+    }
+  }
+}

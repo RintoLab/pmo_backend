@@ -32,7 +32,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   test "the same confirmed card is patched with native destinations and frozen completion data",
        %{ingress: id} do
     target = target("A")
-    rule([target])
+    rule([id], [target])
 
     stub(fn
       conn, "POST", %{"uuid" => uuid} -> sent(conn, "om-" <> uuid)
@@ -94,7 +94,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   test "replay uses the original link policy, canonical map, PR order and timezone", %{
     ingress: id
   } do
-    rule([target("A")])
+    rule([id], [target("A")])
     stub(fn conn, "POST", _ -> sent(conn, "om-A") end)
     prs = for n <- [8, 2, 5, 2, 1], do: %{"number" => n, "url" => "https://private.example/api"}
     event = put_in(Map.delete(body(:start), "pull_request")["workflow_run"]["pull_requests"], prs)
@@ -129,7 +129,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
 
   test "legacy digest keeps ignoring new fields, and old cards are not guessed from delivery logs",
        %{ingress: id} do
-    rule([target("A")])
+    rule([id], [target("A")])
     stub(fn conn, "POST", _ -> sent(conn, "om-old") end)
     receipt_id = submit(id, :start)
     receipt = Repo.get!(Receipt, receipt_id)
@@ -196,7 +196,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   end
 
   test "pending v2 deliveries keep the legacy send-time recheck of the base", %{ingress: id} do
-    rule([target("A")])
+    rule([id], [target("A")])
     stub(fn conn, "POST", _ -> sent(conn, "om-v2") end)
 
     bases(%{id => @base})
@@ -237,8 +237,9 @@ defmodule RintoPMO.GiteaDeliveryTest do
        %{ingress: id} do
     a = target("A")
     b = target("B")
-    rule([a, b])
-    rule([a])
+    second = inbound()
+    rule([id, second], [a, b])
+    rule([id, second], [a])
 
     stub(fn
       conn, "POST", %{"uuid" => uuid} -> sent(conn, "om-" <> uuid)
@@ -247,7 +248,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
 
     first = submit(id, :start)
     rerun = accepted(id, put_in(body(:start)["workflow_run"]["run_attempt"], 2))
-    another = submit(inbound(), :start)
+    another = submit(second, :start)
     assert %{success: 12} = drain()
     for _ <- 1..9, do: assert_receive({:feishu, "POST", _, _, _, _})
     paths = for d <- deliveries(rerun), do: "/open-apis/im/v1/messages/om-" <> d.id
@@ -280,7 +281,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   test "completion-first reserves a terminal post and records a late start without I/O", %{
     ingress: id
   } do
-    rule([target("A")])
+    rule([id], [target("A")])
     stub(fn conn, "POST", _ -> sent(conn, "om-terminal") end)
     finish = submit(id, :finish)
     assert %{success: 2} = drain()
@@ -298,7 +299,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   end
 
   test "in-flight start yields the queue without consuming a completion attempt", %{ingress: id} do
-    rule([target("A")])
+    rule([id], [target("A")])
     parent = self()
 
     stub(fn
@@ -333,7 +334,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   test "late reply from a retired start worker cannot reopen the chosen terminal mode", %{
     ingress: id
   } do
-    rule([target("A")])
+    rule([id], [target("A")])
     start = route(id, :start)
     done = route(id, :finish)
     parent = self()
@@ -368,7 +369,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   end
 
   test "start with no confirmed message ID settles before completion posts", %{ingress: id} do
-    rule([target("A")])
+    rule([id], [target("A")])
     start = route(id, :start)
     finish = route(id, :finish)
     start_uuid = start.id
@@ -393,7 +394,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   test "temporary PATCH failures honor Retry-After and retry the identical original content", %{
     ingress: id
   } do
-    rule([target("A")])
+    rule([id], [target("A")])
     start_card(id)
     counter = start_supervised!({Agent, fn -> 0 end})
 
@@ -425,7 +426,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
     test "certain PATCH #{@failure} moves once to terminal POST with continuous evidence", %{
       ingress: id
     } do
-      rule([target("A")])
+      rule([id], [target("A")])
       start_card(id)
       done = route(id, :finish)
 
@@ -461,7 +462,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   test "an unknown PATCH stays unknown even after a definite rejection; it never posts", %{
     ingress: id
   } do
-    rule_id = rule([target("A")])
+    rule_id = rule([id], [target("A")])
     start_card(id)
     done = route(id, :finish)
     stub(fn conn, "PATCH", _ -> Req.Test.transport_error(conn, :timeout) end)
@@ -489,7 +490,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   test "terminal POST retries reuse the same completion UUID and never revert to PATCH", %{
     ingress: id
   } do
-    rule_id = rule([target("A")])
+    rule_id = rule([id], [target("A")])
     start_card(id)
     done = route(id, :finish)
     stub(fn conn, "PATCH", _ -> patch_failure(conn, :recalled) end)
@@ -517,7 +518,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
   end
 
   test "abandoned final PATCH cannot be retried manually or replaced by a POST", %{ingress: id} do
-    rule_id = rule([target("A")])
+    rule_id = rule([id], [target("A")])
     start_card(id)
     done = route(id, :finish)
     stub(fn _conn, "PATCH", _ -> raise "simulated process failure after sending" end)
@@ -544,7 +545,7 @@ defmodule RintoPMO.GiteaDeliveryTest do
 
   test "a revoked or changed binding cannot update or fall back", %{ingress: id} do
     target_id = target("A")
-    rule_id = rule([target_id])
+    rule_id = rule([id], [target_id])
     start_card(id)
     done = route(id, :finish)
     target = Repo.get!(Target, target_id)
@@ -651,13 +652,18 @@ defmodule RintoPMO.GiteaDeliveryTest do
     id
   end
 
-  defp rule(ids) do
+  defp rule(addresses, ids) do
     assert {:ok, %{id: id}} =
              Routing.create(%{
                "name" => "Gitea",
                "enabled" => true,
                "target_ids" => ids,
-               "events" => [@started, @completed]
+               "inputs" =>
+                 for(
+                   id <- addresses,
+                   type <- [@started, @completed],
+                   do: %{"source_id" => id, "type" => type}
+                 )
              })
 
     id
