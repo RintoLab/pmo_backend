@@ -219,7 +219,12 @@ defmodule RintoPMO.EventBus do
   defp insert_receipt(attrs, context) do
     {target, domain} = domain(attrs)
 
-    case Repo.insert_all(Receipt, [attrs], on_conflict: :nothing, conflict_target: target) do
+    # SQL debug logging includes bound values, including the complete Agent card.
+    case Repo.insert_all(Receipt, [attrs],
+           on_conflict: :nothing,
+           conflict_target: target,
+           log: false
+         ) do
       {1, _} -> enqueue(attrs.id)
       {0, _} -> replay(domain, attrs, context)
     end

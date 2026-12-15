@@ -28,6 +28,25 @@ defmodule RintoPMOWeb.NotificationBusTest do
     %{ingress: origin <> path}
   end
 
+  test "inbound debug logs never contain Agent card content", %{ingress: url} do
+    marker = "private-card-" <> Ecto.UUID.generate()
+    body = put_in(event("log"), ["payload", "card", "header", "title", "content"], marker)
+    level = Logger.level()
+    on_exit(fn -> Logger.configure(level: level) end)
+    Logger.configure(level: :debug)
+
+    log =
+      capture_log(fn ->
+        assert %{status: 202} = Req.post!(url, json: body)
+        assert %{status: 200} = Req.post!(url, json: body)
+        assert %{status: 409} = Req.post!(url, json: event("log"))
+        assert %{status: 422} = Req.post!(url, json: body, headers: [{"x-gitea-event", "push"}])
+      end)
+
+    assert log =~ "bus_inbound_webhooks"
+    refute log =~ marker
+  end
+
   test "only the plural JSON endpoint admits unambiguous requests", %{ingress: url} do
     event = event("issue")
     assert %{status: 404} = Req.post!(inbound_url(url, "/webhook"), json: event)
