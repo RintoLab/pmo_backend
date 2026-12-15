@@ -149,9 +149,7 @@ defmodule RintoPMO.EventBus.History do
             from d in Delivery, where: d.id == ^id and d.rule_id == ^rule_id, lock: "FOR UPDATE"
           )
 
-        if delivery && retired?(delivery.instance_id),
-          do: {:error, :not_retryable},
-          else: retry_failed(delivery)
+        retry_failed(delivery)
       end)
     end
   end
@@ -168,7 +166,8 @@ defmodule RintoPMO.EventBus.History do
   defp retry_failed(nil), do: {:error, :not_found}
 
   defp retry_failed(%Delivery{outcome: "failed"} = d) do
-    with true <- retry_target?(d),
+    with false <- retired?(d.instance_id),
+         true <- retry_target?(d),
          {:ok, job} <- Oban.insert(Deliver.new(%{delivery_id: d.id}, max_attempts: 1)) do
       Repo.update!(
         Ecto.Changeset.change(d,
@@ -182,7 +181,7 @@ defmodule RintoPMO.EventBus.History do
 
       {:ok, %{delivery_id: d.id, state: "pending"}}
     else
-      false -> {:error, :not_retryable}
+      blocked when is_boolean(blocked) -> {:error, :not_retryable}
       error -> error
     end
   end

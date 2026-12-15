@@ -10,17 +10,22 @@ defmodule RintoPMO.EventBus.InboundProtocol do
           value <- String.split(raw, ","),
           do: String.trim(value)
 
+    classify(events, headers, body)
+  end
+
+  def identify(_, _), do: {:error, :invalid_fields}
+
+  defp classify([], headers, body), do: declaration(headers, body)
+
+  defp classify(events, _, body) do
     cond do
-      events != [] and declared?(body) -> conflict()
-      events == [] -> declaration(headers, body)
+      declared?(body) -> conflict()
       "" in events -> missing()
       length(Enum.uniq(events)) > 1 -> conflict()
       events == ["workflow_run"] -> :gitea
       true -> :ignored
     end
   end
-
-  def identify(_, _), do: {:error, :invalid_fields}
 
   defp declared?(body) do
     body["source"] == "multica" or body["type"] in @declared or

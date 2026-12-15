@@ -28,6 +28,31 @@ defmodule RintoPMO.Repo.Migrations.ScopeInboundNotifications do
       END IF;
 
       IF EXISTS (
+        SELECT 1 FROM oban_jobs j
+        LEFT JOIN bus_deliveries d ON j.worker = 'RintoPMO.EventBus.Deliver'
+          AND d.id = (j.args->>'delivery_id')::uuid
+        LEFT JOIN bus_instances i ON i.id = d.instance_id
+        LEFT JOIN bus_receipts r ON r.id = CASE WHEN j.worker = 'RintoPMO.EventBus.ProcessEvent'
+          THEN (j.args->>'receipt_id')::uuid ELSE i.receipt_id END
+        WHERE j.worker IN ('RintoPMO.EventBus.Deliver', 'RintoPMO.EventBus.ProcessEvent')
+          AND j.state IN ('available','scheduled','executing','retryable')
+          AND (j.state = 'executing' OR r.id IS NULL OR r.type = 'conversation.stage_completed'
+            OR (j.worker = 'RintoPMO.EventBus.ProcessEvent'
+                AND (r.type = 'agent.notification' OR r.job_id IS DISTINCT FROM j.id))
+            OR (j.worker = 'RintoPMO.EventBus.Deliver' AND d.job_id IS DISTINCT FROM j.id))
+      ) THEN
+        RAISE EXCEPTION 'Reconcile executing, orphaned or unsettled legacy jobs before migrating';
+      END IF;
+
+      IF EXISTS (
+        SELECT 1 FROM bus_rules
+        WHERE type <> 'conversation.stage_completed' AND (
+          (type IN ('gitea.workflow_run.started', 'gitea.workflow_run.completed')) <> (source = 'external/gitea')
+          OR (type = 'agent.notification') <> (source = 'external/multica')
+          OR (source = 'pmo' AND inbound_webhook_id IS NOT NULL))
+      ) OR EXISTS (
+        SELECT 1 FROM notification_rules n WHERE NOT EXISTS (SELECT 1 FROM bus_rules b WHERE b.rule_id = n.id)
+      ) OR EXISTS (
         SELECT 1 FROM bus_rules WHERE rule_id IS NOT NULL
         GROUP BY rule_id
         HAVING count(DISTINCT (source, type, inbound_webhook_id, target_id))

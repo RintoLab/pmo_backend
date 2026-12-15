@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.Plugs.NotifyRequest do
   @behaviour Plug
 
   import Plug.Conn
+  alias Plug.Conn.Utils
   alias RintoPMOWeb.NotifyResponse
 
   @impl true
@@ -32,7 +33,7 @@ defmodule RintoPMOWeb.Plugs.NotifyRequest do
   # Shape errors are checked after address lookup, unlike broken JSON.
   defp parse(conn, raw) do
     with [media] <- get_req_header(conn, "content-type"),
-         {:ok, "application", "json", _} <- Plug.Conn.Utils.content_type(media),
+         {:ok, "application", "json", _} <- Utils.content_type(media),
          {:ok, %Jason.OrderedObject{} = object} <- Jason.decode(raw, objects: :ordered_objects) do
       parsed(conn, unpack(object))
     else

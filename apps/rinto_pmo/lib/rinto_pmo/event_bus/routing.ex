@@ -193,10 +193,12 @@ defmodule RintoPMO.EventBus.Routing do
       (retired?(row) or (row.enabled and valid_selector?(row.source, row.inbound_webhook_id)))
   end
 
-  defp retired?(%{type: "conversation.stage_completed"}), do: true
+  defp retired?(row), do: retired?(row.source, row.type, row.inbound_webhook_id)
 
-  defp retired?(row),
-    do: is_nil(row.inbound_webhook_id) and row.source in ["external/gitea", "external/multica"]
+  defp retired?(_, "conversation.stage_completed", _), do: true
+
+  defp retired?(source, _, id),
+    do: is_nil(id) and source in ["external/gitea", "external/multica"]
 
   defp valid_sources?(inputs) do
     concrete = for {id, _} = input <- inputs, not is_nil(id), do: input
@@ -305,7 +307,7 @@ defmodule RintoPMO.EventBus.Routing do
       retired_inputs:
         for(
           row <- inputs,
-          retired?(Map.put(row, :inbound_webhook_id, row.source_id)),
+          retired?(row.source, row.type, row.source_id),
           do: Map.take(row, [:source_id, :type])
         ),
       events: for(%{source: "pmo", type: type} <- inputs, source(type) == "pmo", do: type),

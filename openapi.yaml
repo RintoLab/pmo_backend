@@ -580,6 +580,11 @@ paths:
             application/json:
               schema: {type: object, required: [rules], properties: {rules: {type: array, items: {$ref: '#/components/schemas/BusRule'}}}}
         '401': {$ref: '#/components/responses/NotifyError'}
+        '422':
+          description: Inconsistent saved input/target pairs. Do not overwrite or enable; reload and verify configuration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
     post:
       tags: [Notifications]
       operationId: createNotificationRule
