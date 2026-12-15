@@ -15,6 +15,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     Skills
   }
 
+  alias RintoPMO.Knowledge.Cases.Citations
   alias RintoPMO.References.{Guard, Web}
 
   @library_scope "library"
@@ -25,29 +26,37 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   @content [subject: {:nonblank, 512}, statement: {:nonblank, 8_192}]
   @optional_content [applies_to: {:nullable, {:text, 1_024}}, evidence: @evidence]
 
-  def register(type, attrs, audit) do
+  def register(type, attrs, audit, admit \\ nil) do
     {required, optional} = content_fields(type)
     fields = required ++ optional ++ [request_id: @request_id]
 
-    with {:ok, %{request_id: request_id} = attrs} <-
+    with {:ok, attrs, refs} <- Citations.extract(type, attrs, admit),
+         {:ok, %{request_id: request_id} = attrs} <-
            Input.parse(attrs, present(attrs, fields, optional)) do
-      input = registration_snapshot(type, attrs)
+      input = Citations.attach(registration_snapshot(type, attrs), refs)
 
-      Repo.transact(fn -> register_request(type, request_id, input, audit) end)
+      Repo.transact(fn -> register_request(type, request_id, input, audit, admit) end)
       |> unwrap_write_error()
     end
   end
 
-  defp register_request(type, request_id, input, audit) do
+  defp register_request(type, request_id, input, audit, admit) do
     with {:ok, actor_id} <- Change.creator(audit) do
-      Request.run("#{type}_register", @library_scope, request_id, input, fn ->
-        create_registration(type, actor_id, input, audit)
-      end)
+      Request.run(
+        "#{type}_register",
+        @library_scope,
+        request_id,
+        Citations.canonical(input),
+        fn ->
+          create_registration(type, actor_id, input, audit, admit)
+        end
+      )
     end
   end
 
-  defp create_registration(type, actor_id, input, audit) do
-    with {:ok, fact, revision} <- create(type, actor_id, normalize(input), audit) do
+  defp create_registration(type, actor_id, input, audit, admit) do
+    with :ok <- Citations.validate(input, admit),
+         {:ok, fact, revision} <- create(type, actor_id, normalize(input), audit) do
       {:ok, %{resource_key(type) => fact.id, "pending_revision_id" => revision.id}}
     end
   end
@@ -93,14 +102,15 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     end
   end
 
-  def propose(type, attrs, audit) do
+  def propose(type, attrs, audit, admit \\ nil) do
     required = [id: :id, base_revision_id: {:nullable, :id}, request_id: @request_id]
 
-    with {:ok, %{id: id, request_id: request_id} = attrs} <-
+    with {:ok, attrs, refs} <- Citations.extract(type, attrs, admit),
+         {:ok, %{id: id, request_id: request_id} = attrs} <-
            Input.parse(attrs, required ++ correction_fields(type, attrs)) do
-      input = Map.drop(attrs, [:id, :request_id])
+      input = Citations.attach(Map.drop(attrs, [:id, :request_id]), refs)
 
-      Repo.transact(fn -> propose_request(type, id, request_id, input, audit) end)
+      Repo.transact(fn -> propose_request(type, id, request_id, input, audit, admit) end)
       |> unwrap_write_error()
     end
   end
@@ -125,25 +135,27 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
      Keyword.take(@content, [:subject]) ++ @optional_content}
   end
 
-  defp propose_request(type, id, request_id, input, audit) do
+  defp propose_request(type, id, request_id, input, audit, admit) do
     with {:ok, fact} <- lock_record(type, id) do
       Request.run(
         "#{type}_propose_correction",
         @library_scope <> "/" <> id,
         request_id,
-        input,
+        Citations.canonical(input),
         fn ->
-          propose_current(fact, input, audit)
+          propose_current(fact, input, audit, admit)
         end
       )
     end
   end
 
-  defp propose_current(fact, input, audit) do
+  defp propose_current(fact, input, audit, admit) do
     with :ok <- active(fact),
          :ok <- check_current(fact, input.base_revision_id),
-         {:ok, base, content} <- correction_snapshot(fact, input) do
-      propose_snapshot(fact, base, content, audit)
+         {:ok, base, content} <- correction_snapshot(fact, input),
+         :ok <- Citations.validate(input, admit) do
+      selection = Map.take(Citations.canonical(input), [:case_refs])
+      propose_snapshot(fact, base, Map.merge(content, selection), audit)
     end
   end
 
@@ -178,10 +190,10 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     pending = fact.pending_revision_id && Repo.get!(FactRevision, fact.pending_revision_id)
 
     cond do
-      not is_nil(base) and content == snapshot(base) ->
+      not is_nil(base) and same_snapshot?(content, base) ->
         {:ok, base, :unchanged}
 
-      pending && content == snapshot(pending) ->
+      pending && same_snapshot?(content, pending) ->
         {:ok, pending, :unchanged}
 
       true ->
@@ -189,6 +201,9 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
              do: {:ok, revision, :submitted}
     end
   end
+
+  defp same_snapshot?(content, revision),
+    do: snapshot(content) == snapshot(revision) and Citations.same?(content, revision)
 
   defp unchanged(revision), do: {:ok, %{"revision_id" => revision.id, "status" => "unchanged"}}
 
@@ -215,6 +230,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   end
 
   defp persist_revision(fact, input, action, audit, event_extra) do
+    {selection, input} = Map.pop(input, :case_refs, :omitted)
     seq = if fact.type == :habit, do: (fact.habit_content_seq || 0) + 1
 
     revision =
@@ -231,6 +247,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
         )
       )
 
+    :ok = Citations.persist(fact, revision, selection)
     fact = update_fact(fact, pending_revision_id: revision.id, habit_content_seq: seq)
     version = version(fact, revision) |> Map.merge(event_extra)
 

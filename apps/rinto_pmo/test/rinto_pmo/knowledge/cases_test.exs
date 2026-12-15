@@ -2,6 +2,7 @@ defmodule RintoPMO.Knowledge.CasesTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.Knowledge.Cases
+  alias RintoPMO.Knowledge.{Habits, RevisionWrites}
   alias RintoPMO.Properties
 
   setup do
@@ -48,6 +49,78 @@ defmodule RintoPMO.Knowledge.CasesTest do
     }
 
     %{input: input, ctx: ctx, label: label, property: property}
+  end
+
+  test "omission compares only text and inherits the confirmed set, never the pending one", %{
+    ctx: ctx,
+    input: p
+  } do
+    audit = Map.take(ctx, [:actor_id, :channel])
+    admit = fn _ -> true end
+    {:ok, %{"case_id" => c, "revision_id" => v}} = Cases.call(:register, p, ctx)
+
+    ref = %{
+      "case_id" => c,
+      "case_revision_id" => v,
+      "change_kind" => "initial",
+      "impact_note" => "first"
+    }
+
+    register = %{request_id: "habit", statement: "A", case_refs: [ref]}
+    assert {:error, :case_forbidden} = Habits.register(register, audit)
+
+    assert {:ok, %{"habit_id" => id, "pending_revision_id" => a}} =
+             RevisionWrites.register(:habit, register, audit, admit)
+
+    assert {:ok, _} =
+             Habits.confirm(%{id: id, revision_id: a, expected_current_revision_id: nil}, audit)
+
+    cmd = %{id: id, base_revision_id: a, request_id: "B", statement: "B"}
+    replacement = Map.put(cmd, :case_refs, [])
+
+    assert {:ok, %{"revision_id" => b}} =
+             RevisionWrites.propose(:habit, replacement, audit, admit)
+
+    assert {:error, :request_id_conflict} = Habits.propose(cmd, audit)
+    same = %{cmd | request_id: "same"}
+    assert {:ok, %{"status" => "unchanged", "revision_id" => ^b}} = Habits.propose(same, audit)
+
+    assert {:ok, %{"revision_id" => n}} =
+             Habits.propose(%{cmd | request_id: "N", statement: "N"}, audit)
+
+    assert {:ok, %{"status" => "unchanged", "revision_id" => ^b}} = Habits.propose(same, audit)
+
+    assert {:ok, %{items: []}} =
+             Cases.call(:forward, %{"habit_id" => id, "habit_revision_id" => b}, ctx)
+
+    assert {:ok, %{items: [%{impact_note: "first", case_revision_id: ^v}]}} =
+             Cases.call(:forward, %{"habit_id" => id, "habit_revision_id" => n}, ctx)
+
+    query = %{"case_id" => c, "case_revision_id" => v}
+
+    assert {:ok, %{items: [%{habit_revision_id: ^n}, %{habit_revision_id: ^a}]}} =
+             Cases.call(:reverse, query, ctx)
+
+    proposal =
+      Map.merge(cmd, %{
+        request_id: "only",
+        statement: "A",
+        case_refs: [%{ref | "impact_note" => "changed"}]
+      })
+
+    assert {:error, :validation_error, %{"case_refs.0" => ["too_large"]}} =
+             RevisionWrites.propose(:habit, proposal, audit, fn _ -> false end)
+
+    assert {:ok, %{"revision_id" => changed}} =
+             RevisionWrites.propose(:habit, proposal, audit, admit)
+
+    refute changed in [n, a, b]
+
+    assert {:ok, %{"revision_id" => ^a, "status" => "unchanged"}} =
+             Habits.propose(%{cmd | statement: "A", request_id: "prefer A"}, audit)
+
+    assert {:ok, %{pending_revision_id: ^changed, current_revision_id: ^a}} =
+             Habits.approval(%{id: id, revision_id: changed})
   end
 
   test "corrections preserve the original classification, recorder and inference", %{
