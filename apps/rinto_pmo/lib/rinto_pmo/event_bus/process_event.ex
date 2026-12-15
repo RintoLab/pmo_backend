@@ -97,21 +97,24 @@ defmodule RintoPMO.EventBus.ProcessEvent do
 
   defp matching_channel(_), do: true
 
-  defp matching_ingress(%{source: source, type: type, inbound_webhook_id: id}) do
-    case Routing.source(type) do
-      "pmo" when source == "pmo" and is_nil(id) ->
-        dynamic([r], is_nil(r.inbound_webhook_id))
+  @address_sources ["external/gitea", "external/multica"]
 
-      ^source when not is_nil(id) and source in ["external/gitea", "external/multica"] ->
-        dynamic([r], r.inbound_webhook_id == ^id)
-
-      nil when source not in ["pmo", "external/gitea", "external/multica"] and is_nil(id) ->
-        dynamic([r], is_nil(r.inbound_webhook_id))
-
-      _ ->
-        false
-    end
+  defp matching_ingress(%{source: source, type: type, inbound_webhook_id: id})
+       when source in @address_sources do
+    if not is_nil(id) and Routing.source(type) == source,
+      do: dynamic([r], r.inbound_webhook_id == ^id),
+      else: false
   end
+
+  # The query already compares both source and type. PMO work and trusted
+  # adapters do not depend on the current management catalog for admission.
+  defp matching_ingress(%{inbound_webhook_id: nil, type: type}) do
+    if Routing.source(type) in @address_sources,
+      do: false,
+      else: dynamic([r], is_nil(r.inbound_webhook_id))
+  end
+
+  defp matching_ingress(_), do: false
 
   # A route can have read the old rule just before the user removed its bot.
   # Keep the routing snapshot, but fence delivery reservation against deletion.

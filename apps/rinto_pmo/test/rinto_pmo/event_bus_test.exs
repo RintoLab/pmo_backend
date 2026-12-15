@@ -11,7 +11,8 @@ defmodule RintoPMO.EventBusTest do
 
     allowed =
       for source <- ["ci", "build"],
-          type <- ["finished", "started"],
+          type <-
+            ~w(finished started document.created agent.notification conversation.stage_completed gitea.workflow_run.started gitea.workflow_run.completed),
           into: %{},
           do: {{source, type}, __MODULE__}
 
@@ -75,6 +76,49 @@ defmodule RintoPMO.EventBusTest do
 
     assert Enum.sort(Enum.map(Repo.all(Oban.Job), & &1.args)) ==
              Enum.sort([%{"receipt_id" => id}, %{"receipt_id" => internal_id}])
+  end
+
+  test "trusted adapters and PMO route the same type only to their own targets" do
+    type = "document.created"
+    ci = target()
+    internal = target()
+    Repo.insert!(%Rule{source: "external/ci", type: type, target_id: ci.id})
+    Repo.insert!(%Rule{source: "pmo", type: type, target_id: internal.id})
+
+    assert {:ok, %{receipt_id: external}} =
+             EventBus.submit_verified("ci", %{envelope() | "type" => type})
+
+    {:ok, :ok} =
+      Repo.transact(fn ->
+        {:ok, EventBus.record_document(type, %{"document_id" => Ecto.UUID.generate()})}
+      end)
+
+    pmo = Repo.get_by!(Receipt, source: "pmo").id
+
+    for {id, target} <- [{external, ci}, {pmo, internal}] do
+      assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, Repo.get!(Receipt, id).job_id))
+      target_id = target.id
+
+      assert %{
+               processing: %{state: "matched"},
+               deliveries: [%{target_id: ^target_id, delivery_id: delivery}]
+             } = report(id)
+
+      assert :ok = Deliver.perform(delivery_job(target))
+      assert_received {:send_event, ^target_id, ^delivery, ^type}
+    end
+
+    refute_received {:send_event, _, _, _}
+  end
+
+  test "configured validators cannot claim reserved notification protocols" do
+    for type <-
+          ~w(agent.notification conversation.stage_completed gitea.workflow_run.started gitea.workflow_run.completed) do
+      assert {:error, :unknown_event} =
+               EventBus.submit_verified("ci", %{envelope() | "type" => type})
+    end
+
+    refute Repo.exists?(Receipt)
   end
 
   test "cannot acknowledge a nested admission that the business transaction could still roll back" do

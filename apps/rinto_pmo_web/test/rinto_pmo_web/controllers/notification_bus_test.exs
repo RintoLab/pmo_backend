@@ -219,6 +219,64 @@ defmodule RintoPMOWeb.NotificationBusTest do
     end
   end
 
+  test "pre-revision PMO subscriptions remain readable and routable, not writable" do
+    target = register(%{channel: "webhook", name: "legacy", destination_url: receiver(:old)})
+
+    for type <- ~w(fact.created habit.created) do
+      id = rule([target], ["document.created", "document.published"])
+      path = @base <> "/rules/" <> id
+      # Restore the saved selector and unprocessed receipt shape from before RINTO-186.
+      Repo.update_all(from(r in Rule, where: r.rule_id == ^id and r.type == "document.published"),
+        set: [type: type]
+      )
+
+      {:ok, :ok} =
+        Repo.transact(fn ->
+          {:ok,
+           EventBus.record_document("document.published", %{"document_id" => Ecto.UUID.generate()})}
+        end)
+
+      r = Repo.get_by!(Receipt, type: "document.published")
+      Repo.update!(Ecto.Changeset.change(r, type: type))
+      toggle(id, false)
+
+      %{"rules" => rows} =
+        build_conn() |> authenticate() |> get(@base <> "/rules") |> json_response(200)
+
+      row = Enum.find(rows, &(&1["id"] == id))
+      assert %{"source" => "pmo", "source_id" => nil, "type" => type} in row["inputs"]
+      assert row["events"] == ["document.created", type]
+      assert row["retired_inputs"] == []
+      assert row["target_ids"] == [target]
+      refute row["enabled"]
+      toggle(id, true)
+      assert %{success: 2, failure: 0} = drain()
+      assert_receive {:hook, :old, %{"source" => "pmo", "type" => ^type}, [_]}
+      assert [%{"type" => ^type, "deliveries" => [%{"target_id" => ^target}]}] = history(id)
+      assert build_conn() |> authenticate() |> delete(path) |> json_response(409)
+
+      attrs = %{name: "replacement", enabled: true, target_ids: [target]}
+
+      for selectors <- [%{events: [type]}, %{inputs: [%{source_id: nil, type: type}]}] do
+        invalid = Map.merge(attrs, selectors)
+
+        assert build_conn()
+               |> authenticate()
+               |> post(@base <> "/rules", invalid)
+               |> json_response(422)
+
+        assert build_conn() |> authenticate() |> put(path, invalid) |> json_response(422)
+      end
+
+      replacement = Map.put(attrs, :inputs, [%{source_id: nil, type: "document.created"}])
+
+      assert %{"events" => ["document.created"]} =
+               build_conn() |> authenticate() |> put(path, replacement) |> json_response(200)
+
+      assert [%{"type" => ^type}] = history(id)
+    end
+  end
+
   test "incomplete input and target pairs cannot be widened by reading, saving or enabling" do
     [x, y] =
       for label <- [:x, :y],

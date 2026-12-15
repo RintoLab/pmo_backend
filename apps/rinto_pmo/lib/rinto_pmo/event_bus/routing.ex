@@ -31,6 +31,9 @@ defmodule RintoPMO.EventBus.Routing do
                  )
              )
            )
+  # Existing PMO subscriptions predate the revision workflow. They still
+  # route accepted work, but are not options for a new or replacement rule.
+  @stored_sources Map.merge(%{"fact.created" => "pmo", "habit.created" => "pmo"}, @sources)
   def source(type), do: Map.get(@sources, type)
   def events, do: Enum.map(@sources, fn {type, source} -> %{source: source, type: type} end)
 
@@ -189,7 +192,7 @@ defmodule RintoPMO.EventBus.Routing do
   defp valid_row?(%{type: "conversation.stage_completed"}), do: true
 
   defp valid_row?(row) do
-    source(row.type) == row.source and
+    @stored_sources[row.type] == row.source and
       (retired?(row) or (row.enabled and valid_selector?(row.source, row.inbound_webhook_id)))
   end
 
@@ -310,7 +313,8 @@ defmodule RintoPMO.EventBus.Routing do
           retired?(row.source, row.type, row.source_id),
           do: Map.take(row, [:source_id, :type])
         ),
-      events: for(%{source: "pmo", type: type} <- inputs, source(type) == "pmo", do: type),
+      events:
+        for(%{source: "pmo", type: type} <- inputs, @stored_sources[type] == "pmo", do: type),
       target_ids: rule.selections |> Enum.map(& &1.target_id) |> Enum.uniq() |> Enum.sort()
     }
   end
