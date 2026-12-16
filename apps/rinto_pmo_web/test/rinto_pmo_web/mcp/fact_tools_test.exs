@@ -3,9 +3,10 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   import Ecto.Query
 
-  alias RintoPMO.{AIMock, MCPCredentials, Repo}
+  alias RintoPMO.{AIMock, Repo}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Labels}
+  alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
   @read ~w(fact-list fact-show fact-list_candidates)
@@ -383,7 +384,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   defp issue(owner, recipient, names) do
     assert {:ok, _, token} =
-             MCPCredentials.issue(owner, recipient.id, Enum.map(names, &"tool:#{&1}"))
+             MCPHelpers.issue(owner, recipient.id, Enum.map(names, &"tool:#{&1}"))
 
     token
   end

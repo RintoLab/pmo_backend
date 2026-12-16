@@ -4,7 +4,9 @@ defmodule RintoPMO.MCPCredentials do
   use RintoPMO, :context
 
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.MCPCredentials.Credential
+  alias RintoPMO.MCPCredentials.{Credential, GrantChange, Grants}
+
+  @public_fields ~w(id actor_id capability_keys grant_revision inserted_at revoked_at)a
 
   @type authorization :: %{
           credential_id: UUIDv7.t(),
@@ -67,18 +69,17 @@ defmodule RintoPMO.MCPCredentials do
       join: a in assoc(c, :actor),
       order_by: [desc: c.inserted_at, desc: c.id],
       preload: [actor: a],
-      select: struct(c, [:id, :actor_id, :capability_keys, :inserted_at, :revoked_at])
+      select: struct(c, ^@public_fields)
     )
     |> Repo.all(@private_query)
   end
 
-  @doc "Stores an already validated canonical capability set, with its issuing human."
-  @spec issue(Actor.t(), term(), [String.t()]) ::
-          {:ok, Credential.t(), String.t()} | {:error, :ineligible_actor}
-  def issue(%Actor{source: :human, id: issuer}, actor_id, capability_keys) do
+  @doc "Issue only after checking the submitted snapshot and the current owner."
+  def issue(%Actor{source: :human, id: issuer}, request, catalog) do
     Repo.transact(fn ->
-      with {:ok, id} <- parse_id(actor_id),
-           %Actor{} = actor <- lock_eligible_actor(id) do
+      with :ok <- Grants.validate(request, catalog),
+           {:ok, actor_id} <- recipient_id(request.actor_id),
+           {:ok, actor} <- lock_actors(issuer, actor_id) do
         token = @prefix <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
         credential =
@@ -87,14 +88,13 @@ defmodule RintoPMO.MCPCredentials do
               actor_id: actor.id,
               issued_by_id: issuer,
               digest: digest(token),
-              capability_keys: Enum.sort(capability_keys)
+              capability_keys: Enum.sort(request.capability_keys)
             },
             @private_query
           )
 
+        audit(credential, issuer, "issue", [])
         {:ok, {%{credential | actor: actor, digest: nil}, token}}
-      else
-        _ineligible -> {:error, :ineligible_actor}
       end
     end)
     |> case do
@@ -103,10 +103,34 @@ defmodule RintoPMO.MCPCredentials do
     end
   end
 
-  defp lock_eligible_actor(id) do
-    from(a in Actor, as: :recipient, where: a.id == ^id, lock: "FOR SHARE")
-    |> eligible_recipient()
-    |> Repo.one()
+  defp recipient_id(value) do
+    case parse_id(value) do
+      :error -> {:error, :ineligible_actor}
+      id -> id
+    end
+  end
+
+  defp lock_actors(manager, recipient) do
+    actors =
+      from(a in Actor,
+        where: a.id in ^[manager, recipient],
+        order_by: a.id,
+        lock: "FOR SHARE"
+      )
+      |> Repo.all(@private_query)
+      |> Map.new(&{&1.id, &1})
+
+    case {actors[manager], actors[recipient]} do
+      {%Actor{source: :human}, %Actor{source: source, enabled: true, archived_at: nil} = actor}
+      when source in @eligible_sources ->
+        {:ok, actor}
+
+      {%Actor{source: :human}, _} ->
+        {:error, :ineligible_actor}
+
+      _ ->
+        {:error, :unauthorized}
+    end
   end
 
   defp eligible_recipient(query) do
@@ -117,32 +141,93 @@ defmodule RintoPMO.MCPCredentials do
     )
   end
 
-  @doc "Replaces the already validated grant set without changing the credential's identity."
-  @spec replace_capabilities(Actor.t(), term(), [String.t()]) ::
-          {:ok, Credential.t()} | {:error, :not_found}
-  def replace_capabilities(%Actor{source: :human}, id, capability_keys) do
+  @doc "Check both the grant snapshot and the exact proposed replacement under lock."
+  def replace_capabilities(%Actor{source: :human, id: manager}, id, request, catalog) do
     Repo.transact(fn ->
-      with {:ok, id} <- parse_id(id),
-           actor_id when not is_nil(actor_id) <-
-             id |> unrevoked_credential() |> select([c], c.actor_id) |> Repo.one(@private_query),
-           %Actor{} = actor <- lock_eligible_actor(actor_id) do
-        update_capabilities(id, actor, Enum.sort(capability_keys))
-      else
-        _inactive -> {:error, :not_found}
+      with :ok <- Grants.validate(request, catalog),
+           {:ok, id} <- target_id(id, request),
+           {:ok, credential} <- lock_target(id, manager, request),
+           {:ok, keys} <- Grants.replacement(credential, request, catalog) do
+        replace(credential, keys, manager, request.intent)
       end
     end)
   end
 
-  defp update_capabilities(id, actor, keys) do
-    # Check revoked_at in the write too: a concurrent revocation must not be overwritten.
-    id
-    |> unrevoked_credential()
-    |> select([c], struct(c, [:id, :actor_id, :capability_keys, :inserted_at, :revoked_at]))
-    |> Repo.update_all([set: [capability_keys: keys]], @private_query)
-    |> case do
-      {1, [credential]} -> {:ok, %{credential | actor: actor}}
-      {0, []} -> {:error, :not_found}
+  defp target_id(value, request) do
+    case parse_id(value) do
+      :error when request.legacy -> {:error, :not_found}
+      :error -> {:error, :invalid_mcp_token_update_request}
+      id -> id
     end
+  end
+
+  defp lock_target(id, manager, request) do
+    query = unrevoked_credential(id)
+    # Read only the immutable recipient first. Take actor locks in the same
+    # order as issuance, then re-read all grant data under the credential lock.
+    actor_id = Repo.one(select(query, [c], c.actor_id), @private_query)
+    locked = query |> lock("FOR UPDATE") |> select([c], struct(c, ^@public_fields))
+
+    with {:ok, actor} <- lock_actors(manager, actor_id),
+         %Credential{actor_id: ^actor_id} = row <- Repo.one(locked, @private_query) do
+      {:ok, %{row | actor: actor}}
+    else
+      {:error, :unauthorized} = error -> error
+      _ -> {:error, if(request.legacy, do: :not_found, else: :grant_target_unavailable)}
+    end
+  end
+
+  # The seven pre-rename spellings may converge without a logical grant change.
+  # Never normalize on read or treat that convergence as a new authorization.
+  defp replace(credential, :unchanged, _, _) do
+    keys = Grants.canonical(credential.capability_keys)
+
+    if keys == credential.capability_keys do
+      {:ok, credential}
+    else
+      credential
+      |> Ecto.Changeset.change(capability_keys: Enum.sort(keys))
+      |> Repo.update(@private_query)
+    end
+  end
+
+  defp replace(credential, keys, manager, intent) do
+    query =
+      credential.id
+      |> unrevoked_credential()
+      |> where(
+        [c],
+        c.actor_id == ^credential.actor_id and c.grant_revision == ^credential.grant_revision
+      )
+      |> select([c], struct(c, ^@public_fields))
+
+    case Repo.update_all(
+           query,
+           [set: [capability_keys: keys], inc: [grant_revision: 1]],
+           @private_query
+         ) do
+      {1, [updated]} ->
+        audit(updated, manager, intent, credential.capability_keys)
+        {:ok, %{updated | actor: credential.actor}}
+
+      _ ->
+        {:error, :mcp_token_store_unavailable}
+    end
+  end
+
+  defp audit(credential, manager, intent, previous) do
+    Repo.insert!(
+      %GrantChange{
+        credential_id: credential.id,
+        grant_revision: credential.grant_revision,
+        actor_id: credential.actor_id,
+        manager_id: manager,
+        intent: intent,
+        previous_keys: previous,
+        capability_keys: credential.capability_keys
+      },
+      @private_query
+    )
   end
 
   @spec revoke(Actor.t(), term()) :: :ok | {:error, :not_found}

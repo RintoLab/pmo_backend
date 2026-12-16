@@ -160,6 +160,15 @@ if config_env() != :test do
   config :rinto_pmo, RintoPMO.Actors, token: System.get_env("RINTO_TOKEN")
 end
 
+# Change mode only behind a drained management ingress. Absence of a verified
+# restriction set is not an empty set. Tests supply an isolated policy.
+if config_env() != :test do
+  config :rinto_pmo, :mcp_grant_policy,
+    mode: System.get_env("RINTO_MCP_WRITE_MODE"),
+    generation: System.get_env("RINTO_MCP_WRITE_GENERATION"),
+    restricted: System.get_env("RINTO_MCP_RESTRICTED_IDS")
+end
+
 # This deadline controls management input only; it never affects existing grants.
 case System.get_env("RINTO_MCP_LEGACY_KEY_ISSUANCE_UNTIL") do
   nil ->

@@ -2269,8 +2269,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [actors, tools, prompts, resources, resource_templates]
+                required: [actors, tools, prompts, resources, resource_templates, catalog_version, mapping_version, cells, completion_enabled]
                 properties:
+                  catalog_version: {type: string, minLength: 1}
+                  mapping_version: {type: string, example: r8.1}
+                  completion_enabled: {type: boolean}
+                  cells:
+                    type: array
+                    items:
+                      type: object
+                      required: [resource, operation, capability_keys]
+                      properties:
+                        resource: {type: string, enum: [document, annotation, requirement, draft_book, fact, habit, skill, label, property, attachment, reference, planning]}
+                        operation: {type: string, enum: [read, write, bind, special]}
+                        capability_keys: {type: array, uniqueItems: true, items: {type: string}}
                   actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
                   tools: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
                   prompts: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
@@ -2284,7 +2296,7 @@ paths:
       tags: [MCP Tokens]
       operationId: listMcpTokens
       summary: List public credential metadata, including revoked credentials
-      description: Stored grant keys are shown unchanged and may include capabilities that are no longer published.
+      description: Complete unpaginated list. Retired and unknown keys are separate from current grants.
       responses:
         "200":
           description: Public metadata only
@@ -2292,8 +2304,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tokens]
+                required: [tokens, complete, catalog_version]
                 properties:
+                  catalog_version: {type: string, minLength: 1}
+                  complete: {type: boolean, enum: [true]}
                   tokens: {type: array, items: {$ref: "#/components/schemas/McpTokenCredential"}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -2308,20 +2322,26 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [actor_id, capability_keys]
-              properties:
-                actor_id:
-                  type: string
-                  format: uuid
-                  description: Enabled, unarchived human owner or synchronized Multica agent from the catalog.
-                capability_keys:
-                  type: array
-                  uniqueItems: true
-                  items: {type: string}
-                  description: Canonical keys from the published catalog, never an alias or wildcard. An empty array grants no business capabilities.
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [actor_id, capability_keys, catalog_version]
+                  properties:
+                    actor_id: {type: string, format: uuid}
+                    capability_keys: {type: array, uniqueItems: true, items: {type: string}}
+                    catalog_version: {type: string, minLength: 1}
+                - type: object
+                  additionalProperties: false
+                  required: [actor_id, capability_keys]
+                  properties:
+                    actor_id: {type: string, format: uuid}
+                    capability_keys: {type: array, uniqueItems: true, items: {type: string}}
       responses:
+        "409":
+          description: Catalog changed (catalog_changed)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
         "201":
           description: A one-time secret; never returned by another request
           headers:
@@ -2354,21 +2374,31 @@ paths:
       description: >
         Requires the existing human REST Bearer token. Replaces the entire set, including with
         an empty array, without rotating the secret, changing the actor, or changing other
-        credentials. The next MCP request with the same bearer uses the new set.
+        credentials. The next authenticated request uses the new set within negotiated protocol families.
+        Send current canonical keys only. Complete requires an active agent, every missing
+        member of every occupied cell and no other change. Compare both revision and baseline.
+        Legacy unconditional PATCH is blocked while completion is enabled. Do not replay on error.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [capability_keys]
-              properties:
-                capability_keys:
-                  type: array
-                  uniqueItems: true
-                  items: {type: string}
-                  description: Canonical keys from the current catalog, never an alias or wildcard. An empty array removes all business grants.
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [actor_id, capability_keys, catalog_version, intent, baseline, grant_revision]
+                  properties:
+                    actor_id: {type: string, format: uuid}
+                    capability_keys: {type: array, uniqueItems: true, items: {type: string}}
+                    catalog_version: {type: string, minLength: 1}
+                    intent: {type: string, enum: [replace, complete]}
+                    baseline: {type: string, minLength: 1}
+                    grant_revision: {type: string, pattern: '^[1-9][0-9]*$'}
+                - type: object
+                  additionalProperties: false
+                  required: [capability_keys]
+                  properties:
+                    capability_keys: {type: array, uniqueItems: true, items: {type: string}}
       responses:
         "200":
           description: Updated public metadata only; no secret is returned
@@ -2386,12 +2416,21 @@ paths:
           description: Malformed JSON
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404":
-          description: Invalid or unknown ID, revoked credential, or unavailable actor (not_found)
+          description: Legacy target unavailable or generic route failure. Never continue a batch on 404.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/APIError"}
+        "409":
+          description: >
+            Conditional PATCH only, definite per-target rejection grant_target_unavailable,
+            grant_conflict or grant_blocked. Stop on catalog_changed or completion_disabled.
+            Legacy writes may also be blocked (grant_blocked).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+              example: {error: grant_target_unavailable, message: "The target credential is unavailable.", details: {}}
         "422":
-          description: Invalid JSON body shape or media type (invalid_mcp_token_update_request), or invalid capability keys (invalid_capability_keys)
+          description: Invalid shape or ID (invalid_mcp_token_update_request), keys (invalid_capability_keys) or per-credential completion (invalid_completion)
           content:
             application/json:
               schema: {$ref: "#/components/schemas/APIError"}
@@ -6404,8 +6443,13 @@ components:
         aliases: {type: array, items: {type: string}}
     McpTokenCredential:
       type: object
-      required: [id, actor, capability_keys, status, issued_at, revoked_at]
+      required: [id, actor, capability_keys, status, issued_at, revoked_at, grant_revision, baseline, retired_capability_keys, unknown_capability_keys, write_block]
       properties:
+        grant_revision: {type: string, pattern: '^[1-9][0-9]*$'}
+        baseline: {type: string, minLength: 1}
+        retired_capability_keys: {type: array, uniqueItems: true, items: {type: string}}
+        unknown_capability_keys: {type: array, uniqueItems: true, items: {type: string}}
+        write_block: {type: string, nullable: true, enum: [restricted, unknown_key, duplicate_key, null]}
         id: {type: string, format: uuid}
         actor: {$ref: "#/components/schemas/McpTokenActor"}
         capability_keys:

@@ -1,15 +1,16 @@
 defmodule RintoPMOWeb.MCP.CallerTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.{MCPCredentials, Repo}
+  alias RintoPMO.Repo
   alias RintoPMOWeb.MCP.Caller
+  alias RintoPMOWeb.MCPHelpers
 
   test "authentication projects only stable identity and the tool reads the current actor", %{
     current_actor: issuer
   } do
     actor = insert(:multica_agent)
     keys = ["tool:fact-list"]
-    assert {:ok, credential, token} = MCPCredentials.issue(issuer, actor.id, keys)
+    assert {:ok, credential, token} = MCPHelpers.issue(issuer, actor.id, keys)
     id = credential.id
     input = %{"authorization" => "Bearer #{token}"}
 

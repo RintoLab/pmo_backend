@@ -1,6 +1,7 @@
 defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   use RintoPMOWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
   alias RintoPMO.{
@@ -1504,11 +1505,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
         assert %{status: 200, body: %{"tokens" => rows}} = web(base, :get, @management)
 
-        assert Enum.find(rows, &(&1["id"] == untouched))["capability_keys"] ==
+        assert Enum.find(rows, &(&1["id"] == untouched))["capability_keys"] |> Enum.sort() ==
                  Enum.map(
                    original.capability_keys,
                    &String.replace_prefix(&1, "tool:workset_", "tool:draft_book-")
                  )
+                 |> Enum.sort()
 
         assert %{status: 200, body: %{"tools" => tools}} =
                  web(base, :get, @management <> "/catalog")
@@ -1630,25 +1632,24 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert length(rows) == 4
     assert %{status: 404} = replace_grants(base, blocked_id, [])
     assert %{status: 204} = web(base, :delete, @management <> "/" <> revoked)
-    # This full replacement demonstrates why a real operator must stop when
-    # the dialog reports the out-of-scope retired grant.
-    assert %{status: 200} = replace_grants(base, id, ["tool:fact-list"])
-    assert Repo.get!(Credential, id).capability_keys == ["tool:fact-list"]
-    assert %{status: 200} = replace_grants(base, id, [])
-    assert %{status: 200} = replace_grants(base, id, ["tool:draft_book-list"])
+    original = Repo.get!(Credential, id)
+
+    assert %{status: 409, body: %{"error" => "grant_blocked"}} =
+             replace_grants(base, id, ["tool:fact-list"])
+
+    assert Repo.get!(Credential, id) == original
     set_cleanup_decision(id, ["tool:draft_book-list"], false)
-    assert Repo.get!(Credential, id).capability_keys == ["tool:draft_book-list"]
     assert %{"draft_books" => _} = value(draft_call(base, token, "list", %{}))
 
     assert [
              [
-               0,
-               true,
+               1,
+               false,
                %{
                  "actor_unavailable" => 1,
                  "historical_revocation" => 1,
                  "revoked_during_cleanup" => 1,
-                 "regranted" => 1
+                 "pending" => 1
                },
                _
              ]
@@ -2103,7 +2104,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         end
       end
 
-      assert {:ok, _} = MCPCredentials.replace_capabilities(human, credential, [])
+      assert %{status: 200} =
+               web(base, :patch, @management <> "/" <> credential, %{capability_keys: []})
+
       assert discovered_templates(base, token) == []
 
       for uri <- uris do
@@ -2266,7 +2269,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       end
     end
 
-    assert {:ok, _} = MCPCredentials.replace_capabilities(human, credential, [])
+    assert %{status: 200} =
+             web(base, :patch, @management <> "/" <> credential, %{capability_keys: []})
 
     for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
         {history?, full?} <- knowledge_views(type),
@@ -2690,7 +2694,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{status: 200, body: %{"tokens" => listed}} = web(base, :get, @management)
 
-    assert %{"status" => "active", "capability_keys" => keys} =
+    assert %{
+             "status" => "active",
+             "capability_keys" => [],
+             "write_block" => "unknown_key",
+             "unknown_capability_keys" => keys
+           } =
              Enum.find(listed, &(&1["id"] == id))
 
     assert keys == Enum.sort(grants)
@@ -4410,7 +4419,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
            } = web(base, :get, @management)
 
     assert Map.keys(listed) |> Enum.sort() ==
-             ~w(actor capability_keys id issued_at revoked_at status)
+             ~w(actor baseline capability_keys grant_revision id issued_at retired_capability_keys revoked_at status unknown_capability_keys write_block)
 
     assert listed["status"] == "active"
     assert %{status: 204} = web(base, :delete, @management <> "/" <> id)
@@ -4472,7 +4481,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert rejection(call(base, token, "property-write", create_args)) == unavailable
 
     keys = ["tool:property-list", "tool:property-write"]
-    expected = %{issued | "capability_keys" => keys}
+    expected = %{issued | "capability_keys" => keys, "grant_revision" => "2"}
 
     assert %{
              status: 200,
@@ -4480,8 +4489,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              body: body
            } = web(base, :patch, path, %{capability_keys: Enum.reverse(keys)})
 
-    assert body == %{"credential" => expected}
-    assert Repo.get!(Credential, id) == %{original | capability_keys: keys}
+    assert %{"credential" => updated} = body
+    refute updated["baseline"] == issued["baseline"]
+    assert updated == %{expected | "baseline" => updated["baseline"]}
+    assert Repo.get!(Credential, id) == %{original | capability_keys: keys, grant_revision: 2}
     assert Repo.get!(Credential, other_id) == sibling
 
     assert %{"property" => %{"options" => [%{"id" => label_id}]}} =
@@ -4495,7 +4506,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert rejection(call(base, other_token, "property-write", create_args)) == unavailable
 
     assert %{status: 200, body: cleared} = web(base, :patch, path, %{capability_keys: []})
-    assert cleared == %{"credential" => %{issued | "capability_keys" => []}}
+
+    assert %{"credential" => %{"capability_keys" => [], "grant_revision" => "3", "id" => ^id}} =
+             cleared
+
     assert names(mcp(base, token, "tools/list")) == []
     assert rejection(call(base, token, "property-write", create_args)) == unavailable
     assert names(mcp(base, other_token, "tools/list")) == ["label-list"]
@@ -4594,7 +4608,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     stub_with(RintoPMO.DocumentsMock, Documents)
     keys = ["tool:document-get_content", "tool:document-show", "tool:document-update_content"]
-    assert {:ok, _, token} = MCPCredentials.issue(ctx.current_actor, holder.id, keys)
+    assert {:ok, _, token} = RintoPMOWeb.MCPHelpers.issue(ctx.current_actor, holder.id, keys)
     {_, read_token} = seed_grant(reader, ["tool:document-get_content", "tool:doc_propose"])
 
     assert names(mcp(base, token, "tools/list")) ==
@@ -5042,8 +5056,336 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   # Seed historical grant records directly: the real management API no longer
   # issues those keys. The HTTP tests still exercise DB-backed authentication.
   defp seed_grant(actor, keys) do
-    assert {:ok, credential, token} = MCPCredentials.issue(Actors.get_owner(), actor.id, keys)
+    assert {:ok, credential, token} =
+             RintoPMOWeb.MCPHelpers.issue(Actors.get_owner(), actor.id, keys)
+
     {credential.id, token}
+  end
+
+  describe "conditional grant management" do
+    setup do
+      old = Application.fetch_env!(:rinto_pmo, :mcp_grant_policy)
+      on_exit(fn -> Application.put_env(:rinto_pmo, :mcp_grant_policy, old) end)
+      %{agent: insert(:multica_agent)}
+    end
+
+    test "protects retired history and completes only the occupied cells of one credential", %{
+      base: base,
+      agent: agent
+    } do
+      current = ~w(tool:document-show tool:requirement_update)
+      history = ~w(tool:document-list_label_candidates tool:document-list_labels)
+      {id, token} = seed_grant(agent, current ++ history)
+      {other, _} = seed_grant(agent, ["tool:document-bind_label"])
+      path = @management <> "/" <> id
+      original = Repo.get!(Credential, id)
+      sibling = Repo.get!(Credential, other)
+
+      # In compatibility mode, neither resending nor omitting history is safe.
+      assert %{status: 422} = replace_grants(base, id, current ++ history)
+
+      assert %{status: 409, body: %{"error" => "grant_blocked"}} =
+               replace_grants(base, id, current)
+
+      {compat, old} = snapshot(base, id)
+      assert compat["completion_enabled"] == false
+
+      assert %{status: 409, body: %{"error" => "completion_disabled"}} =
+               web(base, :patch, path, edit(compat, old, [], "complete"))
+
+      isolate()
+      {catalog, row} = snapshot(base, id)
+      assert catalog["completion_enabled"]
+      assert catalog["mapping_version"] == "r8.1"
+      assert length(catalog["cells"]) == 31
+      assert row["capability_keys"] == current
+      assert row["retired_capability_keys"] == history
+      assert row["grant_revision"] == "1"
+      assert is_nil(row["write_block"])
+
+      assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+               web(base, :patch, path, edit(compat, old, []))
+
+      assert %{status: 409} = replace_grants(base, other, [])
+
+      target =
+        Enum.sort(cell(catalog, "document", "read") ++ cell(catalog, "requirement", "write"))
+
+      assert length(target -- current) == 9
+      payload = edit(catalog, row, target, "complete")
+
+      for invalid <- [
+            current,
+            target -- ["tool:requirement_create"],
+            target ++ ["tool:document-bind_label"],
+            target -- current
+          ] do
+        assert %{status: 422, body: %{"error" => "invalid_completion"}} =
+                 web(base, :patch, path, %{payload | capability_keys: invalid})
+      end
+
+      assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+               web(base, :patch, path, %{payload | capability_keys: target ++ history})
+
+      assert Repo.get!(Credential, id) == original
+
+      assert %{status: 200, body: %{"credential" => changed}} = web(base, :patch, path, payload)
+      assert {^catalog, ^changed} = snapshot(base, id)
+      assert changed["grant_revision"] == "2"
+      assert changed["capability_keys"] == target
+      assert changed["retired_capability_keys"] == history
+      assert Repo.get!(Credential, id).digest == original.digest
+      assert Repo.get!(Credential, other) == sibling
+      assert "requirement-create" in names(mcp(base, token, "tools/list"))
+
+      assert %{status: 409, body: %{"error" => "grant_conflict"}} =
+               web(base, :patch, path, payload)
+
+      assert %{status: 200} = web(base, :patch, path, edit(catalog, changed, []))
+      {_, cleared} = snapshot(base, id)
+      assert cleared["capability_keys"] == []
+      assert cleared["retired_capability_keys"] == history
+      assert cleared["status"] == "active"
+      assert names(mcp(base, token, "tools/list")) == []
+      assert Repo.get!(Credential, id).capability_keys == history
+
+      assert [%{grant_revision: 2, intent: "complete"}, %{grant_revision: 3, intent: "replace"}] =
+               Repo.all(
+                 from(c in RintoPMO.MCPCredentials.GrantChange,
+                   where: c.credential_id == ^id,
+                   order_by: c.grant_revision
+                 )
+               )
+    end
+
+    test "compares revision even after ABA, and never treats route errors as target rejection", %{
+      base: base,
+      agent: agent
+    } do
+      isolate()
+      catalog = web(base, :get, @management <> "/catalog").body
+
+      create = %{
+        actor_id: agent.id,
+        capability_keys: [],
+        catalog_version: catalog["catalog_version"]
+      }
+
+      assert %{status: 409} = web(base, :post, @management, %{create | catalog_version: "stale"})
+
+      assert %{status: 201, body: %{"credential" => first}} =
+               web(base, :post, @management, create)
+
+      id = first["id"]
+      path = @management <> "/" <> id
+      update = edit(catalog, first, ["tool:document-show"])
+      assert %{status: 409} = web(base, :patch, path, %{update | actor_id: UUIDv7.generate()})
+      assert %{status: 409} = web(base, :patch, path, %{update | baseline: "stale"})
+      assert %{status: 422} = web(base, :patch, path, Map.delete(update, :baseline))
+      assert %{status: 422} = web(base, :patch, path, Map.put(update, :extra, true))
+      assert %{status: 422} = web(base, :patch, @management <> "/invalid", update)
+      assert %{status: 200, body: %{"credential" => second}} = web(base, :patch, path, update)
+
+      assert %{status: 200, body: %{"credential" => third}} =
+               web(base, :patch, path, edit(catalog, second, []))
+
+      assert third["grant_revision"] == "3"
+
+      assert %{status: 200, body: %{"credential" => ^third}} =
+               web(base, :patch, path, edit(catalog, third, []))
+
+      assert %{status: 409, body: %{"error" => "grant_conflict"}} =
+               web(base, :patch, path, update)
+
+      assert %{status: 204} = web(base, :delete, path)
+
+      assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+               web(base, :patch, path, %{update | catalog_version: "stale"})
+
+      for url <- [path, @management <> "/" <> UUIDv7.generate()] do
+        assert %{status: 409, body: %{"error" => "grant_target_unavailable", "details" => %{}}} =
+                 web(base, :patch, url, update)
+      end
+
+      assert %{status: 404, body: %{"error" => "not_found"}} = web(base, :delete, path)
+      assert %{status: 404} = web(base, :patch, path <> "/missing", update)
+    end
+
+    test "separates unknown, duplicate and restricted rows and fails closed without a roster", %{
+      base: base,
+      agent: agent
+    } do
+      {held, _} = seed_grant(agent, ["tool:workset_list"])
+
+      {duplicate, _} =
+        seed_grant(agent, ~w(tool:workset_list tool:draft_book-list tool:workset_show))
+
+      {unknown, _} = seed_grant(agent, ~w(tool:label-cleanup tool:document-show))
+      {personal, _} = seed_grant(Actors.get_owner(), ["tool:document-bind_label"])
+      isolate([held])
+
+      for {id, reason} <- [
+            {held, "restricted"},
+            {duplicate, "duplicate_key"},
+            {unknown, "unknown_key"}
+          ] do
+        {catalog, row} = snapshot(base, id)
+        assert row["write_block"] == reason
+
+        assert %{status: 409, body: %{"error" => "grant_blocked"}} =
+                 web(base, :patch, @management <> "/" <> id, edit(catalog, row, []))
+      end
+
+      {catalog, row} = snapshot(base, personal)
+      request = edit(catalog, row, cell(catalog, "document", "bind"), "complete")
+
+      assert %{status: 422, body: %{"error" => "invalid_completion"}} =
+               web(base, :patch, @management <> "/" <> personal, request)
+
+      for invalid <- [nil, "invalid", "[1]", ~s(["bad"])] do
+        Application.put_env(:rinto_pmo, :mcp_grant_policy,
+          mode: "isolated",
+          generation: "test",
+          restricted: invalid
+        )
+
+        {locked, row} = snapshot(base, personal)
+        refute locked["completion_enabled"]
+        assert row["write_block"] == "restricted"
+
+        assert %{status: 409} =
+                 web(base, :patch, @management <> "/" <> personal, edit(locked, row, []))
+      end
+    end
+
+    for has_block <- [false, true] do
+      test "checks fresh grants within negotiated session families (block: #{has_block})", %{
+        base: base,
+        agent: agent
+      } do
+        isolate()
+        stub_with(RintoPMO.DocumentsMock, Documents)
+        revision = insert(:document_revision)
+        id = revision.document_id
+
+        block =
+          insert(:document_block,
+            revision: revision,
+            actor: Actors.get_owner(),
+            content: "Published"
+          )
+
+        uri = "rinto://document/#{id}"
+        block_uri = "rinto://block/#{block.block_id}"
+
+        keys =
+          ["tool:document-show"] ++
+            if(unquote(has_block), do: [resource_grant("block")], else: [])
+
+        {credential, token} = seed_grant(agent, keys)
+
+        opts =
+          if unquote(has_block),
+            do: resource_session(base, token),
+            else: legacy_session(base, token)
+
+        {catalog, row} = snapshot(base, credential)
+        path = @management <> "/" <> credential
+        assert names(mcp(base, token, "tools/list", %{}, opts)) == ["document-show"]
+
+        assert %{"labels" => []} =
+                 value(
+                   mcp(
+                     base,
+                     token,
+                     "tools/call",
+                     %{name: "document-show", arguments: %{document_id: id}},
+                     opts
+                   )
+                 )
+
+        if unquote(has_block) do
+          assert resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"}
+          refute Map.has_key?(resource_value(base, token, block_uri, block_uri, opts), "labels")
+        end
+
+        target = cell(catalog, "document", "read")
+        assert length(target -- keys) == if(unquote(has_block), do: 7, else: 8)
+
+        assert %{status: 200, body: %{"credential" => changed}} =
+                 web(base, :patch, path, edit(catalog, row, target, "complete"))
+
+        assert "document-get_content" in names(mcp(base, token, "tools/list", %{}, opts))
+        assert {:ok, %{id: label}} = RintoPMO.PropertyFixture.label("area", "Live")
+        assert {:ok, _} = Labels.bind(:document, id, {:id, label})
+
+        assert %{"labels" => [%{"id" => ^label}]} =
+                 value(
+                   mcp(
+                     base,
+                     token,
+                     "tools/call",
+                     %{name: "document-show", arguments: %{document_id: id}},
+                     opts
+                   )
+                 )
+
+        if unquote(has_block) do
+          assert %{"labels" => [%{"id" => ^label}]} = resource_value(base, token, uri, uri, opts)
+        else
+          assert {_, -32_601} = rejection(resource_read(base, token, uri, opts))
+
+          assert %{"labels" => [%{"id" => ^label}]} =
+                   resource_value(base, token, uri, uri, resource_session(base, token))
+        end
+
+        assert %{"labels" => [%{"id" => ^label}]} = resource_value(base, token, uri, uri)
+        assert {^catalog, ^changed} = snapshot(base, credential)
+        assert %{status: 200} = web(base, :patch, path, edit(catalog, changed, []))
+        assert [] = names(mcp(base, token, "tools/list", %{}, opts))
+
+        if unquote(has_block),
+          do: assert(resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"})
+
+        assert %{status: 204} = web(base, :delete, path)
+        assert %{status: 401} = mcp(base, token, "ping", %{}, opts)
+      end
+    end
+  end
+
+  defp isolate(ids \\ []) do
+    Application.put_env(:rinto_pmo, :mcp_grant_policy,
+      mode: "isolated",
+      generation: "test-cut",
+      restricted: JSON.encode!(ids)
+    )
+  end
+
+  defp snapshot(base, id) do
+    %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
+
+    %{status: 200, body: %{"complete" => true, "catalog_version" => version, "tokens" => rows}} =
+      web(base, :get, @management)
+
+    assert version == catalog["catalog_version"]
+    {catalog, Enum.find(rows, &(&1["id"] == id))}
+  end
+
+  defp cell(catalog, resource, operation) do
+    Enum.find(catalog["cells"], &(&1["resource"] == resource and &1["operation"] == operation))[
+      "capability_keys"
+    ]
+  end
+
+  defp edit(catalog, row, keys, intent \\ "replace") do
+    %{
+      intent: intent,
+      actor_id: row["actor"]["id"],
+      capability_keys: keys,
+      catalog_version: catalog["catalog_version"],
+      baseline: row["baseline"],
+      grant_revision: row["grant_revision"]
+    }
   end
 
   defp web(base, method, path, body \\ nil, token \\ Actors.configured_token()) do
@@ -5107,8 +5449,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   defp rpc_body(body) when is_map(body), do: body
 
-  defp value(response) do
-    assert %{status: 200, body: %{"result" => %{"content" => [%{"text" => text}]}}} = response
+  defp value(%{status: 200, body: body}) do
+    assert %{"result" => %{"content" => [%{"text" => text}]}} = rpc_body(body)
     JSON.decode!(text)
   end
 

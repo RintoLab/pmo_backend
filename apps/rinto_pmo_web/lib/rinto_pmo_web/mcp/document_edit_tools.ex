@@ -95,17 +95,17 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
   end
 
   def show(%{"document_id" => id}, _ctx) do
-    Reply.run(fn ->
-      # Keep describe's shared head lock until the direct bindings have been read.
-      Repo.transact(fn ->
-        with {:ok, description} <- documents().describe(document(id)) do
-          ResourceDetails.with_document_labels(
-            description.document,
-            DocumentContentJSON.description(description)
-          )
-        end
-      end)
-    end)
+    # Keep describe's shared head lock until the direct bindings have been read.
+    Reply.run(fn -> Repo.transact(fn -> describe(id) end) end)
+  end
+
+  defp describe(id) do
+    with {:ok, description} <- documents().describe(document(id)) do
+      ResourceDetails.with_document_labels(
+        description.document,
+        DocumentContentJSON.description(description)
+      )
+    end
   end
 
   def get_content(%{"document_id" => id} = attrs, ctx) do

@@ -1,7 +1,7 @@
 defmodule RintoPMOWeb.MCP.HabitToolsTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.MCPCredentials
+  alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
   @suffixes ~w(list show list_candidates register propose_correction confirm reject bind_label unbind_label)
@@ -212,7 +212,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
   end
 
   defp issue(%{owner: owner, agent: agent}, names) do
-    assert {:ok, _, token} = MCPCredentials.issue(owner, agent.id, Enum.map(names, &"tool:#{&1}"))
+    assert {:ok, _, token} = MCPHelpers.issue(owner, agent.id, Enum.map(names, &"tool:#{&1}"))
     token
   end
 
