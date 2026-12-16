@@ -4,6 +4,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
+  alias FastestMCP.Transport.Serializer
+
   alias RintoPMO.{
     Actors,
     Annotations,
@@ -471,6 +473,72 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     before = skill_snapshot()
     assert %{status: 413} = call(base, token, "skill-create", attrs)
     assert skill_snapshot() == before
+  end
+
+  test "essential labels count toward both knowledge budgets without changing the revision", %{
+    base: base
+  } do
+    actor = insert(:multica_agent)
+    audit = %{actor_id: actor.id, channel: "mcp"}
+    {id, revision} = skill_source(Facts, audit, "unchanged")
+    {_, token} = seed_grant(actor, ["tool:fact-show", resource_grant("fact")])
+    uri = "rinto://fact/#{id}"
+    sessions = [[version: @modern], resource_session(base, token)]
+
+    ids = for n <- 1..90, do: bind_long_label(id, n)
+    {:ok, partial} = Facts.mcp_show(%{id: id})
+    encoded = Serializer.tool_result(partial, nil, protocol_version: @modern)
+    # Each ASCII byte appears in both structuredContent and the text fallback.
+    padding = div(65_536 - byte_size(JSON.encode!(encoded)), 2)
+    count = 128 + div(padding, length(ids))
+    assert count in 129..254
+    {long, [one | rest]} = Enum.split(ids, rem(padding, length(ids)))
+    pad_labels(long, count + 1)
+    pad_labels([one | rest], count)
+
+    for opts <- sessions do
+      assert %{"revision_id" => ^revision, "labels" => labels} =
+               resource_value(base, token, uri, uri, opts)
+
+      assert length(labels) == length(ids)
+
+      assert {_, "Knowledge resource exceeds the read limit"} =
+               resource_error(base, token, uri <> "?view=full", opts)
+    end
+
+    pad_labels([one], count + 1)
+    assert {:ok, _} = Facts.mcp_show(%{id: id})
+
+    for opts <- sessions do
+      assert {_, "Knowledge resource exceeds the read limit"} =
+               resource_error(base, token, uri, opts)
+
+      response =
+        mcp(base, token, "tools/call", %{"name" => "fact-show", "arguments" => %{id: id}}, opts)
+
+      assert tool_error(%{response | body: rpc_body(response.body)}) =~
+               "knowledge_result_too_large"
+    end
+
+    for n <- 91..231, do: bind_long_label(id, n)
+
+    assert {:error, :knowledge_result_too_large, %{required_bytes: size, available_bytes: 65_536}} =
+             Facts.mcp_show(%{id: id})
+
+    assert size > 65_536
+    assert {:ok, %{revision_id: ^revision}} = Facts.show(%{id: id})
+  end
+
+  defp bind_long_label(id, n) do
+    {:ok, label} = RintoPMO.PropertyFixture.label("boundary-#{n}", String.duplicate("x", 128))
+    assert {:ok, _} = Labels.bind(:fact, id, {:id, label.id})
+    label.id
+  end
+
+  defp pad_labels(ids, count) do
+    Repo.update_all(from(l in RintoPMO.Knowledge.Label, where: l.id in ^ids),
+      set: [value: String.duplicate("x", count)]
+    )
   end
 
   test "only Skill details, resources and exports bypass knowledge budgets", %{base: base} do
@@ -1162,6 +1230,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
            } =
              web(base, :get, path)
 
+    stub_with(RintoPMO.DocumentsMock, Documents)
+
+    {_, reader} =
+      seed_grant(insert(:multica_agent), ["tool:document-show", resource_grant("document")])
+
+    labels = web(base, :get, path).body["data"]
+    assert labels == value(call(base, reader, "document-show", %{document_id: doc}))["labels"]
+    uri = "rinto://document/#{doc}"
+
+    assert labels ==
+             resource_value(base, reader, @release_origin <> "/documents/#{doc}", uri)["labels"]
+
     assert %{status: 204, body: ""} = web(base, :delete, path <> "/" <> a)
     assert %{"unbound" => true} == value(call(base, binder, "document-unbind_label", link))
     assert %{body: %{"data" => []}} = web(base, :get, path)
@@ -1201,7 +1281,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     label = Map.merge(label, %{"property_id" => hd(catalogue).property_id, "position" => 0})
     assert [label] == show.()["labels"]
     assert [label] == resource_value(base, address, uri, uri)["labels"]
+    second = %{args | document_id: insert(:document_revision).document_id}
+    assert %{"id" => ^label_id} = value(call(base, token, "document-bind_label", second))
     assert %{"unbound" => true} == value(call(base, token, "document-unbind_label", args))
+    assert [%{id: ^label_id}] = Documents.list_library_label_candidates()
+    assert %{"unbound" => true} == value(call(base, token, "document-unbind_label", second))
     assert %{"unbound" => false} == value(call(base, token, "document-unbind_label", args))
     assert [] == show.()["labels"]
     assert [] == Documents.list_library_label_candidates()
@@ -2123,7 +2207,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_, token} = seed_grant(insert(:multica_agent), [resource_grant("requirement")])
     parent = insert(:requirement, title: "Parent")
     insert(:requirement, parent: parent)
-    archived = insert(:requirement, archived_at: DateTime.utc_now())
+    archived = insert(:requirement)
+    assert {:ok, %{id: label}} = RintoPMO.PropertyFixture.label("scope", "own")
+    assert {:ok, _} = Requirements.bind_label(archived.id, label)
+    closed = archived |> Ecto.Changeset.change(status: :cancelled) |> Repo.update!()
+    archived = closed |> Ecto.Changeset.change(archived_at: DateTime.utc_now()) |> Repo.update!()
     parent_uri = "rinto://requirement/#{parent.id}"
     archived_uri = "rinto://requirement/#{archived.id}"
 
@@ -2135,7 +2223,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     refute Map.has_key?(parent_view, "children")
     refute Map.has_key?(parent_view, "status_log")
 
-    assert %{"archived_at" => time} = resource_value(base, token, archived_uri, archived_uri)
+    assert [] == parent_view["labels"]
+
+    assert %{"archived_at" => time, "labels" => [%{"id" => ^label}]} =
+             resource_value(base, token, archived_uri, archived_uri)
+
     assert {:ok, _, 0} = DateTime.from_iso8601(time)
 
     Repo.delete!(archived)
@@ -3064,6 +3156,79 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{status: 400} =
              web(base, :get, "/api/v1/requirements?status%5B%5D=in_design")
+  end
+
+  test "only executing first-child creation clears an estimated and scheduled leaf", %{base: base} do
+    stub_with(RintoPMO.DocumentsMock, Documents)
+
+    {_, planner} =
+      seed_grant(
+        insert(:multica_agent),
+        ~w(tool:requirement_set_estimate tool:requirement-schedule)
+      )
+
+    [a, b] =
+      ids =
+      for _ <- 1..2 do
+        id = insert(:requirement).id
+
+        assert %{"expected" => 60} =
+                 value(
+                   call(
+                     base,
+                     planner,
+                     "requirement-set_estimate",
+                     estimate_group(id, 60, 60, 60, 3, 2)
+                   )
+                 )
+
+        assert %{"added_count" => 1} =
+                 value(
+                   call(base, planner, "requirement-schedule", %{
+                     id: id,
+                     planned_start_on: "2026-10-19"
+                   })
+                 )
+
+        id
+      end
+
+    snapshot = fn id ->
+      req = Repo.get!(Requirement, id)
+
+      slots =
+        Repo.all(
+          from(slot in RintoPMO.Requirements.Scheduling.Allocation,
+            where: slot.requirement_id == ^id
+          )
+        )
+
+      {req.estimate_likely, req.planned_start_on, slots}
+    end
+
+    assert [{60, %Date{}, [_]}, {60, %Date{}, [_]}] = before = Enum.map(ids, snapshot)
+    catalog = web(base, :get, @management <> "/catalog").body
+
+    assert %{status: 201, body: %{"token" => writer}} =
+             web(base, :post, @management, %{
+               actor_id: insert(:multica_agent).id,
+               catalog_version: catalog["catalog_version"],
+               capability_keys: cell(catalog, "requirement", "write")
+             })
+
+    assert names(mcp(base, writer, "tools/list")) == ~w(requirement-create requirement-update)
+    assert Enum.map(ids, snapshot) == before
+
+    assert %{"id" => ^a} =
+             value(call(base, writer, "requirement-update", %{id: a, title: "Edited"}))
+
+    assert Enum.map(ids, snapshot) == before
+
+    assert %{"parent_id" => ^b} =
+             value(call(base, writer, "requirement-create", %{parent_id: b, title: "Child"}))
+
+    assert snapshot.(b) == {nil, nil, []}
+    assert snapshot.(a) == hd(before)
   end
 
   test "MCP schedules a taskless leaf once and lists the same daily allocations as REST", %{
