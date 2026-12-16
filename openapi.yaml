@@ -2359,7 +2359,11 @@ paths:
           description: Malformed JSON
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
-        "422": {$ref: "#/components/responses/ValidationError"}
+        "422":
+          description: Invalid issue shape (invalid_mcp_token_request), keys (invalid_capability_keys) or recipient (ineligible_actor)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
         "503": {$ref: "#/components/responses/McpTokenUnavailable"}
   /mcp-tokens/{id}:
     parameters:
@@ -10738,6 +10742,17 @@ components:
       - attachment_unwritable
       - attachment_undeletable
       - attachment_unreadable
+      - invalid_mcp_token_request
+      - invalid_mcp_token_update_request
+      - invalid_capability_keys
+      - ineligible_actor
+      - grant_target_unavailable
+      - grant_conflict
+      - grant_blocked
+      - catalog_changed
+      - completion_disabled
+      - invalid_completion
+      - mcp_token_store_unavailable
     APIError:
       type: object
       required: [error, message, details]
