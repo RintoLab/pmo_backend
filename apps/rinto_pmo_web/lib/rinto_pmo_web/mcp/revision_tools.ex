@@ -9,7 +9,9 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
     [
       {:list, "List current confirmed #{type}s; optional direct labels and semantic search.",
        true},
-      {:show, "Read the current effective revision, or explicitly request every revision.", true},
+      {:show,
+       "Read the current effective revision or every revision, with direct labels at the top level.",
+       true},
       {:list_candidates, "List reviewable candidates or explicitly rejected revisions.", true},
       {:register, "Register a #{type} with its first pending revision, not a confirmed #{type}.",
        false},
@@ -77,7 +79,11 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
     Schema.object(
       %{
         "id" => record_id(type),
-        "view" => view(),
+        "view" =>
+          Schema.enum(
+            "Both views include direct labels. Only full includes evidence and audit.",
+            ~w(essential full)
+          ),
         "include_revisions" =>
           Schema.boolean(
             "True returns all revisions with their states, even if none is effective. Omitted or false returns only the current effective revision, or not_found."
@@ -156,8 +162,10 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
     end)
   end
 
+  defp execute(context, :show, input, _audit), do: context.mcp_show(input)
+
   defp execute(context, operation, input, _audit)
-       when operation in [:list, :show, :list_candidates],
+       when operation in [:list, :list_candidates],
        do: apply(context, operation, [input])
 
   defp execute(context, operation, input, audit) when operation in [:register, :confirm, :reject],

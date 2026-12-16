@@ -1,7 +1,6 @@
 defmodule RintoPMOWeb.MCP.DocumentLabelTools do
   @moduledoc "MCP operations on direct label bindings of independent documents."
 
-  alias RintoPMO.Documents
   alias RintoPMO.Knowledge.Labels
   alias RintoPMOWeb.MCP.{Reply, Schema, Tool}
 
@@ -18,20 +17,6 @@ defmodule RintoPMOWeb.MCP.DocumentLabelTools do
   @doc false
   def tools do
     [
-      Tool.new("document-list_label_candidates", &__MODULE__.list_candidates/2,
-        title: "List document library label candidates",
-        description:
-          "Lists labels already bound to at least one document in the unfiltered library. " <>
-            "Use label-list for the global catalogue.",
-        input_schema: Schema.object(%{}),
-        annotations: Tool.read_only()
-      ),
-      Tool.new("document-list_labels", &__MODULE__.list/2,
-        title: "List a document's direct labels",
-        description: "Lists labels directly bound to a non-archived independent document.",
-        input_schema: Schema.object(%{"document_id" => @document_id}, ["document_id"]),
-        annotations: Tool.read_only()
-      ),
       Tool.new("document-bind_label", &__MODULE__.bind/2,
         title: "Bind an existing label to a document",
         description:
@@ -49,19 +34,6 @@ defmodule RintoPMOWeb.MCP.DocumentLabelTools do
         annotations: @binding_hints
       )
     ]
-  end
-
-  @doc false
-  def list_candidates(_args, _ctx), do: %{labels: Documents.list_library_label_candidates()}
-
-  @doc false
-  def list(%{"document_id" => value}, _ctx) do
-    Reply.run(fn ->
-      with {:ok, id} <- uuid(value, :document_id),
-           {:ok, labels} <- Labels.list_for(:document, id) do
-        {:ok, %{labels: labels}}
-      end
-    end)
   end
 
   @doc false

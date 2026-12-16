@@ -8,10 +8,12 @@ defmodule RintoPMOWeb.MCP.Resources do
   @mime "application/json"
   @templates [
     {"requirement", "Requirement",
-     "Current detail including tracking and bound issue references.", "/requirements/{id}"},
+     "Current detail including tracking, direct labels and bound issue references.",
+     "/requirements/{id}"},
     {"draft_book", "Draft book", "Book details and Markdown document directory, without bodies.",
      "/draft-books/{id}"},
-    {"document", "Document", "Current published Markdown only.", "/documents/{id}"},
+    {"document", "Document", "Current published Markdown and applicable direct labels.",
+     "/documents/{id}"},
     {"block", "Block", "One block in the current published revision.",
      "/documents/{document_id}?block={id}"},
     {"annotation", "Annotation", "One annotation and its replies.",
@@ -40,7 +42,7 @@ defmodule RintoPMOWeb.MCP.Resources do
   defp describe(type, description, page) when type in @knowledge do
     full_view =
       if type in ~w(fact habit),
-        do: " Add view=full to include evidence, direct labels and audit fields.",
+        do: " Includes direct labels. Add view=full for evidence and audit fields.",
         else: ""
 
     description <>

@@ -49,7 +49,7 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 1. 在隔离环境为每个消费方验证其 MCP 客户端支持 Resources、当前/历史调用、两种地址和撤权。直接调用者、Agent 指令、自动化脚本及工具列表缓存均需盘点；`skill-prepare` 说明如何用独立获权的历史资源核对精确修订，过渡期间仍可使用已授权的 `fact-show` / `habit-show`。旧 `habit-lifecycle` 指南仅作为历史材料，不是迁移路径。服务端仓库无法确认外部消费方已切换。
 2. 调用方尚无该类型模板授权时，由凭据管理者经审批显式添加，过渡期保留必要的旧 tool grant。更换读取方法，将历史参数及 Fact/Habit 的完整视图参数迁入 URI，不新增 RPC 业务参数。
-3. 三个知识类 `show` 本次均保留。Fact、Habit 退役前分别通过完整性验收并取得实际调用方迁移确认；Skill 无需 `view=full`，其等价读取仍须调用方确认迁移。条件齐备并获批后，再逐项移除对应发布身份、注册及专用 MCP 适配，保留各领域读取实现及其他工具。重启后验证遗留 grant 不能发现或调用旧名且资源仍可读，再由管理者按需回收旧 grant。**保留 `document-show` 与 `document-get_content` 原行为**：文档 Resource 不是版本/工作副本索引，也不读历史。
+3. 三个知识类 `show` 本次均保留。Fact、Habit 退役前分别通过完整性验收并取得实际调用方迁移确认；Skill 无需 `view=full`，其等价读取仍须调用方确认迁移。条件齐备并获批后，再逐项移除对应发布身份、注册及专用 MCP 适配，保留各领域读取实现及其他工具。重启后验证遗留 grant 不能发现或调用旧名且资源仍可读，再由管理者按需回收旧 grant。**保留 `document-show` 与 `document-get_content` 各自的范围**：文档 Resource 不是版本/工作副本索引，也不读历史。
 4. 切换测试不通过则停止清退，消费方继续使用仍有效的旧入口。清退后回退需恢复相应定义与发布条目、重启并让消费方重新发现；已经回收的旧 grant 由管理者单独审批恢复。若只回退 Resources 发布，则撤回相应模板发布条目即可拒绝两种地址，不改凭据库、不恢复隐藏工具或关闭认证。
 
 ## RINTO-221 习惯修订
@@ -62,14 +62,16 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 发布十四个 `document-*` 工具，见 [文档编辑接口](../RINTO-184-document-editing.md)。每项使用新的同名 `tool:<name>` grant；旧文档 grant 不迁移，不提供协议别名，也不发布 formal 提案发版工具。
 
-### RINTO-245 独立文档标签
+### RINTO-297 详情标签及独立文档关系
 
-四项工具对应现有文档标签 REST 操作，分别要求同名 `tool:<name>` grant；既有文档或标签目录授权不会自动取得这些授权。
+移除 MCP `document-list_labels`、`document-list_label_candidates`，不保留别名，网页 REST 保留。旧授权不转换，原候选没有等价 MCP 接口。独立未归档文档的 show 和文档地址均附当前直接 labels；其他文档省略该字段并给 labels_status=not_applicable，单取正文和子对象不变。需求地址、Fact/Habit 的 show 与地址（含精简和历史头）、技能详情均带本身的直接标签，无绑定为 []。列表不变。旧凭据已有详情也立即适用，先检查严格解码与响应预算，不能靠改授权切回旧字段。
+
+无需为详情重连。旧协议已协商族内按请求重新鉴权，新增未协商的族要正常重新初始化；重启或换节点后的会话失效不代表授权被撤。
+
+两项工具对应现有文档标签 REST 操作，分别要求同名 `tool:<name>` grant；既有文档或标签目录授权不会自动取得这些授权。
 
 | 工具 | 参数 | 结果 |
 |---|---|---|
-| `document-list_label_candidates` | 无 | `{labels: [...]}`：至少绑定到一份未归档独立文档的标签，不是全局目录 |
-| `document-list_labels` | `document_id` | `{labels: [...]}`：文档直接绑定的标签 |
 | `document-bind_label` | `document_id`、`label_id` | 已绑定的 `{id, name, value}`；重复绑定返回相同标签 |
 | `document-unbind_label` | `document_id`、`label_id` | `{unbound: true}` 表示移除了绑定，绑定本已不存在时返回 `false` |
 

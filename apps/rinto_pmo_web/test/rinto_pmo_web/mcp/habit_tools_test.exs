@@ -43,7 +43,9 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
              "statement" => "Lead with counterexamples"
            } = effective = value(token, "habit-show", %{id: id})
 
-    assert [^effective] = value(token, "habit-list")
+    assert effective["labels"] == []
+    listed = Map.delete(effective, "labels")
+    assert [^listed] = value(token, "habit-list")
     assert [] = value(token, "habit-list_candidates")
 
     assert %{"revision_id" => correction} =
@@ -63,7 +65,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
            ] =
              value(token, "habit-list_candidates")
 
-    assert [^effective] = value(token, "habit-list")
+    assert [^listed] = value(token, "habit-list")
 
     assert %{
              "status" => "rejected",
@@ -77,7 +79,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert [%{"revision_id" => ^correction, "status" => "rejected", "reviewable" => false}] =
              value(token, "habit-list_candidates", %{status: "rejected"})
 
-    assert [^effective] = value(token, "habit-list")
+    assert [^listed] = value(token, "habit-list")
     assert ^effective = value(token, "habit-show", %{id: id})
   end
 

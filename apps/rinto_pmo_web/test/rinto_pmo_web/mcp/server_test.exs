@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(Enum.filter(names, &String.starts_with?(&1, "document-"))) == 18
+      assert length(Enum.filter(names, &String.starts_with?(&1, "document-"))) == 16
       refute Enum.any?(names, &String.starts_with?(&1, "doc_"))
 
       assert Enum.filter(names, &String.starts_with?(&1, ["attachment-", "attachment_"])) ==

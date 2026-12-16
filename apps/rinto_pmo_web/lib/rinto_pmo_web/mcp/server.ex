@@ -39,7 +39,6 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:document-list_proposals tool:document-get_proposal tool:document-pin_proposal
     tool:document-list_backlinks tool:document-list_annotations tool:document-get_annotation
     tool:document-create_annotation tool:document-reply_annotation
-    tool:document-list_label_candidates tool:document-list_labels
     tool:document-bind_label tool:document-unbind_label
     tool:draft_book-list tool:draft_book-create tool:draft_book-update
     tool:draft_book-archive tool:draft_book-restore

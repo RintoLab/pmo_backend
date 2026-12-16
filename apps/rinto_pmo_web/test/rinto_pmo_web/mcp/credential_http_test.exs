@@ -69,7 +69,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @prompt_grant "prompt:planning-estimate_requirement"
   @calibration_grant "tool:#{@calibration}"
   @s3_endpoint System.get_env("ATTACHMENT_TEST_S3_ENDPOINT")
-  @document_label_tools ~w(document-bind_label document-list_label_candidates document-list_labels document-unbind_label)
+  @document_label_tools ~w(document-bind_label document-unbind_label)
   @published_names Enum.sort([
                      @download,
                      @prepare
@@ -1171,6 +1171,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   test "document label tools manage direct bindings over /mcp without changing the catalogue",
        %{base: base} do
+    stub_with(RintoPMO.DocumentsMock, Documents)
     document_id = insert(:document_revision).document_id
     assert {:ok, %{id: label_id}} = RintoPMO.PropertyFixture.label("area", "API")
     assert {:ok, _unused_label} = RintoPMO.PropertyFixture.label("area", "Unused")
@@ -1184,21 +1185,25 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              })
 
     assert names(mcp(base, token, "tools/list")) == @document_label_tools
-    assert %{"labels" => []} == value(call(base, token, "document-list_label_candidates"))
+    assert [] == Documents.list_library_label_candidates()
     catalogue = Labels.list()
+    {_, reader} = seed_grant(insert(:multica_agent), ["tool:document-show"])
+    {_, address} = seed_grant(insert(:multica_agent), [resource_grant("document")])
+    uri = "rinto://document/#{document_id}"
+    show = fn -> value(call(base, reader, "document-show", %{document_id: document_id})) end
+    assert show.()["labels"] == []
 
     for _ <- 1..2 do
       assert label == value(call(base, token, "document-bind_label", args))
     end
 
-    list = %{document_id: document_id}
     label = Map.merge(label, %{"property_id" => hd(catalogue).property_id, "position" => 0})
-    assert %{"labels" => [label]} == value(call(base, token, "document-list_labels", list))
-    assert %{"labels" => [label]} == value(call(base, token, "document-list_label_candidates"))
+    assert [label] == show.()["labels"]
+    assert [label] == resource_value(base, address, uri, uri)["labels"]
     assert %{"unbound" => true} == value(call(base, token, "document-unbind_label", args))
     assert %{"unbound" => false} == value(call(base, token, "document-unbind_label", args))
-    assert %{"labels" => []} == value(call(base, token, "document-list_labels", list))
-    assert %{"labels" => []} == value(call(base, token, "document-list_label_candidates"))
+    assert [] == show.()["labels"]
+    assert [] == Documents.list_library_label_candidates()
     assert Labels.list() == catalogue
   end
 
@@ -1208,6 +1213,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert {:ok, %{id: label_id}} = RintoPMO.PropertyFixture.label("area", "Restricted")
 
+    stub_with(RintoPMO.DocumentsMock, Documents)
     archived = insert(:document_revision).document
     artifact = insert(:document_revision).document
     assert {:ok, _} = Labels.bind(:document, archived.id, {:id, label_id})
@@ -1215,13 +1221,25 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {:ok, _} = Documents.archive_document(archived)
     artifact |> Ecto.Changeset.change(requirement_id: insert(:requirement).id) |> Repo.update!()
 
-    assert %{"labels" => []} == value(call(base, token, "document-list_label_candidates"))
+    assert [] == Documents.list_library_label_candidates()
 
     for id <- [archived.id, artifact.id, UUIDv7.generate()] do
       args = %{document_id: id, label_id: label_id}
 
-      assert tool_error(call(base, token, "document-list_labels", %{document_id: id})) =~
-               "404 (not_found)"
+      if id in [archived.id, artifact.id] do
+        {_, reader} =
+          seed_grant(insert(:multica_agent), ["tool:document-show", resource_grant("document")])
+
+        uri = "rinto://document/#{id}"
+
+        for result <- [
+              value(call(base, reader, "document-show", %{document_id: id})),
+              resource_value(base, reader, uri, uri)
+            ] do
+          assert result["labels_status"] == "not_applicable"
+          refute Map.has_key?(result, "labels")
+        end
+      end
 
       for name <- ~w(document-bind_label document-unbind_label) do
         assert value(call(base, token, name, args)) == %{"code" => "not_found"}
@@ -1239,9 +1257,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert value(call(base, token, "document-bind_label", invalid_label)) == %{
              "code" => "bad_request"
            }
-
-    assert tool_error(call(base, token, "document-list_labels", %{document_id: "bad"})) =~
-             "400 (bad_request)"
   end
 
   test "a document label read grant cannot discover or call other label tools", %{base: base} do
@@ -1250,7 +1265,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {:ok, %{id: label_id}} = RintoPMO.PropertyFixture.label("area", "Not writable")
     args = %{document_id: document_id, label_id: label_id}
 
-    assert names(mcp(base, token, "tools/list")) == ["document-list_labels"]
+    assert names(mcp(base, token, "tools/list")) == []
     unavailable = rejection(call(base, token, "unregistered_tool"))
 
     assert rejection(call(base, token, "document-list_label_candidates")) == unavailable
@@ -1259,8 +1274,24 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       assert rejection(call(base, token, name, args)) == unavailable
     end
 
-    assert %{"labels" => []} ==
-             value(call(base, token, "document-list_labels", %{document_id: document_id}))
+    assert rejection(call(base, token, "document-list_labels", %{document_id: document_id})) ==
+             unavailable
+
+    retired = ~w(document-list_labels document-list_label_candidates)
+
+    {_, old} =
+      seed_grant(
+        insert(:multica_agent),
+        Enum.map(["document-list_labels" | @document_label_tools], &"tool:#{&1}")
+      )
+
+    assert names(mcp(base, old, "tools/list")) == @document_label_tools
+
+    for name <- retired do
+      refute Enum.any?(Server.definition(All, []).tools, &(&1.name == name))
+      assert {:error, :invalid_capability_keys} = Capabilities.validate(["tool:" <> name])
+      assert rejection(call(base, old, name, %{})) == unavailable
+    end
 
     assert %{status: 204} = web(base, :delete, @management <> "/" <> credential_id)
 
@@ -2340,7 +2371,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           for time <- [registered_at, proposed_at, reviewed_at],
               do: assert({:ok, _, 0} = DateTime.from_iso8601(time))
         else
-          for field <- ~w(evidence labels registered_at registered_via proposed_at reviewed_by),
+          assert [%{"id" => ^label_id}] = expected["labels"]
+
+          for field <- ~w(evidence registered_at registered_via proposed_at reviewed_by),
               do: refute(Map.has_key?(expected, field))
 
           refute JSON.encode!(expected) =~ "evidence"
@@ -4615,6 +4648,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                "id" => id,
                "revision_id" => head,
                "title" => "Draft revision",
+               "labels" => [],
                "markdown" => ""
              }
     end
@@ -4784,7 +4818,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     requirement_detail =
       requirement
       |> Map.take(~w(id parent_id title description priority status status_sequence archived_at)a)
-      |> Map.merge(%{tracking: tracking, multica_issues: [%{issue_id: issue, url: nil}]})
+      |> Map.merge(%{
+        tracking: tracking,
+        labels: [],
+        multica_issues: [%{issue_id: issue, url: nil}]
+      })
 
     assert {:ok, book} = Reviews.create_review(%{title: "Book", description: "Directory only"})
 
@@ -4848,6 +4886,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
          id: document,
          title: "Published",
          revision_id: current.id,
+         labels: [],
          markdown: "First block\n\nSecond block"
        }},
       {"block", block.block_id, "/documents/#{document}?block=#{block.block_id}",

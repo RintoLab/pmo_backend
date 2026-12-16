@@ -59,6 +59,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     essential = value(token, "fact-show", %{id: id})
 
     assert essential == %{
+             "labels" => [],
              "fact_id" => id,
              "revision_id" => r1,
              "subject" => "Subject",
@@ -66,7 +67,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
              "statement" => "Original"
            }
 
-    assert [^essential] = value(token, "fact-list")
+    assert [Map.delete(essential, "labels")] == value(token, "fact-list")
     full = value(token, "fact-show", %{id: id, view: "full"})
     assert Map.take(full, Map.keys(essential)) == essential
     assert full["evidence"] == "First evidence"

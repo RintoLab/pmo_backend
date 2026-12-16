@@ -5,7 +5,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.{Documents, Repo, Requirements, Reviews}
   alias RintoPMO.Documents.{Document, DocumentBlock, Revisions, WorkingCopies}
-  alias RintoPMO.Knowledge.{Facts, Habits, SkillRevisions}
+  alias RintoPMO.Knowledge.{Facts, Habits, Labels, SkillRevisions}
   alias RintoPMO.Requirements.{Requirement, Tracking}
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.V1.{AnnotationJSON, RequirementJSON}
@@ -16,13 +16,15 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   def read("requirement", id, _parent, _selectors, _context) do
     requirement = Repo.get!(Requirement, id)
 
-    with {:ok, tracking} <- Tracking.summary(id) do
+    with {:ok, tracking} <- Tracking.summary(id),
+         {:ok, labels} <- Requirements.list_labels(id) do
       detail =
         requirement
         |> Map.take(
           ~w(id parent_id title description priority status status_sequence archived_at)a
         )
         |> Map.put(:tracking, tracking)
+        |> Map.put(:labels, labels)
         |> Map.put(
           :multica_issues,
           RequirementJSON.issue_references(Requirements.list_multica_issues(requirement))
@@ -43,15 +45,16 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   def read("document", id, _parent, _selectors, _context) do
-    revision = Documents.get_document!(id).latest_revision
+    Repo.transact(fn repo ->
+      {document, revision} = Documents.locked_head(repo, %Document{id: id}, "FOR SHARE")
 
-    {:ok,
-     %{
-       id: id,
-       title: revision.title,
-       revision_id: revision.id,
-       markdown: Enum.map_join(revision.blocks, "\n\n", & &1.content)
-     }}
+      with_document_labels(document, %{
+        id: id,
+        title: revision.title,
+        revision_id: revision.id,
+        markdown: Enum.map_join(revision.blocks, "\n\n", & &1.content)
+      })
+    end)
   end
 
   def read("block", id, parent, _selectors, _context) do
@@ -95,11 +98,21 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do
-    Map.fetch!(@knowledge, type).show(Map.put(selectors, :id, id))
+    Map.fetch!(@knowledge, type).mcp_show(Map.put(selectors, :id, id))
     |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
       protocol_version: context.negotiated_protocol_version
     )
   end
+
+  # Both callers hold the document row lock; do not query stale bindings for
+  # documents outside the independent library.
+  def with_document_labels(%Document{id: id, archived_at: nil, requirement_id: nil}, detail) do
+    with {:ok, labels} <- Labels.list_for(:document, id),
+         do: {:ok, Map.put(detail, :labels, labels)}
+  end
+
+  def with_document_labels(%Document{}, detail),
+    do: {:ok, Map.put(detail, :labels_status, "not_applicable")}
 
   defp check_owner(%{document_id: owner} = item, parent) when is_nil(parent) or parent == owner,
     do: {:ok, item}
