@@ -16,6 +16,7 @@ config :rinto_pmo, RintoPMO.Repo,
 # A fixed token, so that `ConnCase` and `ChannelCase` can present one without
 # arranging anything. `config/runtime.exs` deliberately leaves `:test` alone,
 # so the environment a developer happens to have cannot reach in here.
+config :rinto_pmo, :mcp_grant_policy, mode: "compat", generation: "test", restricted: "[]"
 config :rinto_pmo, RintoPMO.Actors, token: "test-actor-token"
 config :rinto_pmo, :reference_origin, URI.parse("https://pmo.example.test:8443")
 config :rinto_pmo, RintoPMO.MulticaChat.AgentSync, false

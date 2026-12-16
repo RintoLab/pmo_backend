@@ -6,8 +6,9 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactIndex, Facts, HabitManagement, Habits, Skill, Skills}
-  alias RintoPMO.{MCPCredentials, Repo}
+  alias RintoPMO.Repo
   alias RintoPMOWeb.MCP.FixtureServer, as: All
+  alias RintoPMOWeb.MCPHelpers
 
   test "a granted non-creator acts as themselves; approving a stale habit never confirms its draft",
        context do
@@ -26,7 +27,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert Repo.get!(Fact, id).current_revision_id == nil
 
     {:ok, _, read_token} =
-      MCPCredentials.issue(context.human_actor, other.id, ["tool:habit-show"])
+      MCPHelpers.issue(context.human_actor, other.id, ["tool:habit-show"])
 
     assert {:error, %FastestMCP.Error{}} =
              call(
@@ -318,7 +319,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
   end
 
   test "a human MCP token with a creation grant is still not an agent", %{human_actor: human} do
-    {:ok, _, token} = MCPCredentials.issue(human, human.id, ["tool:habit-register"])
+    {:ok, _, token} = MCPHelpers.issue(human, human.id, ["tool:habit-register"])
 
     assert refusal!(
              call(All, "habit-register", %{"statement" => "rule", "request_id" => "human"}, %{

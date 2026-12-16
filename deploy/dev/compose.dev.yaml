@@ -16,6 +16,9 @@ services:
       RINTO_INSTANCE_ID: ${PMO_DEV_INSTANCE:?set a distinct sandbox instance ID}
       RINTO_WORKTREE_SHA: ${PMO_DEV_SHA:?set the source checkout Git SHA}
       RINTO_TOKEN: ${PMO_DEV_TOKEN:?set a sandbox API token}
+      RINTO_MCP_WRITE_MODE: ${RINTO_MCP_WRITE_MODE:-}
+      RINTO_MCP_WRITE_GENERATION: ${RINTO_MCP_WRITE_GENERATION:-}
+      RINTO_MCP_RESTRICTED_IDS: ${RINTO_MCP_RESTRICTED_IDS:-}
     command:
       - /bin/sh
       - -ec

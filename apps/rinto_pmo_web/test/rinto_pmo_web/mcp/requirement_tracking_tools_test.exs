@@ -4,11 +4,11 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.MCPCredentials
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.Tracking
   alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCP.Reply
+  alias RintoPMOWeb.MCPHelpers
 
   test "binding a Multica issue leaves the lifecycle unchanged; both contracts share detail" do
     rest = authenticate(build_conn())
@@ -95,7 +95,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
     second_writer = insert(:multica_agent)
 
     assert {:ok, _, token} =
-             MCPCredentials.issue(ctx.human_actor, second_writer.id, [
+             MCPHelpers.issue(ctx.human_actor, second_writer.id, [
                "tool:requirement_set_estimate"
              ])
 
@@ -109,7 +109,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
     end
 
     assert {:ok, _, read_token} =
-             MCPCredentials.issue(ctx.human_actor, second_writer.id, [
+             MCPHelpers.issue(ctx.human_actor, second_writer.id, [
                "resource_template:rinto://requirement/{id}"
              ])
 

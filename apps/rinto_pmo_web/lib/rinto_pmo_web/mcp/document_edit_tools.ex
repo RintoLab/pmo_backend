@@ -1,8 +1,8 @@
 defmodule RintoPMOWeb.MCP.DocumentEditTools do
   @moduledoc false
   alias RintoPMO.Documents.WorkingCopies
-  alias RintoPMO.Utils
-  alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
+  alias RintoPMO.{Repo, Utils}
+  alias RintoPMOWeb.MCP.{Caller, Reply, ResourceDetails, Schema, Tool}
   alias RintoPMOWeb.V1.DocumentContentJSON
 
   @document %{"document_id" => Schema.uuid("Document ID")}
@@ -23,7 +23,7 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
       Tool.new("document-show", &__MODULE__.show/2,
         title: "Read document metadata and indexes",
         description:
-          "Returns metadata, revision summaries and current actor working-copy summaries without bodies.",
+          "Returns metadata, applicable direct labels, revision summaries and current actor working-copy summaries without bodies.",
         input_schema: Schema.object(@document, ["document_id"]),
         annotations: Tool.read_only()
       ),
@@ -95,11 +95,17 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
   end
 
   def show(%{"document_id" => id}, _ctx) do
-    Reply.run(fn ->
-      with {:ok, description} <- documents().describe(document(id)) do
-        {:ok, DocumentContentJSON.description(description)}
-      end
-    end)
+    # Keep describe's shared head lock until the direct bindings have been read.
+    Reply.run(fn -> Repo.transact(fn -> describe(id) end) end)
+  end
+
+  defp describe(id) do
+    with {:ok, description} <- documents().describe(document(id)) do
+      ResourceDetails.with_document_labels(
+        description.document,
+        DocumentContentJSON.description(description)
+      )
+    end
   end
 
   def get_content(%{"document_id" => id} = attrs, ctx) do

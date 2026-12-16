@@ -4,10 +4,10 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.DocumentsMock
-  alias RintoPMO.MCPCredentials
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.Lifecycle
   alias RintoPMOWeb.MCP.FixtureServer, as: All
+  alias RintoPMOWeb.MCPHelpers
 
   @server All
   @bind_tool "requirement-bind_multica_issue"
@@ -135,7 +135,7 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
       issue_id = Ecto.UUID.generate()
 
       assert {:ok, _, token} =
-               MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [
+               MCPHelpers.issue(ctx.human_actor, ctx.current_actor.id, [
                  "tool:requirement_show"
                ])
 

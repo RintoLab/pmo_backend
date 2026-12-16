@@ -1,9 +1,10 @@
 defmodule RintoPMOWeb.V1.DocumentLibraryTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.{Documents, DocumentsMock, MCPCredentials, Repo}
+  alias RintoPMO.{Documents, DocumentsMock, Repo}
   alias RintoPMO.Knowledge.Labels
   alias RintoPMO.Requirements
+  alias RintoPMOWeb.MCPHelpers
 
   @library "/api/v1/documents/library"
   @candidates "/api/v1/documents/label-candidates"
@@ -182,7 +183,7 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     labels = ~p"/api/v1/documents/#{id}/labels"
     binding = ~p"/api/v1/documents/#{id}/labels/#{api.id}"
     agent = insert(:multica_agent)
-    assert {:ok, _, token} = MCPCredentials.issue(owner, agent.id, ["tool:document_list"])
+    assert {:ok, _, token} = MCPHelpers.issue(owner, agent.id, ["tool:document_list"])
 
     for unauthorized <- [
           build_conn(),

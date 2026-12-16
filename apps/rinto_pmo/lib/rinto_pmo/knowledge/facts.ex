@@ -5,6 +5,7 @@ defmodule RintoPMO.Knowledge.Facts do
 
   def list(filters \\ %{}), do: FactReads.list(:fact, filters)
   def show(input), do: FactReads.show(:fact, input)
+  def mcp_show(input), do: FactReads.show(:fact, input, :mcp)
   def list_candidates(filters \\ %{}), do: FactReads.list_candidates(:fact, filters)
   def approval(input), do: FactReads.approval(:fact, input)
   defdelegate management_list(filters), to: FactReads

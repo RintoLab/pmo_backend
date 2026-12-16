@@ -36,10 +36,16 @@ defmodule RintoPMO.Knowledge.FactReads do
     end
   end
 
-  def show(type, attrs) do
+  def show(type, attrs, surface \\ :default) do
     with {:ok, input} <-
-           Input.parse(attrs, id: :id, view: @view, include_revisions: @include_history) do
-      show_record(type, input)
+           Input.parse(attrs, id: :id, view: @view, include_revisions: @include_history),
+         {:ok, detail} <- show_record(type, input) do
+      if surface == :mcp and input.view == "essential" do
+        labels = labels_for(type, [input.id])
+        budget(Map.put(detail, :labels, Map.get(labels, input.id, [])))
+      else
+        budget(detail)
+      end
     end
   end
 
@@ -50,7 +56,7 @@ defmodule RintoPMO.Knowledge.FactReads do
 
       [row] ->
         [result] = project(type, [row], view)
-        budget(result)
+        {:ok, result}
     end
   end
 
@@ -76,7 +82,7 @@ defmodule RintoPMO.Knowledge.FactReads do
     |> history_header(rows, view)
     |> Map.merge(revision_pointers(fact))
     |> Map.put(:revisions, history)
-    |> budget()
+    |> then(&{:ok, &1})
   end
 
   defp history_header(fact, rows, view) do

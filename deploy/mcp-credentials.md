@@ -8,7 +8,22 @@
 
 属性与标签读写均返回入库小写值。删除旧发布项 `tool:label-create`、`tool:label-cleanup`，历史凭据不改写、不映射、无需轮换即可继续使用其余有效 grant。按需在设置中分别显式授予 `tool:property-list`、`tool:property-write`。仅目录写不含目录读或任何绑定权；`tool:label-list` 与四类资源八个绑定授权互相独立。盘点并核对死键时不要套用下文草稿本键迁移。不存在清理权限。
 
-## HTTP
+## RINTO-297 · 逐枚条件管理
+
+沿用网页人类认证，MCP Bearer（包括本人）不可管理。先取得同一 catalog_version 的 GET /catalog 与 GET 根清单（complete=true，含撤销记录），按公开 id 定位、actor.id 对照可用目录；不按姓名归并。协议细节见 openapi.yaml。cells 是 r8.1 的界面映射，不是鉴权单元。新增或移动业务含义须升级 mapping_version、界面说明、黄金用例并按下述步骤换代；合法未分格键只读保留。
+
+- capability_keys 是当前规范 B。retired_capability_keys 只含两项已删除的文档查询 Q；unknown_capability_keys 是其他目录外值。write_block 非 null（duplicate_key、unknown_key、restricted）均不可编辑，不得替用户清除。仅 Q 不代表撤销。新 POST 带 actor_id、capability_keys 和 catalog_version，只有 201 一次性返回明文。
+- PATCH /{id} 仅传 intent、actor_id、capability_keys（完整现行 S）、catalog_version、baseline、grant_revision。后两者逐枚原样回传；正整数修订是十进制字符串。replace 不补权；complete 仅合格 Agent，逐枚补齐已占格的所有缺项（包括过去有意未授项），不能删、开空格或无变化提交。服务端保留 Q，锁内验证后与修订和受限审计一起提交。mcp_grant_changes 不开放业务查询，严格限制数据库与备份读取，不记录密钥或摘要。
+- 不批量重放。确认前重新预览，逐枚 200 后回读同代清单与目录，比对 ID、主体、状态、范围、Q、修订 +1 和回执 baseline。只有新版目标 PATCH 明确收到完整 JSON 业务错误 409 grant_target_unavailable / grant_conflict / grant_blocked 或 422 invalid_completion 才可跳过该枚继续。409 catalog_changed / completion_disabled 停发；失权清屏；通用 404、超时、丢包、回读不符或结果不明即停，先刷新核实，不自动重试、回滚或续跑。
+
+### 切换与回退（须另获授权）
+
+1. 先盘点所有管理写入路径、旧脚本、严格解码器和旧查询消费者。按下方 RINTO-262 的**既有冻结名单和审批**核对未决对象，不能从现行投影或旧键搜索推断已处理。停管理写、排空旧页与在途请求、隔离全部旧 MCP 节点。评估表锁窗口，先迁移（grant_revision 默认 1，正值约束，新增审计表），不回填或替换旧数组。锁超时先核实迁移结果，失败不切流。
+2. 启动配置同一主库、同一版本的全部节点：RINTO_MCP_WRITE_GENERATION 为每次切换的新非空代次，RINTO_MCP_RESTRICTED_IDS 是经核实受限凭据公开 UUID 的 JSON 数组（小写；受限保存；确认为空才用 []）。缺失、格式错误或无法界定范围时不启用替换。RINTO_MCP_WRITE_MODE=compat 仅供排他兼容期：关闭补全，旧无条件 PATCH 仅对无 Q 且无阻断项生效，可能覆盖新写，禁止并行。旧 POST/PATCH 即使签发兼容尚未到期也不能提交退役键。
+3. 排空并切断旧写、确认无旧进程及并行名单处置后，停写窗口内全节点换代重启为 isolated；旧无条件 PATCH 必须返回 409 grant_blocked，不能因旧脚本失败取消保护。验证同一 V、策略、拒绝旧写、跨节点条件写回读及退役调用，再开放补全。不能确认时维持停用。授权改变仅影响下一次正常鉴权；已协商族内原会话无需重连，旧协议首次进入未协商族须重新初始化。
+4. 回退先停写排空；缺省锁定可保留查阅和独立撤销。只切到仍保留修订、审计、历史、退役拒绝与旧写隔离的版本；没有则隔离前滚，不回放原数组、不恢复无条件后写、不做删表回滚。升级不能回收已授予权限。另见 mcp-publication.md 的直接标签与旧调用方变更。
+
+## HTTP（RINTO-297 以前的兼容形状，当前新增字段及限制以上文为准）
 
 前缀 `/api/v1/mcp-tokens`；请求/响应使用 JSON，DELETE 成功无响应体。管理响应带 `Cache-Control: no-store`。
 
@@ -48,7 +63,9 @@ WHERE capability_keys && ARRAY(SELECT new_key FROM draft_book_grant_pairs);
 
 `frozen.csv` 一行含 `id`、`actor_id`、actor、冻结状态、键数组、`target_old`，不含明文或 digest。确认 0600，记录三类计数（未出现记 0）、mtime 与校验和。启新后在任何写入前重复同一导出到另一个文件，用 `cmp` 逐行核对；不一致即停，原文件不覆盖。永远用冻结名单对账，不从上线后的旧键查询重建名单。
 
-### 每批手工处置
+### 每批手工处置（历史 RINTO-262 流程；不适用于新版简化页面）
+
+下方逐项选择、无条件写及 deploy/compose/smoke-mcp-grants.sh 的旧 PATCH 200 断言只属原演练，不作为新版验证。新版受限枚只读；另案批准的处置须单独核定工具、范围、停写和复核步骤，不借补全代办。
 
 1. 操作者 Kenton 关闭所有旧页并重新载入 MCP Tokens 页面，打开前核对冻结 ID、actor 与当前状态。不能与另一个操作员同时编辑同一枚凭据。旧页可能静默撤权（没有服务端守卫）。
 2. `active`：保存前核对「已退役键」及拟提交差集。提示非空或差集超范围就不保存，把 ID 和额外将被删除的键列入受限例外清单，等 Kenton 逐行书面决定是否一并删除；无决定保持待处理。只调整该行冻结时 `target_old` 对应的新键，域外当前权限（含后来获批新增的草稿本权限）不动。默认取消全部目标项；若有明确逐项批准，则只勾选批准的目标子集。只改无关项会收敛为新键但不会撤权。提交前刷新校对；发现权限或状态漂移就重新核对。库已满足目标等式无需保存；若只是弹窗投影一致、库仍存目标旧键，使用现有管理 API 一次规范键全量 PATCH，而非先撤再加。

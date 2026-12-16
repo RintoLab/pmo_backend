@@ -1,8 +1,8 @@
 defmodule RintoPMOWeb.MCP.CredentialResourcesTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.MCPCredentials
   alias RintoPMOWeb.MCP.{Capabilities, ResourceFixtureServer}
+  alias RintoPMOWeb.MCPHelpers
 
   @exact "fixture://exact"
   @template "fixture://template/{id}"
@@ -11,7 +11,7 @@ defmodule RintoPMOWeb.MCP.CredentialResourcesTest do
   test "registered resource and template grants match discovery and reads without granting new tools",
        %{current_actor: human} do
     agent = insert(:multica_agent)
-    {:ok, _, old} = MCPCredentials.issue(human, agent.id, ["tool:requirement_list"])
+    {:ok, _, old} = MCPHelpers.issue(human, agent.id, ["tool:requirement_list"])
     start_supervised!(ResourceFixtureServer)
 
     assert %{
@@ -25,10 +25,10 @@ defmodule RintoPMOWeb.MCP.CredentialResourcesTest do
     assert {:error, %FastestMCP.Error{code: :filtered}} =
              FastestMCP.call_tool(ResourceFixtureServer, "new_tool", %{}, auth(old))
 
-    {:ok, _, exact} = MCPCredentials.issue(human, agent.id, ["resource:" <> @exact])
+    {:ok, _, exact} = MCPHelpers.issue(human, agent.id, ["resource:" <> @exact])
 
     {:ok, _, template} =
-      MCPCredentials.issue(human, agent.id, ["resource_template:" <> @template])
+      MCPHelpers.issue(human, agent.id, ["resource_template:" <> @template])
 
     assert {:ok, [%{uri: @exact}]} = FastestMCP.list_resources(ResourceFixtureServer, auth(exact))
     assert {:ok, []} = FastestMCP.list_resource_templates(ResourceFixtureServer, auth(exact))
@@ -52,7 +52,7 @@ defmodule RintoPMOWeb.MCP.CredentialResourcesTest do
        %{current_actor: human} do
     agent = insert(:multica_agent)
     keys = ["resource:" <> @exact, "resource_template:" <> @template, "prompt:fixture_prompt"]
-    {:ok, _, token} = MCPCredentials.issue(human, agent.id, keys)
+    {:ok, _, token} = MCPHelpers.issue(human, agent.id, keys)
     start_supervised!({ResourceFixtureServer, published: []})
 
     assert %{tools: [], resources: [], resource_templates: []} =
@@ -72,8 +72,8 @@ defmodule RintoPMOWeb.MCP.CredentialResourcesTest do
   test "selective publication still requires the token grant", %{current_actor: human} do
     agent = insert(:multica_agent)
     key = "resource_template:" <> @template
-    {:ok, _, allowed} = MCPCredentials.issue(human, agent.id, [key])
-    {:ok, _, ungranted} = MCPCredentials.issue(human, agent.id, ["resource:" <> @exact])
+    {:ok, _, allowed} = MCPHelpers.issue(human, agent.id, [key])
+    {:ok, _, ungranted} = MCPHelpers.issue(human, agent.id, ["resource:" <> @exact])
     start_supervised!({ResourceFixtureServer, published: [key]})
 
     assert {:ok, [%{uri_template: @template}]} =

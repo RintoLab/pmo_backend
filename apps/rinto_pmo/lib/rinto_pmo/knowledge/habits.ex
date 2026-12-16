@@ -10,6 +10,7 @@ defmodule RintoPMO.Knowledge.Habits do
   def list(filters \\ %{}), do: FactReads.list(:habit, filters)
   def search(%{q: _query} = filters), do: list(filters)
   def show(input), do: FactReads.show(:habit, input)
+  def mcp_show(input), do: FactReads.show(:habit, input, :mcp)
   def list_candidates(filters \\ %{}), do: FactReads.list_candidates(:habit, filters)
   def approval(input), do: FactReads.approval(:habit, input)
 

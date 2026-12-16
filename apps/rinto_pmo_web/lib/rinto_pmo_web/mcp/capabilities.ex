@@ -4,11 +4,7 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   alias FastestMCP.Components.{Prompt, Resource, ResourceTemplate, Tool}
   alias RintoPMOWeb.MCP.Servers
 
-  @legacy_draft_book_grants Map.new(
-                              ~w(list create update archive restore document_create document_update),
-                              &{"tool:workset_" <> &1, "tool:draft_book-" <> &1}
-                            )
-  @legacy_by_canonical Map.new(@legacy_draft_book_grants, fn {old, new} -> {new, old} end)
+  alias RintoPMO.MCPCredentials.Grants
 
   @requirement_grants Map.new(
                         ~w(list create update transition set_estimate),
@@ -50,23 +46,22 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
     is_binary(key) and
       (key in context.capabilities or
-         (is_map_key(@legacy_by_canonical, key) and legacy_of(key) in context.capabilities))
+         (not is_nil(legacy_of(key)) and legacy_of(key) in context.capabilities))
   end
 
   @doc "Returns the historical stored grant for one of the seven canonical draft-book keys."
   @spec legacy_of(term()) :: String.t() | nil
-  def legacy_of(key), do: Map.get(@legacy_by_canonical, key)
+  defdelegate legacy_of(key), to: Grants
 
   @doc "Projects stored capabilities without altering the credential or consulting the deadline."
   @spec canonical_keys([String.t()]) :: [String.t()]
-  def canonical_keys(keys), do: Enum.map(keys, &canonical_key/1)
+  def canonical_keys(keys), do: Grants.canonical(keys)
 
   @doc "Normalizes legacy management inputs only while issuance compatibility is open."
   @spec canonicalize(term()) :: {term(), [String.t()]}
   def canonicalize(keys) when is_list(keys) do
     if legacy_issuance_open?() do
-      replaced =
-        for key <- keys, is_map_key(@legacy_draft_book_grants, key), do: canonical_key(key)
+      replaced = keys |> Enum.filter(&Grants.legacy?/1) |> Grants.canonical()
 
       {canonical_keys(keys), replaced}
     else
@@ -75,8 +70,6 @@ defmodule RintoPMOWeb.MCP.Capabilities do
   end
 
   def canonicalize(value), do: {value, []}
-
-  defp canonical_key(key), do: Map.get(@legacy_draft_book_grants, key, key)
 
   defp legacy_issuance_open? do
     case Application.get_env(:rinto_pmo, :mcp_legacy_key_issuance_until) do

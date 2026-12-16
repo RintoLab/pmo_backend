@@ -7,7 +7,7 @@ defmodule RintoPMOWeb.MCPHelpers do
   """
 
   alias FastestMCP.Tools.Result
-  alias RintoPMO.MCPCredentials
+  alias RintoPMO.MCPCredentials.Credential
   alias RintoPMOWeb.MCP.{Capabilities, FixtureServer}
 
   defmacro __using__(options) do
@@ -17,7 +17,7 @@ defmodule RintoPMOWeb.MCPHelpers do
       setup %{conn: conn, current_actor: human} do
         agent = insert(:multica_agent)
         keys = RintoPMOWeb.MCPHelpers.fixture_keys()
-        {:ok, _credential, token} = MCPCredentials.issue(human, agent.id, keys)
+        {:ok, _credential, token} = RintoPMOWeb.MCPHelpers.issue(human, agent.id, keys)
         Process.put({RintoPMOWeb.MCPHelpers, :token}, token)
 
         {:ok,
@@ -26,6 +26,26 @@ defmodule RintoPMOWeb.MCPHelpers do
          human_actor: human}
       end
     end
+  end
+
+  # Fixtures also model unpublished and historical keys which cannot be
+  # submitted to either management contract.
+  def issue(manager, actor_id, keys) do
+    token = "pmo_mcp_" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
+
+    row =
+      RintoPMO.Repo.insert!(
+        %Credential{
+          actor_id: actor_id,
+          issued_by_id: manager.id,
+          digest: :crypto.hash(:sha256, token),
+          capability_keys: Enum.sort(keys)
+        },
+        log: false,
+        telemetry_event: nil
+      )
+
+    {:ok, %{row | digest: nil}, token}
   end
 
   def fixture_keys do

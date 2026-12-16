@@ -3,9 +3,10 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   import Ecto.Query
 
-  alias RintoPMO.{AIMock, MCPCredentials, Repo}
+  alias RintoPMO.{AIMock, Repo}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Labels}
+  alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
   @read ~w(fact-list fact-show fact-list_candidates)
@@ -59,6 +60,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     essential = value(token, "fact-show", %{id: id})
 
     assert essential == %{
+             "labels" => [],
              "fact_id" => id,
              "revision_id" => r1,
              "subject" => "Subject",
@@ -66,7 +68,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
              "statement" => "Original"
            }
 
-    assert [^essential] = value(token, "fact-list")
+    assert [Map.delete(essential, "labels")] == value(token, "fact-list")
     full = value(token, "fact-show", %{id: id, view: "full"})
     assert Map.take(full, Map.keys(essential)) == essential
     assert full["evidence"] == "First evidence"
@@ -382,7 +384,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   defp issue(owner, recipient, names) do
     assert {:ok, _, token} =
-             MCPCredentials.issue(owner, recipient.id, Enum.map(names, &"tool:#{&1}"))
+             MCPHelpers.issue(owner, recipient.id, Enum.map(names, &"tool:#{&1}"))
 
     token
   end

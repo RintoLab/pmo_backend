@@ -29,8 +29,15 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     chat_unexpected_response: {502, "Multica returned an unexpected chat response.", %{}},
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
-    invalid_mcp_token_request: {422, "Send only actor_id and capability_keys as JSON.", %{}},
-    invalid_mcp_token_update_request: {422, "Send only capability_keys as JSON.", %{}},
+    invalid_mcp_token_request: {422, "Send a valid MCP credential issue request as JSON.", %{}},
+    invalid_mcp_token_update_request:
+      {422, "Send a valid MCP credential replacement request as JSON.", %{}},
+    grant_target_unavailable: {409, "The target credential is unavailable.", %{}},
+    grant_conflict: {409, "The credential or its grants have changed.", %{}},
+    grant_blocked: {409, "This credential cannot be edited with this request.", %{}},
+    catalog_changed: {409, "The grant catalog has changed.", %{}},
+    completion_disabled: {409, "Grant completion is disabled.", %{}},
+    invalid_completion: {422, "The proposed grants do not complete this agent credential.", %{}},
     invalid_capability_keys:
       {422, "Select distinct keys from the current MCP capability catalog.", %{}},
     ineligible_actor: {422, "Select an enabled, unarchived PMO actor.", %{}},

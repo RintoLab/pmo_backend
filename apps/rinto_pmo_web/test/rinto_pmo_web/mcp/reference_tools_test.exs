@@ -7,7 +7,6 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     Annotations,
     Documents,
     Links,
-    MCPCredentials,
     References,
     Requirements,
     Reviews
@@ -266,7 +265,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     input = "#{@origin}/r/annotation/#{ctx.annotation.id}"
 
     {:ok, _, token} =
-      MCPCredentials.issue(ctx.human_actor, ctx.current_actor.id, [
+      RintoPMOWeb.MCPHelpers.issue(ctx.human_actor, ctx.current_actor.id, [
         "tool:reference-resolve",
         "tool:document-get_content"
       ])
