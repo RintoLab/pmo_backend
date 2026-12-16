@@ -2651,6 +2651,80 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {_, -32_602} = rejection(mcp(base, token, "resources/read"))
   end
 
+  test "listing, reading and pinning a live proposal require three independent grants", %{
+    base: base
+  } do
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    agent = insert(:multica_agent)
+    revision = insert(:document_revision, title: "Published")
+    doc = revision.document_id
+    assert {:ok, _} = Documents.formalize_document(revision.document)
+    {_, writer} = seed_grant(agent, ["tool:document-update_content"])
+
+    assert %{"outcome" => "working_copy_saved"} =
+             value(
+               call(base, writer, "document-update_content", %{
+                 document_id: doc,
+                 base_revision_id: revision.id,
+                 title: "Proposed"
+               })
+             )
+
+    list = "document-list_proposals"
+    get = "document-get_proposal"
+    pin = "document-pin_proposal"
+    {_, lister} = seed_grant(agent, ["tool:" <> list])
+    {_, reader} = seed_grant(agent, ["tool:" <> get])
+    {_, pinner} = seed_grant(agent, ["tool:" <> pin])
+
+    for {name, token} <- [{list, lister}, {get, reader}, {pin, pinner}] do
+      assert names(mcp(base, token, "tools/list")) == [name]
+    end
+
+    scope = %{document_id: doc}
+
+    assert %{"proposals" => [%{"id" => id, "conflicting_proposal_ids" => []} = listed]} =
+             value(call(base, lister, list, scope))
+
+    args = Map.put(scope, :proposal_id, id)
+    detail = value(call(base, reader, get, args))
+    assert Map.delete(listed, "conflicting_proposal_ids") == detail
+
+    assert %{
+             "operation" => "title",
+             "before" => "Published",
+             "after" => "Proposed",
+             "actor_id" => author,
+             "captured_at" => nil
+           } = detail
+
+    assert author == agent.id
+
+    unavailable = rejection(call(base, writer, "unregistered_tool"))
+
+    for {name, input, denied} <- [
+          {list, scope, [reader, pinner]},
+          {get, args, [lister, pinner]},
+          {pin, args, [lister, reader]}
+        ],
+        token <- denied do
+      assert rejection(call(base, token, name, input)) == unavailable
+    end
+
+    refute Repo.get(ChangeSnapshot, id)
+
+    assert %{"id" => ^id, "uri" => uri, "captured_at" => time} =
+             value(call(base, pinner, pin, args))
+
+    assert uri == "rinto://proposal/#{id}"
+    assert {:ok, _, 0} = DateTime.from_iso8601(time)
+
+    assert %ChangeSnapshot{document_id: ^doc, actor_id: ^author, published_revision_id: nil} =
+             Repo.get!(ChangeSnapshot, id)
+
+    assert value(call(base, reader, get, args)) == %{detail | "captured_at" => time}
+  end
+
   test "reading a provisional proposal never pins it and never substitutes after expiry",
        %{base: base, current_actor: human} do
     {_, token} = seed_grant(insert(:multica_agent), [resource_grant("proposal")])
