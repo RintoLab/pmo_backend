@@ -21,6 +21,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     WorksetPrototypes
   }
 
+  alias RintoPMO.Actors.Actor
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
   alias RintoPMO.Documents.{ChangeCache, ChangeSnapshot, DocumentRevision, WorkingCopy}
@@ -38,7 +39,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Skills
   }
 
-  alias RintoPMO.MCPCredentials.Credential
+  alias RintoPMO.MCPCredentials.{Credential, Grants}
+  alias RintoPMO.References.{Resolver, Web}
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task, as: PMOTask
@@ -47,6 +49,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Capabilities,
     FixtureEndpoint,
     PaginationFixtureServer,
+    ResourceDetails,
     ResourceReleaseFixtureServer,
     Server
   }
@@ -65,8 +68,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @download "attachment-get_download_url"
   @prepare_grant "tool:attachment-prepare_upload"
   @download_grant "tool:attachment_download_url"
-  @resolve "reference-resolve"
-  @resolve_grant "tool:reference-resolve"
+  @convert "link-convert"
+  @convert_grant "tool:link-convert"
+  @retired_resolve_grant "tool:reference-resolve"
   @estimate_prompt "requirement-estimate"
   @calibration "planning-calibration"
   @prompt_grant "prompt:planning-estimate_requirement"
@@ -87,7 +91,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-get_content document-update_content document-list_proposals
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
-                           document-reply_annotation reference-resolve skill-create skill-list
+                           document-reply_annotation link-convert skill-create skill-list
                            skill-show skill-export skill-bind_label skill-unbind_label planning-calibration)
                    ])
   @draft_book_show "draft_book-show_document"
@@ -1387,87 +1391,225 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              call(base, token, "document-list_labels", %{document_id: document_id})
   end
 
-  test "public reference resolution uses the new grant and returns only identity and links",
+  test "public link conversion uses only tool:link-convert, rejects retired reference-resolve, and enforces strict schema",
        %{base: base} do
     agent = insert(:multica_agent)
     revision = insert(:document_revision, title: "Reference target")
+    requirement = insert(:requirement, title: "Hidden requirement")
+    {:ok, book} = RintoPMO.Reviews.create_review(%{title: "Hidden draft book"})
     id = revision.document_id
     origin = "https://pmo.example.test:8443"
     uri = "rinto://document/#{id}"
-    url = "#{origin}/r/document/#{id}"
     args = %{"input" => "#{origin}/documents/#{id}"}
     detail = "tool:document-get_content"
+
+    assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
+
+    assert Enum.sort(Map.keys(catalog)) ==
+             ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
+
+    refute Map.has_key?(catalog, "retired")
+    assert catalog["mapping_version"] == "r8.2"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
                actor_id: agent.id,
-               capability_keys: [@resolve_grant, detail]
+               capability_keys: [@convert_grant]
              })
 
-    assert names(mcp(base, token, "tools/list")) == ["document-get_content", @resolve]
-    markdown = "[Reference target](#{url})"
+    assert names(mcp(base, token, "tools/list")) == [@convert]
 
-    assert %{status: 200, body: %{"result" => result}} = call(base, token, @resolve, args)
+    for {type, target_id, input} <- [
+          {"document", id, "#{origin}/documents/#{id}"},
+          {"requirement", requirement.id, "rinto://requirement/#{requirement.id}"},
+          {"draft_book", book.id, "#{origin}/r/draft_book/#{book.id}"}
+        ] do
+      expected = %{
+        "type" => type,
+        "id" => target_id,
+        "uri" => "rinto://#{type}/#{target_id}",
+        "web_url" => "#{origin}/r/#{type}/#{target_id}"
+      }
 
-    assert result["content"] == [%{"type" => "text", "text" => markdown}]
+      assert %{status: 200, body: %{"result" => result}} =
+               call(base, token, @convert, %{"input" => input})
 
-    assert result["structuredContent"] == %{
-             "type" => "document",
-             "id" => id,
-             "title" => revision.title,
-             "uri" => uri,
-             "web_url" => url
-           }
+      assert [%{"type" => "text", "text" => text}] = result["content"]
+      assert JSON.decode!(text) == expected
+      assert result["structuredContent"] == expected
+      refute result["isError"]
+    end
 
-    refute result["isError"]
-
-    {_, legacy} = seed_grant(agent, [detail, "tool:reference_resolve", "tool:reference_read"])
-    assert names(mcp(base, legacy, "tools/list")) == ["document-get_content"]
-
+    # Only tool:link-convert grants no resource read or detail tool access.
+    assert resource_error(base, token, uri) == {-31_000, "Resource unavailable"}
     unavailable = rejection(call(base, token, "unregistered_tool"))
 
+    assert rejection(call(base, token, "document-get_content", %{"document_id" => id})) ==
+             unavailable
+
+    # Strict schema validation rejects missing, non-string, and extra arguments.
+    for bad_args <- [%{}, %{"input" => 123}, %{"input" => uri, "extra" => true}] do
+      assert {200, -32_602} = rejection(call(base, token, @convert, bad_args))
+    end
+
+    # Retired reference-resolve grant, detail tools, and resource templates do not grant link-convert.
+    {_, legacy} =
+      seed_grant(agent, [
+        detail,
+        "resource_template:rinto://document/{id}",
+        @retired_resolve_grant,
+        "tool:reference_resolve",
+        "tool:reference_read"
+      ])
+
+    assert names(mcp(base, legacy, "tools/list")) == ["document-get_content"]
+    assert rejection(call(base, legacy, @convert, args)) == unavailable
+
     for caller <- [token, legacy],
-        old_name <- ~w(reference_resolve reference_read reference-read) do
+        old_name <- ~w(reference-resolve reference_resolve reference_read reference-read) do
       assert rejection(call(base, caller, old_name, args)) == unavailable
     end
 
-    assert rejection(call(base, legacy, @resolve, args)) == unavailable
+    assert {:error, :invalid_capability_keys} = Capabilities.validate([@retired_resolve_grant])
 
     assert %{status: 204} = web(base, :delete, @management <> "/" <> credential_id)
     assert %{status: 401} = mcp(base, token, "tools/list")
-    assert %{status: 401} = call(base, token, @resolve, args)
+    assert %{status: 401} = call(base, token, @convert, args)
   end
 
-  test "public reference resolution refuses ungranted and unpublished target details before lookup",
+  test "link-convert emits zero business repo queries, zero outbound TCP connections, and zero Resolver/ResourceDetails calls across success and all error branches",
        %{base: base} do
     agent = insert(:multica_agent)
-    revision = insert(:document_revision, title: "Ungranted document")
-    requirement = insert(:requirement, title: "Hidden requirement")
-    {:ok, book} = RintoPMO.Reviews.create_review(%{title: "Hidden draft book"})
+    {_, token} = seed_grant(agent, [@convert_grant])
+    {_, reader_token} = seed_grant(agent, ["resource_template:rinto://document/{id}"])
+    doc = insert(:document_revision, title: "Positive control doc")
 
-    {_, token} = seed_grant(agent, [@resolve_grant, "tool:requirement_show", "tool:workset_show"])
-    assert names(mcp(base, token, "tools/list")) == [@resolve]
+    previous_origin = Application.fetch_env(:rinto_pmo, :reference_origin)
+    {:ok, listen_socket} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, port} = :inet.port(listen_socket)
+    test_pid = self()
 
-    for {type, id} <- [
-          {"document", revision.document_id},
-          {"requirement", requirement.id},
-          {"draft_book", book.id}
-        ],
-        target <- [id, UUIDv7.generate()] do
+    start_supervised!(
+      {Task,
+       fn ->
+         case :gen_tcp.accept(listen_socket) do
+           {:ok, sock} ->
+             send(test_pid, {:sentinel_hit, port})
+             :gen_tcp.close(sock)
+
+           {:error, _closed} ->
+             :ok
+         end
+       end}
+    )
+
+    {:ok, sentinel_origin} = Web.parse_origin("https://127.0.0.1:#{port}")
+    Application.put_env(:rinto_pmo, :reference_origin, sentinel_origin)
+
+    query_handler = "link-convert-zero-repo-#{System.unique_integer([:positive])}"
+    queries = start_supervised!({Agent, fn -> [] end}, id: :repo_query_log)
+    trace_log = start_supervised!({Agent, fn -> [] end}, id: :trace_call_log)
+    collector = spawn_link(fn -> mcp_trace_loop(trace_log) end)
+
+    :ok =
+      :telemetry.attach(
+        query_handler,
+        [:rinto_pmo, :repo, :query],
+        fn _event, _measurements, meta, agent_pid ->
+          Agent.update(agent_pid, &[meta.query | &1])
+        end,
+        queries
+      )
+
+    on_exit(fn ->
+      :telemetry.detach(query_handler)
+      :erlang.trace(:all, false, [:call])
+      :erlang.trace_pattern({Resolver, :_, :_}, false, [:local])
+      :erlang.trace_pattern({ResourceDetails, :_, :_}, false, [:local])
+      send(collector, :stop)
+      :gen_tcp.close(listen_socket)
+
+      case previous_origin do
+        {:ok, origin} -> Application.put_env(:rinto_pmo, :reference_origin, origin)
+        :error -> Application.delete_env(:rinto_pmo, :reference_origin)
+      end
+    end)
+
+    :erlang.trace_pattern({Resolver, :_, :_}, true, [:local])
+    :erlang.trace_pattern({ResourceDetails, :_, :_}, true, [:local])
+    :erlang.trace(:processes, true, [:call, {:tracer, collector}])
+
+    # Positive control: confirm the independent tracer captures both Resolver and ResourceDetails.
+    assert {:ok, []} = Resolver.resolve([])
+
+    assert %{"id" => _} =
+             resource_value(
+               base,
+               reader_token,
+               "rinto://document/#{doc.document_id}",
+               "rinto://document/#{doc.document_id}"
+             )
+
+    flush_all_traces(collector)
+
+    positive = Agent.get(trace_log, & &1)
+
+    assert Enum.any?(
+             positive,
+             &match?({:trace, _, :call, {Resolver, :resolve, _}}, &1)
+           )
+
+    assert Enum.any?(
+             positive,
+             &match?({:trace, _, :call, {ResourceDetails, :read, _}}, &1)
+           )
+
+    # Clear both logs and run success + all 3 error branches on link-convert.
+    Agent.update(trace_log, fn _ -> [] end)
+    Agent.update(queries, fn _ -> [] end)
+
+    target_id = UUIDv7.generate()
+    doc_id = UUIDv7.generate()
+
+    for input <- [
+          "rinto://document/#{target_id}",
+          "https://127.0.0.1:#{port}/r/draft_book/#{target_id}",
+          "https://127.0.0.1:#{port}/documents/#{doc_id}?block=#{target_id}"
+        ] do
       assert %{status: 200, body: %{"result" => result}} =
-               call(base, token, @resolve, %{"input" => "rinto://#{type}/#{target}"})
+               call(base, token, @convert, %{"input" => input})
 
-      assert result["isError"]
-      refute Map.has_key?(result, "structuredContent")
-
-      assert result["content"] == [
-               %{
-                 "type" => "text",
-                 "text" =>
-                   "server returned 403 (reference_read_forbidden): The credential cannot access this resource type."
-               }
-             ]
+      refute result["isError"]
     end
+
+    assert tool_error(call(base, token, @convert, %{"input" => "rinto://fact/#{target_id}"})) =~
+             "server returned 422 (unsupported_link_type):"
+
+    for invalid <- [
+          "https://127.0.0.1:#{port}/unknown",
+          "http://127.0.0.1:#{port}/r/document/#{target_id}",
+          "HTTPS://127.0.0.1:#{port}/r/document/#{target_id}",
+          ""
+        ] do
+      resp = call(base, token, @convert, %{"input" => invalid})
+      assert tool_error(resp) =~ "server returned 422 (invalid_link_address):"
+      refute Map.has_key?(resp.body["result"], "structuredContent")
+    end
+
+    Application.delete_env(:rinto_pmo, :reference_origin)
+
+    origin_resp =
+      call(base, token, @convert, %{"input" => "rinto://document/#{target_id}"})
+
+    assert tool_error(origin_resp) =~
+             "server returned 503 (reference_origin_not_configured):"
+
+    refute Map.has_key?(origin_resp.body["result"], "structuredContent")
+
+    flush_all_traces(collector)
+    assert Agent.get(queries, & &1) == []
+    assert Agent.get(trace_log, & &1) == []
+    refute_receive {:sentinel_hit, _}, 50
   end
 
   test "each draft book grant publishes and authorizes only its own protocol name", %{base: base} do
@@ -4595,6 +4737,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           ["tool:attachment_upload"],
           ["tool:attachment-get_download_url"],
           ["tool:attachment"],
+          ["tool:reference-resolve"],
+          ["tool:link-convert", "tool:reference-resolve"],
           ["tool:reference_resolve"],
           ["tool:reference_read"],
           [@download_grant, @download_grant],
@@ -5316,7 +5460,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       agent: agent
     } do
       current = ~w(tool:document-show tool:requirement_update)
-      history = ~w(tool:document-list_label_candidates tool:document-list_labels)
+
+      history =
+        ~w(tool:document-list_label_candidates tool:document-list_labels tool:reference-resolve)
+
       {id, token} = seed_grant(agent, current ++ history)
       {other, _} = seed_grant(agent, ["tool:document-bind_label"])
       path = @management <> "/" <> id
@@ -5338,7 +5485,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.1"
+      assert catalog["mapping_version"] == "r8.2"
       assert length(catalog["cells"]) == 31
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
@@ -5354,12 +5501,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         Enum.sort(cell(catalog, "document", "read") ++ cell(catalog, "requirement", "write"))
 
       assert length(target -- current) == 9
+      refute @convert_grant in target
       payload = edit(catalog, row, target, "complete")
 
       for invalid <- [
             current,
             target -- ["tool:requirement_create"],
             target ++ ["tool:document-bind_label"],
+            target ++ [@convert_grant],
             target -- current
           ] do
         assert %{status: 422, body: %{"error" => "invalid_completion"}} =
@@ -5368,6 +5517,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
                web(base, :patch, path, %{payload | capability_keys: target ++ history})
+
+      assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+               web(base, :patch, path, %{
+                 payload
+                 | capability_keys: [@convert_grant, @retired_resolve_grant]
+               })
 
       assert Repo.get!(Credential, id) == original
 
@@ -5379,11 +5534,26 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       assert Repo.get!(Credential, id).digest == original.digest
       assert Repo.get!(Credential, other) == sibling
       assert "requirement-create" in names(mcp(base, token, "tools/list"))
+      refute @convert in names(mcp(base, token, "tools/list"))
 
       assert %{status: 409, body: %{"error" => "grant_conflict"}} =
                web(base, :patch, path, payload)
 
-      assert %{status: 200} = web(base, :patch, path, edit(catalog, changed, []))
+      # Explicit grant and removal of tool:link-convert preserves retired history and updates runtime auth.
+      with_convert = Enum.sort([@convert_grant | target])
+
+      assert %{status: 200, body: %{"credential" => granted}} =
+               web(base, :patch, path, edit(catalog, changed, with_convert))
+
+      assert granted["grant_revision"] == "3"
+      assert granted["retired_capability_keys"] == history
+      assert @convert in names(mcp(base, token, "tools/list"))
+
+      # Unchanged save does not increment grant_revision or add an audit row.
+      assert %{status: 200, body: %{"credential" => ^granted}} =
+               web(base, :patch, path, edit(catalog, granted, with_convert))
+
+      assert %{status: 200} = web(base, :patch, path, edit(catalog, granted, []))
       {_, cleared} = snapshot(base, id)
       assert cleared["capability_keys"] == []
       assert cleared["retired_capability_keys"] == history
@@ -5391,13 +5561,125 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       assert names(mcp(base, token, "tools/list")) == []
       assert Repo.get!(Credential, id).capability_keys == history
 
-      assert [%{grant_revision: 2, intent: "complete"}, %{grant_revision: 3, intent: "replace"}] =
+      assert [
+               %{grant_revision: 2, intent: "complete"},
+               %{grant_revision: 3, intent: "replace"},
+               %{grant_revision: 4, intent: "replace"}
+             ] =
                Repo.all(
                  from(c in RintoPMO.MCPCredentials.GrantChange,
                    where: c.credential_id == ^id,
                    order_by: c.grant_revision
                  )
                )
+    end
+
+    test "handles retired-only reference-resolve credentials and suspend/restore generation transitions",
+         %{base: base, agent: agent} do
+      isolate()
+
+      # R-only credential stays active, editable, with empty usable grants and cannot call old or new tool.
+      {r_only_id, r_only_token} = seed_grant(agent, [@retired_resolve_grant])
+      {catalog, r_row} = snapshot(base, r_only_id)
+      assert r_row["status"] == "active"
+      assert r_row["capability_keys"] == []
+      assert r_row["retired_capability_keys"] == [@retired_resolve_grant]
+      assert r_row["unknown_capability_keys"] == []
+      assert is_nil(r_row["write_block"])
+      assert names(mcp(base, r_only_token, "tools/list")) == []
+
+      unavailable = rejection(call(base, r_only_token, "unregistered_tool"))
+      assert rejection(call(base, r_only_token, @convert, %{"input" => ""})) == unavailable
+
+      assert rejection(call(base, r_only_token, "reference-resolve", %{"input" => ""})) ==
+               unavailable
+
+      # Granting N on R-only preserves R; revoking N returns to R-only.
+      r_path = @management <> "/" <> r_only_id
+
+      assert %{status: 200, body: %{"credential" => with_n}} =
+               web(base, :patch, r_path, edit(catalog, r_row, [@convert_grant]))
+
+      assert with_n["capability_keys"] == [@convert_grant]
+      assert with_n["retired_capability_keys"] == [@retired_resolve_grant]
+      assert names(mcp(base, r_only_token, "tools/list")) == [@convert]
+
+      # Emergency suspension: withdraw only tool:link-convert with a new generation.
+      {keep_id, keep_token} = seed_grant(agent, [@convert_grant])
+      {revoke_id, _} = seed_grant(agent, [@convert_grant])
+      human = Repo.get_by!(Actor, source: :human)
+
+      gen1 = catalog_for([], "gen-1")
+      assert gen1.valid
+      assert length(gen1.metadata.cells) == 31
+      keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
+      assert keep_row_1.capability_keys == [@convert_grant]
+      assert is_nil(keep_row_1.write_block)
+
+      # Suspend: withdraw tool:link-convert + new generation gen-2.
+      gen2 = catalog_for([@convert_grant], "gen-2")
+      assert gen2.valid
+      assert length(gen2.metadata.cells) == 30
+      refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
+      refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
+
+      suspended_base = release_fixture([@convert_grant])
+      assert names(mcp(suspended_base, keep_token, "tools/list")) == []
+      susp_unavailable = rejection(call(suspended_base, keep_token, "unregistered_tool"))
+
+      assert rejection(call(suspended_base, keep_token, @convert, %{"input" => ""})) ==
+               susp_unavailable
+
+      assert rejection(call(suspended_base, keep_token, "reference-resolve", %{"input" => ""})) ==
+               susp_unavailable
+
+      keep_cred_2 = Repo.get!(Credential, keep_id)
+      assert keep_cred_2.capability_keys == [@convert_grant]
+      keep_row_2 = Grants.project(keep_cred_2, gen2)
+      assert keep_row_2.capability_keys == []
+      assert keep_row_2.unknown_capability_keys == [@convert_grant]
+      assert keep_row_2.write_block == "unknown_key"
+
+      blocked_req = %{
+        intent: "replace",
+        legacy: false,
+        actor_id: agent.id,
+        capability_keys: [],
+        catalog_version: gen2.metadata.catalog_version,
+        grant_revision: keep_row_2.grant_revision,
+        baseline: keep_row_2.baseline
+      }
+
+      assert {:error, :grant_blocked} =
+               MCPCredentials.replace_capabilities(human, keep_id, blocked_req, gen2)
+
+      # Independent revocation still succeeds while suspended.
+      assert :ok = MCPCredentials.revoke(human, revoke_id)
+
+      # Restore: re-publish tool:link-convert with a distinct generation gen-3.
+      gen3 = catalog_for([], "gen-3")
+      assert gen3.valid
+      assert length(gen3.metadata.cells) == 31
+      refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
+      refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
+
+      stale_gen1_req = %{
+        intent: "replace",
+        legacy: false,
+        actor_id: agent.id,
+        capability_keys: [],
+        catalog_version: gen1.metadata.catalog_version,
+        grant_revision: keep_row_1.grant_revision,
+        baseline: keep_row_1.baseline
+      }
+
+      assert {:error, :catalog_changed} =
+               MCPCredentials.replace_capabilities(human, keep_id, stale_gen1_req, gen3)
+
+      keep_row_3 = Grants.project(Repo.get!(Credential, keep_id), gen3)
+      assert keep_row_3.capability_keys == [@convert_grant]
+      assert keep_row_3.unknown_capability_keys == []
+      assert is_nil(keep_row_3.write_block)
     end
 
     test "compares revision even after ABA, and never treats route errors as target rejection", %{
@@ -5593,6 +5875,55 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         assert %{status: 401} = mcp(base, token, "ping", %{}, opts)
       end
     end
+  end
+
+  defp catalog_for(unpublished, generation) do
+    Application.put_env(:rinto_pmo, :mcp_grant_policy,
+      mode: "isolated",
+      generation: generation,
+      restricted: "[]"
+    )
+
+    [unpublished: unpublished]
+    |> ResourceReleaseFixtureServer.server()
+    |> Capabilities.catalog()
+    |> Map.values()
+    |> List.flatten()
+    |> Grants.catalog()
+  end
+
+  defp mcp_trace_loop(log) do
+    receive do
+      {:trace, _, _, _} = event ->
+        Agent.update(log, &[event | &1])
+        mcp_trace_loop(log)
+
+      {:flush, owner, token} ->
+        ref = :erlang.trace_delivered(:all)
+        drain_mcp_trace(log, ref)
+        send(owner, {:flushed, token})
+        mcp_trace_loop(log)
+
+      :stop ->
+        :ok
+    end
+  end
+
+  defp drain_mcp_trace(log, ref) do
+    receive do
+      {:trace, _, _, _} = event ->
+        Agent.update(log, &[event | &1])
+        drain_mcp_trace(log, ref)
+
+      {:trace_delivered, _, ^ref} ->
+        :ok
+    end
+  end
+
+  defp flush_all_traces(collector) do
+    token = make_ref()
+    send(collector, {:flush, self(), token})
+    assert_receive {:flushed, ^token}, 2_000
   end
 
   defp isolate(ids \\ []) do

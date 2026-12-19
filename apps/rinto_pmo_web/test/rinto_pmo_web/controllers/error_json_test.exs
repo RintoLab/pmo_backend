@@ -50,7 +50,14 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     not_found: {404, "The requested resource was not found.", %{}},
     not_convertible:
       {422, "This input cannot identify one supported PMO resource without loss.", %{}},
-    reference_read_forbidden: {403, "The credential cannot access this resource type.", %{}},
+    invalid_link_address:
+      {422,
+       "Provide a canonical rinto:// URI, a local stable /r/ HTTPS URL, or an exact PMO page URL.",
+       %{}},
+    unsupported_link_type:
+      {422,
+       "This type does not support stable links. Supported types: draft_book, requirement, document, block, annotation, proposal.",
+       %{}},
     reference_origin_not_configured:
       {503, "The PMO frontend HTTPS origin is not configured.", %{}},
     image_too_large:

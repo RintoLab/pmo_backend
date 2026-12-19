@@ -12,7 +12,7 @@
 
 ## RINTO-204 按地址读取 Resources（v1.2）
 
-用 `resources/templates/list` 查获准的类型；`resources/list` 不列业务实例。授权键为 `resource_template:rinto://<type>/{id}`，每类独立、全 PMO 范围，无项目或单条 ACL。既有 tool grant 不赋予资源权限，模板 grant 也不赋予旧工具或 `reference-resolve` 权限。
+用 `resources/templates/list` 查获准的类型；`resources/list` 不列业务实例。授权键为 `resource_template:rinto://<type>/{id}`，每类独立、全 PMO 范围，无项目或单条 ACL。既有 tool grant 不赋予资源权限，模板 grant 也不赋予旧工具或 `link-convert` 权限；已退役的 `reference-resolve` 不可调用。
 
 只发一次 `resources/read`、在 `params.uri` 中传规范地址或下列本站页面地址；不先解析、不访问网络。成功响应为一项 `contents`，含规范 URI、`application/json` 和 JSON 对象文本。HTTPS 只认 `RINTO_FRONTEND_ORIGIN` 的 HTTPS 同源地址；变量未配置不影响规范 URI。
 
@@ -77,9 +77,9 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 ID 使用 UUID。不存在、已归档或属于需求的文档不可操作；绑定只能引用现有目录标签。解绑不会删除目录标签，绑定与解绑都不会修改文档内容、修订或归属。全局目录仍用独立授权的 `label-list`。
 
-## RINTO-141 资源引用
+## RINTO-141 / RINTO-21 链接格式转换
 
-仅发布 `reference-resolve`，使用显式同名授权 `tool:reference-resolve`。旧 `reference_resolve` 不注册为别名，旧授权不映射；`reference_read` 已移除，不新增 `reference-read`。解析只返回标识、标题和链接，不返回正文。目标详情工具须在同一 MCP 服务发布且获当前 token 授权；当前需求与草稿本没有可供 resolver 授权的详情工具，历史详情 grant 不会使引用解析绕过发布限制。详见 [稳定引用接口](stable-references.md)。
+仅发布纯格式转换工具 `link-convert`，使用全新显式同名授权 `tool:link-convert`（无别名、不映射旧键 `tool:reference-resolve`）。旧 `reference-resolve`、`reference_resolve`、`reference_read`、`reference-read` 均未发布且不可调用；存量 `tool:reference-resolve` 归入管理退役历史，不赋予 `link-convert` 权限。工具仅基于配置的 `RINTO_FRONTEND_ORIGIN` 在六类对象（`draft_book`、`requirement`、`document`、`block`、`annotation`、`proposal`）的内部 `rinto://` URI、稳定 `/r/` HTTPS 地址与精确本站页面之间做纯格式转换，返回精确 4 字段 JSON（`type`、`id`、`uri`、`web_url`，`content` 文本与 `structuredContent` 等价），不查业务库、不返标题、不校验存在性或父属归属，也不依赖或附带任何详情工具或资源模板读权。顺序区分 `503 reference_origin_not_configured`、`422 invalid_link_address` 与 `422 unsupported_link_type`。发布变更不推送 `tools/list_changed`，重启后长驻客户端需刷新或重连重拉 `tools/list`。详见 [稳定引用接口](stable-references.md)。
 
 ## RINTO-138 / RINTO-241 草稿本
 

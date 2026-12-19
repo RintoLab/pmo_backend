@@ -1,8 +1,6 @@
 defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
-  alias FastestMCP.Tools.Result
-
   alias RintoPMO.{
     Annotations,
     Documents,
@@ -55,8 +53,13 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     }
   end
 
-  test "each of the six identities round-trips through HTTP, resource reads and write-back",
+  test "each of the six identities round-trips through HTTP, link-convert, resource reads and write-back",
        ctx do
+    {:ok, _, convert_only_token} =
+      RintoPMOWeb.MCPHelpers.issue(ctx.human_actor, ctx.current_actor.id, ["tool:link-convert"])
+
+    convert_auth = %{"authorization" => "Bearer #{convert_only_token}"}
+
     for {type, id, page, assert_body} <- samples(ctx) do
       uri = "rinto://#{type}/#{id}"
       path = "/r/#{type}/#{id}"
@@ -67,25 +70,18 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       assert get_resp_header(conn, "location") == []
       assert get_resp_header(conn, "cache-control") == ["no-store"]
 
+      expected = %{
+        "type" => type,
+        "id" => id,
+        "uri" => uri,
+        "web_url" => web_url
+      }
+
       for input <- [uri, web_url, @origin <> page] do
-        if type in ~w(requirement draft_book) do
-          assert refusal(ctx.server, "reference-resolve", input) =~ "(reference_read_forbidden)"
-        else
-          resolved = call!(ctx.server, "reference-resolve", input)
-          assert %Result{content: markdown, structured_content: identity} = resolved
-          assert inspect(markdown) =~ web_url
-
-          assert %{
-                   "type" => ^type,
-                   "id" => ^id,
-                   "uri" => ^uri,
-                   "web_url" => ^web_url,
-                   "title" => title
-                 } = identity
-
-          assert map_size(identity) == 5
-          assert is_binary(title) and title != ""
-        end
+        converted = call!(ctx.server, "link-convert", input, convert_auth)
+        assert converted == expected
+        assert map_size(converted) == 4
+        refute Map.has_key?(converted, "title")
 
         assert_body.(read!(ctx.server, input))
 
@@ -163,9 +159,9 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
                  "base_revision_id" => head,
                  "block_ops" => [
                    %{
-                     "op" => "update",
-                     "block_id" => block_id,
-                     "content" => submitted <> "\nNew prose"
+                     op: :update,
+                     block_id: block_id,
+                     content: submitted <> "\nNew prose"
                    }
                  ]
                })
@@ -179,31 +175,80 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     end
   end
 
-  test "a non-lossless URL stays literal and does not miss by falling back to its parent", ctx do
+  test "wrong-parent pages convert purely while Resources and write-back still enforce parent ownership",
+       ctx do
+    wrong_doc = UUIDv7.generate()
+    block = ctx.block.block_id
+    annotation = ctx.annotation.id
+    proposal = ctx.proposal.id
+
+    for {type, id, wrong_url} <- [
+          {"block", block, "#{@origin}/documents/#{wrong_doc}?block=#{block}"},
+          {"annotation", annotation,
+           "#{@origin}/documents/#{wrong_doc}?annotation=#{annotation}"},
+          {"proposal", proposal, "#{@origin}/documents/#{wrong_doc}/proposals/#{proposal}"}
+        ] do
+      expected = %{
+        "type" => type,
+        "id" => id,
+        "uri" => "rinto://#{type}/#{id}",
+        "web_url" => "#{@origin}/r/#{type}/#{id}"
+      }
+
+      assert call!(ctx.server, "link-convert", wrong_url) == expected
+
+      assert {:error, %FastestMCP.Error{code: :not_found}} =
+               FastestMCP.read_resource(ctx.server, wrong_url,
+                 auth_input: RintoPMOWeb.MCPHelpers.caller()
+               )
+
+      markdown = "[Wrong parent](#{wrong_url})"
+      assert {:ok, [^markdown]} = Documents.preview_blocks(markdown)
+    end
+  end
+
+  test "invalid addresses and unsupported types return distinct 422 errors without affecting write-back",
+       ctx do
     doc = ctx.document.id
     block = ctx.block.block_id
+    uuid = UUIDv7.generate()
+
+    for input <- [
+          "rinto://workset/#{ctx.book.id}",
+          "#{@origin}/r/attachment/#{uuid}",
+          "#{@origin}/r/task/#{uuid}",
+          "rinto://fact/#{uuid}",
+          "rinto://habit/#{uuid}",
+          "rinto://skill/#{uuid}"
+        ] do
+      text = refusal(ctx.server, "link-convert", input)
+      assert text =~ "server returned 422 (unsupported_link_type):"
+      assert text =~ "draft_book"
+      refute text =~ input
+    end
 
     for input <- [
           "https://other.example.test:8443/documents/#{doc}?block=#{block}",
           "https://pmo.example.test/documents/#{doc}?block=#{block}",
-          "#{@origin}/documents/#{UUIDv7.generate()}?block=#{block}",
           "#{@origin}/documents/#{doc}?block=#{block}&annotation=#{ctx.annotation.id}",
           "#{@origin}/documents/#{doc}?block=#{block}&block=#{block}",
           "#{@origin}/documents/#{doc}?revision=#{ctx.document.latest_revision.id}",
           "#{@origin}/documents/#{doc}/review?proposal=#{ctx.proposal.id}",
           "#{@origin}/documents/#{doc}#notes",
           "#{@origin}/documents/#{doc}?view=other",
-          "#{@origin}/draft-books/#{ctx.book.id}/prototypes/#{UUIDv7.generate()}",
-          "#{@origin}/draft-books/#{ctx.book.id}/documents/#{UUIDv7.generate()}",
+          "#{@origin}/draft-books/#{ctx.book.id}/prototypes/#{uuid}",
+          "#{@origin}/draft-books/#{ctx.book.id}/documents/#{uuid}",
           "#{@origin}/requirements",
           "#{@origin}/r/document/#{doc}?x=1",
-          "rinto://workset/#{ctx.book.id}",
-          "#{@origin}/r/attachment/#{UUIDv7.generate()}",
-          "#{@origin}/r/task/#{UUIDv7.generate()}",
           "#{@origin}/r/project/infra",
-          "https://s3.example.test/attachments/object"
+          "https://s3.example.test/attachments/object",
+          "HTTPS://pmo.example.test:8443/r/document/#{doc}",
+          "rinto://fact/#{uuid}?view=full",
+          "rinto://attachment/#{uuid}.png"
         ] do
-      assert refusal(ctx.server, "reference-resolve", input) =~ "(not_convertible)"
+      text = refusal(ctx.server, "link-convert", input)
+      assert text =~ "server returned 422 (invalid_link_address):"
+      refute text =~ input
 
       assert {:error, %FastestMCP.Error{code: code}} =
                FastestMCP.read_resource(ctx.server, input,
@@ -216,12 +261,22 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     end
   end
 
-  test "deleted blocks do not navigate and stable links still run the existing write guard",
+  test "deleted blocks still convert purely while Resources, target API and write guard reject them",
        ctx do
     revision = ctx.document.latest_revision
     block = ctx.block.block_id
     uri = "rinto://block/#{block}"
     stable = "#{@origin}/r/block/#{block}"
+    page = "#{@origin}/documents/#{ctx.document.id}?block=#{block}"
+
+    expected = %{
+      "type" => "block",
+      "id" => block,
+      "uri" => uri,
+      "web_url" => stable
+    }
+
+    before_delete = call!(ctx.server, "link-convert", uri)
 
     assert {:ok, _} =
              Documents.create_revision(ctx.document, %{
@@ -229,8 +284,9 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
                block_ops: [%{op: :delete, block_id: block, actor_id: ctx.human_actor.id}]
              })
 
-    for input <- [uri, stable, "#{@origin}/documents/#{ctx.document.id}?block=#{block}"] do
-      assert refusal(ctx.server, "reference-resolve", input) =~ "(not_found)"
+    for input <- [uri, stable, page] do
+      assert call!(ctx.server, "link-convert", input) == expected
+      assert before_delete == expected
 
       assert {:error, %FastestMCP.Error{code: :not_found}} =
                FastestMCP.read_resource(ctx.server, input,
@@ -261,19 +317,46 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     end
   end
 
-  test "generic reads do not reveal targets without the corresponding capability", ctx do
-    input = "#{@origin}/r/annotation/#{ctx.annotation.id}"
+  test "link-convert returns the same pair before creation, after rename, and after archiving",
+       ctx do
+    missing_book_id = UUIDv7.generate()
+    uri = "rinto://draft_book/#{missing_book_id}"
 
-    {:ok, _, token} =
-      RintoPMOWeb.MCPHelpers.issue(ctx.human_actor, ctx.current_actor.id, [
-        "tool:reference-resolve",
-        "tool:document-get_content"
-      ])
+    assert call!(ctx.server, "link-convert", uri) == %{
+             "type" => "draft_book",
+             "id" => missing_book_id,
+             "uri" => uri,
+             "web_url" => "#{@origin}/r/draft_book/#{missing_book_id}"
+           }
 
-    auth = %{"authorization" => "Bearer #{token}"}
+    book_uri = "rinto://draft_book/#{ctx.book.id}"
+    before = call!(ctx.server, "link-convert", book_uri)
 
-    assert RintoPMOWeb.MCPHelpers.call(ctx.server, "reference-resolve", %{"input" => input}, auth)
-           |> RintoPMOWeb.MCPHelpers.refusal!() =~ "(reference_read_forbidden)"
+    assert {:ok, _} = Reviews.update_review(ctx.book.id, %{title: "改名草稿本"})
+    assert call!(ctx.server, "link-convert", book_uri) == before
+
+    assert {:ok, _} = Reviews.set_archived(ctx.book.id, true)
+    assert call!(ctx.server, "link-convert", book_uri) == before
+  end
+
+  test "draft_book-create and requirement-create keep their existing response contracts without inline links",
+       ctx do
+    assert {:ok, book} =
+             RintoPMOWeb.MCPHelpers.call(ctx.server, "draft_book-create", %{
+               "title" => "No inline links"
+             })
+
+    book_json = book |> JSON.encode!() |> JSON.decode!()
+    refute Map.has_key?(book_json, "uri")
+    refute Map.has_key?(book_json, "web_url")
+
+    assert {:ok, req} =
+             RintoPMOWeb.MCPHelpers.call(ctx.server, "requirement-create", %{
+               "title" => "No inline links req"
+             })
+
+    req_json = req |> JSON.encode!() |> JSON.decode!()
+    refute Map.has_key?(req_json, "web_url")
   end
 
   defp samples(ctx) do
@@ -379,12 +462,11 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     JSON.decode!(text)
   end
 
-  defp call!(server, tool, input) do
-    assert {:ok, %Result{} = result} =
-             RintoPMOWeb.MCPHelpers.call(server, tool, %{"input" => input})
+  defp call!(server, tool, input, auth \\ RintoPMOWeb.MCPHelpers.caller()) do
+    assert {:ok, %{} = result} =
+             RintoPMOWeb.MCPHelpers.call(server, tool, %{"input" => input}, auth)
 
-    refute result.is_error
-    %{result | structured_content: result.structured_content |> JSON.encode!() |> JSON.decode!()}
+    result |> JSON.encode!() |> JSON.decode!()
   end
 
   defp refusal(server, tool, input) do

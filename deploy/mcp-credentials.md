@@ -10,9 +10,9 @@
 
 ## RINTO-297 · 逐枚条件管理
 
-沿用网页人类认证，MCP Bearer（包括本人）不可管理。先取得同一 catalog_version 的 GET /catalog 与 GET 根清单（complete=true，含撤销记录），按公开 id 定位、actor.id 对照可用目录；不按姓名归并。协议细节见 openapi.yaml。cells 是 r8.1 的界面映射，不是鉴权单元。新增或移动业务含义须升级 mapping_version、界面说明、黄金用例并按下述步骤换代；合法未分格键只读保留。
+沿用网页人类认证，MCP Bearer（包括本人）不可管理。先取得同一 catalog_version 的 GET /catalog 与 GET 根清单（complete=true，含撤销记录），按公开 id 定位、actor.id 对照可用目录；不按姓名归并。协议细节见 openapi.yaml。cells 是 r8.2 的界面映射，不是鉴权单元（`reference/special` 含 `tool:link-convert`）。新增或移动业务含义须升级 mapping_version、界面说明、黄金用例并按下述步骤换代；合法未分格键只读保留。
 
-- capability_keys 是当前规范 B。retired_capability_keys 只含两项已删除的文档查询 Q；unknown_capability_keys 是其他目录外值。write_block 非 null（duplicate_key、unknown_key、restricted）均不可编辑，不得替用户清除。仅 Q 不代表撤销。新 POST 带 actor_id、capability_keys 和 catalog_version，只有 201 一次性返回明文。
+- capability_keys 是当前规范 B。retired_capability_keys 含三项已退役键 Q（两项已删除的文档标签查询 `tool:document-list_labels`、`tool:document-list_label_candidates`，以及已替换的 `tool:reference-resolve`）；unknown_capability_keys 是其他目录外值。write_block 非 null（duplicate_key、unknown_key、restricted）均不可编辑，不得替用户清除。仅 Q 不代表撤销。新 POST 带 actor_id、capability_keys 和 catalog_version，只有 201 一次性返回明文。
 - PATCH /{id} 仅传 intent、actor_id、capability_keys（完整现行 S）、catalog_version、baseline、grant_revision。后两者逐枚原样回传；正整数修订是十进制字符串。replace 不补权；complete 仅合格 Agent，逐枚补齐已占格的所有缺项（包括过去有意未授项），不能删、开空格或无变化提交。服务端保留 Q，锁内验证后与修订和受限审计一起提交。mcp_grant_changes 不开放业务查询，严格限制数据库与备份读取，不记录密钥或摘要。
 - 不批量重放。确认前重新预览，逐枚 200 后回读同代清单与目录，比对 ID、主体、状态、范围、Q、修订 +1 和回执 baseline。只有新版目标 PATCH 明确收到完整 JSON 业务错误 409 grant_target_unavailable / grant_conflict / grant_blocked 或 422 invalid_completion 才可跳过该枚继续。409 catalog_changed / completion_disabled 停发；失权清屏；通用 404、超时、丢包、回读不符或结果不明即停，先刷新核实，不自动重试、回滚或续跑。
 
@@ -21,7 +21,7 @@
 1. 先盘点所有管理写入路径、旧脚本、严格解码器和旧查询消费者。按下方 RINTO-262 的**既有冻结名单和审批**核对未决对象，不能从现行投影或旧键搜索推断已处理。停管理写、排空旧页与在途请求、隔离全部旧 MCP 节点。评估表锁窗口，先迁移（grant_revision 默认 1，正值约束，新增审计表），不回填或替换旧数组。锁超时先核实迁移结果，失败不切流。
 2. 启动配置同一主库、同一版本的全部节点：RINTO_MCP_WRITE_GENERATION 为每次切换的新非空代次，RINTO_MCP_RESTRICTED_IDS 是经核实受限凭据公开 UUID 的 JSON 数组（小写；受限保存；确认为空才用 []）。缺失、格式错误或无法界定范围时不启用替换。RINTO_MCP_WRITE_MODE=compat 仅供排他兼容期：关闭补全，旧无条件 PATCH 仅对无 Q 且无阻断项生效，可能覆盖新写，禁止并行。旧 POST/PATCH 即使签发兼容尚未到期也不能提交退役键。
 3. 排空并切断旧写、确认无旧进程及并行名单处置后，停写窗口内全节点换代重启为 isolated；旧无条件 PATCH 必须返回 409 grant_blocked，不能因旧脚本失败取消保护。验证同一 V、策略、拒绝旧写、跨节点条件写回读及退役调用，再开放补全。不能确认时维持停用。授权改变仅影响下一次正常鉴权；已协商族内原会话无需重连，旧协议首次进入未协商族须重新初始化。
-4. 回退先停写排空；缺省锁定可保留查阅和独立撤销。只切到仍保留修订、审计、历史、退役拒绝与旧写隔离的版本；没有则隔离前滚，不回放原数组、不恢复无条件后写、不做删表回滚。升级不能回收已授予权限。另见 mcp-publication.md 的直接标签与旧调用方变更。
+4. 回退与紧急停用均先停相关写、排空旧页与在途请求并隔离全部旧节点，且每次切换（含仅撤 `tool:link-convert` 发布项及修复后恢复）均须全节点换用新的 `RINTO_MCP_WRITE_GENERATION` 并复核一致新 `catalog_version` 后再开放，禁止复用停用前旧代次；缺省锁定可保留查阅和独立撤销。不得恢复旧 `reference-resolve` 注册或降级回 `r8.1`（或任何承认 `tool:reference-resolve` 的旧版）；只可切到仍保留修订、审计、历史、退役拒绝与旧写隔离的同代安全版本，没有则隔离前滚，不回放原数组、不恢复无条件后写、不做删表回滚。升级不能回收已授予权限。另见 mcp-publication.md 的直接标签、链接转换与旧调用方变更。
 
 ## HTTP（RINTO-297 以前的兼容形状，当前新增字段及限制以上文为准）
 
@@ -36,7 +36,7 @@
 | DELETE | `/{id}` | 无 | `204`；原生公开 ID，不传 secret；撤销后不可恢复 |
 
 - `actors`：`{id, name, kind: "human" | "agent"}[]`，只列启用且未归档的本人和 Multica agent，排除无来源的历史记录。A1 替换原 `agents` 字段，前后端同步升级。两类归属使用同一个签发表单，不改变 `actor_id`。
-- `tools`、`prompts`、`resources`、`resource_templates`：`{key, kind, name, description, aliases: string[]}[]`；`kind` 分别是 `tool`、`prompt`、`resource`、`resource_template`。Prompt 使用独立的 `prompt:<name>` 键，可随其他键一起签发或全量替换，不隐含工具权限。协议别名不能作为签发或编辑输入。两个资源数组当前为空；不是项目、文档或需求目录。将来真实注册的键分别为 `resource:<uri>`、`resource_template:<uri_template>`。
+- `tools`、`prompts`、`resources`、`resource_templates`：`{key, kind, name, description, aliases: string[]}[]`；`kind` 分别是 `tool`、`prompt`、`resource`、`resource_template`。Prompt 使用独立的 `prompt:<name>` 键，可随其他键一起签发或全量替换，不隐含工具权限。协议别名不能作为签发或编辑输入。当前静态 `resources` 为空，`resource_templates` 含 9 类已发布模板（`resource_template:rinto://<type>/{id}`），均非项目、文档或需求实例目录；`/catalog` 固定为 9 个顶层键，不下发 `retired`。将来若注册静态资源，其键为 `resource:<uri>`。
 - `Credential`：`{id, actor: {id,name}, capability_keys: string[], status, issued_at, revoked_at}`。`capability_keys` 是规范投影，不代表库里已收敛；见下方 RINTO-262。`status` 为 `active | actor_unavailable | revoked`；时间为 ISO 8601 UTC，未撤销时 `revoked_at` 为 `null`。公开 ID 不是凭据；没有明文详情或重显接口。
 - `capability_keys: []` 合法（无业务能力）；缺字段、额外字段（含自带 `token`）、未知键、别名、通配符、重复键都拒绝，不部分写入。撤销前用清单中的 ID、actor 和范围二次确认。签发不要自动重试；若 201 丢失，刷新清单识别记录，撤销后重签。
 - RINTO-162：仅 `active` 的凭据可编辑。PATCH 是全量替换而非增量合并；历史范围里已不在目录中的键不能随新范围提交。保存不会更换 actor、签发时间或密钥，也不影响同一 actor 的其他凭据。提交成功后，原 token 的下一次 MCP 请求按新范围鉴权；不影响已开始的请求。若保存结果不明，先刷新清单确认。
