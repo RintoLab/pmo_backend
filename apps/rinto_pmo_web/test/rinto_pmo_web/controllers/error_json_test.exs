@@ -200,7 +200,21 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {503, "The attachment could not be deleted from storage. Retry when storage is available.",
        %{reason: "storage_unavailable"}},
     attachment_unreadable:
-      {500, "The attachment bytes are missing or unreadable.", %{reason: "enoent"}}
+      {500, "The attachment bytes are missing or unreadable.", %{reason: "enoent"}},
+    forbidden: {403, "This operation is not permitted.", %{}},
+    case_seq_conflict:
+      {409, "The case has changed. Read the current sequence before retrying.", %{}},
+    case_delete_contended:
+      {409, "Concurrent relation changes prevented deletion. Reload impact and retry.", %{}},
+    case_link_conflict: {409, "A conflicting relation already exists between these cases.", %{}},
+    case_payload_too_large:
+      {422, "Editable case content exceeds the 12,288-byte UTF-8 JSON limit.",
+       %{actual_bytes: 13_000, limit_bytes: 12_288}},
+    case_self_link: {422, "A case cannot link to itself.", %{}},
+    knowledge_archived_read_only: {422, "Archived facts and habits cannot be newly linked.", %{}},
+    case_result_too_large:
+      {422, "The case result exceeds the single-response size budget.",
+       %{required_bytes: 70_000, available_bytes: 65_536}}
   }
 
   for {code, {status, message, details}} <- @errors do
