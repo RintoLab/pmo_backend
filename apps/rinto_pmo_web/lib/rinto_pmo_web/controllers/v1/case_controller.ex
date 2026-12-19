@@ -115,18 +115,17 @@ defmodule RintoPMOWeb.V1.CaseController do
   end
 
   def deletion_impact(conn, %{"id" => id}) do
-    with {:ok, id} <- path_uuid(id, :id) do
-      if map_size(conn.query_params) == 0 do
-        with {:ok, impact} <- Cases.deletion_impact(id) do
-          json(conn, impact)
-        end
-      else
-        with {:ok, page} <- Cases.deletion_impact_page(id, conn.query_params, http: true) do
-          json(conn, page)
-        end
-      end
+    with {:ok, id} <- path_uuid(id, :id),
+         {:ok, payload} <- fetch_deletion_impact(id, conn.query_params) do
+      json(conn, payload)
     end
   end
+
+  defp fetch_deletion_impact(id, params) when map_size(params) == 0,
+    do: Cases.deletion_impact(id)
+
+  defp fetch_deletion_impact(id, params),
+    do: Cases.deletion_impact_page(id, params, http: true)
 
   def delete(conn, %{"id" => id}) do
     with {:ok, id} <- path_uuid(id, :id),

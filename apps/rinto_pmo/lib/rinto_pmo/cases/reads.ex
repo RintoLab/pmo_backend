@@ -64,34 +64,37 @@ defmodule RintoPMO.Cases.Reads do
           {:error, :not_found}
 
         %Case{} = row ->
-          last_edit =
-            Repo.one(
-              from e in CaseEdit,
-                where: e.case_id == ^id,
-                order_by: [desc: e.seq],
-                limit: 1
-            )
-
-          label_rows =
-            Repo.all(
-              from cl in CaseLabel,
-                where: cl.case_id == ^id,
-                order_by: [asc: cl.label_id],
-                limit: ^(@detail_label_preview_limit + 1),
-                select: cl.label_id
-            )
-
-          {label_ids, has_more} =
-            if length(label_rows) > @detail_label_preview_limit do
-              {Enum.take(label_rows, @detail_label_preview_limit), true}
-            else
-              {label_rows, false}
-            end
-
-          {:ok, Projection.detail(row, last_edit, {label_ids, has_more})}
+          {:ok, load_case_detail(row)}
       end
     end
   end
+
+  defp load_case_detail(%Case{id: id} = row) do
+    last_edit =
+      Repo.one(
+        from e in CaseEdit,
+          where: e.case_id == ^id,
+          order_by: [desc: e.seq],
+          limit: 1
+      )
+
+    label_rows =
+      Repo.all(
+        from cl in CaseLabel,
+          where: cl.case_id == ^id,
+          order_by: [asc: cl.label_id],
+          limit: ^(@detail_label_preview_limit + 1),
+          select: cl.label_id
+      )
+
+    {label_ids, has_more} = split_preview_labels(label_rows)
+    Projection.detail(row, last_edit, {label_ids, has_more})
+  end
+
+  defp split_preview_labels(rows) when length(rows) > @detail_label_preview_limit,
+    do: {Enum.take(rows, @detail_label_preview_limit), true}
+
+  defp split_preview_labels(rows), do: {rows, false}
 
   @spec list_edits(String.t(), map(), keyword()) ::
           {:ok, map()} | {:error, :not_found} | {:error, :validation_error, map()}
@@ -106,63 +109,62 @@ defmodule RintoPMO.Cases.Reads do
     with {:ok, id} <- Input.parse_uuid(id, "id"),
          {:ok, %{cursor: cursor_str, limit: limit}} <- Input.parse_pagination(params, opts),
          fingerprint = {:case_edits, id},
-         {:ok, cursor} <- decode_seq_cursor(cursor_str, fingerprint) do
-      if Repo.exists?(from c in Case, where: c.id == ^id) do
-        query =
-          from e in CaseEdit,
-            where: e.case_id == ^id,
-            order_by: [desc: e.seq],
-            limit: ^(limit + 1)
-
-        query =
-          case cursor do
-            nil -> query
-            %{seq: seq} -> where(query, [e], e.seq < ^seq)
-          end
-
-        rows = Repo.all(query)
-
-        {:ok,
-         build_page_entries(rows, limit, fingerprint, fn row ->
-           {Projection.edit(row), %{"seq" => row.seq}}
-         end)}
-      else
-        {:error, :not_found}
-      end
+         {:ok, cursor} <- decode_seq_cursor(cursor_str, fingerprint),
+         :ok <- ensure_case_exists(id) do
+      {:ok, fetch_edits_page(id, cursor, limit, fingerprint)}
     end
   end
+
+  defp fetch_edits_page(id, cursor, limit, fingerprint) do
+    rows =
+      CaseEdit
+      |> where([e], e.case_id == ^id)
+      |> apply_seq_cursor(cursor)
+      |> order_by([e], desc: e.seq)
+      |> limit(^(limit + 1))
+      |> Repo.all()
+
+    build_page_entries(rows, limit, fingerprint, fn row ->
+      {Projection.edit(row), %{"seq" => row.seq}}
+    end)
+  end
+
+  defp apply_seq_cursor(query, nil), do: query
+  defp apply_seq_cursor(query, %{seq: seq}), do: where(query, [e], e.seq < ^seq)
 
   @doc "Paginated direct labels ordered by label_id ASC (used by MCP case-show section=labels)."
   def list_labels_entries(id, params \\ %{}, opts \\ []) do
     with {:ok, id} <- Input.parse_uuid(id, "id"),
          {:ok, %{cursor: cursor_str, limit: limit}} <- Input.parse_pagination(params, opts),
          fingerprint = {:case_labels, id},
-         {:ok, cursor} <- decode_id_cursor(cursor_str, fingerprint) do
-      if Repo.exists?(from c in Case, where: c.id == ^id) do
-        query =
-          from l in Label,
-            join: cl in CaseLabel,
-            on: cl.label_id == l.id,
-            where: cl.case_id == ^id,
-            order_by: [asc: l.id],
-            limit: ^(limit + 1)
-
-        query =
-          case cursor do
-            nil -> query
-            %{id: after_id} -> where(query, [l], l.id > ^after_id)
-          end
-
-        rows = Repo.all(query)
-
-        {:ok,
-         build_page_entries(rows, limit, fingerprint, fn row ->
-           {Label.view(row), %{"id" => row.id}}
-         end)}
-      else
-        {:error, :not_found}
-      end
+         {:ok, cursor} <- decode_id_cursor(cursor_str, fingerprint),
+         :ok <- ensure_case_exists(id) do
+      {:ok, fetch_labels_page(id, cursor, limit, fingerprint)}
     end
+  end
+
+  defp fetch_labels_page(id, cursor, limit, fingerprint) do
+    rows =
+      from(l in Label,
+        join: cl in CaseLabel,
+        on: cl.label_id == l.id,
+        where: cl.case_id == ^id,
+        order_by: [asc: l.id],
+        limit: ^(limit + 1)
+      )
+      |> apply_id_cursor(cursor)
+      |> Repo.all()
+
+    build_page_entries(rows, limit, fingerprint, fn row ->
+      {Label.view(row), %{"id" => row.id}}
+    end)
+  end
+
+  defp apply_id_cursor(query, nil), do: query
+  defp apply_id_cursor(query, %{id: after_id}), do: where(query, [l], l.id > ^after_id)
+
+  defp ensure_case_exists(id) do
+    if Repo.exists?(from c in Case, where: c.id == ^id), do: :ok, else: {:error, :not_found}
   end
 
   @spec list_for_knowledge(:fact | :habit, String.t(), map(), keyword()) ::
@@ -252,29 +254,26 @@ defmodule RintoPMO.Cases.Reads do
     peer_limit = Keyword.get(opts, :limit, 20)
 
     with {:ok, id} <- Input.parse_uuid(id, "id") do
-      repeatable_read_snapshot(fn ->
-        case Repo.get(Case, id) do
-          nil ->
-            {:error, :not_found}
+      repeatable_read_snapshot(fn -> load_deletion_impact(id, peer_limit) end)
+    end
+  end
 
-          %Case{} = row ->
-            counts = impact_counts(id)
+  defp load_deletion_impact(id, peer_limit) do
+    case Repo.get(Case, id) do
+      nil ->
+        {:error, :not_found}
 
-            peers = %{
-              facts: impact_group_page(id, "facts", row.seq, nil, peer_limit),
-              habits: impact_group_page(id, "habits", row.seq, nil, peer_limit),
-              outbound_cases: impact_group_page(id, "outbound_cases", row.seq, nil, peer_limit),
-              inbound_cases: impact_group_page(id, "inbound_cases", row.seq, nil, peer_limit)
-            }
+      %Case{} = row ->
+        counts = impact_counts(id)
 
-            {:ok,
-             %{
-               case: Projection.impact_case(row),
-               counts: counts,
-               peers: peers
-             }}
-        end
-      end)
+        peers = %{
+          facts: impact_group_page(id, "facts", row.seq, nil, peer_limit),
+          habits: impact_group_page(id, "habits", row.seq, nil, peer_limit),
+          outbound_cases: impact_group_page(id, "outbound_cases", row.seq, nil, peer_limit),
+          inbound_cases: impact_group_page(id, "inbound_cases", row.seq, nil, peer_limit)
+        }
+
+        {:ok, %{case: Projection.impact_case(row), counts: counts, peers: peers}}
     end
   end
 
@@ -294,18 +293,22 @@ defmodule RintoPMO.Cases.Reads do
          fingerprint = {:deletion_impact, id, group, expected_seq},
          {:ok, cursor} <- decode_time_id_cursor(cursor_str, fingerprint) do
       repeatable_read_snapshot(fn ->
-        case Repo.one(from c in Case, where: c.id == ^id, select: c.seq) do
-          nil ->
-            {:error, :not_found}
-
-          ^expected_seq ->
-            page = impact_group_page(id, group, expected_seq, cursor, limit)
-            {:ok, Map.merge(%{seq: expected_seq, group: group}, page)}
-
-          _other_seq ->
-            {:error, :case_seq_conflict}
-        end
+        load_deletion_impact_page(id, group, expected_seq, cursor, limit)
       end)
+    end
+  end
+
+  defp load_deletion_impact_page(id, group, expected_seq, cursor, limit) do
+    case Repo.one(from c in Case, where: c.id == ^id, select: c.seq) do
+      nil ->
+        {:error, :not_found}
+
+      ^expected_seq ->
+        page = impact_group_page(id, group, expected_seq, cursor, limit)
+        {:ok, Map.merge(%{seq: expected_seq, group: group}, page)}
+
+      _other_seq ->
+        {:error, :case_seq_conflict}
     end
   end
 

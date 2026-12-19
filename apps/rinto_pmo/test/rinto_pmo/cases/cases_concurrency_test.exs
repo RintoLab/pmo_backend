@@ -190,7 +190,8 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
       holder =
         Task.async(fn ->
           Repo.transaction(fn ->
-            # Actual UPDATE acquires ROW EXCLUSIVE on actors (unlike bare SELECT ... FOR UPDATE which only takes ROW SHARE)
+            # Actual UPDATE acquires ROW EXCLUSIVE on actors
+            # (unlike bare SELECT ... FOR UPDATE which only takes ROW SHARE)
             Repo.query!("UPDATE actors SET name = name WHERE id = $1", [Ecto.UUID.dump!(human.id)])
 
             send(parent, :holder_ready)

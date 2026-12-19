@@ -5,8 +5,9 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
 
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.{Actors, Cases, PropertyFixture, Repo}
-  alias RintoPMO.Cases.CaseKnowledgeLink
+  alias RintoPMO.Cases.{CaseKnowledgeLink, Input}
   alias RintoPMO.Knowledge.{FactRevision, Facts, Habits}
+  alias RintoPMO.References.Web
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{FixtureEndpoint, ResourceReleaseFixtureServer}
 
@@ -274,7 +275,7 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
       # Configure :reference_origin temporarily to test local HTTPS /cases/{id}
       prev_origin = Application.get_env(:rinto_pmo, :reference_origin)
       on_exit(fn -> Application.put_env(:rinto_pmo, :reference_origin, prev_origin) end)
-      {:ok, parsed_origin} = RintoPMO.References.Web.parse_origin("https://pmo.example.test")
+      {:ok, parsed_origin} = Web.parse_origin("https://pmo.example.test")
       Application.put_env(:rinto_pmo, :reference_origin, parsed_origin)
 
       assert %{"id" => ^case_id, "title" => "Template Case"} =
@@ -286,7 +287,7 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
       bad_uri =
         rpc_body(read_resource(base, tpl_only_token, "rinto://case/#{case_id}?foo=1").body)
 
-      assert bad_uri["error"]["code"] == -32602
+      assert bad_uri["error"]["code"] == -32_602
 
       # Template-only token cannot call case-show
       denied_show = rpc_body(call(base, tpl_only_token, "case-show", %{"id" => case_id}).body)
@@ -448,7 +449,7 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
         |> Map.fetch!(:body)
         |> rpc_body()
 
-      assert err_pd["error"]["code"] == -32602
+      assert err_pd["error"]["code"] == -32_602
 
       # 9. Only tool:case-bind_label / case-unbind_label returns minimal receipt (NO label name/value leaked)
       {_, label_token} = seed_grant(agent, ~w(tool:case-bind_label tool:case-unbind_label))
@@ -701,7 +702,7 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
       # Max-size (~12,288 B) Case + edits + 30 direct labels -> readable via case-show, resource, and sections
       # Compute rationale size so compact editable JSON is right below 12,288 B
       base_big = register_args("Max-size Case", %{"rationale" => "R"})
-      base_bytes = RintoPMO.Cases.Input.editable_payload_bytes(base_big)
+      base_bytes = Input.editable_payload_bytes(base_big)
       pad = 12_280 - base_bytes
 
       {:ok, %{id: big_id}} =

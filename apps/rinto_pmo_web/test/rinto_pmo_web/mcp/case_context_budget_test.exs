@@ -1,7 +1,7 @@
 defmodule RintoPMOWeb.MCP.CaseContextBudgetTest do
   use ExUnit.Case, async: true
 
-  alias RintoPMO.Cases.Input
+  alias RintoPMO.Cases.{Input, Reads}
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{CaseContextBudget, ResourceAddress}
 
@@ -45,13 +45,13 @@ defmodule RintoPMOWeb.MCP.CaseContextBudgetTest do
     opts = [protocol_version: @modern]
 
     tier1_candidate =
-      Map.put(base, :case_context, RintoPMO.Cases.Reads.format_page(page))
+      Map.put(base, :case_context, Reads.format_page(page))
 
     tier2_candidate =
       Map.put(
         base,
         :case_context,
-        RintoPMO.Cases.Reads.format_page(%{
+        Reads.format_page(%{
           entries: Enum.take(page.entries, 2),
           has_more: true,
           query_fingerprint: page.query_fingerprint
@@ -156,7 +156,7 @@ defmodule RintoPMOWeb.MCP.CaseContextBudgetTest do
     opts = [protocol_version: @modern]
 
     one_item_page =
-      RintoPMO.Cases.Reads.format_page(%{
+      Reads.format_page(%{
         entries: Enum.take(page.entries, 1),
         has_more: true,
         query_fingerprint: page.query_fingerprint

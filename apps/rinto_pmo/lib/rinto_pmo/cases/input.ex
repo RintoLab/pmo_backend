@@ -371,20 +371,13 @@ defmodule RintoPMO.Cases.Input do
   defp collect_field(errors, result, _key, {:error, :validation_error, field_errors}),
     do: {merge_errors(errors, field_errors), result}
 
-  defp parse_options(options) when is_list(options) do
-    count = length(options)
-
-    if count < 1 or count > @max_list_items do
+  defp parse_options(options) when is_list(options) and options != [] do
+    if length(options) > @max_list_items do
       invalid("options", "must contain between 1 and #{@max_list_items} items")
     else
       options
       |> Enum.with_index()
-      |> Enum.reduce({%{}, []}, fn {item, idx}, {errs, acc} ->
-        case parse_nonblank(item, "options.#{idx}", :infinity) do
-          {:ok, trimmed} -> {errs, [trimmed | acc]}
-          {:error, :validation_error, fe} -> {merge_errors(errs, fe), acc}
-        end
-      end)
+      |> Enum.reduce({%{}, []}, &accumulate_option/2)
       |> finalize_list()
     end
   end
@@ -392,65 +385,67 @@ defmodule RintoPMO.Cases.Input do
   defp parse_options(_),
     do: invalid("options", "must be a list of 1 to #{@max_list_items} strings")
 
-  defp parse_sources(sources) when is_list(sources) do
-    count = length(sources)
+  defp accumulate_option({item, idx}, {errs, acc}) do
+    case parse_nonblank(item, "options.#{idx}", :infinity) do
+      {:ok, trimmed} -> {errs, [trimmed | acc]}
+      {:error, :validation_error, fe} -> {merge_errors(errs, fe), acc}
+    end
+  end
 
-    if count < 1 or count > @max_list_items do
+  defp parse_sources(sources) when is_list(sources) and sources != [] do
+    if length(sources) > @max_list_items do
       invalid("sources", "must contain between 1 and #{@max_list_items} items")
     else
       sources
       |> Enum.with_index()
-      |> Enum.reduce({%{}, []}, fn {item, idx}, {errs, acc} ->
-        case parse_source(item, idx) do
-          {:ok, source} -> {errs, [source | acc]}
-          {:error, :validation_error, fe} -> {merge_errors(errs, fe), acc}
-        end
-      end)
+      |> Enum.reduce({%{}, []}, &accumulate_source/2)
       |> finalize_list()
     end
   end
 
   defp parse_sources(_), do: invalid("sources", "must be a list of 1 to #{@max_list_items} items")
 
+  defp accumulate_source({item, idx}, {errs, acc}) do
+    case parse_source(item, idx) do
+      {:ok, source} -> {errs, [source | acc]}
+      {:error, :validation_error, fe} -> {merge_errors(errs, fe), acc}
+    end
+  end
+
   defp parse_source(source, idx) when is_map(source) do
     source = stringify_keys(source)
     prefix = "sources.#{idx}"
-    allowed = MapSet.new(~w(kind locator version))
 
-    case check_allowed_keys(source, allowed, prefix) do
-      {:error, :validation_error, fe} ->
-        {:error, :validation_error, fe}
-
-      :ok ->
-        errs = %{}
-
-        {errs, kind} =
-          case source["kind"] do
-            k when k in @source_kinds -> {errs, k}
-            _ -> {add_error(errs, "#{prefix}.kind", "must be a valid source kind"), nil}
-          end
-
-        {errs, locator} =
-          case parse_source_locator(kind, source["locator"], "#{prefix}.locator") do
-            {:ok, v} -> {errs, v}
-            {:error, :validation_error, fe} -> {merge_errors(errs, fe), nil}
-          end
-
-        {errs, version} =
-          case parse_source_version(kind, source["version"], "#{prefix}.version") do
-            {:ok, v} -> {errs, v}
-            {:error, :validation_error, fe} -> {merge_errors(errs, fe), nil}
-          end
-
-        if map_size(errs) > 0 do
-          {:error, :validation_error, errs}
-        else
-          {:ok, %{"kind" => kind, "locator" => locator, "version" => version}}
-        end
+    with :ok <- check_allowed_keys(source, MapSet.new(~w(kind locator version)), prefix) do
+      validate_source_fields(source, prefix)
     end
   end
 
   defp parse_source(_other, idx), do: invalid("sources.#{idx}", "must be an object")
+
+  defp validate_source_fields(source, prefix) do
+    {errs, kind} = parse_source_kind(source["kind"], prefix)
+
+    {errs, locator} =
+      collect_parsed(errs, parse_source_locator(kind, source["locator"], "#{prefix}.locator"))
+
+    {errs, version} =
+      collect_parsed(errs, parse_source_version(kind, source["version"], "#{prefix}.version"))
+
+    if map_size(errs) > 0 do
+      {:error, :validation_error, errs}
+    else
+      {:ok, %{"kind" => kind, "locator" => locator, "version" => version}}
+    end
+  end
+
+  defp parse_source_kind(k, _prefix) when k in @source_kinds, do: {%{}, k}
+
+  defp parse_source_kind(_other, prefix),
+    do: {add_error(%{}, "#{prefix}.kind", "must be a valid source kind"), nil}
+
+  defp collect_parsed(errs, {:ok, value}), do: {errs, value}
+  defp collect_parsed(errs, {:error, :validation_error, fe}), do: {merge_errors(errs, fe), nil}
 
   defp parse_source_locator(kind, value, field) when kind in @uuid_source_kinds do
     case parse_nonblank(value, field, :infinity) do
@@ -524,63 +519,36 @@ defmodule RintoPMO.Cases.Input do
 
   defp parse_decided_by(decided_by, source_count) when is_map(decided_by) do
     decided_by = stringify_keys(decided_by)
-    allowed = MapSet.new(~w(mode people basis))
 
-    case check_allowed_keys(decided_by, allowed, "decided_by") do
-      {:error, :validation_error, fe} ->
-        {:error, :validation_error, fe}
-
-      :ok ->
-        errs = %{}
-
-        {errs, mode} =
-          case decided_by["mode"] do
-            m when m in @decided_modes -> {errs, m}
-            _ -> {add_error(errs, "decided_by.mode", "must be one of: human, agent, joint"), nil}
-          end
-
-        {errs, people} =
-          case parse_people(decided_by["people"], mode) do
-            {:ok, list} -> {errs, list}
-            {:error, :validation_error, fe} -> {merge_errors(errs, fe), nil}
-          end
-
-        {errs, basis} =
-          case parse_basis(decided_by["basis"], source_count) do
-            {:ok, b} -> {errs, b}
-            {:error, :validation_error, fe} -> {merge_errors(errs, fe), nil}
-          end
-
-        if map_size(errs) > 0 do
-          {:error, :validation_error, errs}
-        else
-          {:ok, %{"mode" => mode, "people" => people, "basis" => basis}}
-        end
+    with :ok <- check_allowed_keys(decided_by, MapSet.new(~w(mode people basis)), "decided_by") do
+      validate_decided_by_fields(decided_by, source_count)
     end
   end
 
   defp parse_decided_by(_, _), do: invalid("decided_by", "must be an object")
 
+  defp validate_decided_by_fields(decided_by, source_count) do
+    {errs, mode} = parse_decided_mode(decided_by["mode"])
+    {errs, people} = collect_parsed(errs, parse_people(decided_by["people"], mode))
+    {errs, basis} = collect_parsed(errs, parse_basis(decided_by["basis"], source_count))
+
+    if map_size(errs) > 0 do
+      {:error, :validation_error, errs}
+    else
+      {:ok, %{"mode" => mode, "people" => people, "basis" => basis}}
+    end
+  end
+
+  defp parse_decided_mode(m) when m in @decided_modes, do: {%{}, m}
+
+  defp parse_decided_mode(_),
+    do: {add_error(%{}, "decided_by.mode", "must be one of: human, agent, joint"), nil}
+
   defp parse_people(people, mode) when is_list(people) and people != [] do
     {errs, acc, _seen} =
       people
       |> Enum.with_index()
-      |> Enum.reduce({%{}, [], MapSet.new()}, fn {person, idx}, {errs, acc, seen} ->
-        case parse_person(person, idx) do
-          {:ok, parsed} ->
-            dedup_key = {parsed["kind"], String.downcase(parsed["label"]), parsed["actor_id"]}
-
-            if MapSet.member?(seen, dedup_key) do
-              {add_error(errs, "decided_by.people.#{idx}", "is a duplicate decision maker"), acc,
-               seen}
-            else
-              {errs, [parsed | acc], MapSet.put(seen, dedup_key)}
-            end
-
-          {:error, :validation_error, fe} ->
-            {merge_errors(errs, fe), acc, seen}
-        end
-      end)
+      |> Enum.reduce({%{}, [], MapSet.new()}, &accumulate_person/2)
 
     list = Enum.reverse(acc)
     errs = validate_people_mode(errs, list, mode)
@@ -590,54 +558,63 @@ defmodule RintoPMO.Cases.Input do
 
   defp parse_people(_, _), do: invalid("decided_by.people", "must be a non-empty list")
 
+  defp accumulate_person({person, idx}, {errs, acc, seen}) do
+    case parse_person(person, idx) do
+      {:ok, parsed} -> record_unique_person(parsed, idx, errs, acc, seen)
+      {:error, :validation_error, fe} -> {merge_errors(errs, fe), acc, seen}
+    end
+  end
+
+  defp record_unique_person(parsed, idx, errs, acc, seen) do
+    dedup_key = {parsed["kind"], String.downcase(parsed["label"]), parsed["actor_id"]}
+
+    if MapSet.member?(seen, dedup_key) do
+      {add_error(errs, "decided_by.people.#{idx}", "is a duplicate decision maker"), acc, seen}
+    else
+      {errs, [parsed | acc], MapSet.put(seen, dedup_key)}
+    end
+  end
+
   defp parse_person(person, idx) when is_map(person) do
     person = stringify_keys(person)
     prefix = "decided_by.people.#{idx}"
-    allowed = MapSet.new(~w(kind label actor_id))
 
-    case check_allowed_keys(person, allowed, prefix) do
-      {:error, :validation_error, fe} ->
-        {:error, :validation_error, fe}
-
-      :ok ->
-        errs = %{}
-
-        {errs, kind} =
-          case person["kind"] do
-            k when k in @person_kinds -> {errs, k}
-            _ -> {add_error(errs, "#{prefix}.kind", "must be human or agent"), nil}
-          end
-
-        {errs, label} =
-          case parse_nonblank(person["label"], "#{prefix}.label", :infinity) do
-            {:ok, v} -> {errs, v}
-            {:error, :validation_error, fe} -> {merge_errors(errs, fe), nil}
-          end
-
-        {errs, actor_id} =
-          case Map.get(person, "actor_id") do
-            nil ->
-              {errs, nil}
-
-            id ->
-              case cast_uuid(id) do
-                {:ok, uuid} ->
-                  {errs, uuid}
-
-                :error ->
-                  {add_error(errs, "#{prefix}.actor_id", "must be a valid UUID or null"), nil}
-              end
-          end
-
-        if map_size(errs) > 0 do
-          {:error, :validation_error, errs}
-        else
-          {:ok, %{"kind" => kind, "label" => label, "actor_id" => actor_id}}
-        end
+    with :ok <- check_allowed_keys(person, MapSet.new(~w(kind label actor_id)), prefix) do
+      validate_person_fields(person, prefix)
     end
   end
 
   defp parse_person(_, idx), do: invalid("decided_by.people.#{idx}", "must be an object")
+
+  defp validate_person_fields(person, prefix) do
+    {errs, kind} = parse_person_kind(person["kind"], prefix)
+
+    {errs, label} =
+      collect_parsed(errs, parse_nonblank(person["label"], "#{prefix}.label", :infinity))
+
+    {errs, actor_id} =
+      collect_parsed(errs, parse_optional_actor_id(Map.get(person, "actor_id"), prefix))
+
+    if map_size(errs) > 0 do
+      {:error, :validation_error, errs}
+    else
+      {:ok, %{"kind" => kind, "label" => label, "actor_id" => actor_id}}
+    end
+  end
+
+  defp parse_person_kind(k, _prefix) when k in @person_kinds, do: {%{}, k}
+
+  defp parse_person_kind(_, prefix),
+    do: {add_error(%{}, "#{prefix}.kind", "must be human or agent"), nil}
+
+  defp parse_optional_actor_id(nil, _prefix), do: {:ok, nil}
+
+  defp parse_optional_actor_id(id, prefix) do
+    case cast_uuid(id) do
+      {:ok, uuid} -> {:ok, uuid}
+      :error -> invalid("#{prefix}.actor_id", "must be a valid UUID or null")
+    end
+  end
 
   defp validate_people_mode(errs, [], _mode), do: errs
   defp validate_people_mode(errs, _list, nil), do: errs
@@ -671,44 +648,39 @@ defmodule RintoPMO.Cases.Input do
 
   defp parse_basis(basis, source_count) when is_map(basis) do
     basis = stringify_keys(basis)
-    allowed = MapSet.new(~w(source_index note))
 
-    case check_allowed_keys(basis, allowed, "decided_by.basis") do
-      {:error, :validation_error, fe} ->
-        {:error, :validation_error, fe}
-
-      :ok ->
-        errs = %{}
-
-        {errs, source_index} =
-          case basis["source_index"] do
-            n when is_integer(n) and n >= 1 and (source_count == 0 or n <= source_count) ->
-              {errs, n}
-
-            _ ->
-              msg =
-                if source_count > 0,
-                  do: "must be an integer between 1 and #{source_count}",
-                  else: "must be a positive integer referencing a source"
-
-              {add_error(errs, "decided_by.basis.source_index", msg), nil}
-          end
-
-        {errs, note} =
-          case parse_nonblank(basis["note"], "decided_by.basis.note", :infinity) do
-            {:ok, v} -> {errs, v}
-            {:error, :validation_error, fe} -> {merge_errors(errs, fe), nil}
-          end
-
-        if map_size(errs) > 0 do
-          {:error, :validation_error, errs}
-        else
-          {:ok, %{"source_index" => source_index, "note" => note}}
-        end
+    with :ok <- check_allowed_keys(basis, MapSet.new(~w(source_index note)), "decided_by.basis") do
+      validate_basis_fields(basis, source_count)
     end
   end
 
   defp parse_basis(_, _), do: invalid("decided_by.basis", "must be an object")
+
+  defp validate_basis_fields(basis, source_count) do
+    {errs, source_index} = parse_basis_source_index(basis["source_index"], source_count)
+
+    {errs, note} =
+      collect_parsed(errs, parse_nonblank(basis["note"], "decided_by.basis.note", :infinity))
+
+    if map_size(errs) > 0 do
+      {:error, :validation_error, errs}
+    else
+      {:ok, %{"source_index" => source_index, "note" => note}}
+    end
+  end
+
+  defp parse_basis_source_index(n, source_count)
+       when is_integer(n) and n >= 1 and (source_count == 0 or n <= source_count),
+       do: {%{}, n}
+
+  defp parse_basis_source_index(_other, source_count) do
+    msg =
+      if source_count > 0,
+        do: "must be an integer between 1 and #{source_count}",
+        else: "must be a positive integer referencing a source"
+
+    {add_error(%{}, "decided_by.basis.source_index", msg), nil}
+  end
 
   # -- Query & pagination helpers --
 
@@ -748,23 +720,23 @@ defmodule RintoPMO.Cases.Input do
   defp parse_optional_label_ids(_, _http?),
     do: invalid("label_ids", "must contain 1 to #{@max_label_ids} valid UUIDs")
 
-  defp parse_label_id_list(ids) do
-    count = length(ids)
+  defp parse_label_id_list(ids) when ids == [] or length(ids) > @max_label_ids do
+    invalid("label_ids", "must contain 1 to #{@max_label_ids} valid UUIDs")
+  end
 
-    if count < 1 or count > @max_label_ids do
-      invalid("label_ids", "must contain 1 to #{@max_label_ids} valid UUIDs")
-    else
-      Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, acc} ->
-        case cast_uuid(id) do
-          {:ok, uuid} -> {:cont, {:ok, [uuid | acc]}}
-          :error -> {:halt, invalid("label_ids", "must contain valid UUIDs")}
-        end
-      end)
-      |> case do
-        {:ok, list} -> {:ok, list |> Enum.uniq() |> Enum.sort()}
-        error -> error
-      end
+  defp parse_label_id_list(ids) do
+    with {:ok, list} <- cast_label_id_list(ids) do
+      {:ok, list |> Enum.uniq() |> Enum.sort()}
     end
+  end
+
+  defp cast_label_id_list(ids) do
+    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, acc} ->
+      case cast_uuid(id) do
+        {:ok, uuid} -> {:cont, {:ok, [uuid | acc]}}
+        :error -> {:halt, invalid("label_ids", "must contain valid UUIDs")}
+      end
+    end)
   end
 
   defp parse_label_match(nil, nil), do: {:ok, nil}

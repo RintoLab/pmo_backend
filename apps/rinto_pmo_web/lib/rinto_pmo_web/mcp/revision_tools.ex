@@ -155,27 +155,30 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
       result = execute(context, operation, input, audit)
 
       if read_only? do
-        checked =
-          KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
-            protocol_version: ctx.negotiated_protocol_version
-          )
-
-        case {operation, checked} do
-          {:show, {:ok, detail}} ->
-            type = if context == Facts, do: :fact, else: :habit
-            record_id = detail[:fact_id] || detail[:habit_id]
-            include_revisions? = Map.get(input, :include_revisions, false)
-
-            {:ok,
-             CaseContextBudget.attach_to_tool(type, record_id, include_revisions?, detail, ctx)}
-
-          _ ->
-            checked
-        end
+        finalize_read(context, operation, input, result, ctx)
       else
         conflict_details(result)
       end
     end)
+  end
+
+  defp finalize_read(context, operation, input, result, ctx) do
+    checked =
+      KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
+        protocol_version: ctx.negotiated_protocol_version
+      )
+
+    case {operation, checked} do
+      {:show, {:ok, detail}} ->
+        type = if context == Facts, do: :fact, else: :habit
+        record_id = detail[:fact_id] || detail[:habit_id]
+        include_revisions? = Map.get(input, :include_revisions, false)
+
+        {:ok, CaseContextBudget.attach_to_tool(type, record_id, include_revisions?, detail, ctx)}
+
+      _ ->
+        checked
+    end
   end
 
   defp execute(context, :show, input, _audit), do: context.mcp_show(input)
