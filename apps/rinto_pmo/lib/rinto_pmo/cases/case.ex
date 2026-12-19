@@ -2,6 +2,8 @@ defmodule RintoPMO.Cases.Case do
   @moduledoc false
   use RintoPMO, :schema
 
+  @type t :: %__MODULE__{}
+
   schema "cases" do
     field :title, :string
     field :conditions, :string

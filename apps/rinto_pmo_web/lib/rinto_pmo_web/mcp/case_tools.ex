@@ -198,7 +198,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def context(args, ctx) do
     Reply.run(fn ->
-      allowed = MapSet.new(~w(kind id include_revisions cursor limit))
+      allowed = ~w(kind id include_revisions cursor limit)
 
       with :ok <- check_keys(args, allowed),
            {:ok, kind, type} <- parse_knowledge_kind(Map.get(args, "kind")),
@@ -220,7 +220,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def links(args, ctx) do
     Reply.run(fn ->
-      allowed = MapSet.new(~w(id target_kind cursor limit))
+      allowed = ~w(id target_kind cursor limit)
 
       with :ok <- check_keys(args, allowed),
            {:ok, target_kind} <- Input.parse_target_kind(Map.get(args, "target_kind")),
@@ -255,7 +255,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def void_case(args, ctx) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(["id"])) do
+      with :ok <- check_keys(args, ["id"]) do
         Cases.void(Map.get(args, "id"), mcp_audit(ctx))
       end
     end)
@@ -264,7 +264,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def unvoid_case(args, ctx) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(~w(id expected_seq))) do
+      with :ok <- check_keys(args, ~w(id expected_seq)) do
         Cases.unvoid(Map.get(args, "id"), Map.get(args, "expected_seq"), mcp_audit(ctx))
       end
     end)
@@ -285,7 +285,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def link_case(args, ctx) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(~w(id target_id kind))),
+      with :ok <- check_keys(args, ~w(id target_id kind)),
            :ok <- require_case_read(ctx) do
         Cases.link_case(
           Map.get(args, "id"),
@@ -300,7 +300,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def unlink_case(args, ctx) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(~w(id target_id kind))),
+      with :ok <- check_keys(args, ~w(id target_id kind)),
            :ok <- require_case_read(ctx) do
         Cases.unlink_case(
           Map.get(args, "id"),
@@ -315,7 +315,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def bind_label(args, ctx) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(~w(id label_id))),
+      with :ok <- check_keys(args, ~w(id label_id)),
            {:ok, id} <- Input.parse_uuid(Map.get(args, "id"), "id"),
            {:ok, label_id} <- Input.parse_uuid(Map.get(args, "label_id"), "label_id"),
            {:ok, %{bound: bound}} <- Cases.bind_label_with_status(id, label_id, mcp_audit(ctx)) do
@@ -327,7 +327,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   @doc false
   def unbind_label(args, ctx) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(~w(id label_id))),
+      with :ok <- check_keys(args, ~w(id label_id)),
            {:ok, id} <- Input.parse_uuid(Map.get(args, "id"), "id"),
            {:ok, label_id} <- Input.parse_uuid(Map.get(args, "label_id"), "label_id"),
            {:ok, %{unbound: unbound}} <- Cases.unbind_label(id, label_id, mcp_audit(ctx)) do
@@ -338,7 +338,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
 
   defp do_link_knowledge(args, ctx, kind_str, type) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(~w(id target_id))),
+      with :ok <- check_keys(args, ~w(id target_id)),
            :ok <- require_knowledge_read(ctx, kind_str) do
         Cases.link_knowledge(
           Map.get(args, "id"),
@@ -352,7 +352,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
 
   defp do_unlink_knowledge(args, ctx, kind_str, type) do
     Reply.run(fn ->
-      with :ok <- check_keys(args, MapSet.new(~w(id target_id))),
+      with :ok <- check_keys(args, ~w(id target_id)),
            :ok <- require_knowledge_read(ctx, kind_str) do
         Cases.unlink_knowledge(
           Map.get(args, "id"),
@@ -403,7 +403,7 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   end
 
   defp unexpected_keys(args, allowed) do
-    args |> Map.keys() |> Enum.reject(&MapSet.member?(allowed, &1)) |> Enum.sort()
+    args |> Map.keys() |> Enum.reject(&(&1 in allowed)) |> Enum.sort()
   end
 
   defp mcp_audit(ctx), do: %{actor_id: Caller.actor(ctx).id, channel: "mcp"}

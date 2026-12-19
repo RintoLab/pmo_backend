@@ -2,6 +2,8 @@ defmodule RintoPMO.Cases.CaseEdit do
   @moduledoc false
   use RintoPMO, :schema
 
+  @type t :: %__MODULE__{}
+
   schema "case_edits" do
     field :case_id, UUIDv7
     field :seq, :integer
