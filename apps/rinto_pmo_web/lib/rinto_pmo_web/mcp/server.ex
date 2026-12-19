@@ -44,7 +44,7 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:draft_book-archive tool:draft_book-restore
     tool:draft_book-document_create tool:draft_book-document_update tool:draft_book-show_document
     tool:draft_book-prototype_create tool:draft_book-prototype_append_files
-    tool:reference-resolve
+    tool:link-convert
     tool:requirement-list tool:requirement-create tool:requirement-update
     tool:requirement-transition tool:requirement-schedule tool:requirement-set_estimate
     tool:requirement-bind_multica_issue

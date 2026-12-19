@@ -20,7 +20,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     draft_book-prototype_create draft_book-prototype_append_files
     document-list document-show document-list_backlinks document-list_annotations document-get_annotation document-get_content
     document-bind_label document-unbind_label
-    reference-resolve
+    link-convert
     label-list property-list property-write
     skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label
     fact-list fact-show fact-list_candidates fact-register fact-propose_correction

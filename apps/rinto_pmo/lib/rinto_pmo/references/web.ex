@@ -6,17 +6,24 @@ defmodule RintoPMO.References.Web do
   alias RintoPMO.References.{Reference, Resolver}
 
   @types ~w(document block annotation proposal requirement draft_book)
+  @type_format ~r/\A[a-z][a-z_]*\z/
 
   @type error :: :not_convertible | :not_found | :reference_origin_not_configured
+  @type convert_error ::
+          :reference_origin_not_configured | :invalid_link_address | :unsupported_link_type
+  @type link_pair :: %{
+          type: String.t(),
+          id: String.t(),
+          uri: String.t(),
+          web_url: String.t()
+        }
 
-  @spec resolve(String.t(), (String.t() -> :ok | {:error, atom()})) ::
-          {:ok, map(), map()} | {:error, atom()}
-  def resolve(input, authorize \\ fn _type -> :ok end) do
+  @doc "Pure format conversion between a canonical URI, a stable HTTPS link, and exact PMO pages."
+  @spec convert(String.t()) :: {:ok, link_pair()} | {:error, convert_error()}
+  def convert(input) when is_binary(input) do
     with {:ok, origin} <- origin(),
-         {:ok, ref, parent} <- identify(input, origin),
-         :ok <- authorize.(ref.type),
-         {:ok, target} <- target(ref, parent) do
-      {:ok, Map.put(addresses(ref, origin), :title, target.title), target}
+         {:ok, ref} <- parse_convertible(input, origin) do
+      {:ok, addresses(ref, origin)}
     end
   end
 
@@ -95,6 +102,69 @@ defmodule RintoPMO.References.Web do
       uri: References.to_uri(ref),
       web_url: URI.to_string(%URI{origin | path: "/r/#{ref.type}/#{ref.key}"})
     }
+  end
+
+  defp parse_convertible("rinto://" <> rest, _origin) do
+    case String.split(rest, "/") do
+      [type, raw_id] -> convert_typed(type, raw_id)
+      _ -> {:error, :invalid_link_address}
+    end
+  end
+
+  defp parse_convertible("https://" <> _ = input, origin) do
+    case local_https(input, origin) do
+      {:ok, uri} -> convert_https(uri)
+      {:error, _} -> {:error, :invalid_link_address}
+    end
+  end
+
+  defp parse_convertible(_input, _origin), do: {:error, :invalid_link_address}
+
+  defp convert_https(%URI{path: "/r/" <> path, query: nil}) do
+    case String.split(path, "/") do
+      [type, raw_id] -> convert_typed(type, raw_id)
+      _ -> {:error, :invalid_link_address}
+    end
+  end
+
+  defp convert_https(%URI{path: "/documents/" <> path, query: query}) do
+    case {String.split(path, "/"), query} do
+      {[raw_id], nil} -> convert_page("document", raw_id)
+      {[raw_doc], "block=" <> raw_id} -> convert_page("block", raw_id, raw_doc)
+      {[raw_doc], "annotation=" <> raw_id} -> convert_page("annotation", raw_id, raw_doc)
+      {[raw_doc, "proposals", raw_id], nil} -> convert_page("proposal", raw_id, raw_doc)
+      _ -> {:error, :invalid_link_address}
+    end
+  end
+
+  defp convert_https(%URI{path: "/requirements/" <> raw_id, query: nil}),
+    do: convert_page("requirement", raw_id)
+
+  defp convert_https(%URI{path: "/draft-books/" <> raw_id, query: nil}),
+    do: convert_page("draft_book", raw_id)
+
+  defp convert_https(_uri), do: {:error, :invalid_link_address}
+
+  defp convert_typed(type, raw_id) do
+    with {:ok, id} <- uuid(raw_id),
+         true <- Regex.match?(@type_format, type) do
+      if type in @types do
+        {:ok, %Reference{type: type, key: id}}
+      else
+        {:error, :unsupported_link_type}
+      end
+    else
+      _ -> {:error, :invalid_link_address}
+    end
+  end
+
+  defp convert_page(type, raw_id, raw_parent \\ nil) do
+    with {:ok, id} <- uuid(raw_id),
+         {:ok, _parent} <- maybe_uuid(raw_parent) do
+      {:ok, %Reference{type: type, key: id}}
+    else
+      :error -> {:error, :invalid_link_address}
+    end
   end
 
   defp identify("rinto://" <> _ = input, _origin) do

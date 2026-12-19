@@ -4,23 +4,48 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
   alias RintoPMOWeb.MCP.Capabilities
 
   @unmapped "tool:unclassified"
-  @history ~w(tool:document-list_label_candidates tool:document-list_labels)
+  @history ~w(tool:document-list_label_candidates tool:document-list_labels tool:reference-resolve)
 
   test "each exact published key belongs to one cell and no unclassified key expands" do
     entries = Capabilities.catalog() |> Map.values() |> List.flatten()
     catalog = Grants.catalog([%{key: @unmapped, name: "unclassified", kind: "tool"} | entries])
     cells = catalog.metadata.cells
     assert catalog.valid
+    assert catalog.metadata.mapping_version == "r8.2"
     assert length(cells) == 31
+    assert length(entries) == 75
 
     assert Enum.sort(Enum.flat_map(cells, & &1.capability_keys)) ==
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 12,
+             "read" => 11,
              "write" => 9,
              "bind" => 4,
-             "special" => 6
+             "special" => 7
+           }
+
+    key_counts =
+      Enum.reduce(cells, %{}, fn cell, acc ->
+        Map.update(
+          acc,
+          cell.operation,
+          length(cell.capability_keys),
+          &(&1 + length(cell.capability_keys))
+        )
+      end)
+
+    assert key_counts == %{
+             "read" => 34,
+             "write" => 19,
+             "bind" => 8,
+             "special" => 14
+           }
+
+    assert Enum.find(cells, &(&1.resource == "reference")) == %{
+             resource: "reference",
+             operation: "special",
+             capability_keys: ["tool:link-convert"]
            }
 
     for cell <- cells do
@@ -56,6 +81,10 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
     expected = if subset == [], do: [], else: cell.capability_keys
     assert target == Enum.sort([@unmapped | expected])
     assert Grants.complete(target, catalog.metadata.cells) == target
+
+    if cell.resource != "reference" do
+      refute "tool:link-convert" in target
+    end
   end
 
   test "version is insensitive to order but not to identity, and conflicts disable writes" do
@@ -66,7 +95,12 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
     renamed = Grants.catalog([%{first | name: "renamed"} | rest])
     refute catalog.metadata.catalog_version == renamed.metadata.catalog_version
 
-    for bad <- [first, %{first | kind: "other"}, %{first | key: "tool:document-list_labels"}] do
+    for bad <- [
+          first,
+          %{first | kind: "other"},
+          %{first | key: "tool:document-list_labels"},
+          %{first | key: "tool:reference-resolve"}
+        ] do
       invalid = Grants.catalog([bad | entries])
       refute invalid.valid
       refute invalid.metadata.completion_enabled

@@ -21,7 +21,7 @@ Connect to `/mcp` with a [scoped MCP credential](mcp-credentials.md). Each row h
 
 Completion does not lock a book. Archiving prevents edits to the book, documents and prototypes while preserving them, their history and the completion status. Restore to continue editing.
 
-Use the version from a known copy of the document, such as the result of the last write in the same workflow. A stale `base_version` returns `stale_review_document` without changing the document or its history. Reconcile against the current body via `draft_book-show_document` (with its own grant) or the existing PMO UI before retrying; do not guess or just increment a stale version. The separately granted draft book resource exposes book details and the document directory, not bodies or revision IDs.
+Use the version from a known copy of the document, such as the result of the last write in the same workflow. A stale `base_version` returns `stale_review_document` without changing the document or its history. Reconcile against the current body via `draft_book-show_document` (with its own grant) or the existing PMO UI before retrying; do not guess or just increment a stale version. The separately granted draft book resource (`resource_template:rinto://draft_book/{id}`) exposes book details and the document directory, not bodies or revision IDs. `draft_book-create` retains its summary-only response without inline link fields; callers needing `web_url` convert `rinto://draft_book/<id>` via separately granted `link-convert`.
 
 ## Independent prototypes
 

@@ -2272,7 +2272,7 @@ paths:
                 required: [actors, tools, prompts, resources, resource_templates, catalog_version, mapping_version, cells, completion_enabled]
                 properties:
                   catalog_version: {type: string, minLength: 1}
-                  mapping_version: {type: string, example: r8.1}
+                  mapping_version: {type: string, example: r8.2}
                   completion_enabled: {type: boolean}
                   cells:
                     type: array

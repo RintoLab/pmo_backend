@@ -39,8 +39,8 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert Enum.filter(names, &String.starts_with?(&1, ["attachment-", "attachment_"])) ==
                ~w(attachment-get_download_url attachment-prepare_upload)
 
-      assert Enum.filter(names, &String.starts_with?(&1, ["reference-", "reference_"])) ==
-               ~w(reference-resolve)
+      assert Enum.filter(names, &String.starts_with?(&1, ["reference-", "reference_"])) == []
+      assert Enum.filter(names, &String.starts_with?(&1, ["link-", "link_"])) == ~w(link-convert)
 
       for tool <- ~w(requirement-bind_multica_issue requirement-transition
                       requirement-set_estimate requirement-schedule) do

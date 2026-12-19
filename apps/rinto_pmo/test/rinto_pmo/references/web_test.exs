@@ -211,6 +211,32 @@ defmodule RintoPMO.References.WebTest do
              PromptShortcuts.update_shortcut(shortcut, %{"prompt" => "Updated " <> stable})
   end
 
+  test "wrong-parent page URLs stay literal during normalization" do
+    actor = insert(:actor)
+
+    {:ok, doc_a} =
+      Documents.create_document(%{actor_id: actor.id, title: "A", markdown: "Block A"})
+
+    {:ok, doc_b} =
+      Documents.create_document(%{actor_id: actor.id, title: "B", markdown: "Block B"})
+
+    [block_a] = doc_a.latest_revision.blocks
+    annotation_a = insert(:annotation, document: doc_a, content: "Note A")
+
+    wrong_block_url = "#{@origin}/documents/#{doc_b.id}?block=#{block_a.block_id}"
+    wrong_annotation_url = "#{@origin}/documents/#{doc_b.id}?annotation=#{annotation_a.id}"
+    right_block_url = "#{@origin}/documents/#{doc_a.id}?block=#{block_a.block_id}"
+
+    assert Web.normalize("[Wrong block](#{wrong_block_url})") ==
+             "[Wrong block](#{wrong_block_url})"
+
+    assert Web.normalize("[Wrong note](#{wrong_annotation_url})") ==
+             "[Wrong note](#{wrong_annotation_url})"
+
+    assert Web.normalize("[Right block](#{right_block_url})") ==
+             "[Right block](rinto://block/#{block_a.block_id})"
+  end
+
   test "the frontend origin must be HTTPS and must not carry URL data" do
     assert {:ok, %{host: "pmo.example.test", port: 8443}} = Web.parse_origin(@origin <> "/")
 
