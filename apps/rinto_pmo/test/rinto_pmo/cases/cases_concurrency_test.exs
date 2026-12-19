@@ -2,8 +2,9 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
   use RintoPMO.DataCase, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
+  alias RintoPMO.Actors.Actor
   alias RintoPMO.Cases
-  alias RintoPMO.Cases.{Case, CaseEdit, CaseKnowledgeLink, CaseLabel, CaseRelation}
+  alias RintoPMO.Cases.{Case, CaseEdit, CaseRelation}
   alias RintoPMO.Knowledge.{Facts, Habits}
   alias RintoPMO.PropertyFixture
 
@@ -64,20 +65,31 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
     habit_id
   end
 
-  defp enable_auto_sandbox do
+  defp insert_committed_actors(factories) do
+    actor_ids = Enum.map(factories, fn _ -> UUIDv7.generate() end)
     Sandbox.mode(Repo, :auto)
 
-    on_exit(fn ->
-      Sandbox.mode(Repo, :auto)
-      Repo.delete_all(CaseLabel)
-      Repo.delete_all(CaseKnowledgeLink)
-      Repo.delete_all(CaseRelation)
-      Repo.delete_all(CaseEdit)
-      Repo.delete_all(Case)
-      Repo.delete_all(from r in "knowledge_requests", where: r.operation == "case_register")
-      Repo.delete_all("actors")
-      Sandbox.mode(Repo, :manual)
+    on_exit(fn -> cleanup_committed_actors(actor_ids) end)
+
+    Enum.zip_with(factories, actor_ids, fn factory, id -> insert(factory, id: id) end)
+  end
+
+  defp cleanup_committed_actors(actor_ids) do
+    Sandbox.mode(Repo, :auto)
+
+    Repo.transaction(fn ->
+      # Case foreign keys cascade to child rows, including relations in either direction.
+      Repo.delete_all(from c in Case, where: c.created_by in ^actor_ids)
+
+      Repo.delete_all(
+        from r in "knowledge_requests",
+          where: r.operation == "case_register" and r.scope in ^actor_ids
+      )
+
+      Repo.delete_all(from a in Actor, where: a.id in ^actor_ids)
     end)
+  after
+    Sandbox.mode(Repo, :manual)
   end
 
   describe "DB CHECK constraints, lock_timeout, and down/0 protection" do
@@ -89,15 +101,17 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
       now = DateTime.utc_now()
       sources = [%{"kind" => "chat", "locator" => "c", "version" => "1"}]
 
-      # 1. Missing mode in decided_by must NOT slip through as SQL UNKNOWN
-      assert {:error, %Postgrex.Error{postgres: %{constraint: "cases_decided_by_shape"}}} =
-               Repo.query(
-                 """
-                 INSERT INTO cases (id, title, conditions, options, decision, rationale, decided_by, sources, seq, created_at, created_by, channel)
-                 VALUES ($1, 't', 'c', ARRAY['o'], 'd', 'r', '{"people":[]}'::jsonb, $2::jsonb[], 1, $3, $4, 'web')
-                 """,
-                 [id1, sources, now, actor_bin]
-               )
+      # 1. Missing or null mode must NOT slip through as SQL UNKNOWN
+      for decided_by <- [%{"people" => []}, %{"mode" => nil}] do
+        assert {:error, %Postgrex.Error{postgres: %{constraint: "cases_decided_by_shape"}}} =
+                 Repo.query(
+                   """
+                   INSERT INTO cases (id, title, conditions, options, decision, rationale, decided_by, sources, seq, created_at, created_by, channel)
+                   VALUES ($1, 't', 'c', ARRAY['o'], 'd', 'r', $2::jsonb, $3::jsonb[], 1, $4, $5, 'web')
+                   """,
+                   [id1, decided_by, sources, now, actor_bin]
+                 )
+      end
 
       # 2. pending_delete actor+at set while channel IS NULL must NOT slip through as UNKNOWN
       assert {:error, %Postgrex.Error{postgres: %{constraint: "cases_pending_delete_consistent"}}} =
@@ -153,9 +167,7 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
     end
 
     test "non-empty Case tables refuse down/0 rollback, and uncommitted ROW EXCLUSIVE write blocks SHARE ROW EXCLUSIVE lock_timeout" do
-      enable_auto_sandbox()
-
-      human = insert(:human_profile)
+      [human] = insert_committed_actors([:human_profile])
 
       {:ok, %{id: case_id}} =
         Cases.register(register_attrs(), %{actor_id: human.id, channel: "web"})
@@ -218,11 +230,6 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
 
       send(holder.pid, :release)
       Task.await(holder)
-
-      # Cleanup auto-mode rows
-      assert :ok = Cases.delete_permanently(case_id, 1, %{actor_id: human.id, channel: "web"})
-      Repo.delete_all(from r in "knowledge_requests", where: r.operation == "case_register")
-      Repo.delete!(human)
     end
   end
 
@@ -417,11 +424,9 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
 
   describe "true multi-connection concurrency: edits, void/unvoid, delete deadlock-freedom and relock exhaustion" do
     test "concurrent edits, void/unvoid races, bidirectional delete deadlock-freedom, relock exhaustion, and cleanup rollback" do
-      enable_auto_sandbox()
+      [human, agent1, agent2] =
+        insert_committed_actors([:human_profile, :multica_agent, :multica_agent])
 
-      human = insert(:human_profile)
-      agent1 = insert(:multica_agent)
-      agent2 = insert(:multica_agent)
       web_audit = %{actor_id: human.id, channel: "web"}
       mcp1 = %{actor_id: agent1.id, channel: "mcp"}
       mcp2 = %{actor_id: agent2.id, channel: "mcp"}
@@ -601,17 +606,6 @@ defmodule RintoPMO.Cases.CasesConcurrencyTest do
       for nid <- extra_neighbors do
         assert {:ok, %{seq: 2}} = Cases.show(nid)
       end
-
-      # Cleanup auto-mode data
-      Repo.delete_all(CaseLabel)
-      Repo.delete_all(CaseKnowledgeLink)
-      Repo.delete_all(CaseRelation)
-      Repo.delete_all(CaseEdit)
-      Repo.delete_all(Case)
-      Repo.delete_all(from r in "knowledge_requests", where: r.operation == "case_register")
-      Repo.delete!(agent1)
-      Repo.delete!(agent2)
-      Repo.delete!(human)
     end
   end
 end

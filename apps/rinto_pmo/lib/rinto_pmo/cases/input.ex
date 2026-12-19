@@ -371,8 +371,8 @@ defmodule RintoPMO.Cases.Input do
   defp collect_field(errors, result, _key, {:error, :validation_error, field_errors}),
     do: {merge_errors(errors, field_errors), result}
 
-  defp parse_options(options) when is_list(options) and options != [] do
-    if length(options) > @max_list_items do
+  defp parse_options(options) when is_list(options) do
+    if options == [] or length(options) > @max_list_items do
       invalid("options", "must contain between 1 and #{@max_list_items} items")
     else
       options
@@ -392,8 +392,8 @@ defmodule RintoPMO.Cases.Input do
     end
   end
 
-  defp parse_sources(sources) when is_list(sources) and sources != [] do
-    if length(sources) > @max_list_items do
+  defp parse_sources(sources) when is_list(sources) do
+    if sources == [] or length(sources) > @max_list_items do
       invalid("sources", "must contain between 1 and #{@max_list_items} items")
     else
       sources
