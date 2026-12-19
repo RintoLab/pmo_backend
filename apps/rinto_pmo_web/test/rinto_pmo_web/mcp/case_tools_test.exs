@@ -669,9 +669,9 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
         assert data["case_context"] == %{"status" => "deferred"}
       end
 
-      # ~65.4 KB wire base -> Tier 4 (omits case_context on modern so wire stays <= 65,536 B)
+      # Tier 4 is calibrated against the actual base response for each protocol.
       tight_fact = seed_fact(agent, human, "Tight Fact", "short")
-      set_fact_statement!(tight_fact, String.duplicate("B", 32_450))
+      {_, base_only_token} = seed_grant(agent, ["tool:fact-show"])
 
       for cid <- case_ids do
         {:ok, _} = Cases.link_knowledge(cid, :fact, tight_fact, web_audit)
@@ -679,15 +679,27 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
 
       for version <- [@modern, @legacy] do
         opts = protocol_opts(base, token, version)
-        resp = call(base, token, "fact-show", %{"id" => tight_fact, "view" => "essential"}, opts)
-        assert wire_result_bytes(resp) <= KnowledgeAPI.budget_limit()
-        data = tool_value(resp)
-        assert data["fact_id"] == tight_fact
+        base_opts = protocol_opts(base, base_only_token, version)
+        args = %{"id" => tight_fact, "view" => "essential"}
+        set_fact_statement!(tight_fact, String.duplicate("B", 32_000))
 
-        case Map.fetch(data, "case_context") do
-          {:ok, %{"status" => "deferred"}} -> :ok
-          :error -> :ok
-        end
+        sample_bytes =
+          wire_result_bytes(call(base, base_only_token, "fact-show", args, base_opts))
+
+        limit = KnowledgeAPI.budget_limit()
+        # Plain ASCII occurs twice in this tool result: structuredContent and text.
+        pad = div(limit - 12 - sample_bytes, 2)
+        set_fact_statement!(tight_fact, String.duplicate("B", 32_000 + pad))
+
+        base_response = call(base, base_only_token, "fact-show", args, base_opts)
+        assert wire_result_bytes(base_response) in (limit - 13)..(limit - 12)
+
+        response = call(base, token, "fact-show", args, opts)
+        assert wire_result_bytes(response) <= limit
+        data = tool_value(response)
+        assert data["fact_id"] == tight_fact
+        refute Map.has_key?(data, "case_context")
+        assert data == tool_value(base_response)
       end
 
       # Base Fact ALREADY over 65,536 B -> preserves existing knowledge_result_too_large error!
@@ -699,28 +711,26 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
       over_err = tool_error_text(over_resp)
       assert over_err =~ "knowledge_result_too_large"
 
-      # Max-size (~12,288 B) Case + edits + 30 direct labels -> readable via case-show, resource, and sections
-      # Compute rationale size so compact editable JSON is right below 12,288 B
-      base_big = register_args("Max-size Case", %{"rationale" => "R"})
-      base_bytes = Input.editable_payload_bytes(base_big)
-      pad = 12_280 - base_bytes
+      # Exactly 12,288 B with multiple edits and 30 direct labels stays readable.
+      base_big = register_args("Max-size Case A", %{"rationale" => ""})
+      pad = 12_288 - Input.editable_payload_bytes(base_big)
+      rationale = String.duplicate("Z", pad)
+      big_attrs = Map.put(base_big, "rationale", rationale)
+      assert Input.editable_payload_bytes(big_attrs) == 12_288
+      {:ok, %{id: big_id}} = Cases.register(big_attrs, web_audit)
 
-      {:ok, %{id: big_id}} =
-        Cases.register(
-          register_args("Max-size Case", %{"rationale" => String.duplicate("Z", pad)}),
-          web_audit
-        )
-
-      {:ok, _} =
-        Cases.update(
-          big_id,
-          %{
-            "expected_seq" => 1,
-            "patch" => %{"title" => "Max-size Case v2"},
-            "correction_note" => "Fix title"
-          },
-          web_audit
-        )
+      for {seq, title} <- [{1, "Max-size Case B"}, {2, "Max-size Case C"}] do
+        {:ok, _} =
+          Cases.update(
+            big_id,
+            %{
+              "expected_seq" => seq,
+              "patch" => %{"title" => title},
+              "correction_note" => "Fix title"
+            },
+            web_audit
+          )
+      end
 
       for i <- 1..30 do
         {:ok, lbl} = PropertyFixture.label("bulk", "val-#{i}")
@@ -733,12 +743,14 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
         assert wire_result_bytes(show_resp) <= KnowledgeAPI.budget_limit()
         show_data = tool_value(show_resp)
         assert show_data["id"] == big_id
+        assert show_data["title"] == "Max-size Case C"
+        assert show_data["rationale"] == rationale
         assert length(show_data["label_ids"]) == 20
         assert show_data["has_more_labels"] == true
 
         res_resp = read_resource(base, token, "rinto://case/#{big_id}", opts)
         assert wire_result_bytes(res_resp) <= KnowledgeAPI.budget_limit()
-        assert resource_value(res_resp)["id"] == big_id
+        assert %{"id" => ^big_id, "rationale" => ^rationale} = resource_value(res_resp)
 
         labels_page =
           call(
@@ -756,7 +768,7 @@ defmodule RintoPMOWeb.MCP.CaseToolsTest do
           call(base, token, "case-show", %{"id" => big_id, "section" => "edits"}, opts)
           |> tool_value()
 
-        assert length(edits_page["items"]) == 1
+        assert length(edits_page["items"]) == 2
       end
 
       # Sanity: Serializer.resource_result matches actual wire measurement
