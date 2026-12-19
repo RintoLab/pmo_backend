@@ -26,6 +26,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     HabitManagement,
     Habits,
     Labels,
+    SkillRevisions,
     Skills
   }
 
@@ -204,6 +205,40 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              |> json_response(409)
   end
 
+  test "ordinary Skill updates send a detail link without approval controls or body", %{
+    current_actor: actor
+  } do
+    assert {:ok, %{id: id}} =
+             SkillRevisions.create(
+               %{name: "对账助手", summary: "核对月末余额", body: "正文专用标记"},
+               mcp_audit(actor)
+             )
+
+    assert %{success: 2} = drain()
+    assert_receive {:card, _, card}
+    assert [name, summary, button] = card["body"]["elements"]
+    assert name["text"]["content"] == "对账助手"
+    assert summary["text"]["content"] == "核对月末余额"
+    assert button["text"]["content"] == "查看详情"
+    assert [%{"type" => "open_url", "default_url" => url}] = button["behaviors"]
+    assert url == "https://pmo.example.test:8443/skills/#{id}"
+    refute String.contains?(Jason.encode!(card), ["callback", "正文专用标记", "revision_created"])
+  end
+
+  test "an absent Skill rejects delivery without posting a fallback card" do
+    payload = %{"resource_id" => UUIDv7.generate(), "change" => "revision_created"}
+
+    assert {:ok, :recorded} =
+             Repo.transact(fn ->
+               :ok = EventBus.record_knowledge(Ecto.UUID.generate(), "skill.updated", payload)
+               {:ok, :recorded}
+             end)
+
+    drain()
+    assert %Delivery{outcome: "failed", reason: "rejected"} = Repo.one!(Delivery)
+    refute_received {:card, _, _}
+  end
+
   test "clicking a delivered skill card after an edit does not approve its replacement",
        context do
     port = start_listener(context)
@@ -231,6 +266,19 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              |> json_response(200)
 
     assert Repo.aggregate(Receipt, :count) == 2
+
+    assert %{success: 2} = drain()
+    assert_receive {:card, edited_delivery, edited}
+    button = action(edited)
+    assert %{"operation" => "skill_confirm", "params" => %{"expected_content_seq" => 2}} = button
+
+    assert %{"type" => "success"} = click(port, message(edited_delivery), button)
+    assert %{success: 2} = drain()
+    assert_receive {:card, _, confirmed}
+    assert [name, link] = confirmed["body"]["elements"]
+    assert name["text"]["content"] == "name"
+    assert [%{"type" => "open_url"}] = link["behaviors"]
+    refute action(confirmed)
   end
 
   defp start_listener(%{bot: bot, sidecar: sidecar}) do

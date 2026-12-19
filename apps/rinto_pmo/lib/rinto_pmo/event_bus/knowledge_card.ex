@@ -1,8 +1,11 @@
 defmodule RintoPMO.EventBus.KnowledgeCard do
   @moduledoc false
 
+  import Ecto.Query, only: [from: 2]
+
   alias RintoPMO.EventBus.{ApprovalRevision, FactCardAction}
-  alias RintoPMO.Knowledge.{Facts, Labels}
+  alias RintoPMO.Knowledge.{Facts, Labels, Skill, SkillRevision}
+  alias RintoPMO.Repo
 
   # Cap each excerpt so all three still fit alongside the card's controls,
   # even when JSON must escape characters in the original text.
@@ -79,11 +82,6 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
         delivery
       )
       when type in @types do
-    card = %{
-      header: %{title: text(type), template: "blue"},
-      elements: [%{tag: "div", text: text("#{id} · #{change}")}]
-    }
-
     case action(event) do
       {:ok, operation, params} ->
         value = %{
@@ -94,10 +92,13 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
         }
 
         button = %{tag: "button", type: "primary", text: text("确认此版本"), value: value}
-        {:ok, Map.update!(card, :elements, &(&1 ++ [%{tag: "action", actions: [button]}]))}
+        {:ok, legacy_card(type, id, change, [%{tag: "action", actions: [button]}])}
+
+      :none when type == "skill.updated" ->
+        skill_notice(id)
 
       :none ->
-        {:ok, card}
+        {:ok, legacy_card(type, id, change, [])}
     end
   end
 
@@ -149,6 +150,66 @@ defmodule RintoPMO.EventBus.KnowledgeCard do
       v2_card(header, elements)
     else
       %{config: %{update_multi: true}, header: header, elements: elements}
+    end
+  end
+
+  defp legacy_card(type, id, change, actions) do
+    %{
+      header: %{title: text(type), template: "blue"},
+      elements: [%{tag: "div", text: text("#{id} · #{change}")} | actions]
+    }
+  end
+
+  defp skill_notice(id) do
+    with true <- is_binary(id) and byte_size(id) == 36,
+         {:ok, id} <- Ecto.UUID.cast(id),
+         {name, summary} when is_binary(name) <- skill_content(id),
+         true <- String.trim(name) != "" do
+      description =
+        if is_binary(summary) and String.trim(summary) != "",
+          do: [text_block(summary, "normal")],
+          else: []
+
+      elements = [text_block(name, "heading-2")] ++ description ++ skill_link(id)
+      {:ok, %{schema: "2.0", body: %{elements: elements}}}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  # Receipts identify a Skill, not a revision. Read both fields in one snapshot
+  # and use the root name only for legacy Skills without a current revision.
+  defp skill_content(id) do
+    query =
+      from s in Skill,
+        left_join: r in SkillRevision,
+        on: r.skill_id == s.id and r.id == s.current_revision_id,
+        where: s.id == ^id,
+        select: {s.current_revision_id, s.name, r.name, r.summary}
+
+    case Repo.one(query) do
+      {nil, name, _, _} -> {name, nil}
+      {_, _, name, summary} -> {name, summary}
+      nil -> nil
+    end
+  end
+
+  defp skill_link(id) do
+    case Application.get_env(:rinto_pmo, :reference_origin) do
+      %URI{} = origin ->
+        url = URI.to_string(%{origin | path: "/skills/#{id}", query: nil, fragment: nil})
+
+        [
+          %{
+            tag: "button",
+            type: "primary_text",
+            text: text("查看详情"),
+            behaviors: [%{type: "open_url", default_url: url}]
+          }
+        ]
+
+      nil ->
+        []
     end
   end
 

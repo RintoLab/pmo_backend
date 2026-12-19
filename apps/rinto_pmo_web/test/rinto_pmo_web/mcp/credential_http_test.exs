@@ -735,7 +735,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     for receipt <- receipts do
       refute Map.has_key?(receipt.payload, "confirmation")
       assert {:ok, card} = KnowledgeCard.render(receipt, "delivery")
-      refute Enum.any?(card.elements, &(&1.tag == "action"))
+      assert [_, summary, button] = card.body.elements
+      assert summary.text.content == append.summary
+      assert [%{type: "open_url"}] = button.behaviors
+      refute String.contains?(Jason.encode!(card), ["knowledge_confirm", "callback"])
     end
 
     assert {:ok, a} = RintoPMO.PropertyFixture.label("scope", "A")
