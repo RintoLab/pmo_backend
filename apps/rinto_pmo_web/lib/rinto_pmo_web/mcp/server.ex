@@ -10,6 +10,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.AttachmentTools
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
+  alias RintoPMOWeb.MCP.CaseTools
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.DraftBookTools
   alias RintoPMOWeb.MCP.HabitPrompts
@@ -33,6 +34,10 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:habit-list tool:habit-show tool:habit-list_candidates
     tool:habit-register tool:habit-propose_correction tool:habit-confirm tool:habit-reject
     tool:habit-bind_label tool:habit-unbind_label
+    tool:case-list tool:case-search tool:case-show tool:case-context tool:case-links
+    tool:case-register tool:case-update tool:case-void tool:case-unvoid
+    tool:case-link_fact tool:case-unlink_fact tool:case-link_habit tool:case-unlink_habit
+    tool:case-link_case tool:case-unlink_case tool:case-bind_label tool:case-unbind_label
     tool:label-list tool:property-list tool:property-write
     tool:document-list tool:document-show tool:document-create tool:document-classify
     tool:document-get_content tool:document-update_content
@@ -60,6 +65,7 @@ defmodule RintoPMOWeb.MCP.Server do
     resource_template:rinto://fact/{id}
     resource_template:rinto://habit/{id}
     resource_template:rinto://skill/{id}
+    resource_template:rinto://case/{id}
   )
 
   @doc "Builds the public registry for the combined MCP endpoint."
@@ -98,6 +104,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> KnowledgeTools.register()
     |> PropertyTools.register()
     |> RevisionTools.register()
+    |> CaseTools.register()
     |> SkillTools.register()
   end
 end

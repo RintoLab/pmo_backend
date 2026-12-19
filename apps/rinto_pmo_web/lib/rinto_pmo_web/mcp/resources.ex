@@ -22,7 +22,10 @@ defmodule RintoPMOWeb.MCP.Resources do
      "/documents/{document_id}/proposals/{id}"},
     {"fact", "Fact", "Current Fact.", "/facts?fact={id}"},
     {"habit", "Habit", "Current Habit.", "/habits/{id}"},
-    {"skill", "Skill", "Current Skill.", "/skills/{id}"}
+    {"skill", "Skill", "Current Skill.", "/skills/{id}"},
+    {"case", "Case",
+     "One Case record with recent correction summary and up to 20 direct label IDs (does not expand sources).",
+     "/cases/{id}"}
   ]
   @knowledge ~w(fact habit skill)
 
@@ -42,7 +45,10 @@ defmodule RintoPMOWeb.MCP.Resources do
   defp describe(type, description, page) when type in @knowledge do
     full_view =
       if type in ~w(fact habit),
-        do: " Includes direct labels. Add view=full for evidence and audit fields.",
+        do:
+          " Includes direct labels. Add view=full for evidence and audit fields." <>
+            " When tool:case-context is also granted, attaches top-level case_context (up to 5 summaries) within budget;" <>
+            " an absent case_context means not provided (not no cases) and authorized callers may call case-context directly.",
         else: ""
 
     description <>
@@ -50,6 +56,10 @@ defmodule RintoPMOWeb.MCP.Resources do
       " Add include_revisions=true to the URI query to include revision history." <>
       full_view
   end
+
+  defp describe("case", description, page),
+    do:
+      "#{description} Also accepts the configured PMO HTTPS page #{page} (no query or fragment)."
 
   defp describe(type, description, page),
     do: "#{description} Also accepts the configured PMO HTTPS paths /r/#{type}/{id} and #{page}."
@@ -95,6 +105,9 @@ defmodule RintoPMOWeb.MCP.Resources do
 
       {:error, :knowledge_result_too_large, _details} ->
         raise Error, code: :internal_error, message: "Knowledge resource exceeds the read limit"
+
+      {:error, :case_result_too_large, _details} ->
+        raise Error, code: :internal_error, message: "Case resource exceeds the read limit"
     end
   rescue
     Ecto.NoResultsError -> reraise unavailable(), __STACKTRACE__

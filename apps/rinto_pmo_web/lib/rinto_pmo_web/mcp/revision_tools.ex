@@ -3,14 +3,16 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
 
   alias RintoPMO.Knowledge.{Facts, Habits, Input}
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
+  alias RintoPMOWeb.MCP.{Caller, CaseContextBudget, Reply, Schema, Tool}
 
   defp tools(type) do
     [
       {:list, "List current confirmed #{type}s; optional direct labels and semantic search.",
        true},
       {:show,
-       "Read the current effective revision or every revision, with direct labels at the top level.",
+       "Read the current effective revision or every revision, with direct labels at the top level. " <>
+         "When tool:case-context is also granted, attaches top-level case_context (up to 5 summaries) within budget; " <>
+         "an absent case_context means not provided (not no cases) and authorized callers may call case-context directly.",
        true},
       {:list_candidates, "List reviewable candidates or explicitly rejected revisions.", true},
       {:register, "Register a #{type} with its first pending revision, not a confirmed #{type}.",
@@ -153,9 +155,23 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
       result = execute(context, operation, input, audit)
 
       if read_only? do
-        KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
-          protocol_version: ctx.negotiated_protocol_version
-        )
+        checked =
+          KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
+            protocol_version: ctx.negotiated_protocol_version
+          )
+
+        case {operation, checked} do
+          {:show, {:ok, detail}} ->
+            type = if context == Facts, do: :fact, else: :habit
+            record_id = detail[:fact_id] || detail[:habit_id]
+            include_revisions? = Map.get(input, :include_revisions, false)
+
+            {:ok,
+             CaseContextBudget.attach_to_tool(type, record_id, include_revisions?, detail, ctx)}
+
+          _ ->
+            checked
+        end
       else
         conflict_details(result)
       end

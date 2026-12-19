@@ -1,6 +1,8 @@
 defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
+  alias FastestMCP.OperationPipeline.Capabilities, as: WireCapabilities
+  alias FastestMCP.Resources.Content
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits, Input, Labels, Skills}
   alias RintoPMO.Knowledge.ResourceExploration
@@ -126,11 +128,55 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp execute(:fact_request_exploration, attrs, audit, :http),
     do: Facts.request_exploration(attrs, audit)
 
+  @compact_budget 65_536
+
+  @doc false
+  def budget_limit, do: min(config(:skill_server_bytes), config(:skill_client_bytes))
+
+  @doc false
+  def compact_json_bytes(result), do: result |> JSON.encode_to_iodata!() |> IO.iodata_length()
+
+  @doc false
+  def tool_result_bytes(result, serializer_opts \\ []) do
+    result
+    |> Serializer.tool_result(nil, Keyword.take(serializer_opts, [:protocol_version]))
+    |> apply_modern_wire_envelope(:tool, serializer_opts)
+    |> JSON.encode_to_iodata!()
+    |> IO.iodata_length()
+  end
+
+  @doc false
+  def resource_result_bytes(result, canonical_uri, serializer_opts \\ []) do
+    content = Content.new(result, uri: canonical_uri, mime_type: "application/json")
+
+    canonical_uri
+    |> Serializer.resource_result(
+      "application/json",
+      content,
+      Keyword.take(serializer_opts, [:protocol_version])
+    )
+    |> apply_modern_wire_envelope(:resource, serializer_opts)
+    |> JSON.encode_to_iodata!()
+    |> IO.iodata_length()
+  end
+
+  @doc false
+  def fits_tool_budget?(result, serializer_opts \\ []) do
+    compact_json_bytes(result) <= @compact_budget and
+      tool_result_bytes(result, serializer_opts) <= budget_limit()
+  end
+
+  @doc false
+  def fits_resource_budget?(result, canonical_uri, serializer_opts \\ []) do
+    fits_tool_budget?(result, serializer_opts) and
+      resource_result_bytes(result, canonical_uri, serializer_opts) <= budget_limit()
+  end
+
   @doc false
   def within_budget(answer, error, serializer_opts \\ []) do
     with {:ok, result} <- answer do
       required = result |> encoded_result(serializer_opts) |> IO.iodata_length()
-      available = min(config(:skill_server_bytes), config(:skill_client_bytes))
+      available = budget_limit()
 
       if required <= available do
         {:ok, result}
@@ -140,9 +186,60 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
+  @doc false
+  def within_resource_budget(answer, error, canonical_uri, serializer_opts \\ []) do
+    with {:ok, result} <- answer do
+      available = budget_limit()
+      compact = compact_json_bytes(result)
+      tool_bytes = tool_result_bytes(result, serializer_opts)
+      resource_bytes = resource_result_bytes(result, canonical_uri, serializer_opts)
+      required = max(compact, max(tool_bytes, resource_bytes))
+
+      if compact <= @compact_budget and tool_bytes <= available and resource_bytes <= available do
+        {:ok, result}
+      else
+        {:error, error,
+         %{required_bytes: required, available_bytes: min(@compact_budget, available)}}
+      end
+    end
+  end
+
   defp encoded_result(result, serializer_opts) do
     # The MCP library includes a JSON text fallback in addition to structuredContent.
     result |> Serializer.tool_result(nil, serializer_opts) |> JSON.encode_to_iodata!()
+  end
+
+  defp apply_modern_wire_envelope(wire, kind, opts) do
+    if Keyword.get(opts, :protocol_version) == "2026-07-28" do
+      wire = Map.put_new(wire, "resultType", "complete")
+
+      wire =
+        case Keyword.get(opts, :server) do
+          %{metadata: _} = server ->
+            meta =
+              wire
+              |> Map.get("_meta", %{})
+              |> Map.put(
+                "io.modelcontextprotocol/serverInfo",
+                WireCapabilities.server_info(server)
+              )
+
+            Map.put(wire, "_meta", meta)
+
+          _ ->
+            wire
+        end
+
+      if kind == :resource do
+        wire
+        |> Map.put_new("ttlMs", 0)
+        |> Map.put_new("cacheScope", "private")
+      else
+        wire
+      end
+    else
+      wire
+    end
   end
 
   defp config(key),

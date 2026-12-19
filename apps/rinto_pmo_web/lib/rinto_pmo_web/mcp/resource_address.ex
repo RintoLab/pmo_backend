@@ -29,6 +29,8 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
 
   def parse(_), do: :error
 
+  defp canonical("case", id), do: identity("case", id, nil, %{})
+
   defp canonical(type, key) when type in @knowledge do
     case String.split(key, "?", parts: 3) do
       [id] -> knowledge(type, id, [])
@@ -63,6 +65,11 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   defp page(%URI{path: "/skills/" <> id, query: query}),
     do: knowledge("skill", id, query_terms(query))
 
+  defp page(%URI{path: "/cases/" <> id, query: nil}),
+    do: identity("case", id, nil, %{})
+
+  defp page(%URI{path: "/cases/" <> _}), do: :error
+
   defp page(uri) do
     case Web.page_identity(uri) do
       {:ok, ref, parent} -> {:ok, {ref.type, ref.key, parent, %{}}}
@@ -92,7 +99,8 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   defp selectors(_type, _terms, _selected), do: :error
 
   defp identity(type, id, parent, selectors) when byte_size(id) == 36 do
-    with {:ok, id} <- Ecto.UUID.cast(id), do: {:ok, {type, id, parent, selectors}}
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         do: {:ok, {type, String.downcase(id), parent, selectors}}
   end
 
   defp identity(_type, _id, _parent, _selectors), do: :error

@@ -11,17 +11,27 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
     catalog = Grants.catalog([%{key: @unmapped, name: "unclassified", kind: "tool"} | entries])
     cells = catalog.metadata.cells
     assert catalog.valid
-    assert length(cells) == 31
+    assert length(cells) == 34
 
     assert Enum.sort(Enum.flat_map(cells, & &1.capability_keys)) ==
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 12,
-             "write" => 9,
-             "bind" => 4,
+             "read" => 13,
+             "write" => 10,
+             "bind" => 5,
              "special" => 6
            }
+
+    case_cells = Enum.filter(cells, &(&1.resource == "case"))
+
+    assert Map.new(case_cells, &{&1.operation, length(&1.capability_keys)}) == %{
+             "read" => 6,
+             "write" => 10,
+             "bind" => 2
+           }
+
+    refute Enum.any?(entries, &String.contains?(&1.key, "case-delete"))
 
     for cell <- cells do
       assert Grants.complete([], cells) == []

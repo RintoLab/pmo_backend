@@ -55,7 +55,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMOWeb.V1.AnnotationJSON
 
   @management "/api/v1/mcp-tokens"
-  @resource_types ~w(annotation block document draft_book fact habit proposal requirement skill)
+  @resource_types ~w(annotation block case document draft_book fact habit proposal requirement skill)
   @release_origin "https://pmo.example.test:8443"
   @knowledge_show_grants ~w(tool:fact-show tool:habit-show tool:skill-show)
   @modern "2026-07-28"
@@ -88,7 +88,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
                            document-reply_annotation reference-resolve skill-create skill-list
-                           skill-show skill-export skill-bind_label skill-unbind_label planning-calibration)
+                           skill-show skill-export skill-bind_label skill-unbind_label planning-calibration
+                           case-list case-search case-show case-context case-links
+                           case-register case-update case-void case-unvoid
+                           case-link_fact case-unlink_fact case-link_habit case-unlink_habit
+                           case-link_case case-unlink_case case-bind_label case-unbind_label)
                    ])
   @draft_book_show "draft_book-show_document"
   @draft_book_show_grant "tool:#{@draft_book_show}"
@@ -5338,8 +5342,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.1"
-      assert length(catalog["cells"]) == 31
+      assert catalog["mapping_version"] == "r8.2"
+      assert length(catalog["cells"]) == 34
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"

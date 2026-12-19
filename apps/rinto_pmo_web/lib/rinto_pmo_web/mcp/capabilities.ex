@@ -41,6 +41,17 @@ defmodule RintoPMOWeb.MCP.Capabilities do
     end)
   end
 
+  @doc "Checks a dependent resource template in the current runtime registry using the caller's grants."
+  @spec resource_template_available?(FastestMCP.Context.t(), String.t()) :: boolean()
+  def resource_template_available?(
+        %{server: %{resource_templates: templates}} = context,
+        uri_template
+      ) do
+    Enum.any?(templates, fn template ->
+      template.uri_template == uri_template and visible?(template) and granted?(template, context)
+    end)
+  end
+
   defp granted?(component, context) do
     key = grant_key(component)
 

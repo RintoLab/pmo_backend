@@ -8,6 +8,13 @@
 
 属性与标签读写均返回入库小写值。删除旧发布项 `tool:label-create`、`tool:label-cleanup`，历史凭据不改写、不映射、无需轮换即可继续使用其余有效 grant。按需在设置中分别显式授予 `tool:property-list`、`tool:property-write`。仅目录写不含目录读或任何绑定权；`tool:label-list` 与四类资源八个绑定授权互相独立。盘点并核对死键时不要套用下文草稿本键迁移。不存在清理权限。
 
+## RINTO-19 · Case 目录升级（`r8.1 -> r8.2`）
+
+`mapping_version` 由 `r8.1` 升级为 `r8.2`，全目录共 **34 格 / 93 键**（新增 `case` 行 3 格共 18 键：`read` 6 / `write` 10 / `bind` 2；UI 显示 `read` / `write` / `bind_label`，无 `special` 格，**无任何 Case 删除工具或权限键**）。`resource_template:rinto://case/{id}` 发布名为 `Case`；`tool:case-unvoid` 独立列于 `write` 格内。存量 Token 零新增授权、不改写原数组、不随 `complete` 开启空 `case` 格。
+
+- **切换前停写窗口碰撞核验**：停管理写并排空、彻底下线并隔离待退出 `r8.1` 节点后，在主库只读核对是否存在存量凭据携带 18 个 Case 键（仅查 `EXISTS` / `count(*)`，不输出整组 `capability_keys`）。首次升级 `matched_count` 必须为 0；回退后再升级时须对照 `mcp_grant_changes` 审计与审批名单，明确区分既往获批保留键与未知碰撞。
+- **同代切换与回退红线**：无论 `r8.1 -> r8.2` 升级还是 `r8.2 -> r8.1` 回退，均须彻底隔离并下线退出代次节点、使用**全新从未复用的 `RINTO_MCP_WRITE_GENERATION`**（避免旧浏览器快照重新有效）并保持 `RINTO_MCP_WRITE_MODE=isolated`；逐节点核验一致的 `catalog_version`、`mapping_version`、旧无条件 `PATCH` 返 `409 grant_blocked` 与独立撤销可用后再开放管理写。`unknown_key` 仅阻管理写，不可替代退出节点下线隔离。向已有消费方补授 `tool:case-context` 前须核实其解码器兼容 `fact-show`/`habit-show` 顶层新增 `case_context` 字段。严禁删表回滚 Case 数据、回放原数组、降级放开无条件 `PATCH` 或尝试还原已永久删除记录。
+
 ## RINTO-297 · 逐枚条件管理
 
 沿用网页人类认证，MCP Bearer（包括本人）不可管理。先取得同一 catalog_version 的 GET /catalog 与 GET 根清单（complete=true，含撤销记录），按公开 id 定位、actor.id 对照可用目录；不按姓名归并。协议细节见 openapi.yaml。cells 是 r8.1 的界面映射，不是鉴权单元。新增或移动业务含义须升级 mapping_version、界面说明、黄金用例并按下述步骤换代；合法未分格键只读保留。

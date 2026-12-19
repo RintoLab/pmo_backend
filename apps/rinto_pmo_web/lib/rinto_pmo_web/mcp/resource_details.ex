@@ -3,11 +3,12 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   import Ecto.Query
 
   alias RintoPMO.Annotations.Annotation
-  alias RintoPMO.{Documents, Repo, Requirements, Reviews}
+  alias RintoPMO.{Cases, Documents, Repo, Requirements, Reviews}
   alias RintoPMO.Documents.{Document, DocumentBlock, Revisions, WorkingCopies}
   alias RintoPMO.Knowledge.{Facts, Habits, Labels, SkillRevisions}
   alias RintoPMO.Requirements.{Requirement, Tracking}
   alias RintoPMOWeb.KnowledgeAPI
+  alias RintoPMOWeb.MCP.{CaseContextBudget, ResourceAddress}
   alias RintoPMOWeb.V1.{AnnotationJSON, RequirementJSON}
 
   @knowledge %{"fact" => Facts, "habit" => Habits}
@@ -97,11 +98,34 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     SkillRevisions.show(Map.put(selectors, :id, id))
   end
 
-  def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do
-    Map.fetch!(@knowledge, type).mcp_show(Map.put(selectors, :id, id))
-    |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
-      protocol_version: context.negotiated_protocol_version
+  def read("case", id, _parent, _selectors, context) do
+    canonical_uri = ResourceAddress.uri("case", id)
+
+    serializer_opts = [
+      protocol_version: context.negotiated_protocol_version,
+      server: context.server
+    ]
+
+    Cases.show(id)
+    |> KnowledgeAPI.within_resource_budget(
+      :case_result_too_large,
+      canonical_uri,
+      serializer_opts
     )
+  end
+
+  def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do
+    serializer_opts = [
+      protocol_version: context.negotiated_protocol_version,
+      server: context.server
+    ]
+
+    with {:ok, detail} <-
+           Map.fetch!(@knowledge, type).mcp_show(Map.put(selectors, :id, id))
+           |> KnowledgeAPI.within_budget(:knowledge_result_too_large, serializer_opts) do
+      kind = if type == "fact", do: :fact, else: :habit
+      {:ok, CaseContextBudget.attach_to_resource(kind, id, selectors, detail, context)}
+    end
   end
 
   # Both callers hold the document row lock; do not query stale bindings for

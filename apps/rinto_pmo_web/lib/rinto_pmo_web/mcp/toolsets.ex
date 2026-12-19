@@ -27,6 +27,10 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     fact-confirm fact-reject fact-bind_label fact-unbind_label
     habit-list habit-show habit-list_candidates habit-register habit-propose_correction
     habit-confirm habit-reject habit-bind_label habit-unbind_label
+    case-list case-search case-show case-context case-links
+    case-register case-update case-void case-unvoid
+    case-link_fact case-unlink_fact case-link_habit case-unlink_habit
+    case-link_case case-unlink_case case-bind_label case-unbind_label
   )
 
   @architect @common ++
