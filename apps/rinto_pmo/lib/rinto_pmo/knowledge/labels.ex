@@ -2,6 +2,7 @@ defmodule RintoPMO.Knowledge.Labels do
   @moduledoc "Read-only label catalogue and direct resource bindings."
   use RintoPMO, :context
 
+  alias RintoPMO.Cases.{Case, CaseLabel}
   alias RintoPMO.Documents.{Document, DocumentLabel}
 
   alias RintoPMO.Knowledge.{
@@ -18,7 +19,7 @@ defmodule RintoPMO.Knowledge.Labels do
   alias RintoPMO.Properties.Property
   alias RintoPMO.Requirements.{Lifecycle, Requirement, RequirementLabel, Tree}
 
-  @type target :: :fact | :habit | :skill | :requirement | :document
+  @type target :: :fact | :habit | :skill | :requirement | :document | :case
 
   @type label :: %{
           id: String.t(),
@@ -102,7 +103,10 @@ defmodule RintoPMO.Knowledge.Labels do
 
   def bind(target, id, {:id, _} = selector, audit), do: bind_once(target, id, selector, audit)
 
-  defp bind_once(target, id, selector, audit) do
+  @doc "Binds an existing label and reports whether a new binding was inserted."
+  @spec bind_with_status(target(), String.t(), selector(), map() | nil) ::
+          {:ok, %{label: label(), bound: boolean()}} | {:error, term()}
+  def bind_with_status(target, id, {:id, _} = selector, audit \\ nil) do
     {binding, key} = binding_schema(target)
 
     Repo.transact(fn ->
@@ -110,9 +114,15 @@ defmodule RintoPMO.Knowledge.Labels do
            {:ok, label} <- resolve_label(selector),
            {count, _} <- insert_binding(binding, key, id, label.id),
            :ok <- record(count, target, row, "label_bound", label.id, audit) do
-        {:ok, Label.view(label)}
+        {:ok, %{label: Label.view(label), bound: count == 1}}
       end
     end)
+  end
+
+  defp bind_once(target, id, selector, audit) do
+    with {:ok, %{label: label}} <- bind_with_status(target, id, selector, audit) do
+      {:ok, label}
+    end
   end
 
   defp insert_binding(binding, key, id, label_id) do
@@ -163,6 +173,7 @@ defmodule RintoPMO.Knowledge.Labels do
   def binding_schema(:skill), do: {SkillLabel, :skill_id}
   def binding_schema(:requirement), do: {RequirementLabel, :requirement_id}
   def binding_schema(:document), do: {DocumentLabel, :document_id}
+  def binding_schema(:case), do: {CaseLabel, :case_id}
 
   defp resource_query(:document, id) do
     from d in Document,
@@ -171,6 +182,7 @@ defmodule RintoPMO.Knowledge.Labels do
 
   defp resource_query(:requirement, id), do: from(r in Requirement, where: r.id == ^id)
   defp resource_query(:skill, id), do: from(s in Skill, where: s.id == ^id)
+  defp resource_query(:case, id), do: from(c in Case, where: c.id == ^id)
   defp resource_query(type, id), do: from(r in Fact.of_type(type), where: r.id == ^id)
 
   defp lock_resource(:requirement, id) do
@@ -200,6 +212,14 @@ defmodule RintoPMO.Knowledge.Labels do
   end
 
   defp record(0, _target, _row, _action, _label, _audit), do: :ok
+
+  # Case label mutations must bump cases.seq in the same transaction even when
+  # audit is nil (e.g. REST label controller). Must precede the audit=nil clause.
+  defp record(1, :case, %Case{id: id}, _action, _label_id, _audit) do
+    {1, _} = Repo.update_all(from(c in Case, where: c.id == ^id), inc: [seq: 1])
+    :ok
+  end
+
   defp record(_count, _target, _row, _action, _label, nil), do: :ok
 
   defp record(1, target, row, action, label_id, audit) do
