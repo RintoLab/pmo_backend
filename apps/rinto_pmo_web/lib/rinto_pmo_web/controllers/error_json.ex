@@ -27,6 +27,16 @@ defmodule RintoPMOWeb.ErrorJSON do
     chat_image_binding_unavailable: {503, "The chat images could not be bound."},
     chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
+    forbidden: {403, "This operation is not permitted."},
+    case_seq_conflict: {409, "The case has changed. Read the current sequence before retrying."},
+    case_delete_contended:
+      {409, "Concurrent relation changes prevented deletion. Reload impact and retry."},
+    case_link_conflict: {409, "A conflicting relation already exists between these cases."},
+    case_payload_too_large:
+      {422, "Editable case content exceeds the 12,288-byte UTF-8 JSON limit."},
+    case_self_link: {422, "A case cannot link to itself."},
+    knowledge_archived_read_only: {422, "Archived facts and habits cannot be newly linked."},
+    case_result_too_large: {422, "The case result exceeds the single-response size budget."},
     invalid_mcp_token_request: {422, "Send a valid MCP credential issue request as JSON."},
     invalid_mcp_token_update_request:
       {422, "Send a valid MCP credential replacement request as JSON."},

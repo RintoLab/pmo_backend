@@ -2272,7 +2272,7 @@ paths:
                 required: [actors, tools, prompts, resources, resource_templates, catalog_version, mapping_version, cells, completion_enabled]
                 properties:
                   catalog_version: {type: string, minLength: 1}
-                  mapping_version: {type: string, example: r8.1}
+                  mapping_version: {type: string, example: r8.2}
                   completion_enabled: {type: boolean}
                   cells:
                     type: array
@@ -2280,7 +2280,7 @@ paths:
                       type: object
                       required: [resource, operation, capability_keys]
                       properties:
-                        resource: {type: string, enum: [document, annotation, requirement, draft_book, fact, habit, skill, label, property, attachment, reference, planning]}
+                        resource: {type: string, enum: [document, annotation, requirement, draft_book, fact, habit, skill, case, label, property, attachment, reference, planning]}
                         operation: {type: string, enum: [read, write, bind, special]}
                         capability_keys: {type: array, uniqueItems: true, items: {type: string}}
                   actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
@@ -5832,6 +5832,496 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
+  /cases:
+    get:
+      tags: [Cases]
+      operationId: listCases
+      summary: List Case summaries ordered by creation time and ID descending
+      description: Does not accept q (use /cases/search). Responds with Cache-Control no-store.
+      parameters:
+        - name: pending_delete
+          in: query
+          schema: {type: boolean}
+        - name: label_ids
+          in: query
+          schema: {type: string, description: Comma-separated 1 to 50 label UUIDs}
+        - name: label_match
+          in: query
+          schema: {type: string, enum: [all, any]}
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        "200":
+          description: Case summary cursor page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaseSummaryPage"
+        "422": {$ref: "#/components/responses/ValidationError"}
+    post:
+      tags: [Cases]
+      operationId: registerCase
+      summary: Register a new Case record (idempotent per actor and request_id)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaseRegisterRequest"
+      responses:
+        "201":
+          description: Minimal idempotent registration receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaseSeqReceipt"
+        "409":
+          description: request_id_conflict
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  /cases/search:
+    get:
+      tags: [Cases]
+      operationId: searchCases
+      summary: Literal substring search across Case title, conditions, options, decision, and rationale
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - name: pending_delete
+          in: query
+          schema: {type: boolean}
+        - name: label_ids
+          in: query
+          schema: {type: string}
+        - name: label_match
+          in: query
+          schema: {type: string, enum: [all, any]}
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        "200":
+          description: Matching Case summary cursor page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaseSummaryPage"
+        "422": {$ref: "#/components/responses/ValidationError"}
+  /cases/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Cases]
+      operationId: getCase
+      summary: Read one Case detail with recent edit summary and up to 20 direct label IDs
+      responses:
+        "200":
+          description: Case detail
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseDetail"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    patch:
+      tags: [Cases]
+      operationId: updateCase
+      summary: Correct editable fields of a Case in place
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CaseUpdateRequest"}
+      responses:
+        "200":
+          description: Update receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseUpdateReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: case_seq_conflict
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+    delete:
+      tags: [Cases]
+      operationId: deleteCase
+      summary: Human Web only atomic permanent deletion of a Case
+      parameters:
+        - name: expected_seq
+          in: query
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "204": {description: Permanently deleted}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: case_seq_conflict or case_delete_contended
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  /cases/{id}/edits:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Cases]
+      operationId: listCaseEdits
+      summary: List Case correction history ordered by seq descending
+      parameters:
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        "200":
+          description: Correction history page
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseEditPage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /cases/{id}/pending-delete:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      tags: [Cases]
+      operationId: voidCase
+      summary: Mark a Case as pending delete (idempotent)
+      responses:
+        "200":
+          description: Mark receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseChangedReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [Cases]
+      operationId: unvoidCase
+      summary: Clear the pending-delete mark using expected_seq (returns 200 JSON)
+      parameters:
+        - name: expected_seq
+          in: query
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: Unmark receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseChangedReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: case_seq_conflict
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  /cases/{id}/links:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Cases]
+      operationId: listCaseLinks
+      summary: List structured Web peer links for one Case and one target_kind
+      parameters:
+        - name: target_kind
+          in: query
+          required: true
+          schema: {type: string, enum: [fact, habit, case]}
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        "200":
+          description: Web peer link page
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CasePeerPage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  /cases/{id}/links/fact/{target_id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: target_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      tags: [Cases]
+      operationId: linkCaseFact
+      summary: Link a Case to an unarchived Fact
+      responses:
+        "200":
+          description: Link receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseChangedReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+    delete:
+      tags: [Cases]
+      operationId: unlinkCaseFact
+      summary: Unlink a Case from a Fact
+      responses:
+        "200":
+          description: Unlink receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseUnlinkReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /cases/{id}/links/habit/{target_id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: target_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      tags: [Cases]
+      operationId: linkCaseHabit
+      summary: Link a Case to an unarchived Habit
+      responses:
+        "200":
+          description: Link receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseChangedReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+    delete:
+      tags: [Cases]
+      operationId: unlinkCaseHabit
+      summary: Unlink a Case from a Habit
+      responses:
+        "200":
+          description: Unlink receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseUnlinkReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /cases/{id}/links/case/{target_id}/{kind}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: target_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: kind
+        in: path
+        required: true
+        schema: {type: string, enum: [supplements, replaces]}
+    put:
+      tags: [Cases]
+      operationId: linkCaseRelation
+      summary: Create a directed Case-to-Case relation (supplements or replaces)
+      responses:
+        "200":
+          description: Link receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseChangedReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: case_link_conflict
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+    delete:
+      tags: [Cases]
+      operationId: unlinkCaseRelation
+      summary: Remove an exact directed Case-to-Case relation
+      responses:
+        "200":
+          description: Unlink receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseUnlinkReceipt"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: case_link_conflict
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+  /cases/{id}/labels:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Cases]
+      operationId: listCaseLabels
+      summary: List direct catalogue labels bound to a Case
+      responses:
+        "200":
+          description: Direct labels
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/Label"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /cases/{id}/labels/{label_id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: label_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      tags: [Cases]
+      operationId: bindCaseLabel
+      summary: Bind an existing catalogue label to a Case
+      responses:
+        "200":
+          description: Bound label
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/Label"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [Cases]
+      operationId: unbindCaseLabel
+      summary: Unbind a direct label from a Case
+      responses:
+        "204": {description: Unbound}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /cases/{id}/deletion-impact:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Cases]
+      operationId: getCaseDeletionImpact
+      summary: Human Web read-only deletion impact summary or pinned-seq peer group page
+      parameters:
+        - name: group
+          in: query
+          schema: {type: string, enum: [facts, habits, outbound_cases, inbound_cases]}
+        - name: expected_seq
+          in: query
+          schema: {type: integer, minimum: 1}
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        "200":
+          description: Deletion impact summary or pinned-seq peer page
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/CaseDeletionImpact"
+                  - $ref: "#/components/schemas/CaseDeletionImpactPage"
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: case_seq_conflict
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/APIError"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  /facts/{id}/cases:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Cases]
+      operationId: listFactCases
+      summary: List Case summaries linked to a Fact (default limit 5)
+      parameters:
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 5}
+      responses:
+        "200":
+          description: Case summary cursor page
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseSummaryPage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /habits/{id}/cases:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Cases]
+      operationId: listHabitCases
+      summary: List Case summaries linked to a Habit (default limit 5)
+      parameters:
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 5}
+      responses:
+        "200":
+          description: Case summary cursor page
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CaseSummaryPage"}
+        "404": {$ref: "#/components/responses/NotFound"}
 components:
   securitySchemes:
     ActorToken:
@@ -10753,6 +11243,14 @@ components:
       - completion_disabled
       - invalid_completion
       - mcp_token_store_unavailable
+      - forbidden
+      - case_seq_conflict
+      - case_delete_contended
+      - case_link_conflict
+      - case_payload_too_large
+      - case_self_link
+      - knowledge_archived_read_only
+      - case_result_too_large
     APIError:
       type: object
       required: [error, message, details]
@@ -10798,4 +11296,259 @@ components:
         details:
           type: object
           additionalProperties: false
+      additionalProperties: false
+    CaseDecidedByPerson:
+      type: object
+      required: [kind, label, actor_id]
+      properties:
+        kind: {type: string, enum: [human, agent]}
+        label: {type: string}
+        actor_id: {type: [string, "null"], format: uuid}
+      additionalProperties: false
+    CaseDecidedBy:
+      type: object
+      required: [mode, people, basis]
+      properties:
+        mode: {type: string, enum: [human, agent, joint]}
+        people:
+          type: array
+          minItems: 1
+          items: {$ref: "#/components/schemas/CaseDecidedByPerson"}
+        basis:
+          type: object
+          required: [source_index, note]
+          properties:
+            source_index: {type: integer, minimum: 1}
+            note: {type: string}
+          additionalProperties: false
+      additionalProperties: false
+    CaseSource:
+      type: object
+      required: [kind, locator, version]
+      properties:
+        kind: {type: string, enum: [document, fact, habit, draft, issue, comment, code, chat, external]}
+        locator: {type: string}
+        version: {type: string}
+      additionalProperties: false
+    CasePendingDelete:
+      type: object
+      required: [actor_id, channel, at]
+      properties:
+        actor_id: {type: string, format: uuid}
+        channel: {type: string, enum: [web, mcp]}
+        at: {type: string, format: date-time}
+      additionalProperties: false
+    CaseEdit:
+      type: object
+      required: [seq, actor_id, channel, at, changed_fields, note]
+      properties:
+        seq: {type: integer, minimum: 2}
+        actor_id: {type: string, format: uuid}
+        channel: {type: string, enum: [web, mcp]}
+        at: {type: string, format: date-time}
+        changed_fields:
+          type: array
+          minItems: 1
+          items: {type: string}
+        note: {type: string}
+      additionalProperties: false
+    CaseSummary:
+      type: object
+      required: [id, title, pending_delete, conditions, decision, rationale, truncated_fields]
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string}
+        pending_delete: {type: boolean}
+        conditions: {type: string}
+        decision: {type: string}
+        rationale: {type: string}
+        truncated_fields:
+          type: array
+          items: {type: string, enum: [conditions, decision, rationale]}
+      additionalProperties: false
+    CaseSummaryPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/CaseSummary"}
+        next_cursor: {type: [string, "null"]}
+      additionalProperties: false
+    CaseDetail:
+      type: object
+      required: [id, title, conditions, options, decision, rationale, decided_by, sources, seq, created_at, created_by, channel, pending_delete, last_edit, label_ids, has_more_labels]
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string}
+        conditions: {type: string}
+        options:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items: {type: string}
+        decision: {type: string}
+        rationale: {type: string}
+        decided_by: {$ref: "#/components/schemas/CaseDecidedBy"}
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items: {$ref: "#/components/schemas/CaseSource"}
+        seq: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        created_by: {type: string, format: uuid}
+        channel: {type: string, enum: [web, mcp]}
+        pending_delete:
+          oneOf:
+            - $ref: "#/components/schemas/CasePendingDelete"
+            - {type: "null"}
+        last_edit:
+          oneOf:
+            - $ref: "#/components/schemas/CaseEdit"
+            - {type: "null"}
+        label_ids:
+          type: array
+          maxItems: 20
+          items: {type: string, format: uuid}
+        has_more_labels: {type: boolean}
+      additionalProperties: false
+    CaseEditPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/CaseEdit"}
+        next_cursor: {type: [string, "null"]}
+      additionalProperties: false
+    CaseRegisterRequest:
+      type: object
+      required: [title, conditions, options, decision, rationale, decided_by, sources, request_id]
+      properties:
+        title: {type: string}
+        conditions: {type: string}
+        options: {type: array, minItems: 1, maxItems: 12, items: {type: string}}
+        decision: {type: string}
+        rationale: {type: string}
+        decided_by: {$ref: "#/components/schemas/CaseDecidedBy"}
+        sources: {type: array, minItems: 1, maxItems: 12, items: {$ref: "#/components/schemas/CaseSource"}}
+        request_id: {type: string, format: uuid}
+      additionalProperties: false
+    CaseUpdateRequest:
+      type: object
+      required: [expected_seq, patch, correction_note]
+      properties:
+        expected_seq: {type: integer, minimum: 1}
+        patch:
+          type: object
+          properties:
+            title: {type: string}
+            conditions: {type: string}
+            options: {type: array, minItems: 1, maxItems: 12, items: {type: string}}
+            decision: {type: string}
+            rationale: {type: string}
+            decided_by: {$ref: "#/components/schemas/CaseDecidedBy"}
+            sources: {type: array, minItems: 1, maxItems: 12, items: {$ref: "#/components/schemas/CaseSource"}}
+          additionalProperties: false
+        correction_note: {type: string}
+      additionalProperties: false
+    CaseSeqReceipt:
+      type: object
+      required: [id, seq]
+      properties:
+        id: {type: string, format: uuid}
+        seq: {type: integer, minimum: 1}
+      additionalProperties: false
+    CaseUpdateReceipt:
+      type: object
+      required: [id, seq, changed]
+      properties:
+        id: {type: string, format: uuid}
+        seq: {type: integer, minimum: 1}
+        changed: {type: boolean}
+      additionalProperties: false
+    CaseChangedReceipt:
+      type: object
+      required: [id, changed]
+      properties:
+        id: {type: string, format: uuid}
+        changed: {type: boolean}
+      additionalProperties: false
+    CaseUnlinkReceipt:
+      type: object
+      required: [changed]
+      properties:
+        changed: {type: boolean}
+      additionalProperties: false
+    CasePeerItem:
+      type: object
+      required: [edge_id, target_id, target_kind, created_at]
+      properties:
+        edge_id: {type: string, format: uuid}
+        target_id: {type: string, format: uuid}
+        target_kind: {type: string, enum: [fact, habit, case]}
+        display_title: {type: [string, "null"]}
+        excerpt: {type: [string, "null"]}
+        archived: {type: boolean}
+        direction: {type: string, enum: [outbound, inbound]}
+        kind: {type: string, enum: [supplements, replaces]}
+        pending_delete: {type: boolean}
+        created_at: {type: string, format: date-time}
+    CasePeerPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/CasePeerItem"}
+        next_cursor: {type: [string, "null"]}
+      additionalProperties: false
+    CaseDeletionImpact:
+      type: object
+      required: [case, counts, peers]
+      properties:
+        case:
+          type: object
+          required: [id, title, decision, pending_delete, seq]
+          properties:
+            id: {type: string, format: uuid}
+            title: {type: string}
+            decision: {type: string}
+            pending_delete:
+              oneOf:
+                - $ref: "#/components/schemas/CasePendingDelete"
+                - {type: "null"}
+            seq: {type: integer, minimum: 1}
+          additionalProperties: false
+        counts:
+          type: object
+          required: [facts, habits, outbound_cases, inbound_cases, labels]
+          properties:
+            facts: {type: integer, minimum: 0}
+            habits: {type: integer, minimum: 0}
+            outbound_cases: {type: integer, minimum: 0}
+            inbound_cases: {type: integer, minimum: 0}
+            labels: {type: integer, minimum: 0}
+          additionalProperties: false
+        peers:
+          type: object
+          required: [facts, habits, outbound_cases, inbound_cases]
+          properties:
+            facts: {$ref: "#/components/schemas/CasePeerPage"}
+            habits: {$ref: "#/components/schemas/CasePeerPage"}
+            outbound_cases: {$ref: "#/components/schemas/CasePeerPage"}
+            inbound_cases: {$ref: "#/components/schemas/CasePeerPage"}
+          additionalProperties: false
+      additionalProperties: false
+    CaseDeletionImpactPage:
+      type: object
+      required: [seq, group, items, next_cursor]
+      properties:
+        seq: {type: integer, minimum: 1}
+        group: {type: string, enum: [facts, habits, outbound_cases, inbound_cases]}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/CasePeerItem"}
+        next_cursor: {type: [string, "null"]}
       additionalProperties: false

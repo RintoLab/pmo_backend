@@ -30,6 +30,33 @@ defmodule RintoPMOWeb.Router do
     get "/receipts/:id", NotificationController, :receipt
   end
 
+  scope "/api/v1", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+
+    get "/cases", CaseController, :index
+    get "/cases/search", CaseController, :search
+    post "/cases", CaseController, :create, log: false
+    get "/cases/:id", CaseController, :show
+    patch "/cases/:id", CaseController, :update, log: false
+    get "/cases/:id/edits", CaseController, :edits
+    put "/cases/:id/pending-delete", CaseController, :void
+    delete "/cases/:id/pending-delete", CaseController, :unvoid
+    get "/cases/:id/links", CaseController, :links
+    put "/cases/:id/links/fact/:target_id", CaseController, :link_fact
+    delete "/cases/:id/links/fact/:target_id", CaseController, :unlink_fact
+    put "/cases/:id/links/habit/:target_id", CaseController, :link_habit
+    delete "/cases/:id/links/habit/:target_id", CaseController, :unlink_habit
+    put "/cases/:id/links/case/:target_id/:kind", CaseController, :link_case
+    delete "/cases/:id/links/case/:target_id/:kind", CaseController, :unlink_case
+    get "/cases/:id/labels", CaseLabelController, :index
+    put "/cases/:id/labels/:label_id", CaseLabelController, :bind
+    delete "/cases/:id/labels/:label_id", CaseLabelController, :unbind
+    get "/cases/:id/deletion-impact", CaseController, :deletion_impact
+    delete "/cases/:id", CaseController, :delete
+    get "/facts/:id/cases", CaseController, :fact_cases
+    get "/habits/:id/cases", CaseController, :habit_cases
+  end
+
   defp put_cache_control(conn, _opts),
     do: Plug.Conn.put_resp_header(conn, "cache-control", "no-store")
 
