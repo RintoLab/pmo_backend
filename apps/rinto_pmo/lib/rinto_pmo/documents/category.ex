@@ -5,6 +5,7 @@ defmodule RintoPMO.Documents.Category do
   schema "document_categories" do
     field :name, :string
     field :position, :integer, default: 0
+    has_many :documents, RintoPMO.Documents.Document
     timestamps()
   end
 

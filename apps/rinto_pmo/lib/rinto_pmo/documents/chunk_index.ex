@@ -2,7 +2,16 @@ defmodule RintoPMO.Documents.ChunkIndex do
   @moduledoc false
   import Ecto.Query
 
-  alias RintoPMO.Documents.{Chunk, ChunkIndexState, ChunkIndexWorker, ChunkWindows, DocumentBlock}
+  alias RintoPMO.Documents.{
+    Chunk,
+    ChunkIndexState,
+    ChunkIndexWorker,
+    ChunkWindows,
+    Document,
+    DocumentBlock,
+    DocumentRevision
+  }
+
   alias RintoPMO.Repo
 
   @profile "source-windows-v1:"
@@ -30,6 +39,63 @@ defmodule RintoPMO.Documents.ChunkIndex do
          {_count, nil} <- repo.insert_all(Chunk, chunks) do
       enqueue(revision.id, profile, state)
     end
+  end
+
+  @doc "Stage the current index profile in bounded batches without rewriting published content."
+  def rebuild_batch(limit \\ 20, after_id \\ nil) when limit in 1..100 do
+    query =
+      from r in DocumentRevision,
+        join: d in Document,
+        on: d.id == r.document_id,
+        where: d.is_native and d.content_format == :blocks_v2,
+        order_by: r.id,
+        limit: ^limit,
+        select: r.id
+
+    query = if after_id, do: where(query, [r], r.id > ^after_id), else: query
+    ids = Repo.all(query)
+
+    case rebuild_each(ids) do
+      :ok ->
+        {:ok,
+         %{count: length(ids), next: if(length(ids) == limit, do: List.last(ids), else: nil)}}
+
+      error ->
+        error
+    end
+  end
+
+  defp rebuild_each(ids) do
+    Enum.reduce_while(ids, :ok, fn id, :ok ->
+      case Repo.transact(&rebuild_revision(&1, id)) do
+        {:ok, :ok} -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp rebuild_revision(repo, id) do
+    revision =
+      repo.one(
+        from r in DocumentRevision, where: r.id == ^id, lock: "FOR UPDATE", preload: [:blocks]
+      )
+
+    result =
+      case {revision, repo.one(state(id, profile()))} do
+        {nil, _} ->
+          :ok
+
+        {revision, nil} ->
+          stage(repo, revision)
+
+        {_revision, %ChunkIndexState{state: :ready}} ->
+          :ok
+
+        {_revision, %ChunkIndexState{state: pending}} when pending in [:building, :failed] ->
+          enqueue(id, profile(), :building)
+      end
+
+    if result == :ok, do: {:ok, :ok}, else: result
   end
 
   defp chunks(block, revision, profile) do

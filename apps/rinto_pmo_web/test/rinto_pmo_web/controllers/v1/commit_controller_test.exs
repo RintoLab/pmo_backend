@@ -16,7 +16,7 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
     [first_revision, second_revision] = Enum.map(revisions, & &1.id)
     expect_documents([first, second])
 
-    expect(DocumentsMock, :commit_many, fn entries ->
+    expect(DocumentsMock, :commit_scoped_legacy_many, fn entries ->
       assert Enum.map(entries, fn {document, _attrs} -> document.id end) == [first.id, second.id]
 
       # `document_id` named the entry; it does not travel on into the attrs,
@@ -65,7 +65,7 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
 
     expect_documents([document])
 
-    expect(DocumentsMock, :commit_many, fn entries ->
+    expect(DocumentsMock, :commit_scoped_legacy_many, fn entries ->
       assert Enum.all?(entries, fn {_document, attrs} -> attrs["actor_id"] == actor_id end)
       {:ok, [published(revision)]}
     end)
@@ -83,7 +83,7 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
     document = insert(:document)
     expect_documents([document])
 
-    expect(DocumentsMock, :commit_many, fn _entries ->
+    expect(DocumentsMock, :commit_scoped_legacy_many, fn _entries ->
       {:error, :proposal_expired, %{document_id: document.id}}
     end)
 
@@ -101,7 +101,7 @@ defmodule RintoPMOWeb.V1.CommitControllerTest do
     document = insert(:document)
     expect(DocumentsMock, :get_document!, 2, fn _id -> document end)
 
-    expect(DocumentsMock, :commit_many, fn _entries ->
+    expect(DocumentsMock, :commit_scoped_legacy_many, fn _entries ->
       {:error, :duplicate_document, %{document_id: document.id}}
     end)
 

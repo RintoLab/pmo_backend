@@ -3,12 +3,12 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   import Ecto.Query
 
   alias RintoPMO.Annotations.Annotation
-  alias RintoPMO.{Documents, Repo, Requirements, Reviews}
-  alias RintoPMO.Documents.{Document, DocumentBlock, Revisions, WorkingCopies}
+  alias RintoPMO.Documents.{Document, DocumentBlock, Revisions, Scope, WorkingCopies}
   alias RintoPMO.Knowledge.{Facts, Habits, Labels, SkillRevisions}
+  alias RintoPMO.{Repo, Requirements, Reviews}
   alias RintoPMO.Requirements.{Requirement, Tracking}
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.V1.{AnnotationJSON, RequirementJSON}
+  alias RintoPMOWeb.V1.{AnnotationJSON, DocumentContentJSON, RequirementJSON}
 
   @knowledge %{"fact" => Facts, "habit" => Habits}
 
@@ -46,21 +46,20 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
 
   def read("document", id, _parent, _selectors, _context) do
     Repo.transact(fn repo ->
-      {document, revision} = Documents.locked_head(repo, %Document{id: id}, "FOR SHARE")
+      case Scope.locked_head(repo, id, :read) do
+        {:ok, document, revision} ->
+          with_document_labels(document, document_body(document, revision))
 
-      with_document_labels(document, %{
-        id: id,
-        title: revision.title,
-        revision_id: revision.id,
-        markdown: Enum.map_join(revision.blocks, "\n\n", & &1.content)
-      })
+        {:error, {:not_found, %{}}} ->
+          {:error, :not_found}
+      end
     end)
   end
 
   def read("block", id, parent, _selectors, _context) do
     query =
       from(b in DocumentBlock,
-        join: r in subquery(Revisions.latest()),
+        join: r in subquery(Revisions.ordinary_latest()),
         on: r.id == b.revision_id,
         where: b.block_id == ^id,
         select: %{
@@ -75,17 +74,27 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   def read("annotation", id, parent, _selectors, _context) do
-    with {:ok, annotation} <- check_owner(Repo.get(Annotation, id), parent) do
+    annotation =
+      Repo.one(
+        from(a in Annotation,
+          join: d in Document,
+          on: d.id == a.document_id and d.is_native,
+          where: a.id == ^id
+        )
+      )
+
+    with {:ok, annotation} <- check_owner(annotation, parent) do
       annotation = Repo.preload(annotation, :replies)
       {:ok, AnnotationJSON.show(%{annotation: annotation}).data}
     end
   end
 
   def read("proposal", id, parent, _selectors, _context) do
-    document = if parent, do: Repo.get!(Document, parent)
+    documents = from(d in Document, where: d.is_native)
+    document = if parent, do: Repo.get!(documents, parent)
 
     with {:ok, %{"document_id" => owner} = detail} <- WorkingCopies.show(document, id),
-         true <- not is_nil(document) or Repo.exists?(from(d in Document, where: d.id == ^owner)) do
+         true <- not is_nil(document) or Repo.exists?(where(documents, [d], d.id == ^owner)) do
       {:ok, detail}
     else
       false -> {:error, :not_found}
@@ -102,6 +111,21 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
       protocol_version: context.negotiated_protocol_version
     )
+  end
+
+  defp document_body(%{content_format: :legacy} = document, revision) do
+    %{
+      id: document.id,
+      title: revision.title,
+      revision_id: revision.id,
+      markdown: Enum.map_join(revision.blocks, "\n\n", & &1.content)
+    }
+  end
+
+  defp document_body(document, revision) do
+    %{document: document, revision: revision, current_revision_id: revision.id}
+    |> DocumentContentJSON.content(false)
+    |> Map.put(:id, document.id)
   end
 
   # Both callers hold the document row lock; do not query stale bindings for

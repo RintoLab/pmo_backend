@@ -43,7 +43,7 @@ defmodule RintoPMO.Documents.NativeDocuments do
 
     with {:ok, document} <- insert_document(repo, attrs),
          {:ok, head} <- ContentRevision.append(repo, actor, {document, nil}, blocks, :create) do
-      {:ok, %{document | latest_revision: head}}
+      {:ok, %{document | latest_revision: head, creator_id: actor.id}}
     end
   end
 

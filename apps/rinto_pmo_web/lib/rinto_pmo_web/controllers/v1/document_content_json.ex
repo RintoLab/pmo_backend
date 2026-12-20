@@ -64,7 +64,11 @@ defmodule RintoPMOWeb.V1.DocumentContentJSON do
 
     case Scope.ownership(document) do
       :native ->
-        Map.merge(common, %{scope: :native, locked: document.locked})
+        Map.merge(common, %{
+          scope: :native,
+          locked: document.locked,
+          category_id: document.category_id
+        })
 
       :requirement ->
         Map.merge(common, %{

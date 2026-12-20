@@ -1,0 +1,295 @@
+defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
+  use RintoPMOWeb.ConnCase, async: true
+
+  alias RintoPMO.Documents
+  alias RintoPMO.Documents.{ChunkIndex, NativeDocuments}
+
+  setup do
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    :ok
+  end
+
+  test "native preview, detail, lock and category slot use explicit D2 projections", c do
+    assert %{"data" => %{"id" => cat}} =
+             post_json("/document-categories", %{"name" => "Operational"}, 201)
+
+    args = %{
+      "scope" => "native",
+      "title" => "Retention",
+      "markdown" => "# Retention\r\n\r\nKeep 7 days.  \r\n"
+    }
+
+    assert %{
+             "data" => %{
+               "blocks" => [
+                 %{"role" => "title", "content" => "Retention"},
+                 %{"role" => "body", "content" => source}
+               ]
+             }
+           } =
+             post_json("/documents/preview_blocks", args, 200)
+
+    assert source == args["markdown"]
+
+    assert %{
+             "data" =>
+               %{
+                 "id" => id,
+                 "scope" => "native",
+                 "scope_binding_id" => binding,
+                 "locked" => false,
+                 "category_id" => nil,
+                 "content_format" => "blocks_v2",
+                 "creator_id" => owner,
+                 "last_updated_by_id" => owner,
+                 "latest_revision" => %{"id" => revision}
+               } = initial
+           } =
+             post_json("/documents", args, 201)
+
+    assert owner == c.current_actor.id
+    assert is_binary(binding)
+    refute Map.has_key?(initial, "status")
+    refute Map.has_key?(initial, "kind")
+
+    path = "/documents/#{id}"
+
+    assert %{
+             "data" => %{
+               "scope" => "native",
+               "publish_mode" => "direct",
+               "latest_revision" => %{"id" => ^revision}
+             }
+           } = get_json(path)
+
+    assert %{
+             "data" => %{
+               "locked" => true,
+               "publish_mode" => "manual",
+               "scope_binding_id" => ^binding,
+               "latest_revision" => %{"id" => ^revision}
+             }
+           } =
+             put_json(
+               path <> "/publish-lock",
+               Map.merge(head(initial), %{"expected_locked" => false, "locked" => true}),
+               200
+             )
+
+    query = "/documents/library?scope=native&category_id=none"
+
+    assert %{
+             "data" => [%{"id" => ^id, "latest_revision" => %{"title" => "Retention"}}],
+             "total" => 1
+           } = get_json(query)
+
+    assert %{"data" => %{"category_id" => ^cat, "latest_revision" => %{"id" => ^revision}}} =
+             patch_json(path, Map.put(head(initial), "category_id", cat), 200)
+
+    assert %{"data" => [], "total" => 0} = get_json(query)
+
+    assert %{"data" => [%{"id" => ^id}], "total" => 1} =
+             get_json("/documents/library?scope=native&category_id=#{cat}")
+  end
+
+  test "legacy requirement metadata, own copy and modern preview/publish do not require guessing",
+       c do
+    req = insert(:requirement)
+
+    {:ok, doc} =
+      Documents.create_document(%{
+        actor_id: c.current_actor.id,
+        requirement_id: req.id,
+        title: "Retention",
+        markdown: "Keep 7 days."
+      })
+
+    path = "/documents/#{doc.id}"
+
+    assert %{
+             "data" =>
+               %{
+                 "scope" => "requirement",
+                 "scope_binding_id" => binding,
+                 "status" => "draft",
+                 "content_format" => "legacy",
+                 "requirement_id" => requirement
+               } = detail
+           } = get_json(path)
+
+    assert binding == doc.scope_binding_id and requirement == req.id
+    input = head(detail)
+    assert %{"data" => %{"status" => "formal"}} = post_json(path <> "/formalize", input, 200)
+
+    own = path <> "/content?working_copy=true&actor_id=me"
+
+    assert %{
+             "data" => %{
+               "scope" => "requirement",
+               "content_format" => "legacy",
+               "working_copies" => [
+                 %{"id" => nil, "version" => 0, "base_revision_id" => original}
+               ]
+             }
+           } = get_json(own)
+
+    body =
+      Map.merge(input, %{
+        "intent" => "proposal_only",
+        "expected_mode" => "manual",
+        "working_copy_version" => 0,
+        "title" => "New title"
+      })
+
+    assert %{
+             "data" => %{
+               "outcome" => "working_copy_saved",
+               "working_copy" => %{
+                 "id" => copy_id,
+                 "base_revision_id" => ^original,
+                 "version" => 1
+               }
+             }
+           } =
+             put_json(path <> "/content", body, 200)
+
+    continued = Map.merge(body, %{"working_copy_version" => 1, "title" => "Reviewed title"})
+
+    assert %{
+             "data" => %{
+               "working_copy" => %{
+                 "id" => ^copy_id,
+                 "base_revision_id" => ^original,
+                 "version" => 2
+               }
+             }
+           } =
+             put_json(path <> "/content", continued, 200)
+
+    assert %{"error" => "working_copy_conflict"} = put_json(path <> "/content", continued, 409)
+
+    assert %{
+             "data" => [%{"id" => change}],
+             "meta" => %{
+               "scope" => "requirement",
+               "scope_binding_id" => ^binding,
+               "requirement_id" => ^requirement,
+               "status" => "formal",
+               "proposal_count" => 1,
+               "pending_count" => 0
+             }
+           } =
+             get_json(path <> "/proposals?actor_id=#{c.current_actor.id}")
+
+    assert %{"data" => [], "meta" => %{"proposal_count" => 1}} =
+             get_json(path <> "/proposals?actor_id=#{UUIDv7.generate()}")
+
+    entry = Map.merge(input, %{"expected_mode" => "manual", "proposal_ids" => [change]})
+
+    assert %{
+             "preview_match" => match,
+             "previews" => [
+               %{
+                 "expected_selection" => selection,
+                 "after" => %{"title" => "Reviewed title", "markdown" => "Keep 7 days."}
+               }
+             ]
+           } = post_json(path <> "/commit", Map.put(entry, "action", "preview"), 200)
+
+    assert %{
+             "publications" => [
+               %{
+                 "scope" => "requirement",
+                 "status" => "formal",
+                 "previous_revision_id" => ^original,
+                 "accepted" => [^change],
+                 "current_revision_id" => published
+               }
+             ]
+           } =
+             post_json(
+               path <> "/commit",
+               Map.merge(entry, %{
+                 "action" => "publish",
+                 "preview_match" => match,
+                 "expected_selection" => selection
+               }),
+               201
+             )
+
+    assert published != original
+
+    assert %{
+             "data" => %{
+               "working_copies" => [
+                 %{"id" => nil, "version" => 0, "base_revision_id" => ^published}
+               ]
+             }
+           } = get_json(own)
+  end
+
+  test "native search returns verified logical block and byte offsets plus index completeness",
+       c do
+    {:ok, ready} =
+      NativeDocuments.create(c.current_actor, %{
+        "scope" => "native",
+        "title" => "",
+        "markdown" => "旧🙂history"
+      })
+
+    {:ok, _building} =
+      NativeDocuments.create(c.current_actor, %{
+        "scope" => "native",
+        "title" => "Pending",
+        "markdown" => "Not indexed"
+      })
+
+    vector = List.duplicate(0.2, 1024)
+    revision = ready.latest_revision
+
+    assert :ok =
+             ChunkIndex.fill(revision.id, ChunkIndex.profile(), fn ["旧🙂history"] ->
+               {:ok, [vector]}
+             end)
+
+    expect(RintoPMO.AIMock, :embed_query, fn "history" -> {:ok, vector} end)
+
+    expect(RintoPMO.AIMock, :rerank, fn "history", ["旧🙂history"] ->
+      {:ok, [%{index: 0, score: 0.9}]}
+    end)
+
+    assert %{"data" => [hit], "index_status" => "incomplete"} =
+             get_json("/search?q=history&type=block&scope=native")
+
+    assert hit["revision_id"] == revision.id and
+             hit["block_id"] == List.last(revision.blocks).block_id
+
+    assert hit["start_byte"] == 0 and hit["end_byte"] == byte_size("旧🙂history")
+    refute Map.has_key?(hit, "document_block_id")
+  end
+
+  defp head(d) do
+    base = %{
+      "scope" => d["scope"],
+      "scope_binding_id" => d["scope_binding_id"],
+      "base_revision_id" => d["latest_revision"]["id"]
+    }
+
+    if d["scope"] == "requirement",
+      do: Map.put(base, "expected_requirement_id", d["requirement_id"]),
+      else: base
+  end
+
+  defp get_json(path), do: api_conn() |> get("/api/v1" <> path) |> json_response(200)
+
+  defp post_json(path, body, status),
+    do: api_conn() |> post("/api/v1" <> path, body) |> json_response(status)
+
+  defp put_json(path, body, status),
+    do: api_conn() |> put("/api/v1" <> path, body) |> json_response(status)
+
+  defp patch_json(path, body, status),
+    do: api_conn() |> patch("/api/v1" <> path, body) |> json_response(status)
+
+  defp api_conn, do: authenticate(build_conn())
+end

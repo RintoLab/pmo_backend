@@ -3,7 +3,16 @@ defmodule RintoPMO.Documents.ScopeTransfer do
   import Ecto.Query
 
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Documents.{ContentBlocks, Document, DocumentLabel, NativeDrafts, Scope}
+
+  alias RintoPMO.Documents.{
+    ContentBlocks,
+    Document,
+    DocumentLabel,
+    NativeDrafts,
+    Scope,
+    WorkingCopy
+  }
+
   alias RintoPMO.References.Guard
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.Requirement
@@ -18,7 +27,8 @@ defmodule RintoPMO.Documents.ScopeTransfer do
            :ok <- check_preconditions(document, head, attrs),
            {:ok, target} <- target(repo, attrs),
            :ok <- safe_transition(repo, document, head, target),
-           {:ok, updated} <- change_scope(repo, document, target, attrs) do
+           {:ok, updated} <- change_scope(repo, document, target, attrs),
+           :ok <- retire_empty_copies(repo, document, updated, head) do
         {:ok, %{updated | latest_revision: head}}
       end
     end)
@@ -91,7 +101,7 @@ defmodule RintoPMO.Documents.ScopeTransfer do
 
   defp safe_transition(_repo, %{requirement_id: same}, _head, same), do: :ok
 
-  defp safe_transition(_repo, %{content_format: :legacy}, _head, _target),
+  defp safe_transition(_repo, %{content_format: :legacy}, _head, nil),
     do: invalid(:requirement_id, "cannot prove a lossless transfer of the legacy content chain")
 
   defp safe_transition(repo, %{requirement_id: nil, locked: false} = document, head, target)
@@ -169,5 +179,17 @@ defmodule RintoPMO.Documents.ScopeTransfer do
   end
 
   defp clear_independent_labels(result, _repo, _source), do: result
+
+  defp retire_empty_copies(_repo, %{requirement_id: id}, %{requirement_id: id}, _head), do: :ok
+
+  defp retire_empty_copies(repo, document, _updated, head) do
+    repo.delete_all(
+      from c in WorkingCopy,
+        where: c.document_id == ^document.id and c.base_revision_id == ^head.id
+    )
+
+    :ok
+  end
+
   defp invalid(field, reason), do: {:error, {:validation_error, %{field => [reason]}}}
 end

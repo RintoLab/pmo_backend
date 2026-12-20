@@ -243,6 +243,10 @@ defmodule RintoPMOWeb.Router do
     post "/documents/:id/tasks/sync", DocumentController, :sync_tasks
 
     patch "/documents/:id", DocumentController, :update
+    put "/documents/:id/publish-lock", DocumentController, :publish_lock
+
+    resources "/document-categories", DocumentCategoryController,
+      only: [:index, :create, :update, :delete]
 
     get "/documents/library", DocumentController, :library
     get "/documents/label-candidates", DocumentLabelController, :candidates

@@ -61,16 +61,19 @@ defmodule RintoPMO.Documents.NativeDrafts do
   end
 
   def live(repo, document, head) do
-    copies =
-      repo.all(from c in WorkingCopy, where: c.document_id == ^document.id, order_by: c.actor_id)
+    query = from c in WorkingCopy, where: c.document_id == ^document.id, order_by: c.actor_id
 
-    base = draft_body(head.blocks)
+    query =
+      if document.content_format == :legacy,
+        do: where(query, [c], c.base_revision_id == ^head.id),
+        else: query
+
+    copies = repo.all(query)
+    base = published_body(document, head)
 
     Enum.reduce_while(copies, {:ok, []}, fn copy, {:ok, acc} ->
       with true <- copy.base_revision_id == head.id,
-           {:ok, entries, pending} <- recover(copy, head) do
-        body = draft_body(entries)
-
+           {:ok, body, pending} <- recover_body(document, copy, head) do
         {:cont,
          {:ok,
           [
@@ -85,6 +88,28 @@ defmodule RintoPMO.Documents.NativeDrafts do
       {:ok, live} -> {:ok, Enum.reverse(live)}
       error -> error
     end
+  end
+
+  def published_body(%{content_format: :legacy}, head),
+    do: Map.put(WorkingDiff.body(head), "title_actor_id", head.creator_id)
+
+  def published_body(_document, head), do: draft_body(head.blocks)
+
+  defp recover_body(
+         %{content_format: :legacy},
+         %{body: %{"title" => title, "blocks" => blocks}, pending: pending} = copy,
+         _head
+       )
+       when is_binary(title) and is_list(blocks) and is_list(pending) do
+    if body_valid?(blocks, pending),
+      do: {:ok, Map.put_new(copy.body, "title_actor_id", copy.actor_id), pending},
+      else: conflict(copy)
+  end
+
+  defp recover_body(%{content_format: :legacy}, copy, _head), do: conflict(copy)
+
+  defp recover_body(_document, copy, head) do
+    with {:ok, entries, pending} <- recover(copy, head), do: {:ok, draft_body(entries), pending}
   end
 
   def blockers(repo, document, head) do
@@ -106,33 +131,42 @@ defmodule RintoPMO.Documents.NativeDrafts do
   end
 
   def replace_after_publication(repo, revision, drafts) do
-    Enum.reduce_while(drafts, :ok, fn draft, :ok ->
-      with {:ok, _} <- repo.delete(draft.copy),
-           :ok <- insert_successor(repo, revision, draft) do
-        {:cont, :ok}
-      else
-        error -> {:halt, error}
-      end
-    end)
+    Enum.reduce_while(drafts, {:ok, []}, &replace_draft(repo, revision, &1, &2))
+    |> case do
+      {:ok, saved} -> {:ok, Enum.reverse(saved)}
+      error -> error
+    end
+  end
+
+  defp replace_draft(repo, revision, draft, {:ok, saved}) do
+    with {:ok, _} <- repo.delete(draft.copy),
+         {:ok, copy} <- insert_successor(repo, revision, draft) do
+      receipt = if copy, do: [successor_receipt(copy, draft) | saved], else: saved
+      {:cont, {:ok, receipt}}
+    else
+      error -> {:halt, error}
+    end
+  end
+
+  defp successor_receipt(copy, draft) do
+    result = blocker(%{copy: copy, changes: draft.changes, pending: copy.pending})
+    Map.merge(result, %{base_revision_id: copy.base_revision_id, pending: copy.pending})
   end
 
   defp insert_successor(repo, revision, draft) do
     pending = draft.pending ++ Enum.map(draft.new_pending, &Map.put(&1, "id", UUIDv7.generate()))
 
     if draft.changes == [] and pending == [] do
-      :ok
+      {:ok, nil}
     else
-      case repo.insert(%WorkingCopy{
-             document_id: revision.document_id,
-             base_revision_id: revision.id,
-             actor_id: draft.copy.actor_id,
-             version: 1,
-             body: draft.body,
-             pending: pending
-           }) do
-        {:ok, _} -> :ok
-        error -> error
-      end
+      repo.insert(%WorkingCopy{
+        document_id: revision.document_id,
+        base_revision_id: revision.id,
+        actor_id: draft.copy.actor_id,
+        version: 1,
+        body: draft.body,
+        pending: pending
+      })
     end
   end
 
@@ -166,9 +200,7 @@ defmodule RintoPMO.Documents.NativeDrafts do
          %{blocks: [title_block | _]}
        )
        when is_binary(title) and is_list(blocks) and is_list(pending) do
-    if valid_id?(title_actor) and Enum.all?(blocks, &valid_block?/1) and
-         unique_ids?(blocks, "block_id") and
-         Enum.all?(pending, &valid_pending?/1) and unique_ids?(pending, "id") do
+    if valid_id?(title_actor) and body_valid?(blocks, pending) do
       title = %{
         role: :title,
         block_id: title_block.block_id,
@@ -183,6 +215,11 @@ defmodule RintoPMO.Documents.NativeDrafts do
   end
 
   defp recover(copy, _head), do: conflict(copy)
+
+  defp body_valid?(blocks, pending) do
+    Enum.all?(blocks, &valid_block?/1) and unique_ids?(blocks, "block_id") and
+      Enum.all?(pending, &valid_pending?/1) and unique_ids?(pending, "id")
+  end
 
   defp valid_block?(%{"block_id" => id, "actor_id" => actor, "content" => content}),
     do: valid_id?(id) and valid_id?(actor) and is_binary(content)

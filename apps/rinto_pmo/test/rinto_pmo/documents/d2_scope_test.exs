@@ -6,6 +6,7 @@ defmodule RintoPMO.Documents.D2ScopeTest do
   alias RintoPMO.Documents.{
     ContentBlocks,
     Document,
+    DocumentBlock,
     DocumentRevision,
     NativeDocuments,
     RevisionEvent,
@@ -14,6 +15,7 @@ defmodule RintoPMO.Documents.D2ScopeTest do
   }
 
   alias RintoPMO.EventBus.Receipt
+  alias RintoPMO.References.Resolver
 
   setup do
     %{actor: insert(:human_profile), requirement: insert(:requirement)}
@@ -186,9 +188,31 @@ defmodule RintoPMO.Documents.D2ScopeTest do
         kind: nil
       })
 
-    Repo.insert!(%DocumentRevision{document_id: hidden.id, creator_id: c.actor.id})
+    revision = Repo.insert!(%DocumentRevision{document_id: hidden.id, creator_id: c.actor.id})
+
+    block =
+      Repo.insert!(%DocumentBlock{
+        revision_id: revision.id,
+        role: :title,
+        position: 0,
+        block_id: UUIDv7.generate(),
+        actor_id: c.actor.id,
+        content: "Only through its owning domain"
+      })
+
     assert_raise Ecto.NoResultsError, fn -> Documents.get_document!(hidden.id) end
     assert {:error, :not_found, %{}} = Documents.update_scoped_content(hidden, c.actor, %{})
+
+    assert {:ok, [document, logical_block]} =
+             Resolver.resolve([
+               "rinto://document/#{hidden.id}",
+               "rinto://block/#{block.block_id}"
+             ])
+
+    for result <- [document, logical_block] do
+      assert result.state == :broken
+      assert is_nil(result.document_id) and is_nil(result.title) and is_nil(result.excerpt)
+    end
   end
 
   defp inputs(d) do

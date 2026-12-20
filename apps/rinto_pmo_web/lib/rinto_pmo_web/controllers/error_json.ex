@@ -27,6 +27,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     chat_image_binding_unavailable: {503, "The chat images could not be bound."},
     chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
+    forbidden: {403, "The caller is not allowed to perform this action."},
     invalid_mcp_token_request: {422, "Send a valid MCP credential issue request as JSON."},
     invalid_mcp_token_update_request:
       {422, "Send a valid MCP credential replacement request as JSON."},
@@ -105,6 +106,9 @@ defmodule RintoPMOWeb.ErrorJSON do
     publication_preview_changed:
       {409, "Review the current publication preview before confirming."},
     unpublished_changes: {409, "Unpublished work must be resolved before this action."},
+    duplicate_document_category: {409, "A document category with this name already exists."},
+    document_category_in_use: {409, "A document still uses this category."},
+    search_unavailable: {503, "Search inference is temporarily unavailable."},
     proposal_publication_requires_formal:
       {409, "Only formal documents have proposals to publish."},
     proposal_expired: {409, "This proposal has changed or expired. Refresh the review."},

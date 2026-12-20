@@ -32,6 +32,7 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
 
     assert {:ok, old} = review(c)
     old_id = proposal(old, c.al, first)["id"]
+    old_second_id = proposal(old, c.al, second)["id"]
 
     assert {:ok, newer} = save(c, c.al, 1, [rewrite(first, "30 days")])
     assert newer["id"] == copy["id"]
@@ -46,11 +47,17 @@ defmodule RintoPMO.Documents.WorkingCopiesTest do
     assert a["before"] == "七 days"
     assert a["after"] == "30 days"
     assert a["id"] != old_id
-    assert proposal(current, c.al, second)["id"] == proposal(old, c.al, second)["id"]
+    second_now = proposal(current, c.al, second)
+    assert second_now["id"] != old_second_id
+    assert second_now["after"] == proposal(old, c.al, second)["after"]
     assert a["conflicting_proposal_ids"] == [b["id"]]
     assert b3["conflicting_proposal_ids"] == []
     assert {:error, :human_publication_required, _} = publish(c, c.al, [a["id"]])
     assert {:error, :proposal_expired, %{proposal_id: ^old_id}} = publish(c, c.owner, [old_id])
+
+    assert {:error, :proposal_expired, %{proposal_id: ^old_second_id}} =
+             publish(c, c.owner, [old_second_id])
+
     assert {:error, :conflicting_selection, _} = publish(c, c.owner, [a["id"], b["id"]])
     assert [%{id: id}] = Documents.list_revisions(c.formal)
     assert id == c.base.id

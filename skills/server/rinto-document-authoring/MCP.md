@@ -34,11 +34,11 @@
 - **正文操作**：update/delete/insert_after/move_after。blocks_v2 新块使用请求内唯一 `client_ref`，不得自报 `block_id`；引用本批较早插入的前驱使用 `after_client_ref`，不能同时填 `after_block_id`。保留服务器回传的真实块 ID，不自行映射。
 - **拒绝或超时**：保留输入，回读归属、发布头、本人稿后重新决定；不切换意图、不盲重放、不自动删除稿字段再发布。
 - **审阅**：读全部工作稿用 `working_copy: true`；按 actor 筛另传其 UUID。用 `document-list_proposals` 看净差异和冲突 ID，`document-get_proposal` 看单条。失效的临时 UUID 需要刷新。不要替所有者选中、发版或确认批注。
-- **历史**：`document-show` 返回版本索引；用 `document-get_content` 带 `revision_id` 读取本版及其父版。
+- **历史**：`document-show` 返回版本索引；单独获授 `document-list_revisions` 时也可只查发布版目录。用 `document-get_content` 带 `revision_id` 读取指定版及其父版。
 
 ## 批注与引用
 
-- `document-create_annotation` 批注正文时传实际阅读的 `revision_id`，可选 `block_id` 和 UTF-8 字节选区。批注某条 diff 时改传 `proposal_id`，可选 `side: before|after` 和选区；开线程或在正文、回复、PMO 聊天中引用会自动固定该条提案。仅复制到外部位置前显式调用 `document-pin_proposal`。
+- `document-create_annotation` 批注正文时传实际阅读的 `revision_id`，可选 `block_id` 和 UTF-8 字节选区。批注某条 diff 时改传 `proposal_id`，可选 `side: before|after` 和选区；开线程或在正文、回复、PMO 聊天中引用会自动固定该条提案。仅复制到外部位置前显式调用 `document-pin_proposal`，附实读 `scope`、`scope_binding_id`、`base_revision_id`，需求篇再附 `expected_requirement_id`。
 - `document-reply_annotation` 在指定批注下回复，每次一条。回复不改正文，也不关闭批注。用户要求回复时把结论写在线程里，不只写在聊天中。
 - 引用使用 Markdown 链接及真实 `rinto://` 地址。`search` 返回的 `uri` 可原样复制；类型一次选一种。需求不在语义搜索类型内，使用 `requirement_list` 和 `requirement_show` 获取真实 ID。
 - 地址形状为 `rinto://document/{id}`、`rinto://block/{id}`、`rinto://task/{id}`、`rinto://requirement/{id}`。不编造 ID、不写嵌套路径。新建内容可能尚未入搜索索引，使用创建返回值。

@@ -1,6 +1,6 @@
 defmodule RintoPMOWeb.V1.DocumentJSON do
   alias RintoPMO.Documents.Document
-  alias RintoPMOWeb.V1.DocumentRevisionJSON
+  alias RintoPMOWeb.V1.{DocumentContentJSON, DocumentRevisionJSON}
 
   def index(%{documents: documents}) do
     %{data: Enum.map(documents, &summary/1)}
@@ -23,17 +23,26 @@ defmodule RintoPMOWeb.V1.DocumentJSON do
 
   @doc false
   def summary(%Document{} = document) do
-    %{
+    shared = %{
       id: document.id,
-      requirement_id: document.requirement_id,
-      kind: document.kind,
       archived_at: document.archived_at,
-      status: document.status,
       pin: document.pin,
+      creator_id: document.creator_id,
+      last_updated_by_id: document.latest_revision.creator_id,
       latest_revision: DocumentRevisionJSON.summary(document.latest_revision),
       inserted_at: document.inserted_at,
       updated_at: document.updated_at
     }
+
+    case DocumentContentJSON.projection(document) do
+      %{scope: :native} = scope ->
+        Map.merge(shared, Map.put(scope, :category_id, document.category_id))
+
+      scope ->
+        shared
+        |> Map.merge(scope)
+        |> Map.merge(%{kind: document.kind, requirement_id: document.requirement_id})
+    end
   end
 
   defp data(%Document{} = document) do

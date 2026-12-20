@@ -219,8 +219,22 @@ defmodule RintoPMO.Documents do
   @impl true
   def get_document!(id) do
     document = Repo.get!(from(d in Document, where: d.is_native), id)
-    %{document | latest_revision: latest_revision!(document, preload_blocks?: true)}
+    with_creator(%{document | latest_revision: latest_revision!(document, preload_blocks?: true)})
   end
+
+  @doc false
+  def with_creator(%Document{content_format: :blocks_v2} = document) do
+    creator =
+      Repo.one(
+        from r in DocumentRevision,
+          where: r.document_id == ^document.id and is_nil(r.parent_id) and is_nil(r.title),
+          select: r.creator_id
+      )
+
+    %{document | creator_id: creator}
+  end
+
+  def with_creator(%Document{} = document), do: document
 
   @doc """
   Creates a document, its initial revision, and its blocks atomically.
@@ -295,19 +309,30 @@ defmodule RintoPMO.Documents do
   @impl true
   def update_document_metadata(%Document{} = document, attrs) do
     Repo.transact(fn repo ->
-      current = repo.one!(from d in Document, where: d.id == ^document.id, lock: "FOR UPDATE")
-      changeset = current |> Document.metadata_changeset(attrs) |> validate_requirement()
+      current =
+        repo.one!(
+          from d in Document, where: d.id == ^document.id and d.is_native, lock: "FOR UPDATE"
+        )
 
-      changeset =
-        if current.archived_at,
-          do:
-            Changeset.add_error(changeset, :archived_at, "cannot classify an archived document"),
-          else: changeset
-
-      with {:ok, updated} <- repo.update(changeset) do
-        {:ok, %{updated | latest_revision: get_document!(updated.id).latest_revision}}
-      end
+      update_legacy_metadata(repo, current, attrs)
     end)
+    |> unwrap_error()
+  end
+
+  defp update_legacy_metadata(_repo, %Document{content_format: :blocks_v2}, _attrs),
+    do: {:error, {:intent_required, %{missing: ["scope"]}}}
+
+  defp update_legacy_metadata(repo, current, attrs) do
+    changeset = current |> Document.metadata_changeset(attrs) |> validate_requirement()
+
+    changeset =
+      if current.archived_at,
+        do: Changeset.add_error(changeset, :archived_at, "cannot classify an archived document"),
+        else: changeset
+
+    with {:ok, updated} <- repo.update(changeset) do
+      {:ok, %{updated | latest_revision: get_document!(updated.id).latest_revision}}
+    end
   end
 
   @doc """
@@ -394,11 +419,17 @@ defmodule RintoPMO.Documents do
   Lists a document's immutable revisions, newest first.
   """
   @impl true
-  def list_revisions(%Document{} = document) do
+  def list_revisions(%Document{content_format: :blocks_v2} = document) do
+    title = from b in DocumentBlock, where: b.role == :title
+    document |> revision_list() |> preload(blocks: ^title) |> Repo.all()
+  end
+
+  def list_revisions(%Document{} = document), do: document |> revision_list() |> Repo.all()
+
+  defp revision_list(document) do
     document
     |> Ecto.assoc(:revisions)
     |> order_by([revision], desc: revision.id)
-    |> Repo.all()
   end
 
   @doc """
@@ -747,12 +778,12 @@ defmodule RintoPMO.Documents do
   # a transaction of its own. A nested `Repo.transact` that returns an error
   # rolls the outer one back on its way out, and by the time this saw the result
   # there would be no transaction left to report which document failed in.
-  defp commit_each(repo, commits) do
+  defp commit_each(repo, commits, commit \\ &commit_within/3) do
     commits
     |> Enum.with_index()
     |> Enum.sort_by(fn {{document, _attrs}, _asked} -> document.id end)
     |> Enum.reduce_while({:ok, []}, fn {{document, attrs}, asked}, {:ok, done} ->
-      case commit_within(repo, document, attrs) do
+      case commit.(repo, document, attrs) do
         {:ok, result} -> {:cont, {:ok, [{asked, result} | done]}}
         {:error, reason} -> {:halt, {:error, name_document(reason, document)}}
       end
@@ -964,6 +995,7 @@ defmodule RintoPMO.Documents do
     revision =
       document
       |> Ecto.assoc(:revisions)
+      |> where([candidate], candidate.is_latest)
       |> order_by([candidate], desc: candidate.id)
       |> limit(1)
       |> repo.one!()
@@ -1002,6 +1034,66 @@ defmodule RintoPMO.Documents do
 
   defp ensure_current(%DocumentRevision{id: id}, _other),
     do: {:error, {:stale_document, %{current_revision_id: id}}}
+
+  @doc false
+  def append_legacy_publication(
+        repo,
+        %Document{content_format: :legacy, requirement_id: required} = document,
+        parent,
+        %Actor{} = actor,
+        body
+      )
+      when not is_nil(required) do
+    revision = %DocumentRevision{
+      id: next_revision_id(parent),
+      document_id: document.id,
+      parent_id: parent.id,
+      creator_id: actor.id
+    }
+
+    changeset =
+      DocumentRevision.next_changeset(revision, parent, %{
+        base_revision_id: parent.id,
+        title: body["title"]
+      })
+
+    entries =
+      Enum.map(body["blocks"], fn b ->
+        %{block_id: b["block_id"], actor_id: b["actor_id"], content: b["content"]}
+      end)
+
+    if changeset.valid?,
+      do: bind_and_insert_revision(repo, parent, changeset, entries, %{}),
+      else: {:error, changeset}
+  end
+
+  @impl true
+  def commit_scoped_legacy(%Document{} = document, attrs) do
+    Repo.transact(&commit_scoped_within(&1, document, attrs)) |> unwrap_error()
+  end
+
+  @impl true
+  def commit_scoped_legacy_many(commits) do
+    with :ok <- ensure_distinct_documents(commits) do
+      Repo.transact(fn repo -> commit_each(repo, commits, &commit_scoped_within/3) end)
+      |> unwrap_error()
+    end
+  end
+
+  defp commit_scoped_within(repo, document, attrs) do
+    with {:ok, current, head} <- Scope.locked_head(repo, document.id, :write),
+         :ok <- Scope.verify_binding(current, attrs),
+         :ok <- legacy_requirement(current),
+         :ok <- check_base(head, attrs) do
+      commit_within(repo, current, attrs)
+    end
+  end
+
+  defp legacy_requirement(%Document{content_format: :legacy, requirement_id: id})
+       when not is_nil(id), do: :ok
+
+  defp legacy_requirement(_),
+    do: {:error, {:validation_error, %{action: ["use publication preview and confirmation"]}}}
 
   defp commit_within(repo, document, attrs) do
     {current, parent} = locked_head(repo, document, "FOR UPDATE")

@@ -154,18 +154,15 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
   end
 
   test "POST /api/v1/documents/:id/formalize adopts a draft document", %{conn: conn} do
-    document = document_with_revision()
-    draft = %{document | status: :draft}
+    document = requirement_document()
     formal = %{document | status: :formal}
 
-    expect(DocumentsMock, :get_document!, fn id ->
-      assert id == document.id
-      draft
+    expect(DocumentsMock, :formalize_document, fn actual ->
+      assert actual.id == document.id and actual.status == :draft
+      {:ok, formal}
     end)
 
-    expect(DocumentsMock, :formalize_document, fn ^draft -> {:ok, formal} end)
-
-    conn = post(conn, ~p"/api/v1/documents/#{document.id}/formalize")
+    conn = post(conn, ~p"/api/v1/documents/#{document.id}/formalize", requirement_input(document))
 
     assert json_response(conn, 200)["data"]["status"] == "formal"
   end
@@ -224,14 +221,17 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
   # 201 and every task created, flat with `parent_id` on each -- the same shape
   # the task list gives, so a client builds the tree the way it does.
   test "POST /api/v1/documents/:id/file_breakdown answers with what it made", %{conn: conn} do
-    document = document_with_revision()
+    document = requirement_document()
     summary = insert(:task, title: "灰度发布")
     child = insert(:task, title: "接入十分之一流量")
 
-    expect(DocumentsMock, :get_document!, fn _id -> document end)
-    expect(TasksMock, :file_breakdown, fn ^document -> {:ok, [summary, child]} end)
+    expect(TasksMock, :file_breakdown, fn actual ->
+      assert actual.id == document.id
+      {:ok, [summary, child]}
+    end)
 
-    conn = post(conn, ~p"/api/v1/documents/#{document.id}/file_breakdown")
+    conn =
+      post(conn, ~p"/api/v1/documents/#{document.id}/file_breakdown", requirement_input(document))
 
     assert [first, second] = json_response(conn, 201)["data"]
     assert first["title"] == "灰度发布"
@@ -240,18 +240,33 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
   end
 
   test "POST /api/v1/documents/:id/file_breakdown relays a refusal", %{conn: conn} do
-    document = document_with_revision()
+    document = requirement_document()
 
-    expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-    expect(TasksMock, :file_breakdown, fn ^document ->
+    expect(TasksMock, :file_breakdown, fn actual ->
+      assert actual.id == document.id
       {:error, :document_not_formal, %{status: :applied}}
     end)
 
-    conn = post(conn, ~p"/api/v1/documents/#{document.id}/file_breakdown")
+    conn =
+      post(conn, ~p"/api/v1/documents/#{document.id}/file_breakdown", requirement_input(document))
 
     assert %{"error" => "document_not_formal"} = json_response(conn, 422)
   end
+
+  defp requirement_document do
+    requirement = insert(:requirement)
+    document = insert(:document, requirement_id: requirement.id)
+    revision = insert(:document_revision, document: document)
+    %{document | latest_revision: revision}
+  end
+
+  defp requirement_input(document),
+    do: %{
+      "scope" => "requirement",
+      "scope_binding_id" => document.scope_binding_id,
+      "expected_requirement_id" => document.requirement_id,
+      "base_revision_id" => document.latest_revision.id
+    }
 
   # The rest of this file mocks the context to test the controller alone. These
   # two run the real one, because importing a document is the one flow where

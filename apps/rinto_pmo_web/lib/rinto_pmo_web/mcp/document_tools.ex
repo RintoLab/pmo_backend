@@ -2,10 +2,13 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   @moduledoc "MCP tools for document metadata, discussions and backlinks."
 
   alias RintoPMO.Documents.Document
+  alias RintoPMO.Documents.NativeDocuments
   alias RintoPMO.Documents.Scope
   alias RintoPMO.References
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Caller
+  alias RintoPMOWeb.MCP.Capabilities
+  alias RintoPMOWeb.MCP.DocumentCatalogTools
   alias RintoPMOWeb.MCP.DocumentEditTools
   alias RintoPMOWeb.MCP.DocumentLabelTools
   alias RintoPMOWeb.MCP.Params
@@ -54,6 +57,12 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         input_schema:
           Schema.object(
             %{
+              "scope" =>
+                Schema.enum("Choose independent or requirement creation", ~w(native requirement)),
+              "category_id" =>
+                Schema.nullable(
+                  Schema.uuid("Independent document category; requires the category-bind grant")
+                ),
               "title" => Schema.string("The document's title"),
               "body" => Schema.string("The document as Markdown"),
               "kind" => Schema.enum("The document's purpose", @kinds),
@@ -162,7 +171,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         input_schema: Schema.object(%{"document_id" => @document_id}, ["document_id"]),
         annotations: Tool.read_only()
       )
-    ] ++ DocumentEditTools.tools() ++ DocumentLabelTools.tools()
+    ] ++ DocumentEditTools.tools() ++ DocumentLabelTools.tools() ++ DocumentCatalogTools.tools()
   end
 
   @doc false
@@ -179,6 +188,14 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
+  def create_document(%{"scope" => "native", "body" => body} = args, ctx) do
+    attrs = Map.put(args, "markdown", body)
+
+    Reply.run(fn ->
+      with :ok <- category_grant(args, ctx), do: create_native(attrs, ctx)
+    end)
+  end
+
   def create_document(%{"body" => body} = args, ctx) do
     cond do
       String.trim(body) == "" ->
@@ -189,6 +206,22 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
       true ->
         Reply.run(fn -> create(args, ctx) end)
+    end
+  end
+
+  defp category_grant(%{"category_id" => id}, ctx) when not is_nil(id) do
+    if Capabilities.tool_available?(ctx, "document-set_category"),
+      do: :ok,
+      else: {:error, :forbidden, %{}}
+  end
+
+  defp category_grant(_args, _ctx), do: :ok
+
+  defp create_native(%{"dry_run" => true} = attrs, _ctx), do: NativeDocuments.preview(attrs)
+
+  defp create_native(attrs, ctx) do
+    with {:ok, document} <- NativeDocuments.create(Caller.actor(ctx), attrs) do
+      {:ok, Reply.as_json(DocumentJSON.show(%{document: document}))}
     end
   end
 

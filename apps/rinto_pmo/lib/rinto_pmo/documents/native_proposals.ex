@@ -8,8 +8,13 @@ defmodule RintoPMO.Documents.NativeProposals do
 
   def review(document_id, actor, filter \\ %{}) do
     with :ok <- Scope.require_owner(actor) do
-      Repo.transact(&review_locked(&1, document_id, filter)) |> Guard.unwrap_error()
+      review_granted(document_id, filter)
     end
+  end
+
+  @doc false
+  def review_granted(document_id, filter) do
+    Repo.transact(&review_locked(&1, document_id, filter)) |> Guard.unwrap_error()
   end
 
   defp review_locked(repo, document_id, filter) do
@@ -34,14 +39,17 @@ defmodule RintoPMO.Documents.NativeProposals do
 
     %{
       proposals: proposals,
-      meta: %{
-        current_revision_id: head.id,
-        scope_binding_id: document.scope_binding_id,
-        publish_mode: mode(document),
-        proposal_count: Enum.sum_by(blockers, & &1.proposal_count),
-        pending_count: Enum.sum_by(blockers, & &1.pending_count),
-        blockers: blockers
-      }
+      meta:
+        Map.merge(scope_meta(document), %{
+          current_revision_id: head.id,
+          document_id: document.id,
+          content_format: document.content_format,
+          scope_binding_id: document.scope_binding_id,
+          publish_mode: mode(document),
+          proposal_count: Enum.sum_by(blockers, & &1.proposal_count),
+          pending_count: Enum.sum_by(blockers, & &1.pending_count),
+          blockers: blockers
+        })
     }
   end
 
@@ -56,7 +64,13 @@ defmodule RintoPMO.Documents.NativeProposals do
     end
   end
 
+  defp scope_meta(%{requirement_id: nil}), do: %{scope: :native}
+
+  defp scope_meta(document),
+    do: %{scope: :requirement, requirement_id: document.requirement_id, status: document.status}
+
   defp native(%{is_native: true, content_format: :blocks_v2}), do: :ok
+  defp native(%{is_native: true, requirement_id: id}) when not is_nil(id), do: :ok
   defp native(_document), do: {:error, {:not_found, %{}}}
 
   defp mode(document), do: Atom.to_string(Scope.effective_mode(document))
@@ -123,20 +137,24 @@ defmodule RintoPMO.Documents.NativeProposals do
   # Resolving a cache entry is just a hint. A new pin is only possible after
   # checking the active source copy under a lock on the real parent document.
   def pin_active(repo, snapshot) do
+    with {:ok, active} <- visible(repo, snapshot), do: freeze(repo, active)
+  end
+
+  def visible(repo, snapshot) do
     with {:ok, document, head} <- Scope.locked_head(repo, snapshot.document_id, :read),
          :ok <- native(document) do
       case repo.get_by(ChangeSnapshot, id: snapshot.id, document_id: document.id) do
         %ChangeSnapshot{} = fixed -> {:ok, fixed}
-        nil -> freeze_live(repo, document, head, snapshot.id)
+        nil -> verify_live(repo, document, head, snapshot.id)
       end
     end
   end
 
-  defp freeze_live(repo, document, head, id) do
+  defp verify_live(repo, document, head, id) do
     with :manual <- Scope.effective_mode(document),
          {:ok, drafts} <- NativeDrafts.live(repo, document, head),
          {:ok, [snapshot]} <- select(repo, document, head, drafts, [id]) do
-      freeze(repo, snapshot)
+      {:ok, snapshot}
     else
       mode when is_atom(mode) -> {:error, {:proposal_expired, %{proposal_id: id}}}
       error -> error

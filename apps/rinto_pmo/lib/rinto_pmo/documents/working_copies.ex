@@ -10,6 +10,7 @@ defmodule RintoPMO.Documents.WorkingCopies do
     ChangeSnapshot,
     Document,
     NativeProposals,
+    Scope,
     WorkingCopy,
     WorkingDiff
   }
@@ -94,12 +95,33 @@ defmodule RintoPMO.Documents.WorkingCopies do
   end
 
   def show(document, id) do
-    lookup(Repo, document, id)
+    Repo.transact(fn repo ->
+      with {:ok, found} <- lookup(repo, document, id), do: visible_snapshot(repo, found)
+    end)
     |> Guard.unwrap_error()
     |> case do
       {:ok, snapshot} -> {:ok, ChangeSnapshot.view(snapshot)}
       error -> error
     end
+  end
+
+  defp visible_snapshot(repo, %ChangeSnapshot{source_copy_id: id} = snapshot) when not is_nil(id),
+    do: NativeProposals.visible(repo, snapshot)
+
+  defp visible_snapshot(repo, snapshot) do
+    with {:ok, _, _} <- Scope.locked_head(repo, snapshot.document_id, :read), do: {:ok, snapshot}
+  end
+
+  def pin_scoped(document_id, id, attrs) do
+    Repo.transact(fn repo ->
+      with {:ok, document, head} <- Scope.locked_head(repo, document_id, :read),
+           :ok <- Scope.verify_binding(document, attrs),
+           :ok <- Documents.check_base(head, attrs),
+           {:ok, snapshot} <- pin(repo, document, id) do
+        {:ok, Map.put(ChangeSnapshot.view(snapshot), "uri", "rinto://proposal/#{snapshot.id}")}
+      end
+    end)
+    |> Guard.unwrap_error()
   end
 
   def pin(document, id) do
@@ -110,17 +132,16 @@ defmodule RintoPMO.Documents.WorkingCopies do
 
   @doc false
   def pin(repo, document, id) do
-    with {:ok, snapshot} <- lookup(repo, document, id) do
-      case snapshot do
-        %ChangeSnapshot{source_copy_id: source} when not is_nil(source) ->
-          NativeProposals.pin_active(repo, snapshot)
+    with {:ok, snapshot} <- lookup(repo, document, id), do: pin_visible(repo, snapshot)
+  end
 
-        %ChangeSnapshot{inserted_at: nil} ->
-          persist(repo, snapshot)
+  defp pin_visible(repo, %ChangeSnapshot{source_copy_id: source} = snapshot)
+       when not is_nil(source),
+       do: NativeProposals.pin_active(repo, snapshot)
 
-        %ChangeSnapshot{} ->
-          {:ok, snapshot}
-      end
+  defp pin_visible(repo, snapshot) do
+    with {:ok, _} <- visible_snapshot(repo, snapshot) do
+      if snapshot.inserted_at, do: {:ok, snapshot}, else: persist(repo, snapshot)
     end
   end
 
@@ -285,7 +306,7 @@ defmodule RintoPMO.Documents.WorkingCopies do
 
     changes =
       Enum.flat_map(copies, fn copy ->
-        Enum.map(WorkingDiff.changes(before, copy.body), &{copy.actor_id, &1})
+        Enum.map(WorkingDiff.changes(before, copy.body), &candidate(document, copy, &1))
       end)
 
     entries = ChangeCache.assign(document.id, base.id, changes)
@@ -295,6 +316,9 @@ defmodule RintoPMO.Documents.WorkingCopies do
     {copies,
      Enum.map(entries, fn {candidate, _} -> Map.get(persisted, candidate.id, candidate) end)}
   end
+
+  defp candidate(%Document{requirement_id: nil}, copy, change), do: {copy.actor_id, change}
+  defp candidate(_document, copy, change), do: {copy.actor_id, change, copy.id, copy.version}
 
   defp current_copies(repo, document, base), do: repo.all(copies_query(document, base))
 
@@ -316,20 +340,24 @@ defmodule RintoPMO.Documents.WorkingCopies do
   end
 
   defp verify_selection(repo, document, current, ids) do
-    by_change = Map.new(current, &{{&1.base_revision_id, &1.actor_id, &1.change}, &1})
+    by_change = Map.new(current, &{source_identity(&1), &1})
 
     traverse(ids, &verify_active(repo, document, by_change, &1))
   end
 
   defp verify_active(repo, document, current, id) do
     with {:ok, snapshot} <- lookup(repo, document, id) do
-      key = {snapshot.base_revision_id, snapshot.actor_id, snapshot.change}
-
-      if Map.has_key?(current, key),
-        do: {:ok, snapshot},
-        else: error(:proposal_expired, %{proposal_id: id})
+      if is_nil(snapshot.published_revision_id) and
+           Map.has_key?(current, source_identity(snapshot)),
+         do: {:ok, snapshot},
+         else: error(:proposal_expired, %{proposal_id: id})
     end
   end
+
+  defp source_identity(snapshot),
+    do:
+      {snapshot.base_revision_id, snapshot.actor_id, snapshot.source_copy_id,
+       snapshot.source_copy_version, snapshot.change}
 
   defp compatible(selected) do
     conflicts =

@@ -1,6 +1,7 @@
 defmodule RintoPMOWeb.V1.CommitController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Documents.Publication
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
 
@@ -25,15 +26,32 @@ defmodule RintoPMOWeb.V1.CommitController do
   same one -- the single-document call's rule, applied to the batch. An entry
   naming its own author would be a caller deciding who agreed to what.
   """
+  def create(conn, %{"action" => _} = params), do: publication_action(conn, params)
+
   def create(conn, params) do
     with {:ok, entries} <- entries(params, ActorToken.current_actor!(conn).id),
-         {:ok, publications} <- Utils.module(:documents).commit_many(entries) do
+         {:ok, publications} <- Utils.module(:documents).commit_scoped_legacy_many(entries) do
       conn
       |> put_status(:created)
       |> put_view(json: RintoPMOWeb.V1.DocumentRevisionJSON)
       |> render(:published_many, publications: publications)
     end
   end
+
+  @doc false
+  def publication_action(conn, %{"action" => "preview"} = params) do
+    with {:ok, preview} <- Publication.preview(ActorToken.current_actor!(conn), params),
+         do: json(conn, preview)
+  end
+
+  def publication_action(conn, %{"action" => "publish"} = params) do
+    with {:ok, publication} <- Publication.publish(ActorToken.current_actor!(conn), params) do
+      conn |> put_status(:created) |> json(publication)
+    end
+  end
+
+  def publication_action(_conn, _params),
+    do: {:error, :validation_error, %{action: ["must be preview or publish"]}}
 
   defp entries(%{"commits" => commits}, actor_id) when is_list(commits) and commits != [] do
     if Enum.all?(commits, &commit_shaped?/1) do

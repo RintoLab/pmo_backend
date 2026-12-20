@@ -4,6 +4,8 @@ defmodule RintoPMO.Documents.Scope do
   alias RintoPMO.Actors
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.{Document, Revisions}
+  alias RintoPMO.References.Guard
+  alias RintoPMO.Repo
 
   @doc "Classifies the persisted ownership, not the request's preferred projection."
   def ownership(%Document{is_native: false}), do: :dedicated
@@ -34,6 +36,38 @@ defmodule RintoPMO.Documents.Scope do
   end
 
   def require_owner(_), do: {:error, :forbidden, %{}}
+
+  @doc "Keep a legacy business action inside a checked requirement/head lock."
+  def requirement_action(id, actor, attrs, action) do
+    with :ok <- require_owner(actor) do
+      Repo.transact(&call_requirement_action(&1, id, attrs, action)) |> Guard.unwrap_error()
+    end
+  end
+
+  defp call_requirement_action(repo, id, attrs, action) do
+    with {:ok, document, head} <- locked_head(repo, id, :write),
+         :ok <- verify_binding(document, attrs),
+         :ok <- require_live_requirement(document),
+         :ok <- requirement_head(head, attrs) do
+      case action.(%{document | latest_revision: head}) do
+        {:error, code, details} -> {:error, {code, details}}
+        result -> result
+      end
+    end
+  end
+
+  defp require_live_requirement(%Document{requirement_id: id, archived_at: nil, status: status})
+       when not is_nil(id) and status in [:draft, :formal], do: :ok
+
+  defp require_live_requirement(_), do: {:error, {:document_read_only, %{}}}
+
+  defp requirement_head(head, attrs) do
+    case Map.fetch(attrs, "base_revision_id") do
+      {:ok, id} when id == head.id -> :ok
+      {:ok, _} -> {:error, {:stale_document, %{current_revision_id: head.id}}}
+      :error -> {:error, {:intent_required, %{missing: ["base_revision_id"]}}}
+    end
+  end
 
   def effective_mode(%Document{archived_at: timestamp}) when not is_nil(timestamp), do: :read_only
 

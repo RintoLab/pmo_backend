@@ -30,7 +30,7 @@ defmodule RintoPMO.Documents.Revisions do
 
   import Ecto.Query
 
-  alias RintoPMO.Documents.DocumentRevision
+  alias RintoPMO.Documents.{Document, DocumentRevision}
 
   @doc """
   The current revision of every document.
@@ -42,5 +42,10 @@ defmodule RintoPMO.Documents.Revisions do
   @spec latest() :: Ecto.Query.t()
   def latest do
     where(DocumentRevision, [revision], revision.is_latest)
+  end
+
+  @doc "Current revisions eligible for ordinary document entrypoints, not business-owned storage."
+  def ordinary_latest do
+    from r in latest(), join: d in Document, on: d.id == r.document_id and d.is_native, select: r
   end
 end

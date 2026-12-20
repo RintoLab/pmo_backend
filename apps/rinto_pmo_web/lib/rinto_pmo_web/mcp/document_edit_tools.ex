@@ -1,6 +1,6 @@
 defmodule RintoPMOWeb.MCP.DocumentEditTools do
   @moduledoc false
-  alias RintoPMO.Documents.WorkingCopies
+  alias RintoPMO.Documents.{NativeProposals, Scope, WorkingCopies}
   alias RintoPMO.{Repo, Utils}
   alias RintoPMOWeb.MCP.{Caller, Reply, ResourceDetails, Schema, Tool}
   alias RintoPMOWeb.V1.DocumentContentJSON
@@ -104,7 +104,16 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
         title: "Pin a diff for external citation",
         description:
           "Returns a durable rinto:// URI preserving the original UUID. PMO writes and chat automatically pin cited proposals.",
-        input_schema: Schema.object(@proposal, ~w(document_id proposal_id))
+        input_schema:
+          Schema.object(
+            Map.merge(@proposal, %{
+              "scope" => Schema.enum("Observed scope", ~w(native requirement)),
+              "scope_binding_id" => Schema.nullable(Schema.uuid("Observed ownership binding")),
+              "expected_requirement_id" => Schema.uuid("Observed claim for requirement scope"),
+              "base_revision_id" => Schema.uuid("Observed head")
+            }),
+            ~w(document_id proposal_id)
+          )
       )
     ]
   end
@@ -143,16 +152,28 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
   def list_proposals(%{"document_id" => id} = attrs, _ctx) do
     Reply.run(fn ->
       with {:ok, filter} <- WorkingCopies.filter(attrs) do
-        WorkingCopies.review(document(id), filter)
+        review(document(id), filter)
       end
     end)
+  end
+
+  defp review(d, filter) do
+    if Scope.ownership(d) in [:native, :requirement],
+      do: NativeProposals.review_granted(d.id, filter),
+      else: WorkingCopies.review(d, filter)
   end
 
   def get_proposal(%{"document_id" => id, "proposal_id" => proposal_id}, _ctx),
     do: Reply.run(fn -> WorkingCopies.show(document(id), proposal_id) end)
 
-  def pin_proposal(%{"document_id" => id, "proposal_id" => proposal_id}, _ctx),
-    do: Reply.run(fn -> WorkingCopies.pin(document(id), proposal_id) end)
+  def pin_proposal(%{"document_id" => id, "proposal_id" => proposal_id} = attrs, _ctx),
+    do: Reply.run(fn -> pin(document(id), proposal_id, attrs) end)
+
+  defp pin(d, proposal_id, attrs) do
+    if Scope.ownership(d) in [:native, :requirement],
+      do: WorkingCopies.pin_scoped(d.id, proposal_id, attrs),
+      else: WorkingCopies.pin(d, proposal_id)
+  end
 
   defp document(id), do: documents().get_document!(id)
   defp documents, do: Utils.module(:documents)

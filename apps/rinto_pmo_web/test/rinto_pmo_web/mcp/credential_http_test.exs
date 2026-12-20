@@ -24,7 +24,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
-  alias RintoPMO.Documents.{ChangeCache, ChangeSnapshot, DocumentRevision, WorkingCopy}
+
+  alias RintoPMO.Documents.{
+    Categories,
+    ChangeCache,
+    ChangeSnapshot,
+    DocumentRevision,
+    NativeDocuments,
+    WorkingCopy
+  }
+
   alias RintoPMO.EventBus.{KnowledgeCard, Receipt}
 
   alias RintoPMO.Knowledge.{
@@ -89,6 +98,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            habit-unbind_label label-list property-list property-write
                            document-list document-show document-create document-classify
                            document-get_content document-update_content document-list_proposals
+                           document-list_categories document-set_category document-list_revisions document-search
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
                            document-reply_annotation link-convert skill-create skill-list
@@ -1409,7 +1419,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.2"
+    assert catalog["mapping_version"] == "r8.3"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -2868,8 +2878,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     refute Repo.get(ChangeSnapshot, id)
 
+    assert tool_error(call(base, pinner, pin, args)) =~ "422 (intent_required)"
+
+    pin_args =
+      Map.merge(args, %{
+        scope: "requirement",
+        scope_binding_id: revision.document.scope_binding_id,
+        expected_requirement_id: requirement.id,
+        base_revision_id: revision.id
+      })
+
     assert %{"id" => ^id, "uri" => uri, "captured_at" => time} =
-             value(call(base, pinner, pin, args))
+             value(call(base, pinner, pin, pin_args))
 
     assert uri == "rinto://proposal/#{id}"
     assert {:ok, _, 0} = DateTime.from_iso8601(time)
@@ -4994,6 +5014,73 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Repo.get!(PMOTask, task.id).status == :open
   end
 
+  test "r8.3 category and revision grants are separate from creation and template grants", ctx do
+    holder = insert(:multica_agent)
+    {:ok, category} = Categories.create(%{"name" => "Operations"})
+
+    {:ok, document} =
+      NativeDocuments.create(ctx.current_actor, %{
+        "scope" => "native",
+        "title" => "New document",
+        "markdown" => "Revision content"
+      })
+
+    {_, reader} =
+      seed_grant(holder, ["tool:document-list_categories", "tool:document-list_revisions"])
+
+    {_, creator} = seed_grant(holder, ["tool:document-create"])
+    {_, writer} = seed_grant(holder, ["tool:document-set_category"])
+    {_, searcher} = seed_grant(holder, ["tool:document-search"])
+
+    assert names(mcp(ctx.base, reader, "tools/list")) ==
+             ~w(document-list_categories document-list_revisions)
+
+    assert names(mcp(ctx.base, writer, "tools/list")) == ["document-set_category"]
+    assert names(mcp(ctx.base, searcher, "tools/list")) == ["document-search"]
+
+    assert tool_error(
+             call(ctx.base, searcher, "document-search", %{
+               "scope" => "native",
+               "q" => "Revision",
+               "type" => "block"
+             })
+           ) =~ "403 (forbidden)"
+
+    input = %{
+      "document_id" => document.id,
+      "scope" => "native",
+      "scope_binding_id" => document.scope_binding_id,
+      "category_id" => category.id
+    }
+
+    assert %{"categories" => [%{"id" => id}]} =
+             value(call(ctx.base, reader, "document-list_categories"))
+
+    assert id == category.id
+
+    assert %{"revisions" => [%{"id" => revision_id, "title" => "New document"}]} =
+             value(
+               call(ctx.base, reader, "document-list_revisions", Map.take(input, ["document_id"]))
+             )
+
+    assert revision_id == document.latest_revision.id
+
+    assert rejection(call(ctx.base, reader, "document-set_category", input)) ==
+             rejection(call(ctx.base, reader, "unregistered_tool"))
+
+    assert tool_error(
+             call(ctx.base, creator, "document-create", %{
+               "title" => "No category permission",
+               "body" => "Content",
+               "scope" => "native",
+               "category_id" => category.id
+             })
+           ) =~ "403 (forbidden)"
+
+    assert %{"category_id" => ^id} = value(call(ctx.base, writer, "document-set_category", input))
+    assert Documents.get_document!(document.id).latest_revision.id == revision_id
+  end
+
   test "public MCP exposes only explicit document grants and dispatches draft/formal updates",
        ctx do
     holder = insert(:multica_agent)
@@ -5507,8 +5594,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.2"
-      assert length(catalog["cells"]) == 31
+      assert catalog["mapping_version"] == "r8.3"
+      assert length(catalog["cells"]) == 35
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -5633,7 +5720,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 31
+      assert length(gen1.metadata.cells) == 35
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -5641,7 +5728,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 30
+      assert length(gen2.metadata.cells) == 34
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -5681,7 +5768,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 31
+      assert length(gen3.metadata.cells) == 35
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

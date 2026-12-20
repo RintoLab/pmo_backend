@@ -30,6 +30,9 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
              json_response(
                post(owner.(), url <> "/commit", %{
                  "base_revision_id" => base,
+                 "scope" => "requirement",
+                 "scope_binding_id" => doc.scope_binding_id,
+                 "expected_requirement_id" => doc.requirement_id,
                  "proposal_ids" => [UUIDv7.generate()]
                }),
                409
@@ -147,6 +150,9 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
              json_response(
                post(owner.(), url <> "/commit", %{
                  "base_revision_id" => head,
+                 "scope" => "requirement",
+                 "scope_binding_id" => doc.scope_binding_id,
+                 "expected_requirement_id" => doc.requirement_id,
                  "proposal_ids" => [title]
                }),
                201

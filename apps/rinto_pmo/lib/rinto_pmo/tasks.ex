@@ -341,7 +341,7 @@ defmodule RintoPMO.Tasks do
       |> Map.fetch!(:latest_revision)
       |> Map.fetch!(:blocks)
 
-    {:ok, blocks}
+    {:ok, Enum.reject(blocks, &match?(%{role: :title}, &1))}
   end
 
   defp breakdown_blocks(%Document{status: status}) do

@@ -152,7 +152,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     # anything the body said.
     expected = Map.put(params, "actor_id", current_actor.id)
 
-    expect(DocumentsMock, :commit_proposals, fn ^document, ^expected ->
+    expect(DocumentsMock, :commit_scoped_legacy, fn ^document, ^expected ->
       {:ok,
        %{
          result: :published,
@@ -183,7 +183,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     proposal_ids = [UUIDv7.generate(), UUIDv7.generate()]
     params = %{"base_revision_id" => UUIDv7.generate(), "proposal_ids" => proposal_ids}
 
-    expect(DocumentsMock, :commit_proposals, fn ^document, _attrs ->
+    expect(DocumentsMock, :commit_scoped_legacy, fn ^document, _attrs ->
       {:error, :conflicting_selection,
        %{conflicts: [%{proposal_ids: proposal_ids, reason: :competing_text}]}}
     end)
@@ -200,7 +200,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     document = expect_document()
     params = %{"base_revision_id" => UUIDv7.generate(), "proposal_ids" => []}
 
-    expect(DocumentsMock, :commit_proposals, fn ^document, _attrs ->
+    expect(DocumentsMock, :commit_scoped_legacy, fn ^document, _attrs ->
       {:error, :nothing_to_commit, %{}}
     end)
 

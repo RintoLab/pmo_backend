@@ -83,6 +83,7 @@ defmodule RintoPMO.Documents.Document do
     field :kind, Ecto.Enum, values: @kinds, default: :general
     belongs_to :requirement, RintoPMO.Requirements.Requirement
     field :latest_revision, :any, virtual: true
+    field :creator_id, UUIDv7, virtual: true
 
     has_many :revisions, DocumentRevision
     has_many :annotations, Annotation

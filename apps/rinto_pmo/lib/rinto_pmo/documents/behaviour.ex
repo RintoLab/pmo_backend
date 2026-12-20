@@ -50,6 +50,11 @@ defmodule RintoPMO.Documents.Behaviour do
   @callback update_scoped_content(Document.t(), Actor.t(), map()) ::
               {:ok, map()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
 
+  @callback commit_scoped_legacy(Document.t(), map()) ::
+              {:ok, publication()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
+  @callback commit_scoped_legacy_many([{Document.t(), map()}]) ::
+              {:ok, [publication()]} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
+
   @callback commit_proposals(Document.t(), map()) ::
               {:ok, publication()}
               | {:error, Ecto.Changeset.t()}

@@ -124,6 +124,17 @@ defmodule RintoPMO.Documents.D2PublicationTest do
     assert successor.actor_id == disabled.id
     assert [pending] = successor.pending
     assert pending["block_id"] == x.block_id and pending["base_revision_id"] == head.parent_id
+
+    assert [
+             %{
+               working_copy_id: id,
+               working_copy_version: 1,
+               base_revision_id: current,
+               pending: [^pending]
+             }
+           ] = result.remaining
+
+    assert {id, current} == {successor.id, head.id}
     enabled = disabled |> change(enabled: true, archived_at: nil) |> Repo.update!()
 
     assert {:ok, %{working_copy: %{id: nil, pending: []}}} =

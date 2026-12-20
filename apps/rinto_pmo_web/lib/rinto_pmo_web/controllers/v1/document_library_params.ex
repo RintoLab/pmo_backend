@@ -22,6 +22,25 @@ defmodule RintoPMOWeb.V1.DocumentLibraryParams do
     end
   end
 
+  defp fields(%{"scope" => "native"} = params) do
+    with :ok <- reject_legacy_filters(params),
+         {:ok, category} <- category(params["category_id"]),
+         {:ok, pin} <- boolean(params, "pin"),
+         {:ok, locked} <- boolean(params, "locked"),
+         {:ok, archived} <- boolean(params, "archived"),
+         {:ok, name} <- name(params["name"] || params["q"]) do
+      {:ok,
+       %{
+         scope: :native,
+         category_id: category,
+         locked: locked,
+         archived: archived || false,
+         pin: pin,
+         name: name
+       }}
+    end
+  end
+
   defp fields(params) do
     with {:ok, status} <-
            enum(params["status"], :status, %{"draft" => :draft, "formal" => :formal}),
@@ -29,6 +48,24 @@ defmodule RintoPMOWeb.V1.DocumentLibraryParams do
          {:ok, pin} <- enum(params["pin"], :pin, %{"true" => true, "false" => false}),
          {:ok, name} <- name(params["name"]) do
       {:ok, %{status: status, kind: kind, pin: pin, name: name}}
+    end
+  end
+
+  defp reject_legacy_filters(params) do
+    case Enum.find(["kind", "status", "requirement_id"], &Map.has_key?(params, &1)) do
+      nil -> :ok
+      field -> invalid(field)
+    end
+  end
+
+  defp boolean(params, field), do: enum(params[field], field, %{"true" => true, "false" => false})
+  defp category("none"), do: {:ok, :none}
+  defp category(nil), do: {:ok, nil}
+
+  defp category(id) do
+    case UUIDv7.cast(id) do
+      {:ok, id} -> {:ok, id}
+      :error -> invalid(:category_id)
     end
   end
 

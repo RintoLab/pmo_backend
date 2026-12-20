@@ -3,6 +3,7 @@ defmodule RintoPMO.Documents.Publication do
   import Ecto.Query
 
   alias RintoPMO.Annotations.Annotation
+  alias RintoPMO.Documents
 
   alias RintoPMO.Documents.{
     ContentRevision,
@@ -89,7 +90,7 @@ defmodule RintoPMO.Documents.Publication do
          {:ok, annotations} <- annotations_to_close(repo, document.id, entry, mode),
          {:ok, drafts} <- NativeDrafts.live(repo, document, head),
          {:ok, selected} <- NativeProposals.select(repo, document, head, drafts, ids),
-         base = NativeDrafts.draft_body(head.blocks),
+         base = NativeDrafts.published_body(document, head),
          {:ok, published, ordered, successors} <- NativeSelection.plan(base, selected, drafts) do
       {:ok,
        %{
@@ -128,16 +129,13 @@ defmodule RintoPMO.Documents.Publication do
   defp publication_mode(%{archived_at: archived}, _entry) when not is_nil(archived),
     do: {:error, {:document_read_only, %{}}}
 
-  defp publication_mode(%{content_format: :blocks_v2} = document, %{"expected_mode" => "manual"}) do
+  defp publication_mode(document, %{"expected_mode" => "manual"}) do
     case Scope.effective_mode(document) do
       :manual -> :ok
       :read_only -> {:error, {:document_read_only, %{}}}
       mode -> {:error, {:publish_mode_conflict, %{publish_mode: mode}}}
     end
   end
-
-  defp publication_mode(_document, %{"expected_mode" => "manual"}),
-    do: {:error, {:publish_mode_conflict, %{}}}
 
   defp publication_mode(_document, _entry), do: invalid(:expected_mode, "must be manual")
 
@@ -239,15 +237,17 @@ defmodule RintoPMO.Documents.Publication do
     %{
       document_id: plan.document.id,
       current_revision_id: plan.head.id,
-      before: render_body(plan.base),
-      after: render_body(plan.body),
+      before: render_body(plan.base, plan.document.content_format),
+      after: render_body(plan.body, plan.document.content_format),
       expected_selection: expected_selection(plan.selected),
       remaining: Enum.map(plan.successors, &remaining/1)
     }
   end
 
-  defp render_body(body),
-    do: %{title: body["title"], markdown: Enum.map_join(body["blocks"], & &1["content"])}
+  defp render_body(body, format) do
+    joiner = if format == :legacy, do: "\n\n", else: ""
+    %{title: body["title"], markdown: Enum.map_join(body["blocks"], joiner, & &1["content"])}
+  end
 
   defp remaining(draft) do
     %{
@@ -259,25 +259,39 @@ defmodule RintoPMO.Documents.Publication do
   end
 
   defp publish_one(repo, actor, plan) do
-    entries = NativeDrafts.entries(plan.head.blocks, plan.body)
-
-    with {:ok, revision} <-
-           ContentRevision.append(repo, actor, {plan.document, plan.head}, entries, :manual),
+    with {:ok, revision} <- append(repo, actor, plan),
          {:ok, _} <- traverse(plan.selected, &publish_snapshot(repo, &1, revision.id)),
-         :ok <- NativeDrafts.replace_after_publication(repo, revision, plan.successors),
+         {:ok, remaining} <-
+           NativeDrafts.replace_after_publication(repo, revision, plan.successors),
          {:ok, _} <- traverse(plan.annotations, &close_annotation(repo, &1, revision.id)),
          :ok <- requirement_notices(repo, plan.document, revision, plan.selected) do
-      {:ok,
-       %{
-         document_id: plan.document.id,
-         previous_revision_id: plan.head.id,
-         current_revision_id: revision.id,
-         creator_id: revision.creator_id,
-         locked: plan.document.locked,
-         accepted: Enum.map(plan.selected, & &1.id),
-         remaining: Enum.map(plan.successors, &remaining/1)
-       }}
+      result = %{
+        document_id: plan.document.id,
+        previous_revision_id: plan.head.id,
+        current_revision_id: revision.id,
+        creator_id: revision.creator_id,
+        scope_binding_id: plan.document.scope_binding_id,
+        content_format: plan.document.content_format,
+        accepted: Enum.map(plan.selected, & &1.id),
+        remaining: remaining
+      }
+
+      {:ok, Map.merge(result, receipt_scope(plan.document))}
     end
+  end
+
+  defp receipt_scope(%{requirement_id: nil, locked: locked}),
+    do: %{scope: :native, locked: locked}
+
+  defp receipt_scope(document),
+    do: %{scope: :requirement, requirement_id: document.requirement_id, status: document.status}
+
+  defp append(repo, actor, %{document: %{content_format: :legacy}} = plan),
+    do: Documents.append_legacy_publication(repo, plan.document, plan.head, actor, plan.body)
+
+  defp append(repo, actor, plan) do
+    entries = NativeDrafts.entries(plan.head.blocks, plan.body)
+    ContentRevision.append(repo, actor, {plan.document, plan.head}, entries, :manual)
   end
 
   defp requirement_notices(_repo, %{requirement_id: nil}, _revision, _selected), do: :ok
