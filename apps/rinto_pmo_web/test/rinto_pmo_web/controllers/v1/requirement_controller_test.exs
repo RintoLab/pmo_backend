@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Documents
+  alias RintoPMO.Documents.Scope
   alias RintoPMO.Repo
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.Requirement
@@ -77,7 +78,19 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
 
     assert json_response(get(conn, path), 200)["data"]["stage"] == "plan"
 
-    {:ok, _} = Documents.update_document_metadata(plan, %{kind: "general"})
+    plan_info = Documents.get_document!(plan.id)
+
+    conn
+    |> patch(~p"/api/v1/documents/#{plan.id}", %{
+      scope: "requirement",
+      scope_binding_id: plan_info.scope_binding_id,
+      expected_requirement_id: plan_info.requirement_id,
+      base_revision_id: plan_info.latest_revision.id,
+      expected_status: to_string(plan_info.status),
+      expected_mode: to_string(Scope.effective_mode(plan_info)),
+      kind: "general"
+    })
+    |> json_response(200)
 
     assert json_response(get(conn, path), 200)["data"]["stage"] == "spec"
   end

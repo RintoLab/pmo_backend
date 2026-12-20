@@ -25,7 +25,7 @@ defmodule RintoPMO.Documents.ScopeTransfer do
       with {:ok, document, head} <- Scope.locked_head(repo, id, :write),
            :ok <- Scope.verify_binding(document, attrs),
            :ok <- check_preconditions(document, head, attrs),
-           {:ok, target} <- target(repo, attrs),
+           {:ok, target} <- target(repo, document, attrs),
            :ok <- safe_transition(repo, document, head, target),
            {:ok, updated} <- change_scope(repo, document, target, attrs),
            :ok <- retire_empty_copies(repo, document, updated, head) do
@@ -84,9 +84,9 @@ defmodule RintoPMO.Documents.ScopeTransfer do
     end
   end
 
-  defp target(_repo, %{"requirement_id" => nil}), do: {:ok, nil}
+  defp target(_repo, _document, %{"requirement_id" => nil}), do: {:ok, nil}
 
-  defp target(repo, %{"requirement_id" => id}) when is_binary(id) do
+  defp target(repo, _document, %{"requirement_id" => id}) when is_binary(id) do
     with {:ok, id} <- UUIDv7.cast(id),
          %Requirement{archived_at: nil} <-
            repo.one(from r in Requirement, where: r.id == ^id, lock: "FOR SHARE") do
@@ -96,7 +96,11 @@ defmodule RintoPMO.Documents.ScopeTransfer do
     end
   end
 
-  defp target(_repo, _attrs),
+  defp target(_repo, %{requirement_id: id}, %{"kind" => _} = attrs)
+       when not is_nil(id) and not is_map_key(attrs, "requirement_id"),
+       do: {:ok, id}
+
+  defp target(_repo, _document, _attrs),
     do: invalid(:requirement_id, "must be an explicit requirement UUID or null")
 
   defp safe_transition(_repo, %{requirement_id: same}, _head, same), do: :ok
@@ -141,6 +145,10 @@ defmodule RintoPMO.Documents.ScopeTransfer do
     repo.exists?(from d in DocumentEntry, where: d.document_id == ^id) or
       repo.exists?(from t in Task, where: t.document_id == ^id)
   end
+
+  defp change_scope(repo, %Document{requirement_id: same} = document, same, %{"kind" => kind})
+       when not is_nil(same),
+       do: document |> Document.metadata_changeset(%{"kind" => kind}) |> repo.update()
 
   defp change_scope(_repo, %Document{requirement_id: same} = document, same, _attrs),
     do: {:ok, document}

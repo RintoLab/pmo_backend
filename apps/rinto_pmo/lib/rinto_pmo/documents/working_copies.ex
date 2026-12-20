@@ -146,9 +146,19 @@ defmodule RintoPMO.Documents.WorkingCopies do
   end
 
   @doc false
-  def pin_reference(repo, id), do: pin(repo, nil, id)
+  def pin_reference(repo, id) do
+    with {:ok, snapshot} <- lookup(repo, nil, id),
+         {:ok, _document} <- Scope.lock_parent(repo, snapshot.document_id, :try_read) do
+      pin_visible(repo, snapshot)
+    else
+      {:error, {:not_found, _}} -> error(:proposal_expired, %{proposal_id: id})
+      error -> error
+    end
+  end
 
   @doc false
+  def snapshots([]), do: %{}
+
   def snapshots(ids) do
     cached = ChangeCache.fetch_many(ids)
     needs_db = Enum.reject(ids, &match?({_snapshot, false}, cached[&1]))

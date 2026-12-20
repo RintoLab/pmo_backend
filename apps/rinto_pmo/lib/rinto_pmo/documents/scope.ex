@@ -14,17 +14,31 @@ defmodule RintoPMO.Documents.Scope do
   def ownership(%Document{}), do: :legacy
 
   @doc "Fetch a real visible parent and its published head in the caller's transaction."
-  def locked_head(repo, id, lock) when lock in [:read, :write] do
-    true = repo.in_transaction?()
-    query = from(d in Document, where: d.id == ^id and d.is_native)
-    query = if lock == :write, do: lock(query, "FOR UPDATE"), else: lock(query, "FOR SHARE")
-
-    with %Document{} = document <- repo.one(query),
+  def locked_head(repo, id, lock) do
+    with {:ok, document} <- lock_parent(repo, id, lock),
          head when not is_nil(head) <-
            repo.one(from r in Revisions.latest(), where: r.document_id == ^id, preload: [:blocks]) do
       {:ok, document, head}
     else
       _ -> {:error, {:not_found, %{}}}
+    end
+  end
+
+  @doc false
+  def lock_parent(repo, id, mode) do
+    true = repo.in_transaction?()
+    query = from(d in Document, where: d.id == ^id and d.is_native)
+
+    query =
+      case mode do
+        :read -> lock(query, "FOR SHARE")
+        :write -> lock(query, "FOR UPDATE")
+        :try_read -> lock(query, "FOR SHARE SKIP LOCKED")
+      end
+
+    case repo.one(query) do
+      %Document{} = document -> {:ok, document}
+      nil -> {:error, {:not_found, %{}}}
     end
   end
 

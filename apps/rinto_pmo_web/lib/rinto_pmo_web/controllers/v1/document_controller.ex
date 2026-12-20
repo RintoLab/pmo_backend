@@ -35,15 +35,11 @@ defmodule RintoPMOWeb.V1.DocumentController do
     end
   end
 
-  def update(conn, %{"id" => id, "scope" => scope, "requirement_id" => _} = params)
-      when scope in ["native", "requirement"] do
-    actor = ActorToken.current_actor!(conn)
+  def update(conn, %{"id" => id, "scope" => "requirement"} = params),
+    do: transfer(conn, id, params)
 
-    with :ok <- Scope.require_owner(actor),
-         {:ok, document} <- ScopeTransfer.perform(id, actor, params) do
-      render(conn, :show, document: Documents.with_creator(document))
-    end
-  end
+  def update(conn, %{"id" => id, "scope" => "native", "requirement_id" => _} = params),
+    do: transfer(conn, id, params)
 
   def update(conn, %{"id" => id, "scope" => "native", "category_id" => _} = params) do
     with :ok <- Scope.require_owner(ActorToken.current_actor!(conn)),
@@ -57,6 +53,15 @@ defmodule RintoPMOWeb.V1.DocumentController do
 
     with {:ok, document} <- context.update_document_metadata(context.get_document!(id), params) do
       render(conn, :show, document: document)
+    end
+  end
+
+  defp transfer(conn, id, params) do
+    actor = ActorToken.current_actor!(conn)
+
+    with :ok <- Scope.require_owner(actor),
+         {:ok, document} <- ScopeTransfer.perform(id, actor, params) do
+      render(conn, :show, document: Documents.with_creator(document))
     end
   end
 

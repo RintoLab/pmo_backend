@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.NativeDocuments
   alias RintoPMO.Documents.Scope
+  alias RintoPMO.Documents.ScopeTransfer
   alias RintoPMO.References
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Caller
@@ -76,15 +77,23 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
       Tool.new("document-classify", &__MODULE__.classify_document/2,
         title: "Classify a document",
         description:
-          "Changes a document's purpose or owning requirement without revising its " <>
-            "content. Pass at least one of `kind` and `requirement_id`; " <>
-            "`requirement_id: \"none\"` removes the association.",
+          "Changes a requirement document's purpose or owning requirement without revising its content. " <>
+            "Use its observed scope, binding, head, mode and status. Request detachment explicitly; " <>
+            "unsafe legacy detachment is refused.",
         input_schema:
           Schema.object(
             %{
               "document_id" => @document_id,
               "kind" => Schema.enum("The document's purpose", @kinds),
-              "requirement_id" => Schema.string("A requirement id, or \"none\"")
+              "requirement_id" =>
+                Schema.nullable(Schema.string("New requirement UUID, none or null")),
+              "scope" => Schema.enum("Observed scope", ["requirement"]),
+              "scope_binding_id" => Schema.nullable(Schema.uuid("Observed binding")),
+              "base_revision_id" => Schema.uuid("Observed head"),
+              "expected_requirement_id" => Schema.uuid("Observed requirement"),
+              "expected_mode" => Schema.enum("Observed mode", ~w(direct manual)),
+              "expected_status" =>
+                Schema.enum("Observed requirement-document status", ~w(draft formal))
             },
             ["document_id"]
           )
@@ -141,7 +150,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
                 Schema.object(
                   %{
                     "start" => Schema.integer("Inclusive UTF-8 byte offset", minimum: 0),
-                    "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1)
+                    "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1),
+                    "quote" => Schema.string("Optional exact text at the named range")
                   },
                   ~w(start end)
                 )
@@ -239,7 +249,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def classify_document(%{"document_id" => id} = args, _ctx) do
+  def classify_document(%{"document_id" => id} = args, ctx) do
     attrs =
       args
       |> Map.take(["kind", "requirement_id"])
@@ -248,17 +258,24 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
     if attrs == %{} do
       Reply.input_error("pass kind or requirement_id; content and revision history are unchanged")
     else
-      Reply.run(fn -> classify(id, attrs) end)
+      Reply.run(fn -> classify(id, Map.merge(args, attrs), attrs, ctx) end)
     end
   end
 
-  defp classify(id, attrs) do
+  defp classify(id, request, attrs, ctx) do
     document = documents().get_document!(id)
 
-    with {:ok, _document} <- documents().update_document_metadata(document, attrs) do
+    with {:ok, _document} <- change_classification(document, request, attrs, ctx) do
       {:ok, "updated document metadata #{id}"}
     end
   end
+
+  defp change_classification(%{requirement_id: id} = document, request, _attrs, ctx)
+       when not is_nil(id),
+       do: ScopeTransfer.perform(document.id, Caller.actor(ctx), request)
+
+  defp change_classification(document, _request, attrs, _ctx),
+    do: documents().update_document_metadata(document, attrs)
 
   @doc false
   def list_annotations(%{"document_id" => id} = args, _ctx) do

@@ -8763,14 +8763,22 @@ components:
       description: Content purpose, independent of requirement ownership and lifecycle. Existing documents default to general.
     DocumentMetadataInput:
       type: object
+      description: Existing scoped records require observed ownership and head; requirement changes also check effective mode and lifecycle. Clearing category is not detachment.
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        base_revision_id: {type: string, format: uuid}
+        expected_requirement_id: {type: string, format: uuid, nullable: true}
+        expected_mode: {type: string, enum: [direct, manual]}
+        expected_status: {type: string, enum: [draft, formal]}
+        category_id: {type: string, format: uuid, nullable: true}
         kind:
           $ref: "#/components/schemas/DocumentKind"
         requirement_id:
           type: string
           format: uuid
           nullable: true
-          description: Attach to an unarchived requirement; null detaches. Omission preserves ownership.
+          description: Explicit transfer target; null requests detachment. Unverifiable legacy detachment is refused. Omission preserves ownership.
       additionalProperties: false
     DocumentCreateInput:
       type: object
@@ -10590,6 +10598,7 @@ components:
     AnnotationCreateInput:
       type: object
       required: [content]
+      description: D2 documents require exactly one visible revision or proposal target.
       properties:
         revision_id: {type: string, format: uuid, nullable: true}
         proposal_id: {type: string, format: uuid, nullable: true}

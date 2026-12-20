@@ -322,8 +322,17 @@ defmodule RintoPMO.Documents do
   defp update_legacy_metadata(_repo, %Document{content_format: :blocks_v2}, _attrs),
     do: {:error, {:intent_required, %{missing: ["scope"]}}}
 
+  defp update_legacy_metadata(_repo, %Document{requirement_id: id}, _attrs) when not is_nil(id),
+    do:
+      {:error, {:intent_required, %{missing: ["scope", "scope_binding_id", "base_revision_id"]}}}
+
   defp update_legacy_metadata(repo, current, attrs) do
     changeset = current |> Document.metadata_changeset(attrs) |> validate_requirement()
+
+    changeset =
+      if Changeset.get_change(changeset, :requirement_id),
+        do: Changeset.put_change(changeset, :scope_binding_id, UUIDv7.generate()),
+        else: changeset
 
     changeset =
       if current.archived_at,

@@ -1,11 +1,12 @@
 defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.Documents
+  alias RintoPMO.{Annotations, Documents}
   alias RintoPMO.Documents.{ChunkIndex, NativeDocuments}
 
   setup do
     stub_with(RintoPMO.DocumentsMock, Documents)
+    stub_with(RintoPMO.AnnotationsMock, Annotations)
     :ok
   end
 
@@ -266,6 +267,68 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
 
     assert hit["start_byte"] == 0 and hit["end_byte"] == byte_size("旧🙂history")
     refute Map.has_key?(hit, "document_block_id")
+  end
+
+  test "native notes require an exact UTF-8 anchor and archive stops new discussion writes", c do
+    {:ok, d} =
+      NativeDocuments.create(c.current_actor, %{
+        "scope" => "native",
+        "title" => "",
+        "markdown" => "甲🙂甲🙂"
+      })
+
+    {:ok, foreign} =
+      NativeDocuments.create(c.current_actor, %{
+        "scope" => "native",
+        "title" => "Foreign",
+        "markdown" => ""
+      })
+
+    path = "/documents/#{d.id}"
+    revision = d.latest_revision
+    block = List.last(revision.blocks)
+    endpoint = path <> "/annotations"
+
+    input = %{
+      "content" => "Discuss the second selection",
+      "revision_id" => revision.id,
+      "block_id" => block.block_id
+    }
+
+    assert %{"error" => "validation_error"} =
+             post_json(endpoint, Map.drop(input, ["revision_id"]), 422)
+
+    assert %{"error" => "validation_error"} =
+             post_json(endpoint, Map.put(input, "selection", %{"start" => 4, "end" => 7}), 422)
+
+    assert %{"error" => "validation_error"} =
+             post_json(
+               endpoint,
+               Map.put(input, "selection", %{"start" => 7, "end" => 14, "quote" => "wrong"}),
+               422
+             )
+
+    assert %{"data" => %{"id" => note, "selected_text" => "甲🙂"}} =
+             post_json(
+               endpoint,
+               Map.put(input, "selection", %{"start" => 7, "end" => 14, "quote" => "甲🙂"}),
+               201
+             )
+
+    note_path = endpoint <> "/#{note}"
+
+    assert %{"error" => "validation_error"} =
+             post_json(
+               note_path <> "/confirm",
+               %{"confirmed_by_revision_id" => foreign.latest_revision.id},
+               422
+             )
+
+    assert response(delete(api_conn(), "/api/v1" <> path), 204) == ""
+    assert %{"data" => %{"selected_text" => "甲🙂"}} = get_json(note_path)
+
+    assert %{"error" => "document_read_only"} =
+             post_json(note_path <> "/replies", %{"content" => "Read only"}, 409)
   end
 
   defp head(d) do

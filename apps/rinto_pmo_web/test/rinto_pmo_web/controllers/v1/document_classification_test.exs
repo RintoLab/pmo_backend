@@ -112,11 +112,12 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
            ] == requirement.id
   end
 
-  test "metadata edits retain content, revision, pin and adoption; null explicitly unlinks", %{
-    conn: conn,
-    requirement: requirement,
-    current_actor: actor
-  } do
+  test "classified requirement metadata keeps the head, and an unsafe legacy unlink is refused",
+       %{
+         conn: conn,
+         requirement: requirement,
+         current_actor: actor
+       } do
     {:ok, document} =
       Documents.create_document(%{
         title: "A note",
@@ -142,19 +143,34 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     assert updated["data"]["requirement_id"] == requirement.id
     assert ids(get(conn, ~p"/api/v1/documents")) == []
 
+    request_path = ~p"/api/v1/documents/#{document.id}"
+    binding = updated["data"]["scope_binding_id"]
+    assert is_binary(binding)
+
+    assert %{"error" => "intent_required"} =
+             conn |> patch(request_path, %{kind: "rfc"}) |> json_response(422)
+
+    preconditions = metadata_input(updated["data"])
+
     kind_only =
-      conn |> patch(~p"/api/v1/documents/#{document.id}", %{kind: "rfc"}) |> json_response(200)
+      conn |> patch(request_path, Map.put(preconditions, "kind", "rfc")) |> json_response(200)
 
     assert kind_only["data"]["requirement_id"] == requirement.id
+    assert kind_only["data"]["scope_binding_id"] == binding
+    assert kind_only["data"]["latest_revision"] == before["latest_revision"]
 
-    unlinked =
+    refused =
       conn
-      |> patch(~p"/api/v1/documents/#{document.id}", %{requirement_id: nil})
-      |> json_response(200)
+      |> patch(request_path, Map.put(preconditions, "requirement_id", nil))
+      |> json_response(422)
 
-    assert unlinked["data"]["requirement_id"] == nil
-    assert unlinked["data"]["kind"] == "rfc"
-    assert ids(get(conn, ~p"/api/v1/documents")) == [document.id]
+    assert refused["details"]["requirement_id"]
+
+    assert %{requirement_id: requirement_id, kind: :rfc, status: :formal} =
+             Documents.get_document!(document.id)
+
+    assert requirement_id == requirement.id
+    assert ids(get(conn, ~p"/api/v1/documents")) == []
     assert length(Documents.list_revisions(document)) == 1
   end
 
@@ -165,20 +181,22 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     {:ok, document} =
       Documents.create_document(%{title: "Spec", kind: "spec", requirement_id: requirement.id})
 
+    path = ~p"/api/v1/documents/#{document.id}"
+    input = conn |> get(path) |> json_response(200) |> Map.fetch!("data") |> metadata_input()
+
     response =
       conn
-      |> patch(~p"/api/v1/documents/#{document.id}", %{requirement_id: UUIDv7.generate()})
+      |> patch(path, Map.put(input, "requirement_id", UUIDv7.generate()))
       |> json_response(422)
 
     assert response["details"]["requirement_id"]
     {:ok, _} = Documents.archive_document(document)
 
-    response =
-      conn
-      |> patch(~p"/api/v1/documents/#{document.id}", %{kind: "plan", requirement_id: nil})
-      |> json_response(422)
+    assert %{"error" => "document_read_only"} =
+             conn
+             |> patch(path, Map.merge(input, %{"kind" => "plan", "requirement_id" => nil}))
+             |> json_response(409)
 
-    assert response["details"]["archived_at"]
     assert Documents.get_document!(document.id).kind == :spec
   end
 
@@ -187,6 +205,17 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
       assert json_response(get(conn, ~p"/api/v1/documents", params), 400)["error"] ==
                "bad_request"
     end
+  end
+
+  defp metadata_input(row) do
+    %{
+      "scope" => "requirement",
+      "scope_binding_id" => row["scope_binding_id"],
+      "base_revision_id" => row["latest_revision"]["id"],
+      "expected_requirement_id" => row["requirement_id"],
+      "expected_mode" => row["publish_mode"],
+      "expected_status" => row["status"]
+    }
   end
 
   defp ids(conn), do: conn |> json_response(200) |> Map.fetch!("data") |> Enum.map(& &1["id"])
