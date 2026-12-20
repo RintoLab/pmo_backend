@@ -94,6 +94,74 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
              get_json("/documents/library?scope=native&category_id=#{cat}")
   end
 
+  test "native direct publication maps two client refs and moves the surviving logical block",
+       c do
+    {:ok, doc} =
+      NativeDocuments.create(c.current_actor, %{
+        "scope" => "native",
+        "title" => "Separate title",
+        "markdown" => "## Z\nZ\n\n## A\nA"
+      })
+
+    [title, z, a] = doc.latest_revision.blocks
+    path = "/documents/#{doc.id}/content"
+
+    base = %{
+      "scope" => "native",
+      "scope_binding_id" => doc.scope_binding_id,
+      "base_revision_id" => doc.latest_revision.id,
+      "intent" => "publish_now",
+      "expected_mode" => "direct"
+    }
+
+    x = %{
+      "op" => "insert_after",
+      "after_block_id" => a.block_id,
+      "client_ref" => "x",
+      "content" => "## X\nX\n"
+    }
+
+    y = %{
+      "op" => "insert_after",
+      "after_client_ref" => "x",
+      "client_ref" => "y",
+      "content" => "## Y\nY\n"
+    }
+
+    move = %{"op" => "move_after", "block_id" => z.block_id, "after_client_ref" => "y"}
+
+    assert %{
+             "data" => %{
+               "outcome" => "published",
+               "inserted_block_ids" => %{"x" => xid, "y" => yid},
+               "revision" => %{"id" => revision, "creator_id" => creator, "blocks" => blocks}
+             }
+           } =
+             put_json(path, Map.put(base, "block_ops", [x, y, move]), 201)
+
+    assert creator == c.current_actor.id
+
+    assert Enum.map(blocks, & &1["block_id"]) == [
+             title.block_id,
+             a.block_id,
+             xid,
+             yid,
+             z.block_id
+           ]
+
+    assert %{"data" => %{"revision_id" => ^revision, "markdown" => body}} = get_json(path)
+    assert body == a.content <> x["content"] <> y["content"] <> z.content
+
+    invalid =
+      Map.merge(base, %{
+        "base_revision_id" => revision,
+        "block_ops" => [x, %{y | "client_ref" => "x"}]
+      })
+
+    assert %{"error" => "validation_error"} = put_json(path, invalid, 422)
+    assert %{"data" => %{"revision_id" => ^revision, "markdown" => ^body}} = get_json(path)
+  end
+
   test "legacy requirement metadata, own copy and modern preview/publish do not require guessing",
        c do
     req = insert(:requirement)
@@ -349,6 +417,16 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
 
     assert hit["block_id"] == legacy_block.block_id and hit["start_byte"] == 0 and
              hit["end_byte"] == byte_size(legacy_block.content)
+
+    assert %{"error" => "validation_error"} =
+             api_conn()
+             |> get("/api/v1/search?q=retention&type=block&requirement_id=#{req.id}")
+             |> json_response(422)
+
+    expect(RintoPMO.AIMock, :embed_query, fn "down" -> {:error, {:transport, :unavailable}} end)
+
+    assert %{"error" => "search_unavailable"} =
+             api_conn() |> get("/api/v1/search?q=down&type=block") |> json_response(503)
   end
 
   test "native notes require an exact UTF-8 anchor and archive stops new discussion writes", c do

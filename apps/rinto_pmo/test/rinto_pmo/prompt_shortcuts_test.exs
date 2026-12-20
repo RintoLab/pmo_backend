@@ -34,7 +34,14 @@ defmodule RintoPMO.PromptShortcutsTest do
 
     for shortcut <- workflow do
       assert shortcut.prompt =~ "rinto-spec-workflow"
-      assert shortcut.prompt =~ "requirement_show"
+
+      if shortcut.label == "同步任务" do
+        assert shortcut.prompt =~ "rinto://requirement/{id}"
+        assert shortcut.prompt =~ "MCP 不发布该动作"
+        refute shortcut.prompt =~ "task_sync"
+      else
+        assert shortcut.prompt =~ "requirement_show"
+      end
     end
 
     plan = Enum.find(workflow, &(&1.label == "设计方案"))

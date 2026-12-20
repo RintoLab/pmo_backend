@@ -207,7 +207,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       label: "同步任务",
       icon: "list-checks",
       prompt: """
-      按 rinto-spec-workflow 的阶段边界，核对当前引用需求是开放叶节点，读取该需求已采纳的 task 文档。用 document-get_content 实读 scope、scope_binding_id、requirement_id 和 revision_id，并核 status=formal、kind=task；绑定不明就停，不猜归属。
+      按 rinto-spec-workflow 的阶段边界，通过有权的 rinto://requirement/{id} 核对当前需求；确认其为开放叶节点后，用 document-show 核本需求 task 文档的 kind=task、status=formal，再用 document-get_content 实读 scope、scope_binding_id、requirement_id 和 revision_id。绑定不明就停，不猜归属。
       仅整理文档中明确的执行条目，保留编号，区分剩余范围和待决问题，不当作整个需求完成。
       任务同步仅限所有者网页入口，MCP 不发布该动作。交回目标文档、实读前件和条目供所有者确认；不要自行采纳、派发或修改文档、代码、任务。
       """

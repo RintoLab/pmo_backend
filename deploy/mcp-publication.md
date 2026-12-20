@@ -17,7 +17,11 @@
 | `document-list_revisions` | `document_history/read` |
 | `document-search` | `document_search/read` |
 
-新建独立篇时用 `document-create` 声明 `scope=native`，分别传 `title` 与原样的 Markdown `body`；指定分类还需分类绑定权。改分类用实读 `scope_binding_id` 与显式 `category_id`，仅 `null` 清空。历史列表只有发布版摘要，取正文仍需正文工具或适用模板的独立授权。搜索还需正文读权，批注目标再核批注读权；独立头部未完成索引不补用旧版。当前版、具体版、本人稿是不同投影，不要以标题或需求字段猜格式、归属或稿身份。
+新建独立篇用 `document-create` 声明 `scope=native`，分别传 `title` 和原样 Markdown `body`；指定分类另需分类绑定权。旧需求创建保留明确的 `requirement_id`；没有显式独立 scope 或需求目标不会创建。改分类用实读 `scope_binding_id` 与显式 `category_id`，仅 `null` 清空。历史列表只有发布版摘要，取正文仍需正文工具或适用模板的独立授权。当前版、具体版、本人稿是不同投影，不要以标题或需求字段猜格式、归属或稿身份。
+
+检索默认独立范围；需求范围必须传 `scope=requirement` 和一个适用的 `requirement_id`。搜索还需正文读权，批注目标再核批注读权。当前版未完成索引不补用旧版；命中给实际版、逻辑块和适用 UTF-8 字节位置。旧授权不随目录更新增加，参照运行目录而不是缓存旧 schema。
+
+另有授权时，使用 `mix rinto.index.chunks --limit 20` 分批排当前 profile 的索引工作，按输出 `next` 为下一次的 `--after`，直至没有游标；不抹历史、不移动文档头。升级现有 D2 相关默认快捷词可用 `mix rinto.prompt_shortcuts.sync_d2`，只处理现存受影响预设；不要为这一步用全量 seed，后者会复活已删行。此处是运行说明，不是运行或切流授权。
 
 既有正文写和显式 proposal 固定以实际 scope、binding 和 base revision 为前件，需求篇另传实读 requirement ID。独立正文写必须同时声明意图与方式；直写禁止稿字段。切锁、审核发布和采纳仍由 Web 处理，不新增 MCP 工具。普通文档模板不能读取专属存储，模板不会因为可转换地址或授予任一新工具而开放。
 

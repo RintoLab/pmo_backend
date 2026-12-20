@@ -170,7 +170,7 @@ defmodule RintoPMO.Documents do
     listed_documents()
     |> where([document: document], document.requirement_id == ^requirement_id)
     |> join(:inner, [revision: revision], block in DocumentBlock,
-      on: block.revision_id == revision.id
+      on: block.revision_id == revision.id and (is_nil(block.role) or block.role == :body)
     )
     |> select([..., block], {block.id, block.content})
     |> Repo.all()
@@ -512,7 +512,7 @@ defmodule RintoPMO.Documents do
 
   @doc false
   def locked_head(repo, document, mode, preload_blocks? \\ true) do
-    query = from d in Document, where: d.id == ^document.id
+    query = from d in Document, where: d.id == ^document.id and d.is_native
 
     locked =
       case mode do

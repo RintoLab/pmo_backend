@@ -31,7 +31,9 @@ defmodule RintoPMOWeb.V1.ProjectRemovalTest do
              conn |> post(~p"/api/v1/requirements", %{title: "Root"}) |> json_response(201)
 
     assert %{"data" => %{"id" => document_id}} =
-             conn |> post(~p"/api/v1/documents", %{title: "Notes"}) |> json_response(201)
+             conn
+             |> post(~p"/api/v1/documents", %{scope: "native", title: "Notes", markdown: ""})
+             |> json_response(201)
 
     assert %{"data" => %{"id" => ^document_id, "latest_revision" => %{"title" => "Notes"}}} =
              conn |> get(~p"/api/v1/documents/#{document_id}") |> json_response(200)

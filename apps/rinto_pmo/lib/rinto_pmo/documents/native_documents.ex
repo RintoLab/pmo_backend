@@ -22,6 +22,7 @@ defmodule RintoPMO.Documents.NativeDocuments do
          :ok <- Guard.check_preview(Enum.join(source.body)) do
       {:ok, source}
     end
+    |> Guard.unwrap_error()
   end
 
   def preview(_attrs),
@@ -34,8 +35,9 @@ defmodule RintoPMO.Documents.NativeDocuments do
     with :ok <- require_enabled(actor),
          :ok <- independent_fields(attrs),
          {:ok, source} <- normalized_source(title, markdown) do
-      Repo.transact(&create_locked(&1, actor, attrs, source)) |> Guard.unwrap_error()
+      Repo.transact(&create_locked(&1, actor, attrs, source))
     end
+    |> Guard.unwrap_error()
   end
 
   def create(_actor, _attrs),

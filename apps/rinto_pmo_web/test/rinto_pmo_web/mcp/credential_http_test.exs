@@ -29,6 +29,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Categories,
     ChangeCache,
     ChangeSnapshot,
+    Document,
+    DocumentBlock,
     DocumentRevision,
     NativeDocuments,
     WorkingCopy
@@ -5012,6 +5014,89 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              rejection(call(base, token, "unregistered_tool"))
 
     assert Repo.get!(PMOTask, task.id).status == :open
+  end
+
+  test "current document grants and templates cannot read dedicated storage", ctx do
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    stub_with(RintoPMO.SearchMock, RintoPMO.Search)
+
+    d =
+      Repo.insert!(%Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    r = Repo.insert!(%DocumentRevision{document_id: d.id, creator_id: ctx.current_actor.id})
+
+    b =
+      Repo.insert!(%DocumentBlock{
+        revision_id: r.id,
+        role: :title,
+        position: 0,
+        content: "Private fixture",
+        block_id: UUIDv7.generate(),
+        actor_id: ctx.current_actor.id
+      })
+
+    a =
+      Repo.insert!(%Annotation{
+        document_id: d.id,
+        revision_id: r.id,
+        content: "Private note",
+        actor_id: ctx.current_actor.id
+      })
+
+    p =
+      Repo.insert!(%ChangeSnapshot{
+        document_id: d.id,
+        base_revision_id: r.id,
+        actor_id: ctx.current_actor.id,
+        computed_at: DateTime.utc_now(),
+        change: %{"after" => "Private proposal"}
+      })
+
+    holder = insert(:multica_agent)
+
+    tool_set =
+      ~w(document-show document-get_content document-list_revisions document-get_annotation document-get_proposal document-search)
+
+    resource_set = [
+      {"document", d.id},
+      {"block", b.block_id},
+      {"annotation", a.id},
+      {"proposal", p.id}
+    ]
+
+    keys =
+      Enum.map(tool_set, &("tool:" <> &1)) ++
+        Enum.map(resource_set, fn {type, _} -> resource_grant(type) end)
+
+    {_, token} = seed_grant(holder, keys)
+    assert names(mcp(ctx.base, token, "tools/list")) == Enum.sort(tool_set)
+
+    input = %{"document_id" => d.id}
+
+    for {tool, args} <- [
+          {"document-show", input},
+          {"document-get_content", Map.put(input, "revision_id", r.id)},
+          {"document-list_revisions", input},
+          {"document-get_annotation", Map.put(input, "annotation_id", a.id)},
+          {"document-get_proposal", Map.put(input, "proposal_id", p.id)}
+        ] do
+      assert tool_error(call(ctx.base, token, tool, args)) =~ "404 (not_found)"
+    end
+
+    assert %{"data" => [], "index_status" => "ready"} =
+             value(
+               call(ctx.base, token, "document-search", %{"q" => "Private", "type" => "document"})
+             )
+
+    for {type, id} <- resource_set do
+      assert resource_error(ctx.base, token, "rinto://#{type}/#{id}") ==
+               {-31_000, "Resource unavailable"}
+    end
   end
 
   test "r8.3 category and revision grants are separate from creation and template grants", ctx do
