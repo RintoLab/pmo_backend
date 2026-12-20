@@ -38,7 +38,7 @@ defmodule RintoPMOWeb.V1.DocumentController do
   def update(conn, %{"id" => id, "scope" => "requirement"} = params),
     do: transfer(conn, id, params)
 
-  def update(conn, %{"id" => id, "scope" => "native", "requirement_id" => _} = params),
+  def update(conn, %{"id" => id, "requirement_id" => _} = params),
     do: transfer(conn, id, params)
 
   def update(conn, %{"id" => id, "scope" => "native", "category_id" => _} = params) do

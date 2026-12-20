@@ -50,10 +50,19 @@ defmodule RintoPMO.Documents do
     |> filter_documents(filter)
     |> order_by([document, revision], desc: document.pin, desc: revision.id)
     |> with_list_title()
-    |> select([document: d, revision: r, title_block: t], {d, r, coalesce(t.content, r.title)})
+    |> join(:left, [document: d], first in DocumentRevision,
+      as: :first_revision,
+      on:
+        d.content_format == :blocks_v2 and first.document_id == d.id and
+          is_nil(first.parent_id) and is_nil(first.title)
+    )
+    |> select(
+      [document: d, revision: r, title_block: t, first_revision: first],
+      {d, r, coalesce(t.content, r.title), first.creator_id}
+    )
     |> Repo.all()
-    |> Enum.map(fn {document, revision, title} ->
-      %{document | latest_revision: %{revision | title: title}}
+    |> Enum.map(fn {document, revision, title, creator} ->
+      %{document | latest_revision: %{revision | title: title}, creator_id: creator}
     end)
   end
 
@@ -339,13 +348,15 @@ defmodule RintoPMO.Documents do
     do:
       {:error, {:intent_required, %{missing: ["scope", "scope_binding_id", "base_revision_id"]}}}
 
-  defp update_legacy_metadata(repo, current, attrs) do
-    changeset = current |> Document.metadata_changeset(attrs) |> validate_requirement()
+  defp update_legacy_metadata(_repo, _current, attrs)
+       when is_map_key(attrs, "requirement_id") or is_map_key(attrs, :requirement_id),
+       do:
+         {:error,
+          {:intent_required,
+           %{missing: ["scope", "scope_binding_id", "base_revision_id", "expected_mode"]}}}
 
-    changeset =
-      if Changeset.get_change(changeset, :requirement_id),
-        do: Changeset.put_change(changeset, :scope_binding_id, UUIDv7.generate()),
-        else: changeset
+  defp update_legacy_metadata(repo, current, attrs) do
+    changeset = current |> Document.metadata_changeset(attrs)
 
     changeset =
       if current.archived_at,
@@ -540,11 +551,11 @@ defmodule RintoPMO.Documents do
   @impl true
   def describe(%Document{} = document) do
     Repo.transact(fn repo ->
-      {current, parent} = locked_head(repo, document, "FOR SHARE", false)
+      {current, parent} = locked_head(repo, document, "FOR SHARE", true)
 
       {:ok,
        %{
-         document: %{current | latest_revision: parent},
+         document: with_creator(%{current | latest_revision: parent}),
          revisions: list_revisions(current),
          working_copies: WorkingCopies.summaries(repo, current, parent)
        }}

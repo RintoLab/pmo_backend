@@ -17,10 +17,9 @@ defmodule RintoPMO.SearchTest do
   test "document, block and annotation search exclude requirement content unless scoped" do
     {:ok, requirement} = Requirements.create_requirement(%{title: "Feature"})
     public = document_with("## Public\n\nShared knowledge")
-    scoped = document_with("## Spec\n\nFeature details")
 
-    {:ok, _} =
-      Documents.update_document_metadata(scoped, %{kind: "spec", requirement_id: requirement.id})
+    scoped =
+      document_with("## Spec\n\nFeature details", kind: "spec", requirement_id: requirement.id)
 
     for document <- [public, scoped] do
       {:ok, _} =
@@ -61,17 +60,28 @@ defmodule RintoPMO.SearchTest do
   end
 
   defp embed_everything do
-    for schema <- [DocumentBlock, Tasks.Task, Annotations.Annotation] do
+    for schema <- [DocumentBlock, Annotations.Annotation] do
       schema
       |> where([row], is_nil(row.embedding))
-      |> Repo.update_all(set: [embedding: Pgvector.new(vector())])
+      |> Repo.update_all(
+        set: [
+          embedding: Pgvector.new(vector()),
+          embedding_profile: RintoPMO.Embeddings.document_profile()
+        ]
+      )
     end
+
+    Tasks.Task
+    |> where([row], is_nil(row.embedding))
+    |> Repo.update_all(set: [embedding: Pgvector.new(vector())])
   end
 
   defp document_with(markdown, opts \\ []) do
     {:ok, document} =
       Documents.create_document(%{
         title: Keyword.get(opts, :title, "上线流程"),
+        kind: Keyword.get(opts, :kind, "general"),
+        requirement_id: opts[:requirement_id],
         actor_id: insert(:actor).id,
         markdown: markdown
       })
@@ -149,7 +159,12 @@ defmodule RintoPMO.SearchTest do
         Annotations.create_reply(annotation, %{actor_id: actor.id, content: "改成 systemd 那句"})
 
       Annotations.AnnotationReply
-      |> Repo.update_all(set: [embedding: Pgvector.new(vector())])
+      |> Repo.update_all(
+        set: [
+          embedding: Pgvector.new(vector()),
+          embedding_profile: RintoPMO.Embeddings.document_profile()
+        ]
+      )
 
       embed_everything()
       expect_pipeline(fn text -> if text =~ "systemd", do: 0.9, else: 0.1 end)

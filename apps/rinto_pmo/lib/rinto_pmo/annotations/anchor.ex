@@ -29,7 +29,7 @@ defmodule RintoPMO.Annotations.Anchor do
          %DocumentRevision{} = revision <-
            repo.get_by(DocumentRevision, document_id: document.id, id: id),
          {:ok, text} <- block_text(repo, revision, block_id),
-         {:ok, selection, quote} <- selection(text, attrs["selection"]) do
+         {:ok, selection, quote} <- selection(text, attrs["selection"], document.content_format) do
       if attrs["side"],
         do: invalid("A revision annotation has no diff side"),
         else:
@@ -67,7 +67,7 @@ defmodule RintoPMO.Annotations.Anchor do
 
     with {:ok, snapshot} <- WorkingCopies.pin(repo, document, id),
          {:ok, text} <- side_text(snapshot.change, side),
-         {:ok, selection, quote} <- selection(text, attrs["selection"]) do
+         {:ok, selection, quote} <- selection(text, attrs["selection"], document.content_format) do
       {:ok,
        %{
          revision_id: snapshot.base_revision_id,
@@ -92,9 +92,12 @@ defmodule RintoPMO.Annotations.Anchor do
 
   defp side_text(_change, _side), do: invalid("side must be before or after")
 
-  defp selection(_text, nil), do: {:ok, nil, nil}
+  defp selection(_text, nil, _format), do: {:ok, nil, nil}
 
-  defp selection(text, %{"start" => start, "end" => finish} = range)
+  defp selection(_text, range, :blocks_v2) when is_map(range) and not is_map_key(range, "quote"),
+    do: invalid("Selection requires the exact quoted text")
+
+  defp selection(text, %{"start" => start, "end" => finish} = range, _format)
        when is_binary(text) and is_integer(start) and is_integer(finish) and
               start >= 0 and finish > start and finish <= byte_size(text) do
     quote = binary_part(text, start, finish - start)
@@ -111,7 +114,7 @@ defmodule RintoPMO.Annotations.Anchor do
     end
   end
 
-  defp selection(_text, _range),
+  defp selection(_text, _range, _format),
     do: invalid("Selection must be a nonempty UTF-8 byte range within the target")
 
   defp invalid(reason), do: {:error, {:validation_error, %{anchor: [reason]}}}

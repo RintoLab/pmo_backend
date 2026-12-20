@@ -9106,7 +9106,7 @@ components:
     DocumentRevisionSummary:
       type: object
       required:
-        [id, document_id, parent_id, title, change_summary, inserted_at]
+        [id, document_id, parent_id, title, creator_id, change_summary, inserted_at]
       properties:
         creator_id: {type: string, format: uuid, nullable: true}
         id:
@@ -9131,7 +9131,7 @@ components:
       additionalProperties: false
     DocumentRevision:
       type: object
-      required: [id, document_id, parent_id, title, change_summary, inserted_at, blocks]
+      required: [id, document_id, parent_id, title, creator_id, change_summary, inserted_at, blocks]
       properties:
         creator_id: {type: string, format: uuid, nullable: true}
         id:
@@ -9158,10 +9158,67 @@ components:
           items:
             $ref: "#/components/schemas/DocumentBlock"
       additionalProperties: false
+    DocumentRevisionWithScope:
+      type: object
+      additionalProperties: false
+      required: [id, document_id, parent_id, title, creator_id, change_summary, inserted_at, blocks, scope, content_format, scope_binding_id, publish_mode]
+      properties:
+        creator_id: {type: string, format: uuid, nullable: true}
+        id:
+          type: string
+          format: uuid
+          description: Time-sortable UUIDv7 identifier.
+        document_id:
+          type: string
+          format: uuid
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+        change_summary:
+          type: string
+          nullable: true
+        inserted_at:
+          type: string
+          format: date-time
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentBlock"
+        scope: {type: string, enum: [native, requirement]}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
+        locked: {type: boolean}
+        category_id: {type: string, format: uuid, nullable: true}
+        requirement_id: {type: string, format: uuid}
+        status: {type: string, enum: [draft, formal, applied]}
+      oneOf:
+        - required: [locked, category_id]
+          properties:
+            scope: {enum: [native]}
+          not:
+            anyOf: [{required: [requirement_id]}, {required: [status]}]
+        - required: [requirement_id, status]
+          properties:
+            scope: {enum: [requirement]}
+          not:
+            anyOf: [{required: [locked]}, {required: [category_id]}]
     DocumentSummary:
       type: object
-      required: [id, kind, requirement_id, archived_at, status, pin, latest_revision, inserted_at, updated_at]
+      required: [id, archived_at, pin, latest_revision, inserted_at, updated_at, content_format, scope_binding_id, publish_mode, creator_id, last_updated_by_id]
+      description: Native omits kind, requirement_id and lifecycle status; requirement includes them and omits locked/category_id. Unbound legacy rows have no scope.
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
+        locked: {type: boolean}
+        category_id: {type: string, format: uuid, nullable: true}
+        creator_id: {type: string, format: uuid, nullable: true}
+        last_updated_by_id: {type: string, format: uuid, nullable: true}
         kind:
           $ref: "#/components/schemas/DocumentKind"
         requirement_id:
@@ -9203,6 +9260,26 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+      oneOf:
+        - required: [scope, locked, category_id]
+          properties:
+            scope: {enum: [native]}
+            content_format: {enum: [blocks_v2]}
+          not:
+            anyOf: [{required: [kind]}, {required: [requirement_id]}, {required: [status]}]
+        - required: [scope, requirement_id, kind, status]
+          properties:
+            scope: {enum: [requirement]}
+            requirement_id: {type: string, format: uuid}
+          not:
+            anyOf: [{required: [locked]}, {required: [category_id]}]
+        - required: [requirement_id, kind, status]
+          properties:
+            content_format: {enum: [legacy]}
+            publish_mode: {enum: [read_only]}
+            requirement_id: {enum: [null]}
+          not:
+            anyOf: [{required: [scope]}, {required: [locked]}, {required: [category_id]}]
     DocumentCategory:
       type: object
       required: [id, name, position]
@@ -9264,6 +9341,26 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+      oneOf:
+        - required: [scope, locked, category_id]
+          properties:
+            scope: {enum: [native]}
+            content_format: {enum: [blocks_v2]}
+          not:
+            anyOf: [{required: [kind]}, {required: [requirement_id]}, {required: [status]}]
+        - required: [scope, requirement_id, kind, status]
+          properties:
+            scope: {enum: [requirement]}
+            requirement_id: {type: string, format: uuid}
+          not:
+            anyOf: [{required: [locked]}, {required: [category_id]}]
+        - required: [requirement_id, kind, status]
+          properties:
+            content_format: {enum: [legacy]}
+            publish_mode: {enum: [read_only]}
+            requirement_id: {enum: [null]}
+          not:
+            anyOf: [{required: [scope]}, {required: [locked]}, {required: [category_id]}]
     DocumentResponse:
       type: object
       required: [data]
@@ -9285,7 +9382,9 @@ components:
       required: [data]
       properties:
         data:
-          $ref: "#/components/schemas/DocumentRevision"
+          oneOf:
+            - $ref: "#/components/schemas/DocumentRevisionWithScope"
+            - $ref: "#/components/schemas/DocumentRevision"
       additionalProperties: false
     DocumentRevisionListResponse:
       type: object
@@ -10501,6 +10600,16 @@ components:
       properties:
         start: {type: integer, minimum: 0}
         end: {type: integer, minimum: 1}
+    AnnotationSelectionInput:
+      type: object
+      nullable: true
+      required: [start, end]
+      description: The exact quote is mandatory for blocks_v2; a legacy selection without a quote remains compatible.
+      properties:
+        start: {type: integer, minimum: 0}
+        end: {type: integer, minimum: 1}
+        quote: {type: string, minLength: 1}
+      additionalProperties: false
     AnnotationSummary:
       type: object
       required:
@@ -10607,7 +10716,7 @@ components:
         proposal_id: {type: string, format: uuid, nullable: true}
         side: {type: string, enum: [before, after], nullable: true}
         selection:
-          $ref: "#/components/schemas/AnnotationSelection"
+          $ref: "#/components/schemas/AnnotationSelectionInput"
         actor_id:
           type: string
           format: uuid

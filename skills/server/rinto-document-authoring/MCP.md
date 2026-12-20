@@ -17,7 +17,7 @@
 
 需求文档传真实 `requirement_id` 和 `kind`（`general`、`rfc`、`spec`、`plan`、`task`）；独立文档不传 `requirement_id`。创建及批注署名为调用者。
 
-`document-classify` 只调整类型或需求归属，不修改正文、不产生正文修订。不要用它绕过审阅。
+`document-classify` 只调整类型或需求归属，不修改正文、不产生正文修订。已有文档变更归属须带实读 `scope`、`scope_binding_id`、`expected_requirement_id`、`base_revision_id`、`expected_mode`；需求来源另带 `expected_status`。未关联旧格式文档保全只读，不能用无前件的 `document-classify` 挂接；不要用它绕过审阅。
 
 ## 修改前读取依据
 

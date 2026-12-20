@@ -23,7 +23,7 @@ defmodule RintoPMO.Documents.ScopeTransfer do
   def perform(id, %Actor{enabled: true, archived_at: nil}, attrs) do
     Repo.transact(fn repo ->
       with {:ok, document, head} <- Scope.locked_head(repo, id, :write),
-           :ok <- Scope.verify_binding(document, attrs),
+           :ok <- Scope.verify_transfer_binding(document, attrs),
            :ok <- check_preconditions(document, head, attrs),
            {:ok, target} <- target(repo, document, attrs),
            :ok <- safe_transition(repo, document, head, target),
@@ -110,19 +110,22 @@ defmodule RintoPMO.Documents.ScopeTransfer do
 
   defp safe_transition(repo, %{requirement_id: nil, locked: false} = document, head, target)
        when not is_nil(target) do
-    with :ok <- clean(repo, document, head), do: requirement_title(head)
+    with :ok <- clean(repo, document, head),
+         :ok <- unconsumed(repo, document.id),
+         do: requirement_title(head)
   end
 
   defp safe_transition(_repo, %{requirement_id: nil}, _head, _target),
     do: {:error, {:publish_mode_conflict, %{publish_mode: "manual"}}}
 
   defp safe_transition(repo, document, head, _target) do
-    with :ok <- clean(repo, document, head), false <- consumed?(repo, document.id) do
-      :ok
-    else
-      true -> invalid(:requirement_id, "a document already used for tasks cannot be transferred")
-      error -> error
-    end
+    with :ok <- clean(repo, document, head), do: unconsumed(repo, document.id)
+  end
+
+  defp unconsumed(repo, id) do
+    if consumed?(repo, id),
+      do: invalid(:requirement_id, "a document already used for tasks cannot be transferred"),
+      else: :ok
   end
 
   defp requirement_title(head) do

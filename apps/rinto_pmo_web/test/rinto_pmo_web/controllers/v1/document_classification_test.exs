@@ -154,7 +154,8 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
       Documents.create_document(%{
         title: "A note",
         actor_id: actor.id,
-        markdown: "## Scope\n\nKeep this content"
+        markdown: "## Scope\n\nKeep this content",
+        requirement_id: requirement.id
       })
 
     {:ok, document} = Documents.formalize_document(document)
@@ -163,10 +164,10 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
 
     updated =
       conn
-      |> patch(~p"/api/v1/documents/#{document.id}", %{
-        kind: "spec",
-        requirement_id: requirement.id
-      })
+      |> patch(
+        ~p"/api/v1/documents/#{document.id}",
+        Map.put(metadata_input(before), "kind", "spec")
+      )
       |> json_response(200)
 
     assert updated["data"]["latest_revision"] == before["latest_revision"]
@@ -177,7 +178,7 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
 
     request_path = ~p"/api/v1/documents/#{document.id}"
     binding = updated["data"]["scope_binding_id"]
-    assert is_binary(binding)
+    assert binding == before["scope_binding_id"]
 
     assert %{"error" => "intent_required"} =
              conn |> patch(request_path, %{kind: "rfc"}) |> json_response(422)
@@ -204,6 +205,70 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     assert requirement_id == requirement.id
     assert ids(get(conn, ~p"/api/v1/documents")) == []
     assert length(Documents.list_revisions(document)) == 1
+  end
+
+  test "unbound legacy ownership cannot be assigned through metadata, with or without a draft or task",
+       c do
+    for condition <- [:clean, :draft, :consumed] do
+      {:ok, doc} =
+        Documents.create_document(%{
+          title: "Legacy",
+          markdown: "Keep evidence",
+          actor_id: c.current_actor.id
+        })
+
+      head = doc.latest_revision
+      path = ~p"/api/v1/documents/#{doc.id}"
+
+      case condition do
+        :draft ->
+          RintoPMO.Repo.insert!(%RintoPMO.Documents.WorkingCopy{
+            document_id: doc.id,
+            base_revision_id: head.id,
+            actor_id: c.current_actor.id,
+            version: 1,
+            body: %{"title" => "Retain me", "blocks" => []}
+          })
+
+        :consumed ->
+          insert(:task, document_id: doc.id)
+
+        :clean ->
+          :ok
+      end
+
+      fields = %{"kind" => "task", "requirement_id" => c.requirement.id}
+
+      observed =
+        Map.merge(fields, %{
+          "scope" => "native",
+          "scope_binding_id" => nil,
+          "expected_requirement_id" => nil,
+          "base_revision_id" => head.id,
+          "expected_mode" => "read_only"
+        })
+
+      assert %{"error" => "intent_required"} = c.conn |> patch(path, fields) |> json_response(422)
+
+      assert %{"error" => "document_scope_conflict"} =
+               c.conn
+               |> patch(path, Map.put(observed, "scope_binding_id", UUIDv7.generate()))
+               |> json_response(409)
+
+      assert %{"error" => "document_read_only"} =
+               c.conn |> patch(path, observed) |> json_response(409)
+
+      assert %{
+               "data" => %{
+                 "id" => id,
+                 "requirement_id" => nil,
+                 "latest_revision" => %{"id" => base}
+               }
+             } =
+               c.conn |> get(path) |> json_response(200)
+
+      assert {id, base} == {doc.id, head.id}
+    end
   end
 
   test "metadata rejects absent requirements and cannot modify archived documents", %{

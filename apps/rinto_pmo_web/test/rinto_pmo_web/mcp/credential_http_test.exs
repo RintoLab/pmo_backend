@@ -5166,6 +5166,86 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Documents.get_document!(document.id).latest_revision.id == revision_id
   end
 
+  test "document-show reports the D2 head title and original/latest authors; D2 selections require a quote",
+       ctx do
+    writer = insert(:multica_agent)
+    creator = ctx.current_actor.id
+    last_author = writer.id
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    stub_with(RintoPMO.AnnotationsMock, RintoPMO.Annotations)
+    stub_with(RintoPMO.LinksMock, RintoPMO.Links)
+
+    {:ok, doc} =
+      NativeDocuments.create(ctx.current_actor, %{
+        "scope" => "native",
+        "title" => "First title",
+        "markdown" => "甲🙂甲🙂"
+      })
+
+    first_id = doc.latest_revision.id
+    block = List.last(doc.latest_revision.blocks).block_id
+    id = doc.id
+
+    {_, token} =
+      seed_grant(
+        writer,
+        ~w(tool:document-show tool:document-update_content tool:document-create_annotation)
+      )
+
+    args = %{
+      "document_id" => id,
+      "scope" => "native",
+      "scope_binding_id" => doc.scope_binding_id,
+      "base_revision_id" => first_id,
+      "expected_mode" => "direct",
+      "intent" => "publish_now",
+      "title" => "Latest title"
+    }
+
+    assert %{"current_revision_id" => head} =
+             value(call(ctx.base, token, "document-update_content", args))
+
+    assert %{
+             "title" => "Latest title",
+             "creator_id" => ^creator,
+             "last_updated_by_id" => ^last_author,
+             "current_revision_id" => ^head,
+             "revisions" => [%{"title" => "Latest title"}, %{"title" => "First title"}]
+           } =
+             value(call(ctx.base, token, "document-show", %{"document_id" => id}))
+
+    note = %{
+      "document_id" => id,
+      "revision_id" => first_id,
+      "block_id" => block,
+      "body" => "Exact segment"
+    }
+
+    range = %{"start" => 7, "end" => 14}
+
+    for selection <- [range, Map.put(range, "quote", "wrong")] do
+      assert tool_error(
+               call(
+                 ctx.base,
+                 token,
+                 "document-create_annotation",
+                 Map.put(note, "selection", selection)
+               )
+             ) =~ "validation_error"
+    end
+
+    accepted = Map.put(note, "selection", Map.put(range, "quote", "甲🙂"))
+
+    assert %{status: 200, body: response} =
+             call(ctx.base, token, "document-create_annotation", accepted)
+
+    assert %{"result" => result} = rpc_body(response)
+    refute result["isError"]
+
+    assert %RintoPMO.Annotations.Annotation{selected_text: "甲🙂", selection: ^range} =
+             Repo.one!(RintoPMO.Annotations.Annotation)
+  end
+
   test "public MCP exposes only explicit document grants and dispatches draft/formal updates",
        ctx do
     holder = insert(:multica_agent)

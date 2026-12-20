@@ -211,8 +211,12 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
 
   defp verify_note_search(c, ordinary, block) do
     vector = List.duplicate(0.2, 1024)
-    c.a |> Ecto.Changeset.change(embedding: vector) |> Repo.update!()
-    c.reply |> Ecto.Changeset.change(embedding: vector) |> Repo.update!()
+    profile = RintoPMO.Embeddings.document_profile()
+    c.a |> Ecto.Changeset.change(embedding: vector, embedding_profile: profile) |> Repo.update!()
+
+    c.reply
+    |> Ecto.Changeset.change(embedding: vector, embedding_profile: profile)
+    |> Repo.update!()
 
     note =
       Repo.insert!(%Annotation{
@@ -228,7 +232,8 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
       actor_id: c.current_actor.id,
       position: 0,
       content: "Visible reply",
-      embedding: vector
+      embedding: vector,
+      embedding_profile: profile
     })
 
     expect(RintoPMO.AIMock, :embed_query, fn "reply" -> {:ok, vector} end)
@@ -237,7 +242,7 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
       {:ok, [%{index: 0, score: 0.8}]}
     end)
 
-    assert %{"data" => [hit]} =
+    assert %{"data" => [hit], "index_status" => "incomplete"} =
              c.conn |> get("/api/v1/search?q=reply&type=annotation") |> json_response(200)
 
     assert hit["uri"] == "rinto://annotation/#{note.id}"

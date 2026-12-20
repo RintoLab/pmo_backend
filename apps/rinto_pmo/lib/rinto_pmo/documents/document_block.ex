@@ -34,6 +34,7 @@ defmodule RintoPMO.Documents.DocumentBlock do
     field :position, :integer
     field :role, Ecto.Enum, values: [:title, :body]
     field :embedding, Pgvector.Ecto.Vector
+    field :embedding_profile, :string
 
     belongs_to :revision, DocumentRevision
     belongs_to :actor, Actor

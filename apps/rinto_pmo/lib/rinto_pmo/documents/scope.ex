@@ -109,6 +109,14 @@ defmodule RintoPMO.Documents.Scope do
 
   def effective_mode(%Document{}), do: :read_only
 
+  @doc false
+  def verify_transfer_binding(%Document{} = document, attrs) do
+    case ownership(document) do
+      :legacy -> binding(document, attrs, "native", ["expected_requirement_id"])
+      _ -> verify_binding(document, attrs)
+    end
+  end
+
   def verify_binding(%Document{} = document, attrs) do
     case ownership(document) do
       :native ->

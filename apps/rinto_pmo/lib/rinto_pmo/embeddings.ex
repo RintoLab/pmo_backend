@@ -4,8 +4,9 @@ defmodule RintoPMO.Embeddings do
 
   A vector stands for a particular piece of text. The moment that text changes
   the vector is wrong, and `nil` is how a row says so -- there is no
-  `embedded_at` beside it, because when a row last changed is already
-  `updated_at` and the only question a worker asks is whether there is a vector.
+  `embedded_at` beside it. For document blocks and discussions the worker also
+  records the whole-text model identity, so a model change makes old vectors
+  ineligible without presuming how an existing vector was computed.
 
   Which makes **what clears it** a decision about cost rather than correctness.
   Clearing on every write would send rows back through the embedding service
@@ -20,6 +21,11 @@ defmodule RintoPMO.Embeddings do
   """
 
   import Ecto.Changeset
+
+  @doc "Identity of the model used to embed whole document blocks and discussions."
+  def document_profile do
+    "whole-text-v1:" <> Keyword.fetch!(Application.fetch_env!(:rinto_pmo, :ai), :embedding_model)
+  end
 
   @doc """
   Voids the embedding if any of `fields` is being changed.
@@ -38,7 +44,11 @@ defmodule RintoPMO.Embeddings do
   @spec invalidate(Ecto.Changeset.t(), [atom()]) :: Ecto.Changeset.t()
   def invalidate(%Ecto.Changeset{} = changeset, fields) when is_list(fields) do
     if Enum.any?(fields, &changed?(changeset, &1)) do
-      force_change(changeset, :embedding, nil)
+      changeset = force_change(changeset, :embedding, nil)
+
+      if Map.has_key?(changeset.types, :embedding_profile),
+        do: force_change(changeset, :embedding_profile, nil),
+        else: changeset
     else
       changeset
     end

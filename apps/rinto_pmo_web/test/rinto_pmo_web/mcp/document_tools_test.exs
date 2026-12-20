@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.AnnotationsMock
+  alias RintoPMO.Documents.NativeDocuments
   alias RintoPMO.DocumentsMock
   alias RintoPMO.LinksMock
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -95,24 +96,102 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   end
 
   describe "document-classify" do
-    test "changes purpose and ownership without touching the text" do
+    test "legacy purpose-only classification does not request an ownership change" do
       document = insert(:document)
 
       expect(DocumentsMock, :get_document!, fn _id -> document end)
 
       expect(DocumentsMock, :update_document_metadata, fn ^document, attrs ->
-        assert attrs == %{"kind" => "rfc", "requirement_id" => nil}
+        assert attrs == %{"kind" => "rfc"}
         {:ok, document}
       end)
 
       assert {:ok, message} =
                call(@server, "document-classify", %{
                  "document_id" => document.id,
-                 "kind" => "rfc",
-                 "requirement_id" => "none"
+                 "kind" => "rfc"
                })
 
       assert message == "updated document metadata #{document.id}"
+    end
+
+    test "unbound legacy ownership requests never fall back to metadata", c do
+      stub_with(DocumentsMock, RintoPMO.Documents)
+      req = insert(:requirement)
+
+      for condition <- [:clean, :draft, :consumed] do
+        {:ok, doc} =
+          RintoPMO.Documents.create_document(%{title: "Legacy", actor_id: c.human_actor.id})
+
+        head = doc.latest_revision
+
+        case condition do
+          :draft ->
+            RintoPMO.Repo.insert!(%RintoPMO.Documents.WorkingCopy{
+              document_id: doc.id,
+              base_revision_id: head.id,
+              actor_id: c.current_actor.id,
+              version: 1,
+              body: %{"title" => "Retain me", "blocks" => []}
+            })
+
+          :consumed ->
+            insert(:task, document_id: doc.id)
+
+          :clean ->
+            :ok
+        end
+
+        minimal = %{"document_id" => doc.id, "requirement_id" => req.id}
+        assert refusal!(call(@server, "document-classify", minimal)) =~ "intent_required"
+
+        observed =
+          Map.merge(minimal, %{
+            "scope" => "native",
+            "scope_binding_id" => nil,
+            "expected_requirement_id" => nil,
+            "base_revision_id" => head.id,
+            "expected_mode" => "read_only"
+          })
+
+        assert refusal!(
+                 call(
+                   @server,
+                   "document-classify",
+                   Map.put(observed, "scope_binding_id", UUIDv7.generate())
+                 )
+               ) =~ "document_scope_conflict"
+
+        assert refusal!(call(@server, "document-classify", observed)) =~ "document_read_only"
+        stored = RintoPMO.Documents.get_document!(doc.id)
+        assert stored.requirement_id == nil and stored.latest_revision.id == head.id
+      end
+    end
+
+    test "does not admit a D2 independent document through the legacy tool", c do
+      stub_with(DocumentsMock, RintoPMO.Documents)
+      req = insert(:requirement)
+
+      {:ok, doc} =
+        NativeDocuments.create(c.human_actor, %{
+          "scope" => "native",
+          "title" => "Independent",
+          "markdown" => "Private fixture"
+        })
+
+      assert refusal!(
+               call(@server, "document-classify", %{
+                 "document_id" => doc.id,
+                 "scope" => "native",
+                 "scope_binding_id" => doc.scope_binding_id,
+                 "base_revision_id" => doc.latest_revision.id,
+                 "expected_requirement_id" => nil,
+                 "expected_mode" => "direct",
+                 "requirement_id" => req.id
+               })
+             ) =~ "forbidden"
+
+      assert RintoPMO.Documents.get_document!(doc.id).requirement_id == nil
     end
 
     test "needs something to classify" do

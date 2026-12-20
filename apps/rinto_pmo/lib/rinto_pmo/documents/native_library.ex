@@ -94,10 +94,14 @@ defmodule RintoPMO.Documents.NativeLibrary do
         on: t.revision_id == r.id and t.role == :title,
         where: fragment("? ~ '[^[:space:]]'", t.content),
         where: not exists(from c in WorkingCopy, where: c.document_id == parent_as(:document).id),
+        left_join: first in DocumentRevision,
+        on: first.document_id == d.id and is_nil(first.parent_id) and is_nil(first.title),
         order_by: [desc: r.id],
-        select: {d, r, t.content}
+        select: {d, r, t.content, first.creator_id}
 
-    Enum.map(Repo.all(query), fn {d, r, title} -> %{d | latest_revision: %{r | title: title}} end)
+    Enum.map(Repo.all(query), fn {d, r, title, creator} ->
+      %{d | latest_revision: %{r | title: title}, creator_id: creator}
+    end)
   end
 
   defp filters_for(query, filters) do

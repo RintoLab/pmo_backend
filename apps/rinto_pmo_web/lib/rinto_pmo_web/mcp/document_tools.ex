@@ -78,7 +78,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         description:
           "Changes a requirement document's purpose or owning requirement without revising its content. " <>
             "Use its observed scope, binding, head, mode and status. Request detachment explicitly; " <>
-            "unsafe legacy detachment is refused.",
+            "unsafe transfers of legacy documents are refused.",
         input_schema:
           Schema.object(
             %{
@@ -86,11 +86,11 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
               "kind" => Schema.enum("The document's purpose", @kinds),
               "requirement_id" =>
                 Schema.nullable(Schema.string("New requirement UUID, none or null")),
-              "scope" => Schema.enum("Observed scope", ["requirement"]),
+              "scope" => Schema.enum("Observed scope", ~w(native requirement)),
               "scope_binding_id" => Schema.nullable(Schema.uuid("Observed binding")),
               "base_revision_id" => Schema.uuid("Observed head"),
-              "expected_requirement_id" => Schema.uuid("Observed requirement"),
-              "expected_mode" => Schema.enum("Observed mode", ~w(direct manual)),
+              "expected_requirement_id" => Schema.nullable(Schema.uuid("Observed requirement")),
+              "expected_mode" => Schema.enum("Observed mode", ~w(direct manual read_only)),
               "expected_status" =>
                 Schema.enum("Observed requirement-document status", ~w(draft formal))
             },
@@ -134,7 +134,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         title: "Open a note on a document",
         description:
           "Open a discussion on a published revision or on an individual proposal. " <>
-            "Use revision_id for a whole document or block; proposal_id pins one diff atomically.",
+            "Use revision_id for a whole document or block; proposal_id pins one diff atomically. " <>
+            "Every D2 selection must include the exact quote; separate cross-block selections into individual notes.",
         input_schema:
           Schema.object(
             %{
@@ -150,7 +151,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
                   %{
                     "start" => Schema.integer("Inclusive UTF-8 byte offset", minimum: 0),
                     "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1),
-                    "quote" => Schema.string("Optional exact text at the named range")
+                    "quote" =>
+                      Schema.string("Exact text at the named range; required for D2 selections")
                   },
                   ~w(start end)
                 )
@@ -277,6 +279,14 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
       {:ok, "updated document metadata #{id}"}
     end
   end
+
+  # The existing MCP classification grant does not admit D2 independent
+  # documents into requirements. That transition remains the human REST flow.
+  defp change_classification(%{content_format: :blocks_v2, requirement_id: nil}, _, _, _),
+    do: {:error, :forbidden, %{}}
+
+  defp change_classification(document, %{"requirement_id" => _} = request, _attrs, ctx),
+    do: ScopeTransfer.perform(document.id, Caller.actor(ctx), request)
 
   defp change_classification(%{requirement_id: id} = document, request, _attrs, ctx)
        when not is_nil(id),

@@ -352,15 +352,21 @@ defmodule RintoPMO.Links do
     |> join(:inner, [_block, revision], document in Document,
       on: document.id == revision.document_id
     )
+    |> join(:left, [_block, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
     |> where([block], block.block_id in ^block_ids)
-    |> select([block, revision, document], {block, revision, document.archived_at})
+    |> select(
+      [block, revision, document, title],
+      {block, revision.document_id, coalesce(title.content, revision.title), document.archived_at}
+    )
     |> Repo.all()
-    |> Map.new(fn {block, revision, archived_at} ->
+    |> Map.new(fn {block, document_id, title, archived_at} ->
       {{"document_block", block.block_id},
        %{
-         document_id: revision.document_id,
-         document_title: revision.title,
-         title: revision.title,
+         document_id: document_id,
+         document_title: title,
+         title: title,
          excerpt: excerpt(block.content),
          archived: not is_nil(archived_at)
        }}
@@ -372,8 +378,14 @@ defmodule RintoPMO.Links do
     |> join(:inner, [annotation], revision in subquery(Revisions.ordinary_latest()),
       on: revision.document_id == annotation.document_id
     )
+    |> join(:left, [_annotation, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
     |> where([annotation], annotation.id in ^ids)
-    |> select([annotation, revision], {annotation, revision.title})
+    |> select(
+      [annotation, revision, title],
+      {annotation, coalesce(title.content, revision.title)}
+    )
     |> Repo.all()
     |> Map.new(fn {annotation, title} ->
       {{"annotation", annotation.id},
@@ -392,8 +404,14 @@ defmodule RintoPMO.Links do
     |> join(:inner, [_reply, annotation], revision in subquery(Revisions.ordinary_latest()),
       on: revision.document_id == annotation.document_id
     )
+    |> join(:left, [_reply, _annotation, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
     |> where([reply], reply.id in ^ids)
-    |> select([reply, annotation, revision], {reply, annotation.document_id, revision.title})
+    |> select(
+      [reply, annotation, revision, title],
+      {reply, annotation.document_id, coalesce(title.content, revision.title)}
+    )
     |> Repo.all()
     |> Map.new(fn {reply, document_id, title} ->
       {{"annotation_reply", reply.id},

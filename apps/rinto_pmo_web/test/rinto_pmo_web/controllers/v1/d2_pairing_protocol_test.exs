@@ -352,7 +352,13 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
       })
 
     [legacy_block] = legacy.latest_revision.blocks
-    legacy_block |> Ecto.Changeset.change(embedding: vector) |> Repo.update!()
+
+    legacy_block
+    |> Ecto.Changeset.change(
+      embedding: vector,
+      embedding_profile: RintoPMO.Embeddings.document_profile()
+    )
+    |> Repo.update!()
 
     {:ok, native} =
       NativeDocuments.create(c.current_actor, %{
@@ -459,7 +465,14 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
              post_json(endpoint, Map.drop(input, ["revision_id"]), 422)
 
     assert %{"error" => "validation_error"} =
-             post_json(endpoint, Map.put(input, "selection", %{"start" => 4, "end" => 7}), 422)
+             post_json(
+               endpoint,
+               Map.put(input, "selection", %{"start" => 4, "end" => 7, "quote" => "🙂"}),
+               422
+             )
+
+    assert %{"error" => "validation_error"} =
+             post_json(endpoint, Map.put(input, "selection", %{"start" => 7, "end" => 14}), 422)
 
     assert %{"error" => "validation_error"} =
              post_json(

@@ -14,7 +14,7 @@ defmodule RintoPMO.Documents.NativeSearch do
     Revisions
   }
 
-  alias RintoPMO.{Repo, Search, Text, Utils}
+  alias RintoPMO.{Embeddings, Repo, Search, Text, Utils}
 
   @types ~w(document block annotation)
   @max_recall 100
@@ -40,11 +40,10 @@ defmodule RintoPMO.Documents.NativeSearch do
 
   defp run(query, type, recall, opts) do
     current = heads(opts)
-    profile = ChunkIndex.profile()
-    collections = collections(type, current, profile, opts)
+    {collections, states} = collections(type, current, opts)
 
     with {:ok, hits} <- rank_visible(query, collections, recall) do
-      status = if type == "annotation", do: :ready, else: index_status(current, profile)
+      status = index_status(states)
 
       rows = hits |> Enum.map(&present(&1, type)) |> Enum.uniq_by(& &1.uri)
       {:ok, %{data: Enum.take(rows, opts[:limit] || 10), index_status: status}}
@@ -76,35 +75,70 @@ defmodule RintoPMO.Documents.NativeSearch do
     end
   end
 
-  defp index_status(current, profile) do
-    statuses =
-      Repo.all(
-        from d in subquery(current),
-          left_join: i in ChunkIndexState,
-          on: i.revision_id == d.revision_id and i.index_profile == ^profile,
-          where: d.content_format == :blocks_v2,
-          distinct: true,
-          select: i.state
-      )
+  defp chunk_states(current, profile) do
+    Repo.all(
+      from d in subquery(current),
+        left_join: i in ChunkIndexState,
+        on: i.revision_id == d.revision_id and i.index_profile == ^profile,
+        where: d.content_format == :blocks_v2,
+        distinct: true,
+        select: i.state
+    )
+  end
 
+  defp index_status(states) do
     cond do
-      statuses in [[], [:ready]] -> :ready
-      Enum.any?(statuses, &(&1 in [:ready, :failed])) -> :incomplete
+      Enum.all?(states, &(&1 == :ready)) -> :ready
+      Enum.any?(states, &(&1 in [:ready, :failed])) -> :incomplete
       true -> :building
     end
   end
 
-  defp collections("annotation", heads, _profile, _opts), do: [notes(heads), replies(heads)]
+  defp collections("annotation", heads, _opts), do: profiled([notes(heads), replies(heads)])
 
-  defp collections(_type, heads, profile, opts) do
+  defp collections(_type, heads, opts) do
+    profile = ChunkIndex.profile()
     chunks = chunk_collection(heads, profile)
     groups = Enum.map([:title, :body], fn role -> where(chunks, [block: b], b.role == ^role) end)
-    if opts[:requirement_id], do: groups ++ [legacy_blocks(heads)], else: groups
+    states = chunk_states(heads, profile)
+
+    if opts[:requirement_id] do
+      {legacy, legacy_states} = profiled([legacy_blocks(heads)])
+      {groups ++ legacy, states ++ legacy_states}
+    else
+      {groups, states}
+    end
+  end
+
+  # Completeness, recall and post-rerank hydration all start from the same
+  # scoped, nonblank sources. A historical vector without a known identity is
+  # outstanding work, never a candidate for the current query model.
+  defp profiled(groups) do
+    profile = Embeddings.document_profile()
+
+    ready =
+      Enum.map(groups, fn query ->
+        where(query, [hit: h], not is_nil(h.embedding) and h.embedding_profile == ^profile)
+      end)
+
+    missing? =
+      Enum.any?(groups, fn query ->
+        Repo.exists?(
+          where(
+            query,
+            [hit: h],
+            is_nil(h.embedding) or is_nil(h.embedding_profile) or h.embedding_profile != ^profile
+          )
+        )
+      end)
+
+    states = if Enum.any?(ready, &Repo.exists?/1), do: [:ready], else: []
+    {ready, if(missing?, do: [:building | states], else: states)}
   end
 
   defp notes(heads) do
-    from(a in Annotation, as: :note)
-    |> note_document(heads, :note)
+    from(a in Annotation, as: :hit)
+    |> project_note(heads, :hit)
   end
 
   defp replies(heads) do
@@ -114,28 +148,30 @@ defmodule RintoPMO.Documents.NativeSearch do
       as: :note,
       on: a.id == reply.annotation_id
     )
-    |> note_document(heads, :hit)
+    |> project_note(heads, :note)
   end
 
-  defp note_document(query, heads, hit) do
-    from [note: a] in query,
+  defp project_note(query, heads, note) do
+    from [hit: h] in query,
       join: doc in subquery(heads),
-      on: a.document_id == doc.id,
+      on: field(as(^note), :document_id) == doc.id,
       join: r in DocumentRevision,
-      on: r.document_id == doc.id and r.id == coalesce(a.revision_id, doc.revision_id),
+      on:
+        r.document_id == doc.id and
+          r.id == coalesce(field(as(^note), :revision_id), doc.revision_id),
       left_join: t in DocumentBlock,
       on: t.revision_id == r.id and t.role == :title,
-      where: not is_nil(field(as(^hit), :embedding)),
+      where: fragment("btrim(?) <> ''", h.content),
       select: %{
-        id: field(as(^hit), :id),
-        key: a.id,
+        id: h.id,
+        key: field(as(^note), :id),
         document_id: doc.id,
         revision_id: r.id,
         title: coalesce(t.content, r.title),
         archived: doc.archived,
-        block_id: a.block_id,
-        text: field(as(^hit), :content),
-        selection: a.selection
+        block_id: field(as(^note), :block_id),
+        text: h.content,
+        selection: field(as(^note), :selection)
       }
   end
 
@@ -173,7 +209,7 @@ defmodule RintoPMO.Documents.NativeSearch do
       as: :hit,
       join: doc in subquery(heads),
       on: doc.revision_id == b.revision_id,
-      where: doc.content_format == :legacy and not is_nil(b.embedding) and b.content != "",
+      where: doc.content_format == :legacy and fragment("btrim(?) <> ''", b.content),
       select: %{
         id: b.id,
         document_id: doc.id,
