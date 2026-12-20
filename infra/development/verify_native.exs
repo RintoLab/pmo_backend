@@ -1,0 +1,10 @@
+# Check the actual port and NIF from the same mounts the API will use.
+"1.20.2" = System.version()
+otp = Path.join([to_string(:code.root_dir()), "releases", "29", "OTP_VERSION"])
+"29.0.4" = otp |> File.read!() |> String.trim()
+{:ok, _} = Application.ensure_all_started(:erlexec)
+~c"2.3.4" = Application.spec(:erlexec, :vsn)
+{:ok, [stdout: output]} = :exec.run(["/bin/sh", "-c", "printf ready"], [:sync, :stdout])
+"ready" = IO.iodata_to_binary(output)
+{:ok, _} = MDEx.parse_document("ok")
+IO.puts("native: erlexec 2.3.4 exec-port and MDEx OK")

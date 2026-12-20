@@ -1,0 +1,10 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-unbound-staging",
+      "Status": "Enabled",
+      "Filter": {"Prefix": "attachment-uploads/"},
+      "Expiration": {"Days": 3}
+    }
+  ]
+}
