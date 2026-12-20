@@ -4369,7 +4369,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "422":
-          $ref: "#/components/responses/ValidationError"
+          description: >-
+            Invalid publication selection. If an insertion or move depends on a predecessor
+            that another proposal in the same draft inserts or moves, publish that predecessor
+            first or select both. An unresolved position dependency may identify the selected
+            `details.proposal_id` and `details.predecessor_block_id`. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /documents/{document_id}/annotations:
     parameters:
       - $ref: "#/components/parameters/DocumentId"

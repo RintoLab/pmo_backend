@@ -7,6 +7,7 @@ defmodule RintoPMO.Documents.NativeSelection do
     ordered = Enum.sort_by(selected, &position_change?(&1.change))
 
     with :ok <- check_compatibility(ordered),
+         :ok <- check_position_dependencies(ordered, drafts),
          {:ok, published} <- apply_selected(base, ordered),
          :ok <- check_order(published, ordered),
          :ok <- check_content(published),
@@ -42,6 +43,37 @@ defmodule RintoPMO.Documents.NativeSelection do
 
       true ->
         WorkingDiff.conflict?(a, b)
+    end
+  end
+
+  # The predecessor can already exist at the head and still have an unselected
+  # move in this very draft. Landing its dependent first would strand it when
+  # rebase replays the predecessor's move without the now-published dependent.
+  defp check_position_dependencies(selected, drafts) do
+    positions = Enum.filter(selected, &position_change?(&1.change))
+    chosen = MapSet.new(positions, &{&1.source_copy_id, &1.change["block_id"]})
+
+    unselected =
+      for draft <- drafts,
+          change <- draft.changes,
+          position_change?(change),
+          key = {draft.copy.id, change["block_id"]},
+          not MapSet.member?(chosen, key),
+          into: MapSet.new(),
+          do: key
+
+    case Enum.find(
+           positions,
+           &MapSet.member?(unselected, {&1.source_copy_id, &1.change["after_block_id"]})
+         ) do
+      nil ->
+        :ok
+
+      proposal ->
+        invalid(:proposal_ids, "select the predecessor's position change first or together", %{
+          proposal_id: proposal.id,
+          predecessor_block_id: proposal.change["after_block_id"]
+        })
     end
   end
 
@@ -117,8 +149,8 @@ defmodule RintoPMO.Documents.NativeSelection do
         {:error, :conflicting_publication}
 
       true ->
-        # A selected prefix of this copy is now part of the real base. Replay
-        # only against the exact predecessor; do not treat it as a rival draft.
+        # A selected dependency of this copy is now part of the real base.
+        # Replay against the exact predecessor; do not treat it as a rival draft.
         apply_change(body, change, copy.actor_id)
     end
   end

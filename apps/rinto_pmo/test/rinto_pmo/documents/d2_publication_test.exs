@@ -283,6 +283,111 @@ defmodule RintoPMO.Documents.D2PublicationTest do
     assert Repo.aggregate(WorkingCopy, :count) == 0
   end
 
+  test "a move cannot be published before the move of its own predecessor", c do
+    for publish_together? <- [false, true] do
+      d = document(c.owner, "Move pair", "# A\n\n# B\n\n# C\n\n# D\n")
+      [_, a, b, predecessor, last] = d.latest_revision.blocks
+
+      assert {:ok, _} =
+               save(d, c.first, %{
+                 "block_ops" => [move_after(predecessor, last), move_after(b, predecessor)]
+               })
+
+      [earlier, later] = positional_pair(d, c.owner, predecessor.block_id, b.block_id)
+      assert earlier["after_block_id"] == last.block_id
+      assert later["operation"] == "move" and later["after_block_id"] == predecessor.block_id
+
+      assert_ordered_publication(
+        c,
+        d,
+        [earlier, later],
+        [a, b, last, predecessor],
+        [a, last, predecessor, b],
+        publish_together?
+      )
+    end
+  end
+
+  test "an insertion cannot be published before the move of its own predecessor", c do
+    for publish_together? <- [false, true] do
+      d = document(c.owner, "Move and insert", "# A\n\n# B\n\n# C\n")
+      [_, predecessor, b, last] = d.latest_revision.blocks
+
+      assert {:ok, %{inserted_block_ids: %{"x" => x}}} =
+               save(d, c.first, %{
+                 "block_ops" => [
+                   move_after(predecessor, last),
+                   %{
+                     "op" => "insert_after",
+                     "after_block_id" => predecessor.block_id,
+                     "client_ref" => "x",
+                     "content" => "# X\n"
+                   }
+                 ]
+               })
+
+      [earlier, later] = positional_pair(d, c.owner, predecessor.block_id, x)
+      assert earlier["after_block_id"] == last.block_id
+      assert later["operation"] == "insert" and later["after_block_id"] == predecessor.block_id
+
+      assert_ordered_publication(
+        c,
+        d,
+        [earlier, later],
+        [b, last, predecessor],
+        [b, last, predecessor, %{block_id: x, content: "# X\n"}],
+        publish_together?
+      )
+    end
+  end
+
+  test "independent swaps can publish in either order without rewriting the other swap", c do
+    for first_swap <- [:left, :right] do
+      d = document(c.owner, "Independent swaps", "# A\n\n# B\n\n# C\n\n# D\n\n# E\n\n# F\n")
+      [_, a, b, left_anchor, separator, e, right_anchor] = d.latest_revision.blocks
+
+      assert {:ok, _} =
+               save(d, c.first, %{
+                 "block_ops" => [move_after(b, left_anchor), move_after(e, right_anchor)]
+               })
+
+      [left, right] = positional_pair(d, c.owner, b.block_id, e.block_id)
+
+      {first, later, interim} =
+        case first_swap do
+          :left -> {left, right, [a, left_anchor, b, separator, e, right_anchor]}
+          :right -> {right, left, [a, b, left_anchor, separator, right_anchor, e]}
+        end
+
+      input = entry(d, [first["id"]])
+      assert {:ok, preview} = preview(c.owner, [input])
+      assert {:ok, %{publications: [published]}} = publish(c.owner, [input], preview)
+      revision = read_revision(published.current_revision_id)
+      assert_blocks(revision, interim)
+      assert [%{proposal_count: 1, pending_count: 0}] = published.remaining
+
+      next = %{d | latest_revision: revision}
+      assert [remaining] = proposals(next, c.owner)
+
+      assert Map.take(remaining, ~w(operation block_id after_block_id)) ==
+               Map.take(later, ~w(operation block_id after_block_id))
+
+      input = entry(next, [remaining["id"]])
+      assert {:ok, preview} = preview(c.owner, [input])
+      assert {:ok, %{publications: [complete]}} = publish(c.owner, [input], preview)
+      assert complete.remaining == []
+
+      assert_blocks(read_revision(complete.current_revision_id), [
+        a,
+        left_anchor,
+        b,
+        separator,
+        right_anchor,
+        e
+      ])
+    end
+  end
+
   test "pin rechecks draft identity and does not make a fixed diff eligible across retirement",
        c do
     d = document(c.owner)
@@ -336,6 +441,105 @@ defmodule RintoPMO.Documents.D2PublicationTest do
     assert Repo.aggregate(RevisionEvent, :count) == 2
     assert Repo.aggregate(WorkingCopy, :count) == 2
     for d <- [a, b], do: assert(Repo.get!(DocumentRevision, d.latest_revision.id).is_latest)
+  end
+
+  defp positional_pair(d, owner, predecessor, dependent) do
+    assert [_, _] = found = proposals(d, owner)
+
+    Enum.map([predecessor, dependent], fn block_id ->
+      Enum.find(found, &(&1["block_id"] == block_id))
+    end)
+  end
+
+  defp assert_ordered_publication(c, d, [predecessor, dependent], interim, final, together?) do
+    assert_rejected_dependency(c, d, predecessor, dependent)
+
+    first = entry(d, [predecessor["id"]])
+    all = entry(d, [predecessor["id"], dependent["id"]])
+    reversed = entry(d, [dependent["id"], predecessor["id"]])
+    assert {:ok, full} = preview(c.owner, [all])
+    assert {:ok, ^full} = preview(c.owner, [reversed])
+    assert [%{after: %{markdown: full_text}}] = full.previews
+    assert full_text == Enum.map_join(final, & &1.content)
+
+    if together? do
+      assert {:ok, %{publications: [published]}} = publish(c.owner, [reversed], full)
+      assert published.accepted == [predecessor["id"], dependent["id"]]
+      assert published.remaining == []
+      assert_blocks(read_revision(published.current_revision_id), final)
+    else
+      original_copy = Repo.get_by!(WorkingCopy, document_id: d.id, actor_id: c.first.id)
+      assert {:ok, prefix} = preview(c.owner, [first])
+      assert [%{after: %{markdown: partial_text}}] = prefix.previews
+      assert partial_text == Enum.map_join(interim, & &1.content)
+      assert {:ok, %{publications: [published]}} = publish(c.owner, [first], prefix)
+      revision = read_revision(published.current_revision_id)
+      assert_blocks(revision, interim)
+      next = %{d | latest_revision: revision}
+      author = c.first.id
+
+      assert [%{actor_id: ^author, proposal_count: 1, pending_count: 0, working_copy_id: id}] =
+               published.remaining
+
+      assert id != original_copy.id
+      successor = Repo.get!(WorkingCopy, id)
+      assert successor.base_revision_id == revision.id and successor.version == 1
+      assert successor.body == original_copy.body
+      assert [remaining] = proposals(next, c.owner)
+      assert remaining["block_id"] == dependent["block_id"]
+      assert remaining["after_block_id"] == predecessor["block_id"]
+
+      last = entry(next, [remaining["id"]])
+      assert {:ok, final_preview} = preview(c.owner, [last])
+      assert [%{after: %{markdown: ^full_text}}] = final_preview.previews
+      assert {:ok, %{publications: [complete]}} = publish(c.owner, [last], final_preview)
+      assert complete.previous_revision_id == revision.id
+      assert complete.remaining == []
+      assert_blocks(read_revision(complete.current_revision_id), final)
+    end
+  end
+
+  defp assert_rejected_dependency(c, d, predecessor, dependent) do
+    sibling = document(c.owner, "Sibling", "Unchanged")
+    {:ok, _} = save(sibling, c.second, %{"title" => "Valid first in batch"})
+    good = entry(sibling, [proposal_id(sibling, c.owner, "title")])
+    bad = entry(d, [dependent["id"]])
+    id = d.id
+    rejected = dependent["id"]
+    anchor = predecessor["block_id"]
+    before = publication_state()
+
+    assert {:error, :validation_error,
+            %{document_id: ^id, proposal_id: ^rejected, predecessor_block_id: ^anchor}} =
+             preview(c.owner, [bad])
+
+    assert {:error, :validation_error, %{document_id: ^id, proposal_id: ^rejected}} =
+             preview(c.owner, [good, bad])
+
+    assert {:error, :validation_error, %{document_id: ^id, proposal_id: ^rejected}} =
+             Publication.publish(c.owner, %{
+               "commits" => [good, bad],
+               "preview_match" => "previous-preview"
+             })
+
+    assert publication_state() == before
+    assert read_revision(d.latest_revision.id).is_latest
+    assert read_revision(sibling.latest_revision.id).is_latest
+  end
+
+  defp publication_state do
+    {Repo.all(from copy in WorkingCopy, order_by: copy.id),
+     Enum.map(
+       [DocumentRevision, ChangeSnapshot, RevisionEvent, Receipt, Delivery, Oban.Job],
+       &Repo.aggregate(&1, :count)
+     )}
+  end
+
+  defp read_revision(id), do: Repo.get!(DocumentRevision, id) |> Repo.preload(:blocks)
+
+  defp assert_blocks(revision, expected) do
+    present = revision.blocks |> tl() |> Enum.map(&{&1.block_id, &1.content})
+    assert present == Enum.map(expected, &{&1.block_id, &1.content})
   end
 
   defp document(owner, title \\ "Original", body \\ "Original deadline") do
