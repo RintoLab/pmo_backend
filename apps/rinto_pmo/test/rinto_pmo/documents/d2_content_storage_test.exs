@@ -11,6 +11,7 @@ defmodule RintoPMO.Documents.D2ContentStorageTest do
     Document,
     DocumentRevision,
     NativeDocuments,
+    NativeSearch,
     RevisionEvent,
     Scope,
     WorkingCopy
@@ -185,6 +186,76 @@ defmodule RintoPMO.Documents.D2ContentStorageTest do
              from chunk in Chunk,
                where: chunk.revision_id == ^previous.id and is_nil(chunk.embedding)
            )
+  end
+
+  test "batched rebuild isolates profiles, does not reindex dedicated revisions, and keeps all history",
+       c do
+    {:ok, doc} = create(c.owner, "", "甲🙂 retained")
+    first = doc.latest_revision
+    assert {:ok, %{revision: latest}} = edit(doc, c.agent, %{"title" => "Current"})
+    old = ChunkIndex.profile()
+    vector = List.duplicate(0.25, 1024)
+    embed = fn texts -> {:ok, Enum.map(texts, fn _ -> vector end)} end
+    assert :ok = ChunkIndex.fill(first.id, old, embed)
+    assert :ok = ChunkIndex.fill(latest.id, old, embed)
+
+    hidden =
+      Repo.insert!(%Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    hidden_rev = Repo.insert!(%DocumentRevision{document_id: hidden.id, creator_id: c.owner.id})
+    config = Application.fetch_env!(:rinto_pmo, :ai)
+    on_exit(fn -> Application.put_env(:rinto_pmo, :ai, config) end)
+
+    Application.put_env(
+      :rinto_pmo,
+      :ai,
+      Keyword.put(config, :embedding_model, "synthetic-next-model")
+    )
+
+    new = ChunkIndex.profile()
+    refute new == old
+
+    assert {:ok, %{data: [], index_status: :building}} =
+             NativeSearch.search("retained", type: "block")
+
+    assert {:ok, %{count: 1, next: cursor}} = ChunkIndex.rebuild_batch(1)
+    assert cursor == first.id
+    assert {:ok, %{count: 1, next: next_cursor}} = ChunkIndex.rebuild_batch(1, cursor)
+    assert next_cursor == latest.id
+    assert {:ok, %{count: 0, next: nil}} = ChunkIndex.rebuild_batch(1, next_cursor)
+    assert Repo.get_by(ChunkIndexState, revision_id: hidden_rev.id, index_profile: new) == nil
+    assert :ok = ChunkIndex.fill(first.id, new, embed)
+
+    assert {:ok, %{data: [], index_status: :building}} =
+             NativeSearch.search("retained", type: "block")
+
+    assert :ok = ChunkIndex.fill(latest.id, new, embed)
+    before = Repo.aggregate(Chunk, :count)
+    assert {:ok, %{count: 2, next: nil}} = ChunkIndex.rebuild_batch()
+    assert Repo.aggregate(Chunk, :count) == before
+
+    expect(RintoPMO.AIMock, :embed_query, fn "retained" -> {:ok, vector} end)
+
+    expect(RintoPMO.AIMock, :rerank, fn "retained", ["Current", "甲🙂 retained"] ->
+      {:ok, [%{index: 1, score: 0.9}]}
+    end)
+
+    assert {:ok, %{data: [hit], index_status: :ready}} =
+             NativeSearch.search("retained", type: "block")
+
+    assert hit.revision_id == latest.id and hit.block_id == List.last(first.blocks).block_id
+    assert Repo.get!(DocumentRevision, latest.id).is_latest
+    assert Repo.get!(DocumentRevision, first.id).parent_id == nil
+
+    assert Repo.get_by!(ChunkIndexState, revision_id: latest.id, index_profile: old).state ==
+             :ready
+
+    assert Repo.aggregate(RevisionEvent, :count) == 2
   end
 
   test "scope and category constraints preserve legacy rows and reject invalid D2 structure", c do

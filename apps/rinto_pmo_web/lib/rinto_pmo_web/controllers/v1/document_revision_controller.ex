@@ -16,7 +16,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionController do
     document = get_document!(document_id)
     revision = Utils.module(:documents).get_revision!(document, revision_id)
 
-    render(conn, :show, revision: revision)
+    render(conn, :show, revision: revision, document: document)
   end
 
   @doc "Publishes only the owner's selected formal net changes."

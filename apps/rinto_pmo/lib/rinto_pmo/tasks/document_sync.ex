@@ -29,7 +29,8 @@ defmodule RintoPMO.Tasks.DocumentSync do
   end
 
   defp sync_locked(id, input) do
-    document = Repo.one!(from d in Document, where: d.id == ^id, lock: "FOR UPDATE")
+    document =
+      Repo.one!(from d in Document, where: d.id == ^id and d.is_native, lock: "FOR UPDATE")
 
     with :ok <- validate_scope(document),
          :ok <- validate_revision(document, input.base_revision_id),

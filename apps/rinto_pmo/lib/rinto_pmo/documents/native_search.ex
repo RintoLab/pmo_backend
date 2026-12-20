@@ -2,7 +2,7 @@ defmodule RintoPMO.Documents.NativeSearch do
   @moduledoc false
   import Ecto.Query
 
-  alias RintoPMO.Annotations.Annotation
+  alias RintoPMO.Annotations.{Annotation, AnnotationReply}
 
   alias RintoPMO.Documents.{
     Chunk,
@@ -10,10 +10,11 @@ defmodule RintoPMO.Documents.NativeSearch do
     ChunkIndexState,
     Document,
     DocumentBlock,
+    DocumentRevision,
     Revisions
   }
 
-  alias RintoPMO.{Repo, Search, Utils}
+  alias RintoPMO.{Repo, Search, Text, Utils}
 
   @types ~w(document block annotation)
   @max_recall 100
@@ -40,16 +41,13 @@ defmodule RintoPMO.Documents.NativeSearch do
   defp run(query, type, recall, opts) do
     current = heads(opts)
     profile = ChunkIndex.profile()
-    allowed = collection(type, current, profile)
+    collections = collections(type, current, profile, opts)
 
-    with {:ok, hits} <- rank_visible(query, type, allowed, recall) do
-      index_status = if type == "annotation", do: :ready, else: index_status(current, profile)
+    with {:ok, hits} <- rank_visible(query, collections, recall) do
+      status = if type == "annotation", do: :ready, else: index_status(current, profile)
 
-      {:ok,
-       %{
-         data: hits |> Enum.uniq_by(& &1.uri) |> Enum.take(opts[:limit] || 10),
-         index_status: index_status
-       }}
+      rows = hits |> Enum.map(&present(&1, type)) |> Enum.uniq_by(& &1.uri)
+      {:ok, %{data: Enum.take(rows, opts[:limit] || 10), index_status: status}}
     end
   end
 
@@ -58,21 +56,23 @@ defmodule RintoPMO.Documents.NativeSearch do
       from d in Document,
         join: r in subquery(Revisions.latest()),
         on: r.document_id == d.id,
-        join: title in DocumentBlock,
-        on: title.revision_id == r.id and title.role == :title,
-        where: d.is_native and d.content_format == :blocks_v2,
+        left_join: t in DocumentBlock,
+        on: t.revision_id == r.id and t.role == :title,
+        where: d.is_native,
         select: %{
           id: d.id,
           revision_id: r.id,
-          title: title.content,
-          archived: not is_nil(d.archived_at)
+          title: coalesce(t.content, r.title),
+          archived: not is_nil(d.archived_at),
+          content_format: d.content_format
         }
 
     query = if opts[:include_archived], do: query, else: where(query, [d], is_nil(d.archived_at))
+    query = if kind = opts[:kind], do: where(query, [d], d.kind == ^kind), else: query
 
     case opts[:requirement_id] do
       id when is_binary(id) -> where(query, [d], d.requirement_id == ^id)
-      _ -> where(query, [d], is_nil(d.requirement_id))
+      _ -> where(query, [d], is_nil(d.requirement_id) and d.content_format == :blocks_v2)
     end
   end
 
@@ -82,6 +82,7 @@ defmodule RintoPMO.Documents.NativeSearch do
         from d in subquery(current),
           left_join: i in ChunkIndexState,
           on: i.revision_id == d.revision_id and i.index_profile == ^profile,
+          where: d.content_format == :blocks_v2,
           distinct: true,
           select: i.state
       )
@@ -93,25 +94,52 @@ defmodule RintoPMO.Documents.NativeSearch do
     end
   end
 
-  defp collection("annotation", heads, _profile) do
-    from a in Annotation,
+  defp collections("annotation", heads, _profile, _opts), do: [notes(heads), replies(heads)]
+
+  defp collections(_type, heads, profile, opts) do
+    chunks = chunk_collection(heads, profile)
+    groups = Enum.map([:title, :body], fn role -> where(chunks, [block: b], b.role == ^role) end)
+    if opts[:requirement_id], do: groups ++ [legacy_blocks(heads)], else: groups
+  end
+
+  defp notes(heads) do
+    from(a in Annotation, as: :note)
+    |> note_document(heads, :note)
+  end
+
+  defp replies(heads) do
+    from(reply in AnnotationReply,
       as: :hit,
+      join: a in Annotation,
+      as: :note,
+      on: a.id == reply.annotation_id
+    )
+    |> note_document(heads, :hit)
+  end
+
+  defp note_document(query, heads, hit) do
+    from [note: a] in query,
       join: doc in subquery(heads),
-      on: a.document_id == doc.id and a.revision_id == doc.revision_id,
-      where: not is_nil(a.embedding),
+      on: a.document_id == doc.id,
+      join: r in DocumentRevision,
+      on: r.document_id == doc.id and r.id == coalesce(a.revision_id, doc.revision_id),
+      left_join: t in DocumentBlock,
+      on: t.revision_id == r.id and t.role == :title,
+      where: not is_nil(field(as(^hit), :embedding)),
       select: %{
-        id: a.id,
+        id: field(as(^hit), :id),
+        key: a.id,
         document_id: doc.id,
-        revision_id: doc.revision_id,
-        title: doc.title,
+        revision_id: r.id,
+        title: coalesce(t.content, r.title),
         archived: doc.archived,
         block_id: a.block_id,
-        text: a.content,
+        text: field(as(^hit), :content),
         selection: a.selection
       }
   end
 
-  defp collection(_type, heads, profile) do
+  defp chunk_collection(heads, profile) do
     from c in Chunk,
       as: :hit,
       join: doc in subquery(heads),
@@ -121,7 +149,9 @@ defmodule RintoPMO.Documents.NativeSearch do
       join: b in DocumentBlock,
       as: :block,
       on: b.id == c.document_block_id and b.revision_id == c.revision_id,
-      where: c.index_profile == ^profile and state.state == :ready and not is_nil(c.embedding),
+      where:
+        doc.content_format == :blocks_v2 and c.index_profile == ^profile and
+          state.state == :ready and not is_nil(c.embedding),
       select: %{
         id: c.id,
         document_id: doc.id,
@@ -135,14 +165,34 @@ defmodule RintoPMO.Documents.NativeSearch do
       }
   end
 
-  defp rank_visible(query, type, allowed, count) do
-    if Repo.exists?(allowed) do
+  # Legacy requirement vectors keep their original recall bucket. Cosine
+  # ordering never mixes legacy and Chunk vectors; only the reranker compares
+  # the source passages gathered independently from the permitted current heads.
+  defp legacy_blocks(heads) do
+    from b in DocumentBlock,
+      as: :hit,
+      join: doc in subquery(heads),
+      on: doc.revision_id == b.revision_id,
+      where: doc.content_format == :legacy and not is_nil(b.embedding) and b.content != "",
+      select: %{
+        id: b.id,
+        document_id: doc.id,
+        revision_id: doc.revision_id,
+        title: doc.title,
+        archived: doc.archived,
+        block_id: b.block_id,
+        start_byte: 0,
+        end_byte: fragment("octet_length(?)", b.content),
+        text: b.content
+      }
+  end
+
+  defp rank_visible(query, collections, count) do
+    if Enum.any?(collections, &Repo.exists?/1) do
       with {:ok, vector} <- Utils.module(:ai).embed_query(query),
-           candidates = recall_ids(allowed, type, Pgvector.new(vector), count),
-           visible = resolve(allowed, candidates, type),
-           {:ok, ranked} <- Search.score_candidates(query, visible) do
-        current = MapSet.new(resolve(allowed, ids(ranked), type), & &1.id)
-        {:ok, for(hit <- ranked, MapSet.member?(current, hit.id), do: present(hit, type))}
+           candidates = recall(collections, Pgvector.new(vector), count),
+           {:ok, ranked} <- Search.score_candidates(query, candidates) do
+        {:ok, still_visible(collections, ranked)}
       else
         _ -> {:error, :search_unavailable, %{}}
       end
@@ -151,46 +201,55 @@ defmodule RintoPMO.Documents.NativeSearch do
     end
   end
 
-  defp recall_ids(query, "annotation", vector, count), do: neighbors(query, vector, count)
-
-  defp recall_ids(query, _type, vector, count) do
-    Enum.flat_map([:title, :body], fn role ->
-      query |> where([block: b], b.role == ^role) |> neighbors(vector, count)
+  defp recall(collections, vector, count) do
+    collections
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {query, bucket} ->
+      query |> resolve(neighbors(query, vector, count)) |> Enum.map(&Map.put(&1, :bucket, bucket))
     end)
+  end
+
+  defp still_visible(collections, ranked) do
+    gated =
+      ranked
+      |> Enum.group_by(& &1.bucket)
+      |> Enum.flat_map(fn {bucket, hits} ->
+        query = Enum.at(collections, bucket)
+        for hit <- resolve(query, Enum.map(hits, & &1.id)), do: {{bucket, hit.id}, hit}
+      end)
+      |> Map.new()
+
+    for hit <- ranked,
+        seen = gated[{hit.bucket, hit.id}],
+        seen.revision_id == hit.revision_id and seen.text == hit.text and
+          seen[:start_byte] == hit[:start_byte] and seen[:end_byte] == hit[:end_byte],
+        do: Map.put(seen, :score, hit.score)
   end
 
   defp neighbors(query, vector, count) do
     query
     |> exclude(:select)
-    |> order_by([hit: h], asc: fragment("? <=> ?", h.embedding, ^vector), asc: h.id)
+    |> order_by([h], asc: fragment("? <=> ?", h.embedding, ^vector), asc: h.id)
     |> limit(^count)
-    |> select([hit: h], h.id)
+    |> select([h], h.id)
     |> Repo.all()
   end
 
-  defp ids(rows), do: Enum.map(rows, & &1.id)
-  defp resolve(_query, [], _type), do: []
+  defp resolve(_query, []), do: []
 
-  defp resolve(query, ids, type) do
-    by_id = Repo.all(where(query, [hit: h], h.id in ^ids)) |> Map.new(&{&1.id, &1})
-
-    Enum.flat_map(ids, fn id ->
-      case excerpt(by_id[id], type) do
-        nil -> []
-        hit -> [hit]
-      end
-    end)
+  defp resolve(query, ids) do
+    by_id = Repo.all(where(query, [h], h.id in ^ids)) |> Map.new(&{&1.id, &1})
+    for id <- ids, hit = excerpt(by_id[id]), do: hit
   end
 
-  defp excerpt(nil, _type), do: nil
+  defp excerpt(nil), do: nil
 
-  defp excerpt(%{selection: %{"start" => first, "end" => last}, block_id: id} = hit, "annotation")
-       when not is_nil(id),
-       do: Map.merge(hit, %{start_byte: first, end_byte: last})
+  defp excerpt(%{selection: %{"start" => first, "end" => last}, block_id: id} = hit)
+       when not is_nil(id), do: Map.merge(hit, %{start_byte: first, end_byte: last})
 
-  defp excerpt(hit, "annotation"), do: hit
+  defp excerpt(%{key: _} = hit), do: hit
 
-  defp excerpt(%{text: text, start_byte: start, end_byte: stop} = hit, _type) do
+  defp excerpt(%{text: text, start_byte: start, end_byte: stop} = hit) do
     if start >= 0 and start < stop and stop <= byte_size(text) do
       fragment = binary_part(text, start, stop - start)
       if String.valid?(fragment), do: %{hit | text: fragment}
@@ -198,11 +257,11 @@ defmodule RintoPMO.Documents.NativeSearch do
   end
 
   defp present(hit, type) do
-    key =
+    {key, title} =
       case type do
-        "document" -> hit.document_id
-        "block" -> hit.block_id
-        "annotation" -> hit.id
+        "document" -> {hit.document_id, hit.title}
+        "block" -> {hit.block_id, Text.heading(hit.text)}
+        "annotation" -> {hit.key, hit.title}
       end
 
     hit
@@ -212,13 +271,13 @@ defmodule RintoPMO.Documents.NativeSearch do
       :block_id,
       :start_byte,
       :end_byte,
-      :title,
       :archived,
       :score
     ])
     |> Map.merge(%{
       type: type,
       uri: "rinto://#{type}/#{key}",
+      title: title,
       excerpt: String.slice(hit.text, 0, 320),
       document_title: hit.title
     })

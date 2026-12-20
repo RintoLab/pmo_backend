@@ -1,14 +1,24 @@
 defmodule RintoPMOWeb.V1.DocumentRevisionJSON do
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
+  alias RintoPMOWeb.V1.DocumentContentJSON
 
   def index(%{revisions: revisions}) do
     %{data: Enum.map(revisions, &summary/1)}
   end
 
-  def show(%{revision: revision}) do
-    %{data: data(revision)}
+  def show(%{revision: revision, document: document}) do
+    projection = DocumentContentJSON.projection(document)
+
+    exact =
+      if Map.has_key?(projection, :scope),
+        do: Map.merge(data(revision), projection),
+        else: data(revision)
+
+    %{data: exact}
   end
+
+  def show(%{revision: revision}), do: %{data: data(revision)}
 
   @doc "Returns the new revision and the IDs of the selected proposals it applied."
   def published(%{publication: publication}),

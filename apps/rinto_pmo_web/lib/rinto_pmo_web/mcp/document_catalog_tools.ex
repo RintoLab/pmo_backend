@@ -2,9 +2,10 @@ defmodule RintoPMOWeb.MCP.DocumentCatalogTools do
   @moduledoc false
 
   alias RintoPMO.Documents
-  alias RintoPMO.Documents.{Categories, NativeSearch, Scope}
+  alias RintoPMO.Documents.{Categories, Scope}
+  alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.{Capabilities, Reply, Schema, Tool}
-  alias RintoPMOWeb.V1.DocumentRevisionJSON
+  alias RintoPMOWeb.V1.{DocumentRevisionJSON, SearchParams}
 
   @doc_ref Schema.uuid("Document ID")
 
@@ -50,7 +51,7 @@ defmodule RintoPMOWeb.MCP.DocumentCatalogTools do
               "requirement_id" => Schema.uuid("Target ID when searching one requirement"),
               "limit" => Schema.integer("Result limit", minimum: 1, maximum: 50)
             },
-            ~w(q type scope)
+            ~w(q type)
           )
       )
     ]
@@ -93,10 +94,16 @@ defmodule RintoPMOWeb.MCP.DocumentCatalogTools do
   def search(%{"q" => q, "type" => type} = args, ctx) do
     Reply.run(fn ->
       with :ok <- may_read(ctx, type),
-           {:ok, scope} <- search_scope(args) do
-        NativeSearch.search(q, Keyword.merge([type: type, limit: args["limit"]], scope))
+           {:ok, opts} <- search_params(args) do
+        Utils.module(:search).search_documents(q, opts)
       end
     end)
+  end
+
+  defp search_params(args) do
+    args
+    |> Map.update("limit", "10", &Integer.to_string/1)
+    |> SearchParams.parse()
   end
 
   defp may_read(ctx, type) do
@@ -105,13 +112,4 @@ defmodule RintoPMOWeb.MCP.DocumentCatalogTools do
        do: :ok,
        else: {:error, :forbidden, %{}}
   end
-
-  defp search_scope(%{"scope" => "native"} = args) when not is_map_key(args, "requirement_id"),
-    do: {:ok, []}
-
-  defp search_scope(%{"scope" => "requirement", "requirement_id" => id}),
-    do: {:ok, [requirement_id: id]}
-
-  defp search_scope(_args),
-    do: {:error, :validation_error, %{scope: ["native or an explicit requirement target"]}}
 end

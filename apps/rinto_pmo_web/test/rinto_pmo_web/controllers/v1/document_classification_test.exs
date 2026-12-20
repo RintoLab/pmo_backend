@@ -12,28 +12,60 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     %{requirement: requirement}
   end
 
-  test "existing creation defaults to general and never guesses from the title", %{conn: conn} do
-    created = post(conn, ~p"/api/v1/documents", %{title: "RFC: Login spec"})
+  test "creation never guesses a scope and requirement titles do not imply a kind", c do
+    assert %{"error" => "intent_required"} =
+             c.conn
+             |> post(~p"/api/v1/documents", %{title: "RFC: Login spec"})
+             |> json_response(422)
+
+    created =
+      post(c.conn, ~p"/api/v1/documents", %{
+        title: "RFC: Login spec",
+        requirement_id: c.requirement.id
+      })
+
     data = json_response(created, 201)["data"]
     assert data["kind"] == "general"
-    assert data["requirement_id"] == nil
+    assert data["requirement_id"] == c.requirement.id
     assert data["status"] == "draft"
     refute Map.has_key?(data, "project_id")
   end
 
-  test "five kinds are independent of scope and status", %{conn: conn} do
+  test "requirements retain five kinds while native creation rejects lifecycle fields", c do
     for kind <- ~w(general rfc spec plan task) do
-      data = conn |> post(~p"/api/v1/documents", %{title: kind, kind: kind}) |> json_response(201)
+      data =
+        c.conn
+        |> post(~p"/api/v1/documents", %{
+          title: kind,
+          kind: kind,
+          requirement_id: c.requirement.id
+        })
+        |> json_response(201)
+
       assert data["data"]["kind"] == kind
-      assert data["data"]["requirement_id"] == nil
+      assert data["data"]["requirement_id"] == c.requirement.id
       assert data["data"]["status"] == "draft"
     end
 
     for kind <- ["prd", "research", "tasks", "unknown", nil] do
       response =
-        conn |> post(~p"/api/v1/documents", %{title: "Invalid", kind: kind}) |> json_response(422)
+        c.conn
+        |> post(~p"/api/v1/documents", %{
+          title: "Invalid",
+          kind: kind,
+          requirement_id: c.requirement.id
+        })
+        |> json_response(422)
 
       assert response["details"]["kind"]
+    end
+
+    for field <- ["kind", "status", "requirement_id"] do
+      packet =
+        Map.put(%{"scope" => "native", "title" => "Do not infer", "markdown" => ""}, field, nil)
+
+      assert %{"details" => %{^field => _}} =
+               c.conn |> post(~p"/api/v1/documents", packet) |> json_response(422)
     end
   end
 

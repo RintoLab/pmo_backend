@@ -51,10 +51,9 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
       Tool.new("document-create", &__MODULE__.create_document/2,
         title: "Create a document",
         description:
-          "Creates a draft document from Markdown. `title` and `body` are supplied " <>
-            "separately: the title is never read out of the body. The server splits the " <>
-            "body into blocks at `#`, `##` and `###` headings. `dry_run: true` reports the " <>
-            "split without creating anything.",
+          "Creates independent published content with scope=native, or a legacy draft when you " <>
+            "explicitly supply its requirement_id. Title is separate from the Markdown body. Only " <>
+            "legacy normalizes Markdown layout. dry_run previews without creating anything.",
         input_schema:
           Schema.object(
             %{
@@ -215,9 +214,18 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         Reply.run(fn -> dry_run(args["title"], body) end)
 
       true ->
-        Reply.run(fn -> create(args, ctx) end)
+        Reply.run(fn -> create_requirement(args, ctx) end)
     end
   end
+
+  defp create_requirement(%{"requirement_id" => id} = args, ctx) when is_binary(id) do
+    if Map.get(args, "scope", "requirement") == "requirement",
+      do: create(args, ctx),
+      else: {:error, :validation_error, %{scope: ["must be native or requirement"]}}
+  end
+
+  defp create_requirement(_args, _ctx),
+    do: {:error, :intent_required, %{missing: ["scope or explicit requirement_id"]}}
 
   defp category_grant(%{"category_id" => id}, ctx) when not is_nil(id) do
     if Capabilities.tool_available?(ctx, "document-set_category"),

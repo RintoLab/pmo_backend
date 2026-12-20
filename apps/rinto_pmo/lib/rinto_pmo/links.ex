@@ -31,14 +31,13 @@ defmodule RintoPMO.Links do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Annotations.AnnotationReply
+  alias RintoPMO.Documents.ChangeSnapshot
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Links.Link
   alias RintoPMO.References
-  alias RintoPMO.Tasks.Task
   alias RintoPMO.Tasks.Task
   alias RintoPMO.Text
 
@@ -90,11 +89,44 @@ defmodule RintoPMO.Links do
         |> where([link], link.target_type == ^reference.type and link.target_id == ^id)
         |> join(:left, [link], source in Document, on: source.id == link.source_document_id)
         |> where([link, source], is_nil(link.source_document_id) or source.is_native)
+        |> exclude_dedicated_target(reference.type, id)
         |> order_by([link], desc: link.id)
         |> Repo.all()
         |> describe()
     end
   end
+
+  defp exclude_dedicated_target(query, type, id) do
+    case dedicated_target(type, id) do
+      nil -> query
+      target -> where(query, not exists(subquery(target)))
+    end
+  end
+
+  # Deleted or genuinely absent targets still show broken incoming links. An
+  # existing dedicated target has no ordinary surface at all.
+  defp dedicated_target("document", id),
+    do: from(d in Document, where: d.id == ^id and not d.is_native)
+
+  defp dedicated_target("block", id) do
+    from b in DocumentBlock,
+      join: r in DocumentRevision,
+      on: r.id == b.revision_id,
+      join: d in Document,
+      on: d.id == r.document_id,
+      where: b.block_id == ^id and not d.is_native
+  end
+
+  defp dedicated_target(type, id) when type in ["annotation", "proposal"] do
+    schema = if type == "annotation", do: Annotation, else: ChangeSnapshot
+
+    from row in schema,
+      join: d in Document,
+      on: d.id == row.document_id,
+      where: row.id == ^id and not d.is_native
+  end
+
+  defp dedicated_target(_type, _id), do: nil
 
   @doc """
   Rewrites the index for one piece of text.

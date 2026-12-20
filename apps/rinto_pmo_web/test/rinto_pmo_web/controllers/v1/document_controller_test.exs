@@ -84,7 +84,11 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
       {:ok, document}
     end)
 
-    conn = post(conn, ~p"/api/v1/documents", %{"title" => "Draft"})
+    conn =
+      post(conn, ~p"/api/v1/documents", %{
+        "title" => "Draft",
+        "requirement_id" => insert(:requirement).id
+      })
 
     assert %{
              "latest_revision" => %{"title" => "Draft", "blocks" => []}
@@ -93,7 +97,12 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
 
   test "POST /api/v1/documents passes the Markdown body through to the context", %{conn: conn} do
     document = document_with_revision()
-    params = %{"title" => "Plan", "markdown" => "## One\n\ntext"}
+
+    params = %{
+      "title" => "Plan",
+      "markdown" => "## One\n\ntext",
+      "requirement_id" => insert(:requirement).id
+    }
 
     expect(DocumentsMock, :create_document, fn attrs ->
       assert %{"title" => "Plan", "markdown" => "## One\n\ntext"} = attrs
@@ -121,6 +130,7 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
       post(conn, ~p"/api/v1/documents", %{
         "title" => "Plan",
         "actor_id" => impostor.id,
+        "requirement_id" => insert(:requirement).id,
         "markdown" => "## One\n\ntext"
       })
 
@@ -287,6 +297,7 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
       conn =
         post(conn, ~p"/api/v1/documents", %{
           "title" => "Plan",
+          "requirement_id" => insert(:requirement).id,
           "markdown" => "preamble\n\n## Background\n\nContext\n\n### Detail\n\nMore"
         })
 
@@ -317,6 +328,7 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
         |> post(~p"/api/v1/documents", %{
           "title" => "Plan",
           "actor_id" => actor.id,
+          "requirement_id" => insert(:requirement).id,
           "markdown" => markdown
         })
         |> json_response(201)

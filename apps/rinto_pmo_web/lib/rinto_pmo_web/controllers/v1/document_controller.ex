@@ -81,7 +81,19 @@ defmodule RintoPMOWeb.V1.DocumentController do
     end
   end
 
-  def create(conn, params) do
+  def create(conn, %{"requirement_id" => id} = params) when is_binary(id) and id != "" do
+    if Map.get(params, "scope", "requirement") == "requirement",
+      do: create_requirement(conn, params),
+      else: {:error, :validation_error, %{scope: ["must be native or requirement"]}}
+  end
+
+  def create(_conn, %{"scope" => "requirement"}),
+    do: {:error, :validation_error, %{requirement_id: ["is required for requirement creation"]}}
+
+  def create(_conn, _params),
+    do: {:error, :intent_required, %{missing: ["scope or explicit requirement_id"]}}
+
+  defp create_requirement(conn, params) do
     attrs = Map.put(params, "actor_id", ActorToken.current_actor!(conn).id)
 
     with {:ok, document} <- Utils.module(:documents).create_document(attrs) do

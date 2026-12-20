@@ -5,17 +5,24 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
 
   alias Ecto.Adapters.SQL.Sandbox
 
+  alias RintoPMO.{Documents, Repo, Tasks}
+
   alias RintoPMO.Documents.{
+    ChangeSnapshot,
     ContentBlocks,
     Document,
     DocumentBlock,
     DocumentRevision,
     NativeDocuments,
-    RevisionEvent
+    RevisionEvent,
+    WorkingCopies,
+    WorkingCopy
   }
 
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Repo
+  alias RintoPMO.References.Proposals
+  alias RintoPMO.Tasks.{DocumentEntry, DocumentSync}
+  alias RintoPMO.Tasks.Task, as: PMOTask
 
   test "independent transactions on the same head commit one Creator and one event" do
     supervisor = start_supervised!(Task.Supervisor)
@@ -86,6 +93,240 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
     end)
   end
 
+  test "file_breakdown and task sync both refuse the old head after waiting on the writing connection" do
+    Mox.stub_with(RintoPMO.DocumentsMock, Documents)
+    supervisor = start_supervised!(Task.Supervisor)
+    {requirement, agent, d, head} = Sandbox.unboxed_run(Repo, &seed_legacy/0)
+    on_exit(fn -> Sandbox.unboxed_run(Repo, fn -> clean_legacy(requirement, agent, d) end) end)
+
+    {:ok, {new_head, filing, syncing}} =
+      Sandbox.unboxed_run(Repo, fn ->
+        Repo.transact(fn ->
+          lock(d)
+          filing = on_connection(supervisor, fn -> Tasks.file_breakdown(d) end)
+          await_started(filing)
+
+          syncing =
+            on_connection(supervisor, fn ->
+              DocumentSync.sync(d, %{
+                "base_revision_id" => head.id,
+                "tasks" => [%{"key" => "T001", "title" => "Old material", "description" => nil}]
+              })
+            end)
+
+          await_started(syncing)
+          new_head = insert_revision_after(head, document: d, title: "Superseding head")
+          {:ok, {new_head, filing, syncing}}
+        end)
+      end)
+
+    assert {:error, :stale_document, %{current_revision_id: id}} = Task.await(filing, 5_000)
+    assert id == new_head.id
+
+    assert {:error, :stale_document, %{base_revision_id: old_id, latest_revision_id: ^id}} =
+             Task.await(syncing, 5_000)
+
+    assert old_id == head.id
+
+    Sandbox.unboxed_run(Repo, fn ->
+      assert Repo.get!(Document, d.id).status == :formal
+      refute Repo.exists?(from task in PMOTask, where: task.requirement_id == ^requirement.id)
+      refute Repo.exists?(from e in DocumentEntry, where: e.document_id == ^d.id)
+    end)
+  end
+
+  test "a cited proposal with a parent locked by another connection cannot be frozen in flight" do
+    supervisor = start_supervised!(Task.Supervisor)
+    {requirement, agent, d, head} = Sandbox.unboxed_run(Repo, &seed_legacy/0)
+    on_exit(fn -> Sandbox.unboxed_run(Repo, fn -> clean_legacy(requirement, agent, d) end) end)
+
+    id =
+      Sandbox.unboxed_run(Repo, fn ->
+        assert {:ok, %{outcome: :working_copy_saved}} =
+                 Documents.update_scoped_content(d, agent, %{
+                   "scope" => "requirement",
+                   "scope_binding_id" => d.scope_binding_id,
+                   "expected_requirement_id" => requirement.id,
+                   "base_revision_id" => head.id,
+                   "title" => "Draft only"
+                 })
+
+        assert {:ok, %{proposals: [%{"id" => proposal_id}]}} = WorkingCopies.review(d)
+        proposal_id
+      end)
+
+    text = "Cite [this change](rinto://proposal/#{id})."
+
+    assert {:ok, :checked} =
+             Sandbox.unboxed_run(Repo, fn ->
+               Repo.transact(fn ->
+                 lock(d)
+
+                 caller =
+                   on_connection(supervisor, fn ->
+                     Repo.transact(fn repo ->
+                       with :ok <- Proposals.bind(repo, [text]), do: {:ok, :bound}
+                     end)
+                   end)
+
+                 assert_receive {:attempt, ref, _}, 3_000
+                 assert ref == caller.ref
+
+                 assert {:error, {:proposal_expired, %{proposal_id: ^id}}} =
+                          Task.await(caller, 3_000)
+
+                 refute Repo.get(ChangeSnapshot, id)
+                 {:ok, :checked}
+               end)
+             end)
+  end
+
+  for winner <- [:save, :unlock] do
+    @winner winner
+    test "same-head save versus unlock with #{@winner} admitted first" do
+      supervisor = start_supervised!(Task.Supervisor)
+      {owner, author, doc} = Sandbox.unboxed_run(Repo, &seed_locked/0)
+      on_exit(fn -> Sandbox.unboxed_run(Repo, fn -> clean(doc, [owner, author]) end) end)
+
+      input = lock_packet(doc)
+
+      unlock = fn ->
+        NativeDocuments.update_lock(
+          doc.id,
+          owner,
+          Map.merge(input, %{"expected_locked" => true, "locked" => false})
+        )
+      end
+
+      save = fn ->
+        NativeDocuments.update_content(
+          doc.id,
+          author,
+          Map.merge(input, %{
+            "intent" => "proposal_only",
+            "expected_mode" => "manual",
+            "working_copy_id" => nil,
+            "working_copy_version" => 0,
+            "title" => "Only a draft"
+          })
+        )
+      end
+
+      {first, second} = if @winner == :save, do: {save, unlock}, else: {unlock, save}
+
+      assert {:ok, waiter} =
+               Sandbox.unboxed_run(Repo, fn ->
+                 Repo.transact(fn ->
+                   lock(doc)
+                   passer = on_connection(supervisor, second)
+                   await_started(passer)
+                   assert {:ok, _} = first.()
+                   {:ok, passer}
+                 end)
+               end)
+
+      case @winner do
+        :save ->
+          assert {:error, :unpublished_changes, %{proposal_count: 1, pending_count: 0}} =
+                   Task.await(waiter, 5_000)
+
+        :unlock ->
+          assert {:error, :publish_mode_conflict, %{publish_mode: "direct"}} =
+                   Task.await(waiter, 5_000)
+      end
+
+      Sandbox.unboxed_run(Repo, fn ->
+        assert Repo.get!(Document, doc.id).locked == (@winner == :save)
+        assert Repo.get!(DocumentRevision, doc.latest_revision.id).is_latest
+
+        assert Repo.aggregate(from(w in WorkingCopy, where: w.document_id == ^doc.id), :count) ==
+                 if(@winner == :save, do: 1, else: 0)
+
+        assert Repo.aggregate(from(e in RevisionEvent, where: e.document_id == ^doc.id), :count) ==
+                 1
+      end)
+    end
+  end
+
+  defp seed_locked do
+    owner = insert(:human_profile)
+    author = insert(:multica_agent)
+
+    {:ok, doc} =
+      NativeDocuments.create(owner, %{
+        "scope" => "native",
+        "title" => "Original",
+        "markdown" => "Current"
+      })
+
+    {:ok, locked} =
+      NativeDocuments.update_lock(
+        doc.id,
+        owner,
+        Map.merge(lock_packet(doc), %{"expected_locked" => false, "locked" => true})
+      )
+
+    {owner, author, locked}
+  end
+
+  defp lock_packet(doc) do
+    %{
+      "scope" => "native",
+      "scope_binding_id" => doc.scope_binding_id,
+      "base_revision_id" => doc.latest_revision.id
+    }
+  end
+
+  defp lock(d), do: Repo.one!(from row in Document, where: row.id == ^d.id, lock: "FOR UPDATE")
+
+  defp on_connection(supervisor, fun) do
+    parent = self()
+
+    task =
+      Task.Supervisor.async_nolink(supervisor, fn ->
+        Sandbox.unboxed_run(Repo, fn ->
+          receive do
+            {:go, ref} -> send(parent, {:attempt, ref, pg_pid()})
+          end
+
+          fun.()
+        end)
+      end)
+
+    send(task.pid, {:go, task.ref})
+    task
+  end
+
+  defp await_started(task) do
+    assert_receive {:attempt, ref, backend}, 3_000
+    assert ref == task.ref
+    await_lock(backend, pg_pid(), System.monotonic_time(:millisecond) + 3_000)
+  end
+
+  defp seed_legacy do
+    agent = insert(:multica_agent)
+    requirement = insert(:requirement)
+
+    {:ok, draft} =
+      Documents.create_document(%{
+        title: "Task document",
+        actor_id: agent.id,
+        kind: :task,
+        requirement_id: requirement.id,
+        markdown: "## Work package\n\n### Start work"
+      })
+
+    {:ok, d} = Documents.formalize_document(draft)
+    {requirement, agent, d, draft.latest_revision}
+  end
+
+  defp clean_legacy(requirement, agent, doc) do
+    Repo.delete_all(from t in PMOTask, where: t.requirement_id == ^requirement.id)
+    Repo.delete_all(from s in ChangeSnapshot, where: s.document_id == ^doc.id)
+    clean(doc, [agent])
+    Repo.delete!(requirement)
+  end
+
   defp seed do
     first = insert(:multica_agent)
     second = insert(:multica_agent)
@@ -139,7 +380,15 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
   end
 
   defp await_lock(backend, holder, deadline) do
-    case Repo.query!("SELECT $1::integer = ANY(pg_blocking_pids($2))", [holder, backend]).rows do
+    query = """
+    WITH RECURSIVE blockers(pid) AS (
+      SELECT unnest(pg_blocking_pids($2::integer))
+      UNION
+      SELECT unnest(pg_blocking_pids(pid)) FROM blockers
+    ) SELECT EXISTS (SELECT 1 FROM blockers WHERE pid = $1::integer)
+    """
+
+    case Repo.query!(query, [holder, backend]).rows do
       [[true]] ->
         :ok
 

@@ -16,8 +16,9 @@ defmodule RintoPMO.Documents.NativeDocuments do
   @draft_keys ~w(working_copy_id working_copy_version resolve_pending_ids)
   @draft_identity ~w(working_copy_id working_copy_version)
 
-  def preview(%{"scope" => "native", "title" => title, "markdown" => markdown}) do
-    with {:ok, source} <- normalized_source(title, markdown),
+  def preview(%{"scope" => "native", "title" => title, "markdown" => markdown} = attrs) do
+    with :ok <- independent_fields(attrs),
+         {:ok, source} <- normalized_source(title, markdown),
          :ok <- Guard.check_preview(Enum.join(source.body)) do
       {:ok, source}
     end
@@ -30,7 +31,9 @@ defmodule RintoPMO.Documents.NativeDocuments do
         %Actor{} = actor,
         %{"scope" => "native", "title" => title, "markdown" => markdown} = attrs
       ) do
-    with :ok <- require_enabled(actor), {:ok, source} <- normalized_source(title, markdown) do
+    with :ok <- require_enabled(actor),
+         :ok <- independent_fields(attrs),
+         {:ok, source} <- normalized_source(title, markdown) do
       Repo.transact(&create_locked(&1, actor, attrs, source)) |> Guard.unwrap_error()
     end
   end
@@ -44,6 +47,13 @@ defmodule RintoPMO.Documents.NativeDocuments do
     with {:ok, document} <- insert_document(repo, attrs),
          {:ok, head} <- ContentRevision.append(repo, actor, {document, nil}, blocks, :create) do
       {:ok, %{document | latest_revision: head, creator_id: actor.id}}
+    end
+  end
+
+  defp independent_fields(attrs) do
+    case Enum.find(~w(kind status requirement_id), &Map.has_key?(attrs, &1)) do
+      nil -> :ok
+      field -> invalid(field, "does not apply to an independent document")
     end
   end
 

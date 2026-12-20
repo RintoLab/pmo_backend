@@ -3456,21 +3456,18 @@ paths:
       operationId: search
       summary: Find things by meaning
       description: >-
-        Document, block and annotation search excludes requirement artifacts by
-        default. Supply requirement_id to select one requirement or all artifacts.
-        Supplying document filters with other search types returns 400.
+        Document, block and annotation search defaults to scope=native (independent
+        D2 documents). To search one requirement, use scope=requirement with its
+        exact requirement_id; no all-requirements selector is offered. Other
+        search types do not accept document scope filters.
 
-        Two stages. The query is embedded, the nearest hundred rows are pulled by
-        cosine distance, and a reranker then reads the query against each and
-        scores it properly. The first stage is cheap and rough; the second is the
-        one that is right.
-
-
-        A hundred is measured rather than chosen for comfort: across three
-        queries on this system's own content, the best result after reranking sat
-        at cosine rank 27, 25 and 56, so a candidate set of twenty would have
-        missed all three. The embedding model is small and its recall is
-        correspondingly rough, which is what reranking is for.
+        Document search recalls from current, visible title and body Chunks of
+        the current index profile. Legacy requirement blocks use a separate
+        recall bucket. The permitted passages are reranked together as text and
+        their real version and ownership are rechecked before returning. Missing
+        current Chunks are reported as building or incomplete, never filled
+        from older profiles or older heads. Inference failures for document
+        search return search_unavailable.
 
 
         **One kind of thing per request.** Nothing merges a ranking across types,
@@ -3509,16 +3506,11 @@ paths:
         - {name: scope, in: query, schema: {type: string, enum: [native, requirement]}}
         - name: requirement_id
           in: query
-          description: For requirement scope, the exact requirement UUID. Legacy operations may use none/all.
-          schema:
-            oneOf:
-              - type: string
-                format: uuid
-              - type: string
-                enum: [none, all]
+          description: Required for requirement scope and forbidden with native scope.
+          schema: {type: string, format: uuid}
         - name: kind
           in: query
-          description: Filter document purpose. Applies to document, block and annotation searches only.
+          description: Optional document purpose filter for requirement scope only.
           schema:
             $ref: "#/components/schemas/DocumentKind"
         - name: q
@@ -3572,8 +3564,9 @@ paths:
           in: query
           required: false
           description: >-
-            Candidates the cosine stage pulls for the reranker to read.
-            Defaults to 100.
+            Candidate limit per recall bucket before reranking. Document,
+            block and annotation searches default to 40 per bucket, maximum 100.
+            Other search types retain their existing configured limits.
 
 
             This decides what *can* be found: a result outside the candidate set
@@ -8783,20 +8776,32 @@ components:
     DocumentCreateInput:
       type: object
       required: [title]
+      oneOf:
+        - required: [scope, markdown]
+          properties:
+            scope: {type: string, enum: [native]}
+          not:
+            anyOf:
+              - required: [requirement_id]
+              - required: [kind]
+        - required: [requirement_id]
+          properties:
+            scope: {type: string, enum: [requirement]}
+            title: {type: string, minLength: 1}
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        category_id: {type: string, format: uuid, nullable: true, description: Independent documents only}
         kind:
           $ref: "#/components/schemas/DocumentKind"
         requirement_id:
           type: string
           format: uuid
-          nullable: true
-          description: Optional. Attaches the document to an unarchived requirement. Kind defaults to general.
+          description: Required for legacy requirement creation. Kind defaults to general.
         title:
           type: string
-          minLength: 1
           description: >-
-            The only source of the document title. It is never read out of the body,
-            so an H1 in the body is ordinary content and a body may carry several.
+            The title is separate from the Markdown. Independent documents may
+            have an empty title when the body is not blank.
         change_summary:
           type: string
           nullable: true
@@ -8808,12 +8813,10 @@ components:
         markdown:
           type: string
           description: >-
-            The document body as one Markdown document. The server cuts it into
-            blocks at every top-level H1, H2 and H3 heading; H4 and deeper stay with
-            their section, and headings inside code blocks, lists or block quotes do
-            not cut. Blocks are stored as Markdown re-rendered from the parsed
-            document, so formatting is normalised. Use
-            `POST /documents/preview_blocks` to see the split before creating anything.
+            Independent Markdown retains source slices including headings and whitespace.
+            Only the legacy requirement path keeps AST re-rendering and the old
+            section split. Use the same explicit scope at `POST /documents/preview_blocks`
+            to preview independent content without writes.
       additionalProperties: false
     BacklinksResponse:
       type: object
@@ -8902,7 +8905,7 @@ components:
       type: object
       required: [data]
       properties:
-        index_status: {type: string, enum: [ready, building, incomplete], description: Native current-head Chunk index completeness}
+        index_status: {type: string, enum: [ready, building, incomplete], description: Current-head Chunk index completeness in the chosen document scope}
         data:
           type: array
           items:

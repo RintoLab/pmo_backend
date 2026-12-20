@@ -3,7 +3,17 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   import Ecto.Query
 
   alias RintoPMO.Annotations.Annotation
-  alias RintoPMO.Documents.{Document, DocumentBlock, Revisions, Scope, WorkingCopies}
+
+  alias RintoPMO.Documents.{
+    ChangeSnapshot,
+    Document,
+    DocumentBlock,
+    DocumentRevision,
+    Revisions,
+    Scope,
+    WorkingCopies
+  }
+
   alias RintoPMO.Knowledge.{Facts, Habits, Labels, SkillRevisions}
   alias RintoPMO.{Repo, Requirements, Reviews}
   alias RintoPMO.Requirements.{Requirement, Tracking}
@@ -79,7 +89,13 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
         from(a in Annotation,
           join: d in Document,
           on: d.id == a.document_id and d.is_native,
-          where: a.id == ^id
+          left_join: r in DocumentRevision,
+          on: r.document_id == d.id and r.id == a.revision_id,
+          left_join: s in ChangeSnapshot,
+          on: s.document_id == d.id and s.id == a.change_snapshot_id,
+          where:
+            a.id == ^id and (is_nil(a.revision_id) or not is_nil(r.id)) and
+              (is_nil(a.change_snapshot_id) or not is_nil(s.id))
         )
       )
 
@@ -98,7 +114,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
       {:ok, detail}
     else
       false -> {:error, :not_found}
-      {:error, :proposal_expired, _} -> {:error, :not_found}
+      {:error, code, _} when code in [:not_found, :proposal_expired] -> {:error, :not_found}
     end
   end
 

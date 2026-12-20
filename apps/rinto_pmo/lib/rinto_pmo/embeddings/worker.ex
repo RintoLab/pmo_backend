@@ -197,6 +197,20 @@ defmodule RintoPMO.Embeddings.Worker do
     )
   end
 
+  defp current_only(query, Annotation) do
+    join(query, :inner, [note], document in Document,
+      on: document.id == note.document_id and document.is_native
+    )
+  end
+
+  defp current_only(query, AnnotationReply) do
+    query
+    |> join(:inner, [reply], note in Annotation, on: note.id == reply.annotation_id)
+    |> join(:inner, [_reply, note], document in Document,
+      on: document.id == note.document_id and document.is_native
+    )
+  end
+
   defp current_only(query, _schema), do: query
 
   defp write(schema, id, embedding) do

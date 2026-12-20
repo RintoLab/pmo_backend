@@ -86,6 +86,9 @@ defmodule RintoPMO.Search do
   defmodule Behaviour do
     @moduledoc false
 
+    @callback search_documents(String.t(), keyword()) ::
+                {:ok, %{data: [map()], index_status: atom()}} | {:error, atom(), map()}
+
     @callback search(String.t(), keyword()) ::
                 {:ok, [RintoPMO.Search.result()]}
                 | {:error,
@@ -98,6 +101,9 @@ defmodule RintoPMO.Search do
   end
 
   @behaviour Behaviour
+
+  @impl true
+  defdelegate search_documents(query, opts), to: RintoPMO.Documents.NativeSearch, as: :search
 
   @doc """
   Searches one kind of thing, best first.

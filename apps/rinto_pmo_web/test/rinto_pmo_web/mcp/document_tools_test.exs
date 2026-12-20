@@ -39,7 +39,8 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
     test "creates a draft from a body and a separate title, credited to the caller", %{
       current_actor: actor
     } do
-      document = insert(:document)
+      requirement = insert(:requirement)
+      document = insert(:document, requirement_id: requirement.id)
       actor_id = actor.id
 
       expect(DocumentsMock, :create_document, fn attrs ->
@@ -47,6 +48,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
         assert attrs["markdown"] == "# Rollout\n\nFirst"
         assert attrs["kind"] == "spec"
         assert attrs["actor_id"] == actor_id
+        assert attrs["requirement_id"] == requirement.id
         refute Map.has_key?(attrs, "conversation_id")
 
         {:ok, document}
@@ -56,7 +58,8 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
                call(@server, "document-create", %{
                  "title" => "Rollout",
                  "body" => "# Rollout\n\nFirst",
-                 "kind" => "spec"
+                 "kind" => "spec",
+                 "requirement_id" => requirement.id
                })
 
       assert message == "created draft document #{document.id}"
@@ -77,6 +80,12 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
       assert text =~ "title: Rollout"
       assert text =~ "2 block(s), nothing created:"
       assert text =~ " 1. # One"
+    end
+
+    test "does not infer scope for a write" do
+      assert refusal!(
+               call(@server, "document-create", %{"title" => "Rollout", "body" => "The body"})
+             ) =~ "intent_required"
     end
 
     test "rejects a blank document body" do

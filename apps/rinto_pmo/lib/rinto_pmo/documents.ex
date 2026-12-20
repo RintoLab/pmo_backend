@@ -49,10 +49,11 @@ defmodule RintoPMO.Documents do
     listed_documents()
     |> filter_documents(filter)
     |> order_by([document, revision], desc: document.pin, desc: revision.id)
-    |> select([document, revision], {document, revision})
+    |> with_list_title()
+    |> select([document: d, revision: r, title_block: t], {d, r, coalesce(t.content, r.title)})
     |> Repo.all()
-    |> Enum.map(fn {document, revision} ->
-      %{document | latest_revision: revision}
+    |> Enum.map(fn {document, revision, title} ->
+      %{document | latest_revision: %{revision | title: title}}
     end)
   end
 
@@ -199,15 +200,27 @@ defmodule RintoPMO.Documents do
       [document: d],
       d.id in ^ids and (is_nil(d.requirement_id) or d.requirement_id != ^requirement_id)
     )
-    |> order_by([document: d, revision: r], [r.title, d.id])
-    |> select([document: d, revision: r], %{id: d.id, title: r.title, kind: d.kind})
+    |> with_list_title()
+    |> order_by([document: d, revision: r, title_block: t], [coalesce(t.content, r.title), d.id])
+    |> select([document: d, revision: r, title_block: t], %{
+      id: d.id,
+      title: coalesce(t.content, r.title),
+      kind: d.kind
+    })
     |> Repo.all()
+  end
+
+  defp with_list_title(query) do
+    join(query, :left, [revision: r], t in DocumentBlock,
+      as: :title_block,
+      on: t.revision_id == r.id and t.role == :title
+    )
   end
 
   defp listed_documents do
     from document in Document,
       as: :document,
-      where: is_nil(document.archived_at),
+      where: document.is_native and is_nil(document.archived_at),
       join: revision in subquery(Revisions.latest()),
       as: :revision,
       on: revision.document_id == document.id

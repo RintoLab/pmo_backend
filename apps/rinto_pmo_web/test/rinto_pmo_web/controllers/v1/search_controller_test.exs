@@ -6,16 +6,17 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   test "document scope reaches search and cannot be used for other resource types", %{conn: conn} do
     requirement_id = UUIDv7.generate()
 
-    expect(SearchMock, :search, fn "login", opts ->
+    expect(SearchMock, :search_documents, fn "login", opts ->
+      assert opts[:scope] == :requirement
       assert opts[:kind] == :spec
       assert opts[:requirement_id] == requirement_id
-      {:ok, []}
+      {:ok, %{data: [], index_status: :ready}}
     end)
 
     assert json_response(
              get(
                conn,
-               ~p"/api/v1/search?q=login&type=block&kind=spec&requirement_id=#{requirement_id}"
+               ~p"/api/v1/search?q=login&type=block&scope=requirement&kind=spec&requirement_id=#{requirement_id}"
              ),
              200
            )["data"] == []
@@ -51,9 +52,15 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   test "GET search answers with addressable results", %{conn: conn} do
     document_id = UUIDv7.generate()
 
-    expect(SearchMock, :search, fn "部署", opts ->
+    expect(SearchMock, :search_documents, fn "部署", opts ->
       assert opts[:type] == "block"
-      {:ok, [result(%{document_id: document_id, document_title: "上线流程"})]}
+      assert opts[:scope] == :native
+
+      {:ok,
+       %{
+         data: [result(%{document_id: document_id, document_title: "上线流程"})],
+         index_status: :ready
+       }}
     end)
 
     conn = get(conn, ~p"/api/v1/search?q=部署&type=block")
@@ -66,10 +73,10 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   end
 
   test "GET search passes type, scope and archived through", %{conn: conn} do
-    expect(SearchMock, :search, fn "部署", opts ->
+    expect(SearchMock, :search_documents, fn "部署", opts ->
       assert opts[:type] == "document"
       assert opts[:include_archived] == true
-      {:ok, []}
+      {:ok, %{data: [], index_status: :ready}}
     end)
 
     conn =
@@ -82,9 +89,9 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   end
 
   test "GET search leaves archived out unless asked", %{conn: conn} do
-    expect(SearchMock, :search, fn _query, opts ->
+    expect(SearchMock, :search_documents, fn _query, opts ->
       assert opts[:include_archived] == false
-      {:ok, []}
+      {:ok, %{data: [], index_status: :ready}}
     end)
 
     conn = get(conn, ~p"/api/v1/search?q=部署&type=block")
@@ -93,9 +100,9 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   end
 
   test "GET search accepts an explicit limit", %{conn: conn} do
-    expect(SearchMock, :search, fn _query, opts ->
+    expect(SearchMock, :search_documents, fn _query, opts ->
       assert opts[:limit] == 5
-      {:ok, []}
+      {:ok, %{data: [], index_status: :ready}}
     end)
 
     conn = get(conn, ~p"/api/v1/search?q=部署&type=block&limit=5")
@@ -113,10 +120,10 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   # A different question from `limit`: how deep the candidate set goes, which
   # decides what can be found at all rather than how much of it is shown.
   test "GET search accepts an explicit recall_limit", %{conn: conn} do
-    expect(SearchMock, :search, fn _query, opts ->
+    expect(SearchMock, :search_documents, fn _query, opts ->
       assert opts[:recall_limit] == 200
       assert opts[:limit] == 5
-      {:ok, []}
+      {:ok, %{data: [], index_status: :ready}}
     end)
 
     conn = get(conn, ~p"/api/v1/search?q=部署&type=block&limit=5&recall_limit=200")
@@ -125,9 +132,9 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   end
 
   test "GET search leaves recall_limit alone when it is not asked for", %{conn: conn} do
-    expect(SearchMock, :search, fn _query, opts ->
+    expect(SearchMock, :search_documents, fn _query, opts ->
       refute Keyword.has_key?(opts, :recall_limit)
-      {:ok, []}
+      {:ok, %{data: [], index_status: :ready}}
     end)
 
     conn = get(conn, ~p"/api/v1/search?q=部署&type=block")
@@ -145,7 +152,7 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   # Refused rather than clamped, and the ceiling comes back so a caller
   # comparing depths knows what it may ask for next.
   test "GET search says so when the depth is over the ceiling", %{conn: conn} do
-    expect(SearchMock, :search, fn _query, _opts ->
+    expect(SearchMock, :search_documents, fn _query, _opts ->
       {:error, :recall_limit_too_large, %{max: 1000, given: 5000}}
     end)
 
@@ -189,7 +196,7 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
   test "GET search says so when this server has no inference credential", %{conn: conn} do
     expect(SearchMock, :search, fn _query, _opts -> {:error, :ai_not_configured, %{}} end)
 
-    conn = get(conn, ~p"/api/v1/search?q=部署&type=block")
+    conn = get(conn, ~p"/api/v1/search?q=部署&type=task")
 
     assert %{"error" => "ai_not_configured", "message" => message} = json_response(conn, 503)
     assert message =~ "RINTO_AI_TOKEN"
@@ -200,7 +207,7 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
       {:error, :ai_unavailable, %{stage: :embedding, reason: ":econnrefused"}}
     end)
 
-    conn = get(conn, ~p"/api/v1/search?q=部署&type=block")
+    conn = get(conn, ~p"/api/v1/search?q=部署&type=task")
 
     assert %{"error" => "ai_unavailable", "details" => details} = json_response(conn, 503)
     assert details["stage"] == "embedding"
@@ -214,7 +221,7 @@ defmodule RintoPMOWeb.V1.SearchControllerTest do
       {:error, :ai_unavailable, %{stage: :rerank, status: 400, reason: reason}}
     end)
 
-    conn = get(conn, ~p"/api/v1/search?q=部署&type=block")
+    conn = get(conn, ~p"/api/v1/search?q=部署&type=task")
     response = json_response(conn, 503)
     assert response["message"] == "The inference service could not complete the search."
     assert response["details"] == %{"stage" => "rerank", "status" => 400, "reason" => reason}

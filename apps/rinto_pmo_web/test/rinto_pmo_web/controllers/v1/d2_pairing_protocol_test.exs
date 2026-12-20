@@ -1,12 +1,13 @@
 defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.{Annotations, Documents}
-  alias RintoPMO.Documents.{ChunkIndex, NativeDocuments}
+  alias RintoPMO.{Annotations, Documents, Repo, Search}
+  alias RintoPMO.Documents.{ChunkIndex, NativeDocuments, ScopeTransfer}
 
   setup do
     stub_with(RintoPMO.DocumentsMock, Documents)
     stub_with(RintoPMO.AnnotationsMock, Annotations)
+    stub_with(RintoPMO.SearchMock, Search)
     :ok
   end
 
@@ -260,13 +261,94 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
     end)
 
     assert %{"data" => [hit], "index_status" => "incomplete"} =
-             get_json("/search?q=history&type=block&scope=native")
+             get_json("/search?q=history&type=block")
 
     assert hit["revision_id"] == revision.id and
              hit["block_id"] == List.last(revision.blocks).block_id
 
     assert hit["start_byte"] == 0 and hit["end_byte"] == byte_size("旧🙂history")
     refute Map.has_key?(hit, "document_block_id")
+  end
+
+  test "one requirement search sees both formats, then discards a hit moved during rerank", c do
+    req = insert(:requirement)
+    elsewhere = insert(:requirement)
+    vector = List.duplicate(0.2, 1024)
+
+    {:ok, legacy} =
+      Documents.create_document(%{
+        actor_id: c.current_actor.id,
+        requirement_id: req.id,
+        title: "Legacy",
+        markdown: "legacy retention"
+      })
+
+    [legacy_block] = legacy.latest_revision.blocks
+    legacy_block |> Ecto.Changeset.change(embedding: vector) |> Repo.update!()
+
+    {:ok, native} =
+      NativeDocuments.create(c.current_actor, %{
+        "scope" => "native",
+        "title" => "D2",
+        "markdown" => "D2 retention"
+      })
+
+    {:ok, attached} =
+      ScopeTransfer.perform(native.id, c.current_actor, %{
+        "scope" => "native",
+        "scope_binding_id" => native.scope_binding_id,
+        "base_revision_id" => native.latest_revision.id,
+        "expected_requirement_id" => nil,
+        "expected_mode" => "direct",
+        "requirement_id" => req.id
+      })
+
+    assert :ok =
+             ChunkIndex.fill(native.latest_revision.id, ChunkIndex.profile(), fn [
+                                                                                   "D2",
+                                                                                   "D2 retention"
+                                                                                 ] ->
+               {:ok, [vector, vector]}
+             end)
+
+    {:ok, unrelated} =
+      NativeDocuments.create(c.current_actor, %{
+        "scope" => "native",
+        "title" => "",
+        "markdown" => "Globally similar but not in the target"
+      })
+
+    assert :ok =
+             ChunkIndex.fill(unrelated.latest_revision.id, ChunkIndex.profile(), fn [_] ->
+               {:ok, [vector]}
+             end)
+
+    expect(RintoPMO.AIMock, :embed_query, fn "retention" -> {:ok, vector} end)
+
+    expect(RintoPMO.AIMock, :rerank, fn "retention", texts ->
+      assert texts == ["D2", "D2 retention", "legacy retention"]
+
+      assert {:ok, _} =
+               ScopeTransfer.perform(attached.id, c.current_actor, %{
+                 "scope" => "requirement",
+                 "scope_binding_id" => attached.scope_binding_id,
+                 "base_revision_id" => attached.latest_revision.id,
+                 "expected_requirement_id" => req.id,
+                 "expected_mode" => "direct",
+                 "expected_status" => "draft",
+                 "requirement_id" => elsewhere.id
+               })
+
+      {:ok, [%{index: 1, score: 0.99}, %{index: 2, score: 0.8}]}
+    end)
+
+    assert %{"data" => [hit], "index_status" => "ready"} =
+             get_json("/search?q=retention&type=block&scope=requirement&requirement_id=#{req.id}")
+
+    assert hit["document_id"] == legacy.id and hit["revision_id"] == legacy.latest_revision.id
+
+    assert hit["block_id"] == legacy_block.block_id and hit["start_byte"] == 0 and
+             hit["end_byte"] == byte_size(legacy_block.content)
   end
 
   test "native notes require an exact UTF-8 anchor and archive stops new discussion writes", c do
