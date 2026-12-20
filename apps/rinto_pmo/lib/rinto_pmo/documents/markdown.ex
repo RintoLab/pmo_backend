@@ -105,6 +105,57 @@ defmodule RintoPMO.Documents.Markdown do
     end
   end
 
+  @doc "Cuts D2 Markdown at top-level headings using source offsets, never rendering the AST."
+  def split_source(""), do: {:ok, []}
+
+  def split_source(markdown) when is_binary(markdown) do
+    with {:ok, document} <- MDEx.parse_document(markdown, @options) do
+      offsets = source_line_offsets(markdown)
+
+      cuts =
+        document.nodes
+        |> Enum.flat_map(&heading_offset(&1, offsets))
+        |> Enum.uniq()
+        |> Enum.sort()
+        |> attach_leading_whitespace(markdown)
+
+      {:ok, source_pieces(markdown, cuts)}
+    end
+  end
+
+  defp heading_offset(%Heading{level: level, sourcepos: %{start: {line, _}}}, offsets)
+       when level <= @cut_depth do
+    case Map.fetch(offsets, line) do
+      {:ok, offset} when offset > 0 -> [offset]
+      _ -> []
+    end
+  end
+
+  defp heading_offset(_node, _offsets), do: []
+
+  defp source_line_offsets(markdown) do
+    offsets =
+      for [{offset, length}] <- Regex.scan(~r/\r\n|\r|\n/, markdown, return: :index),
+          do: offset + length
+
+    [0 | offsets] |> Enum.with_index(1) |> Map.new(fn {offset, line} -> {line, offset} end)
+  end
+
+  defp attach_leading_whitespace([first | rest] = cuts, markdown) do
+    if String.trim(binary_part(markdown, 0, first)) == "", do: rest, else: cuts
+  end
+
+  defp attach_leading_whitespace([], _markdown), do: []
+
+  defp source_pieces(markdown, cuts) do
+    {pieces, _} =
+      Enum.map_reduce(cuts ++ [byte_size(markdown)], 0, fn stop, start ->
+        {binary_part(markdown, start, stop - start), stop}
+      end)
+
+    pieces
+  end
+
   @typedoc """
   One markdown link, as `links/1` reports it.
 

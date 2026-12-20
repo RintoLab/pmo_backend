@@ -23,6 +23,7 @@ defmodule RintoPMO.Documents.DocumentRevision do
 
     belongs_to :document, Document
     belongs_to :parent, __MODULE__
+    belongs_to :creator, RintoPMO.Actors.Actor
 
     has_many :blocks, DocumentBlock,
       foreign_key: :revision_id,

@@ -61,7 +61,7 @@ defmodule RintoPMO.Documents.Document do
   use RintoPMO, :schema
 
   alias RintoPMO.Annotations.Annotation
-  alias RintoPMO.Documents.DocumentRevision
+  alias RintoPMO.Documents.{Category, DocumentRevision}
 
   @type t :: %__MODULE__{}
   @type status :: :draft | :formal | :applied
@@ -73,6 +73,11 @@ defmodule RintoPMO.Documents.Document do
 
   schema "documents" do
     field :archived_at, :utc_datetime_usec
+    field :is_native, :boolean, default: true
+    field :content_format, Ecto.Enum, values: [:legacy, :blocks_v2], default: :legacy
+    field :locked, :boolean
+    field :scope_binding_id, UUIDv7
+    belongs_to :category, Category
     field :status, Ecto.Enum, values: @statuses, default: :draft
     field :pin, :boolean, default: false
     field :kind, Ecto.Enum, values: @kinds, default: :general

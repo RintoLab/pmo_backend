@@ -1,0 +1,234 @@
+defmodule RintoPMO.Documents.NativeDrafts do
+  @moduledoc false
+  import Ecto.Query
+
+  alias RintoPMO.Documents.{ContentBlocks, WorkingCopy, WorkingDiff}
+  alias RintoPMO.References.Guard
+
+  def save(repo, document, head, actor, attrs) do
+    with {:ok, copy} <- current_copy(repo, document, head, actor.id),
+         :ok <- check_identity(copy, attrs),
+         {:ok, prior, pending} <- recover(copy, head),
+         {:ok, pending} <- resolve(pending, Map.get(attrs, "resolve_pending_ids", [])),
+         {:ok, entries, refs} <- ContentBlocks.edit(prior, attrs, actor.id),
+         :ok <- check_references(repo, prior, entries),
+         {:ok, saved} <- store(repo, copy, document, head, actor.id, entries, pending) do
+      {:ok,
+       %{
+         outcome: :working_copy_saved,
+         current_revision_id: head.id,
+         working_copy: view(saved, head, entries, pending),
+         inserted_block_ids: refs
+       }}
+    end
+    |> wrap_validation()
+  end
+
+  def blockers(repo, document, head) do
+    copies =
+      repo.all(from c in WorkingCopy, where: c.document_id == ^document.id, order_by: c.actor_id)
+
+    base = draft_body(head.blocks)
+
+    Enum.reduce_while(copies, {:ok, []}, fn copy, {:ok, acc} ->
+      case blocker(copy, head, base) do
+        {:ok, nil} -> {:cont, {:ok, acc}}
+        {:ok, entry} -> {:cont, {:ok, [entry | acc]}}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, blocked} -> {:ok, Enum.reverse(blocked)}
+      error -> error
+    end
+  end
+
+  defp blocker(copy, head, base) do
+    with true <- copy.base_revision_id == head.id,
+         {:ok, entries, pending} <- recover(copy, head) do
+      proposals = length(WorkingDiff.changes(base, draft_body(entries)))
+
+      if proposals == 0 and pending == [] do
+        {:ok, nil}
+      else
+        {:ok,
+         %{
+           actor_id: copy.actor_id,
+           working_copy_id: copy.id,
+           working_copy_version: copy.version,
+           proposal_count: proposals,
+           pending_count: length(pending)
+         }}
+      end
+    else
+      _ -> conflict(copy)
+    end
+  end
+
+  defp current_copy(repo, document, head, actor_id) do
+    case repo.all(
+           from c in WorkingCopy, where: c.document_id == ^document.id and c.actor_id == ^actor_id
+         ) do
+      [] -> {:ok, nil}
+      [%WorkingCopy{base_revision_id: id} = copy] when id == head.id -> {:ok, copy}
+      [copy | _] -> conflict(copy)
+    end
+  end
+
+  defp check_identity(nil, %{"working_copy_id" => nil, "working_copy_version" => 0}), do: :ok
+
+  defp check_identity(%WorkingCopy{id: id, version: version}, %{
+         "working_copy_id" => id,
+         "working_copy_version" => version
+       }),
+       do: :ok
+
+  defp check_identity(copy, _attrs), do: conflict(copy)
+
+  defp recover(nil, head), do: {:ok, head.blocks, []}
+
+  defp recover(
+         %WorkingCopy{
+           body: %{"title" => title, "title_actor_id" => title_actor, "blocks" => blocks},
+           pending: pending
+         } = copy,
+         %{blocks: [title_block | _]}
+       )
+       when is_binary(title) and is_list(blocks) and is_list(pending) do
+    if valid_id?(title_actor) and Enum.all?(blocks, &valid_block?/1) and
+         unique_ids?(blocks, "block_id") and
+         Enum.all?(pending, &valid_pending?/1) and unique_ids?(pending, "id") do
+      title = %{
+        role: :title,
+        block_id: title_block.block_id,
+        content: title,
+        actor_id: title_actor
+      }
+
+      {:ok, [title | Enum.map(blocks, &body_entry/1)], pending}
+    else
+      conflict(copy)
+    end
+  end
+
+  defp recover(copy, _head), do: conflict(copy)
+
+  defp valid_block?(%{"block_id" => id, "actor_id" => actor, "content" => content}),
+    do: valid_id?(id) and valid_id?(actor) and is_binary(content)
+
+  defp valid_block?(_), do: false
+
+  defp valid_pending?(%{"id" => id}), do: valid_id?(id)
+  defp valid_pending?(_), do: false
+  defp valid_id?(id) when is_binary(id), do: match?({:ok, ^id}, UUIDv7.cast(id))
+  defp valid_id?(_), do: false
+
+  defp unique_ids?(items, key),
+    do: MapSet.size(MapSet.new(items, &Map.fetch!(&1, key))) == length(items)
+
+  defp body_entry(%{"block_id" => id, "actor_id" => actor, "content" => content}),
+    do: %{role: :body, block_id: id, actor_id: actor, content: content}
+
+  defp resolve(pending, ids) when is_list(ids) do
+    available = MapSet.new(pending, & &1["id"])
+    selection = MapSet.new(ids)
+
+    if MapSet.size(selection) == length(ids) and MapSet.subset?(selection, available) do
+      {:ok, Enum.reject(pending, &MapSet.member?(selection, &1["id"]))}
+    else
+      invalid_pending()
+    end
+  end
+
+  defp resolve(_pending, _ids), do: invalid_pending()
+
+  defp invalid_pending,
+    do:
+      {:error,
+       {:validation_error,
+        %{resolve_pending_ids: ["must name distinct pending items in your draft"]}}}
+
+  defp store(repo, copy, document, head, actor_id, entries, pending) do
+    body = draft_body(entries)
+
+    cond do
+      pending == [] and WorkingDiff.changes(draft_body(head.blocks), body) == [] ->
+        retire(repo, copy)
+
+      is_nil(copy) ->
+        repo.insert(%WorkingCopy{
+          document_id: document.id,
+          base_revision_id: head.id,
+          actor_id: actor_id,
+          version: 1,
+          body: body,
+          pending: pending
+        })
+
+      copy.body == body and copy.pending == pending ->
+        {:ok, copy}
+
+      true ->
+        repo.update(
+          Ecto.Changeset.change(copy, body: body, pending: pending, version: copy.version + 1)
+        )
+    end
+  end
+
+  defp retire(_repo, nil), do: {:ok, nil}
+
+  defp retire(repo, copy) do
+    case repo.delete(copy) do
+      {:ok, _} -> {:ok, nil}
+      error -> error
+    end
+  end
+
+  defp draft_body([title | body]) do
+    %{
+      "title" => title.content,
+      "title_actor_id" => title.actor_id,
+      "blocks" => Enum.map(body, &WorkingDiff.block_view/1)
+    }
+  end
+
+  defp check_references(repo, [_title | prior], [_title_next | entries]) do
+    previous = Map.new(prior, &{&1.block_id, &1.content})
+
+    changed =
+      for b <- entries, previous[b.block_id] != b.content, do: {previous[b.block_id], b.content}
+
+    Guard.bind_and_check(repo, changed)
+  end
+
+  defp view(nil, head, entries, []),
+    do: %{
+      id: nil,
+      version: 0,
+      persisted: false,
+      base_revision_id: head.id,
+      blocks: entries,
+      pending: []
+    }
+
+  defp view(copy, head, entries, pending),
+    do: %{
+      id: copy.id,
+      version: copy.version,
+      persisted: true,
+      base_revision_id: head.id,
+      actor_id: copy.actor_id,
+      blocks: entries,
+      pending: pending
+    }
+
+  defp conflict(nil), do: {:error, {:working_copy_conflict, %{}}}
+
+  defp conflict(copy),
+    do:
+      {:error,
+       {:working_copy_conflict, %{working_copy_id: copy.id, working_copy_version: copy.version}}}
+
+  defp wrap_validation({:error, code, details}), do: {:error, {code, details}}
+  defp wrap_validation(result), do: result
+end
