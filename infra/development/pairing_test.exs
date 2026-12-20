@@ -66,6 +66,28 @@ defmodule SandboxPairingTest do
     refute SandboxPairing.valid?(e, Map.put(env, "RINTO_S3_BUCKET", "other"))
   end
 
+  test "private phase never substitutes for observed routes", %{env: env, evidence: e} do
+    private = Map.delete(e, "route")
+    assert SandboxPairing.valid?(private, env, :private)
+    refute SandboxPairing.valid?(private, env, :routed)
+    refute SandboxPairing.valid?(e, env, :private)
+    refute SandboxPairing.valid?(private, env, :unknown)
+
+    refute SandboxPairing.valid?(
+             put_in(private, ["observed", "minio_volume"], "other"),
+             env,
+             :private
+           )
+
+    refute SandboxPairing.valid?(%{private | "open_window_seconds" => 259_200}, env, :private)
+
+    refute SandboxPairing.valid?(
+             private,
+             Map.put(env, "RINTO_FRONTEND_ORIGIN", "http://unsafe.test"),
+             :private
+           )
+  end
+
   test "both old and new windows must be strictly shorter", %{env: env, evidence: e} do
     for old <- [nil, -1, 259_200, 259_201] do
       refute SandboxPairing.valid?(%{e | "open_window_seconds" => old}, env)

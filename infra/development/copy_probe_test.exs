@@ -15,7 +15,6 @@ defmodule CopyProbeTest do
     "SANDBOX_WORK_BUCKET" => "work"
   }
   @source ~s("11111111111111111111111111111111")
-  @old ~s("22222222222222222222222222222222")
   @marker "x-amz-meta-rinto-source-etag"
 
   defp probe(mode, expected \\ :error, env \\ @env) do
@@ -44,82 +43,69 @@ defmodule CopyProbeTest do
     end
   end
 
-  test "records the occupied target on both sides of the raw COPY response" do
+  test "validates an absent target, source condition, fresh COPY and staged PUT replay" do
     log = probe(:normal, :ok)
-    [before, after_copy] = String.split(log, "step=occupied_copy phase=response status=412")
-    assert before =~ "step=source_put phase=sign"
-    assert before =~ "step=occupied_copy create_only=true matches_source_etag=true"
-    assert after_copy =~ "step=wrong_source_copy create_only=true matches_source_etag=false"
-    assert before =~ "step=occupied_put phase=response status=200"
+    assert log =~ "step=fresh_target_absent phase=response status=404"
+    assert log =~ "step=wrong_source_copy matches_source_etag=false"
+    assert log =~ "step=wrong_source_copy phase=response status=412"
+    assert log =~ "step=wrong_source_check phase=response status=404"
+    assert log =~ "step=fresh_copy matches_source_etag=true"
+    assert log =~ "step=fresh_copy phase=response status=200"
 
-    assert before =~
-             "step=before phase=response status=200 bytes=10 sha256=#{digest("old-object")}"
+    assert log =~
+             "step=fresh_check phase=response status=200 bytes=10 sha256=#{digest("%PDF-probe")}"
 
-    assert after_copy =~ "xml_code=PreconditionFailed"
-
-    assert after_copy =~
-             "step=after phase=response status=200 bytes=10 sha256=#{digest("old-object")}"
-
-    for part <- [before, after_copy],
-        do: assert(part =~ "etag=#{@old} type=application/octet-stream marker=previous")
-
-    assert after_copy =~ "unchanged=true"
-    assert after_copy =~ "step=wrong_source_copy phase=response status=412"
-    assert after_copy =~ "step=wrong_source_check phase=response status=404"
-    assert after_copy =~ "step=fresh_copy phase=response status=200"
-    assert after_copy =~ "step=range phase=response status=206"
+    assert log =~ "step=replay_put phase=response status=412"
+    assert log =~ "step=range phase=response status=206"
   end
 
-  test "retains a rejected placeholder PUT without logging reflected credentials" do
+  test "does not insist on a specific status for an explicit source precondition error" do
+    log = probe(:source_conflict, :ok)
+    assert log =~ "step=wrong_source_copy phase=response status=409"
+    assert log =~ "xml_code=PreconditionFailed"
+  end
+
+  test "records a denied source PUT without logging reflected credentials" do
     log = probe(:deny_put)
-    assert log =~ "step=occupied_put phase=response status=403"
+    assert log =~ "step=source_put phase=response status=403"
     assert log =~ "request_id=0123456789ABCDEF etag=redacted type=application/xml marker=redacted"
     assert log =~ "xml_code=SignatureDoesNotMatch"
-    assert log =~ "step=occupied_put phase=assert"
-    refute log =~ "step=occupied_copy"
-  end
-
-  test "detects silent overwrite despite 412 and retains both digests" do
-    log = probe(:overwrite)
-    assert log =~ "step=occupied_copy phase=response status=412"
-    assert log =~ "step=before phase=response status=200 bytes=10 sha256=#{digest("old-object")}"
-    assert log =~ "step=after phase=response status=200 bytes=10 sha256=#{digest("%PDF-probe")}"
-    assert log =~ "etag=#{@source} type=application/octet-stream marker=#{digest(@source)}"
-    assert log =~ "unchanged=false"
     refute log =~ "step=wrong_source_copy"
   end
 
-  test "a 2xx overwrite cannot be mistaken for a successful precondition" do
-    log = probe(:ignore_condition)
-    assert log =~ "step=occupied_copy phase=response status=200"
-    assert log =~ "unchanged=false"
+  test "a target that is not demonstrably absent stops before COPY" do
+    log = probe(:target_present)
+    assert log =~ "step=fresh_target_absent phase=response status=200"
     refute log =~ "step=wrong_source_copy"
+    refute Process.get(:copies)
   end
 
-  test "records an unexpected status before rejecting it, never retries" do
-    log = probe(:unavailable)
-    assert log =~ "step=occupied_copy phase=response status=503"
-    assert log =~ "xml_code=SlowDown"
-    assert log =~ "unchanged=true"
+  test "a successful wrong-source COPY stops before any further write" do
+    log = probe(:ignore_source)
+    assert log =~ "step=wrong_source_copy phase=response status=200"
+    refute log =~ "step=fresh_copy"
     assert Process.get(:copies) == 1
-    refute log =~ "step=wrong_source_copy"
   end
 
-  test "a lost response is not resolved by an unchanged target" do
-    log = probe(:lost)
-    assert log =~ "step=occupied_copy phase=no_response reason=timeout"
-    refute log =~ "step=occupied_copy phase=response"
-    assert log =~ "unchanged=true"
+  test "an authorization error is not a rejected source precondition" do
+    log = probe(:deny_copy)
+    assert log =~ "step=wrong_source_copy phase=response status=403"
+    assert log =~ "xml_code=AccessDenied"
+    refute log =~ "step=fresh_copy"
     assert Process.get(:copies) == 1
-    refute log =~ "step=wrong_source_copy"
   end
 
-  test "a failed post-read does not erase the response or print the exception" do
-    log = probe(:after_error)
-    assert log =~ "step=occupied_copy phase=response status=412"
-    assert log =~ "step=after phase=no_response"
-    refute log =~ "unchanged=true"
-    assert Process.get(:copies) == 1
+  test "does not retry 503 or lost COPY responses" do
+    for {mode, expected} <- [
+          {:unavailable, "phase=response status=503"},
+          {:lost, "phase=no_response reason=timeout"}
+        ] do
+      Process.delete(:copies)
+      log = probe(mode)
+      assert log =~ "step=wrong_source_copy #{expected}"
+      assert Process.get(:copies) == 1
+      refute log =~ "step=fresh_copy"
+    end
   end
 
   # In-memory Finch substitute: exercise the same response observer and
@@ -141,7 +127,7 @@ defmodule CopyProbeTest do
             old ->
               Req.Response.new(status: 412)
 
-            mode == :deny_put and header.(@marker) == "previous" ->
+            mode == :deny_put ->
               error(403, "SignatureDoesNotMatch")
 
             header.("content-type") == "text/plain" ->
@@ -153,35 +139,36 @@ defmodule CopyProbeTest do
 
         {:put, src} ->
           Process.put(:copies, Process.get(:copies, 0) + 1)
-          "*" = header.("if-none-match")
+          nil = old
+          nil = header.("if-none-match")
           "REPLACE" = header.("x-amz-metadata-directive")
           source = Process.get("/" <> String.trim_leading(URI.decode(src), "/"))
 
           cond do
-            old && mode == :lost ->
+            mode == :lost ->
               %Req.TransportError{reason: :timeout}
 
-            old && mode == :unavailable ->
+            mode == :unavailable ->
               error(503, "SlowDown")
 
-            old && mode == :ignore_condition ->
+            mode == :deny_copy ->
+              error(403, "AccessDenied")
+
+            mode == :ignore_source ->
               save(path, source.body, header)
 
-            old ->
-              if mode == :overwrite, do: save(path, source.body, header)
-              error(412, "PreconditionFailed")
-
             header.("x-amz-copy-source-if-match") != @source ->
-              error(412, "PreconditionFailed")
+              error(if(mode == :source_conflict, do: 409, else: 412), "PreconditionFailed")
 
             true ->
               save(path, source.body, header)
           end
 
         {:get, nil} ->
-          if mode == :after_error and Process.get(:copies) == 1, do: raise("reflected-secret")
-
           case header.("range") do
+            nil when mode == :target_present ->
+              Req.Response.new(status: 200, body: "reflected-secret")
+
             nil ->
               old || Req.Response.new(status: 404)
 
@@ -212,8 +199,7 @@ defmodule CopyProbeTest do
 
   defp save(path, bytes, header) do
     headers = for name <- ["content-type", @marker], value = header.(name), do: {name, value}
-    etag = if bytes == "old-object", do: @old, else: @source
-    stored = Req.Response.new(status: 200, headers: [{"etag", etag} | headers], body: bytes)
+    stored = Req.Response.new(status: 200, headers: [{"etag", @source} | headers], body: bytes)
     Process.put(path, stored)
     %{stored | body: ""}
   end

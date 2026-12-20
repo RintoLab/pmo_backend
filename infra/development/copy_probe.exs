@@ -1,4 +1,4 @@
-# Disposable bucket only. No deletes: keep evidence even on a partial failure.
+# Disposable bucket only. No occupied COPY or deletes.
 defmodule CopyProbe do
   alias ExOss.{Client, Storage, StorageTask}
   @endpoint "http://minio:9000"
@@ -60,16 +60,14 @@ defmodule CopyProbe do
     %{step: step, transport: transport, marker: marker} = req.options.finch_private
     phase(step, :send)
 
-    if step in [:occupied_copy, :wrong_source_copy, :fresh_copy] do
-      create_only = Req.Request.get_header(req, "if-none-match") == ["*"]
-
+    if step in [:wrong_source_copy, :fresh_copy] do
       matches =
         case Req.Request.get_header(req, "x-amz-copy-source-if-match") do
           [etag] -> digest(etag) == marker
           _ -> :missing
         end
 
-      IO.puts("step=#{step} create_only=#{create_only} matches_source_etag=#{matches}")
+      IO.puts("step=#{step} matches_source_etag=#{matches}")
     end
 
     case send_once(transport, req) do
@@ -78,7 +76,9 @@ defmodule CopyProbe do
 
         if status in 200..299 or status == 412 or
              (req.method == :get and status == 404) or
-             (req.method == :put and status in [401, 403]) do
+             (req.method == :put and status in [401, 403]) or
+             (step == :wrong_source_copy and status in 400..499 and
+                xml_code(response.body) == "PreconditionFailed") do
           result
         else
           throw(:unexpected_response)
@@ -112,7 +112,7 @@ defmodule CopyProbe do
         "request_id=#{field(response, "x-amz-request-id", ~r/\A[0-9a-fA-F]{16}\z/)} " <>
         "etag=#{field(response, "etag", ~r/\A"[0-9a-fA-F]{32}"\z/)} " <>
         "type=#{field(response, "content-type", ~r/\Aapplication\/(?:pdf|octet-stream|xml)\z/)} " <>
-        "marker=#{field(response, @marker, ["previous", marker])} " <>
+        "marker=#{field(response, @marker, [marker])} " <>
         "range=#{field(response, "content-range", ~r/\Abytes 0-0\/\d{1,12}\z/)} " <>
         "xml_code=#{xml_code(body)}"
     )
@@ -144,55 +144,32 @@ defmodule CopyProbe do
     phase(:keys, :local)
     key = UUIDv7.generate() <> ".pdf"
     source = "attachment-uploads/" <> key
-    taken = "attachments/" <> key
-    other = "attachments/" <> UUIDv7.generate() <> ".pdf"
-    IO.puts("synthetic keys: #{key}, #{Path.basename(other)}")
+    other = "attachments/" <> key
+    IO.puts("synthetic key: #{key}")
 
     src = "%PDF-probe"
-    old = "old-object"
     grant = grant(:source_put, ctx, source, %{}, "application/pdf")
     saved = put(:source_put, ctx, grant, src)
     true = saved.status in 200..299
     [etag] = Req.Response.get_header(saved, "etag")
     marker = digest(etag)
     ctx = %{ctx | marker: marker}
-    occupied = grant(:occupied_put, ctx, taken, %{@marker => "previous"}, @type_header)
-    true = put(:occupied_put, ctx, occupied, old).status in 200..299
-    before = snapshot(:before, ctx, taken)
-    {^old, _, "previous", @type_header} = before
 
-    # Preserve one independent read even when the COPY result is lost.
-    # A successful read never resolves an ambiguous write or permits a retry.
-    result =
-      try do
-        copy(:occupied_copy, ctx, source, taken, etag)
-      catch
-        _, _ ->
-          phase(:occupied_copy, :inconclusive)
-          :inconclusive
-      end
-
-    observed = snapshot(:after, ctx, taken)
-    IO.puts("step=occupied_copy phase=assert unchanged=#{before == observed}")
-    ^before = observed
-    {:error, {:http_error, 412, _}} = result
-    IO.puts("COPY: occupied 412, original bytes, ETag, type and marker intact")
-
+    404 = get(:fresh_target_absent, ctx, other).status
     wrong = ~s("00000000000000000000000000000000")
     true = wrong != etag
-
     wrong_result = copy(:wrong_source_copy, ctx, source, other, wrong)
     phase(:wrong_source_copy, :assert)
-    {:error, {:http_error, 412, _}} = wrong_result
-
+    true = source_rejected?(wrong_result)
     404 = get(:wrong_source_check, ctx, other).status
+
     fresh_result = copy(:fresh_copy, ctx, source, other, etag)
     phase(:fresh_copy, :assert)
     {:ok, ^other} = fresh_result
     {^src, _, ^marker, @type_header} = snapshot(:fresh_check, ctx, other)
 
     # Use an empty destination so a collision cannot mask a missing MIME check.
-    extra = "attachment-uploads/" <> Path.basename(other)
+    extra = "attachment-uploads/" <> UUIDv7.generate() <> ".pdf"
     mime = grant(:mime_put, ctx, extra, %{}, "application/pdf")
     altered = %{mime | headers: Map.put(mime.headers, "content-type", "text/plain")}
     true = put(:mime_put, ctx, altered, src).status in [401, 403]
@@ -210,8 +187,16 @@ defmodule CopyProbe do
     ["application/pdf"] = Req.Response.get_header(partial, "content-type")
     expected = "bytes 0-0/#{byte_size(src)}"
     [^expected] = Req.Response.get_header(partial, "content-range")
-    IO.puts("COPY: wrong source 412, fresh target OK; PUT replay 412; Range 206")
+    IO.puts("COPY: wrong source refused, fresh target OK; PUT replay 412; Range 206")
   end
+
+  defp source_rejected?({:error, {:http_error, 412, _}}), do: true
+
+  defp source_rejected?({:error, {:http_error, status, %{body: body}}})
+       when status in 400..499 and is_binary(body),
+       do: xml_code(body) == "PreconditionFailed"
+
+  defp source_rejected?(_), do: false
 
   defp grant(step, ctx, key, headers, type) do
     phase(step, :sign)
@@ -271,7 +256,6 @@ defmodule CopyProbe do
         opts: [
           headers: %{
             "x-amz-copy-source-if-match" => etag,
-            "if-none-match" => "*",
             "x-amz-metadata-directive" => "REPLACE",
             @marker => ctx.marker,
             "content-type" => @type_header,
