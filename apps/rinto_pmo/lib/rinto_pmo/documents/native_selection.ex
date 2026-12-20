@@ -31,9 +31,10 @@ defmodule RintoPMO.Documents.NativeSelection do
       else: :ok
   end
 
-  defp conflicting?(a, b) do
+  @doc false
+  def conflicting?(a, b) do
     cond do
-      a["operation"] == "insert" and b["operation"] == "insert" ->
+      position_change?(a) and position_change?(b) ->
         a["after_block_id"] == b["after_block_id"] or WorkingDiff.conflict?(a, b)
 
       a == b ->
@@ -61,10 +62,10 @@ defmodule RintoPMO.Documents.NativeSelection do
   end
 
   defp check_order(body, selected) do
-    positions =
-      body["blocks"] |> Enum.with_index() |> Map.new(fn {b, pos} -> {b["block_id"], pos} end)
+    ids = Enum.map(body["blocks"], & &1["block_id"])
+    predecessors = Map.new(Enum.zip(ids, [nil | ids]))
 
-    case Enum.find(selected, &invalid_order?(&1.change, positions)) do
+    case Enum.find(selected, &invalid_order?(&1.change, predecessors)) do
       nil ->
         :ok
 
@@ -75,9 +76,8 @@ defmodule RintoPMO.Documents.NativeSelection do
     end
   end
 
-  defp invalid_order?(%{"after_block_id" => anchor, "block_id" => id}, positions)
-       when not is_nil(anchor),
-       do: Map.fetch!(positions, anchor) >= Map.fetch!(positions, id)
+  defp invalid_order?(%{"after_block_id" => anchor, "block_id" => id}, predecessors),
+    do: Map.fetch(predecessors, id) != {:ok, anchor}
 
   defp invalid_order?(_change, _positions), do: false
 
@@ -110,9 +110,16 @@ defmodule RintoPMO.Documents.NativeSelection do
 
   defp remaining_change(change, body, copy, selected) do
     cond do
-      landed?(change, selected) -> {:ok, body}
-      Enum.any?(selected, &conflicting?(change, &1.change)) -> {:error, :conflicting_publication}
-      true -> apply_change(body, change, copy.actor_id)
+      landed?(change, selected) ->
+        {:ok, body}
+
+      Enum.any?(selected, &(&1.source_copy_id != copy.id and conflicting?(change, &1.change))) ->
+        {:error, :conflicting_publication}
+
+      true ->
+        # A selected prefix of this copy is now part of the real base. Replay
+        # only against the exact predecessor; do not treat it as a rival draft.
+        apply_change(body, change, copy.actor_id)
     end
   end
 

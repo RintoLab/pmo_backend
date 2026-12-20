@@ -2,7 +2,7 @@ defmodule RintoPMO.Documents.NativeProposals do
   @moduledoc false
   import Ecto.Query
 
-  alias RintoPMO.Documents.{ChangeCache, ChangeSnapshot, NativeDrafts, Scope, WorkingDiff}
+  alias RintoPMO.Documents.{ChangeCache, ChangeSnapshot, NativeDrafts, NativeSelection, Scope}
   alias RintoPMO.References.Guard
   alias RintoPMO.Repo
 
@@ -57,7 +57,7 @@ defmodule RintoPMO.Documents.NativeProposals do
     for s <- snapshots, is_nil(filter[:actor_id]) or s.actor_id == filter[:actor_id] do
       conflicts =
         for other <- snapshots,
-            other.actor_id != s.actor_id and WorkingDiff.conflict?(s.change, other.change),
+            other.actor_id != s.actor_id and NativeSelection.conflicting?(s.change, other.change),
             do: other.id
 
       s |> ChangeSnapshot.view() |> Map.put("conflicting_proposal_ids", conflicts)

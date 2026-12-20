@@ -177,6 +177,112 @@ defmodule RintoPMO.Documents.D2PublicationTest do
     assert Repo.aggregate(WorkingCopy, :count) == 0
   end
 
+  test "different authors cannot both claim the same immediate predecessor", c do
+    for {a, b, second_op} <- [
+          {c.first, c.second, "move"},
+          {c.second, c.first, "move"},
+          {c.first, c.second, "insert"}
+        ] do
+      d = document(c.owner, "Order", "# A\n\n# B\n\n# C\n\n# D\n\n# E\n")
+      [_, first, _, _, fourth, fifth] = d.latest_revision.blocks
+      {:ok, _} = save(d, a, %{"block_ops" => [move_after(fourth, first)]})
+
+      second =
+        if second_op == "move",
+          do: move_after(fifth, first),
+          else: %{
+            "op" => "insert_after",
+            "after_block_id" => first.block_id,
+            "client_ref" => "x",
+            "content" => "X"
+          }
+
+      {:ok, _} = save(d, b, %{"block_ops" => [second]})
+      assert [first_proposal, second_proposal] = proposals(d, c.owner)
+      ids = [first_proposal["id"], second_proposal["id"]]
+      assert first_proposal["conflicting_proposal_ids"] == [second_proposal["id"]]
+      assert second_proposal["conflicting_proposal_ids"] == [first_proposal["id"]]
+
+      counts =
+        Enum.map(
+          [WorkingCopy, ChangeSnapshot, RevisionEvent, Receipt, Oban.Job, DocumentRevision],
+          &Repo.aggregate(&1, :count)
+        )
+
+      for selection <- [ids, Enum.reverse(ids)] do
+        input = entry(d, selection)
+        assert {:error, :validation_error, %{conflict: _}} = preview(c.owner, [input])
+
+        assert {:error, :validation_error, %{conflict: _}} =
+                 Publication.publish(c.owner, %{
+                   "commits" => [Map.put(input, "expected_selection", [])],
+                   "preview_match" => String.duplicate("a", 64)
+                 })
+      end
+
+      assert Repo.get!(DocumentRevision, d.latest_revision.id).is_latest
+
+      assert counts ==
+               Enum.map(
+                 [
+                   WorkingCopy,
+                   ChangeSnapshot,
+                   RevisionEvent,
+                   Receipt,
+                   Oban.Job,
+                   DocumentRevision
+                 ],
+                 &Repo.aggregate(&1, :count)
+               )
+    end
+  end
+
+  test "publishing an insertion prefix keeps its own dependent insertion selectable with its ID",
+       c do
+    d = document(c.owner, "Order", "A")
+    [_, a] = d.latest_revision.blocks
+
+    {:ok, %{inserted_block_ids: %{"x" => x, "y" => y}}} =
+      save(d, c.first, %{
+        "block_ops" => [
+          %{
+            "op" => "insert_after",
+            "after_block_id" => a.block_id,
+            "client_ref" => "x",
+            "content" => "X"
+          },
+          %{
+            "op" => "insert_after",
+            "after_client_ref" => "x",
+            "client_ref" => "y",
+            "content" => "Y"
+          }
+        ]
+      })
+
+    selected = Enum.find(proposals(d, c.owner), &(&1["block_id"] == x))
+    input = entry(d, [selected["id"]])
+    assert {:ok, preview} = preview(c.owner, [input])
+    assert {:ok, %{publications: [published]}} = publish(c.owner, [input], preview)
+
+    next_head =
+      Repo.get!(DocumentRevision, published.current_revision_id) |> Repo.preload(:blocks)
+
+    assert Enum.map(tl(next_head.blocks), & &1.block_id) == [a.block_id, x]
+    next = %{d | latest_revision: next_head}
+
+    assert {:ok, %{proposals: [remaining], meta: %{proposal_count: 1, pending_count: 0}}} =
+             NativeProposals.review(d.id, c.owner)
+
+    assert remaining["block_id"] == y and remaining["after_block_id"] == x
+    input = entry(next, [remaining["id"]])
+    assert {:ok, preview} = preview(c.owner, [input])
+    assert {:ok, %{publications: [published]}} = publish(c.owner, [input], preview)
+    final = Repo.get!(DocumentRevision, published.current_revision_id) |> Repo.preload(:blocks)
+    assert Enum.map(tl(final.blocks), & &1.block_id) == [a.block_id, x, y]
+    assert Repo.aggregate(WorkingCopy, :count) == 0
+  end
+
   test "pin rechecks draft identity and does not make a fixed diff eligible across retirement",
        c do
     d = document(c.owner)
@@ -259,6 +365,9 @@ defmodule RintoPMO.Documents.D2PublicationTest do
 
     NativeDocuments.update_content(d.id, actor, Map.merge(base, attrs))
   end
+
+  defp move_after(block, anchor),
+    do: %{"op" => "move_after", "block_id" => block.block_id, "after_block_id" => anchor.block_id}
 
   defp edit_block(block, content),
     do: %{"op" => "update", "block_id" => block.block_id, "content" => content}
