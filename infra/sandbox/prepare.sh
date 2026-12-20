@@ -16,7 +16,7 @@ case "${1:-}" in
       fi
     done ;;
   update) ;;
-  *) echo "usage: sh infra/development/prepare.sh cold|update" >&2; exit 1 ;;
+  *) echo "usage: sh infra/sandbox/prepare.sh cold|update" >&2; exit 1 ;;
 esac
 g++ --version
 make --version
@@ -24,4 +24,15 @@ elixir --version
 mix deps.get --check-locked
 mix deps.compile
 mix compile
-elixir -pa '_build/dev/lib/*/ebin' infra/development/verify_native.exs
+# Exercise the actual port and NIF, not just versions or cached files.
+elixir -pa '_build/dev/lib/*/ebin' -e '
+"1.20.2" = System.version()
+otp = Path.join([to_string(:code.root_dir()), "releases", "29", "OTP_VERSION"])
+"29.0.4" = otp |> File.read!() |> String.trim()
+{:ok, _} = Application.ensure_all_started(:erlexec)
+~c"2.3.4" = Application.spec(:erlexec, :vsn)
+{:ok, [stdout: output]} = :exec.run(["/bin/sh", "-c", "printf ready"], [:sync, :stdout])
+"ready" = IO.iodata_to_binary(output)
+{:ok, _} = MDEx.parse_document("ok")
+IO.puts("native: erlexec 2.3.4 exec-port and MDEx OK")
+'

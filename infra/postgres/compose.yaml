@@ -1,0 +1,16 @@
+# Reference component. The instance supplies the env file and owns the volume.
+services:
+  db:
+    image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    platform: linux/amd64
+    environment:
+      # Stock initdb, but require a password on TCP even from loopback.
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    env_file:
+      - path: "${PMO_POSTGRES_ENV_FILE:?set the path to the restricted PostgreSQL env file}"
+        format: raw
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+
+volumes:
+  pg-data:

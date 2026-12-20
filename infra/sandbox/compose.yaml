@@ -1,0 +1,29 @@
+# API runtime only. Prepare separately without this service's business env.
+services:
+  api:
+    image: "${PMO_BACKEND_IMAGE:?set the instance-local API image tag used for preparation}"
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: Dockerfile
+    platform: linux/amd64
+    env_file:
+      - path: "${PMO_BACKEND_ENV_FILE:?set the path to the restricted API env file}"
+        format: raw
+    volumes:
+      - type: bind
+        source: "${PMO_BACKEND_WORKTREE:?set the absolute backend worktree path}"
+        target: /app
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PMO_BACKEND_DEPS:?set the absolute prepared deps path}"
+        target: /app/deps
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${PMO_BACKEND_BUILD:?set the absolute prepared build path}"
+        target: /app/_build
+        bind:
+          create_host_path: false
