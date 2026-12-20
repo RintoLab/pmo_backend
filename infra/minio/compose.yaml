@@ -1,0 +1,20 @@
+# Reference component. Verify the empty volume's owner and mode before first use.
+services:
+  minio:
+    image: "${PMO_MINIO_IMAGE:?set the verified MinIO image by digest}"
+    platform: linux/amd64
+    # The pinned image supplies /usr/bin/minio and the non-root UID 65532.
+    command: ["server", "/data"]
+    env_file:
+      - path: "${PMO_MINIO_ENV_FILE:?set the path to the restricted MinIO env file}"
+        format: raw
+    volumes:
+      - type: volume
+        source: minio-data
+        target: /data
+        volume:
+          # A new instance must not inherit image-side metadata under /data.
+          nocopy: true
+
+volumes:
+  minio-data:

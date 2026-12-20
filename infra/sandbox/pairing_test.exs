@@ -88,6 +88,25 @@ defmodule SandboxPairingTest do
            )
   end
 
+  test "missing storage allocation or effective lifecycle cannot pass either phase", %{
+    env: env,
+    evidence: e
+  } do
+    for {phase, input} <- [private: Map.delete(e, "route"), routed: e] do
+      assert SandboxPairing.valid?(input, env, phase)
+
+      for field <- ~w(pg_volume minio_volume store bucket) do
+        refute SandboxPairing.valid?(
+                 update_in(input["observed"], &Map.delete(&1, field)),
+                 env,
+                 phase
+               )
+      end
+
+      refute SandboxPairing.valid?(Map.delete(input, "lifecycle"), env, phase)
+    end
+  end
+
   test "both old and new windows must be strictly shorter", %{env: env, evidence: e} do
     for old <- [nil, -1, 259_200, 259_201] do
       refute SandboxPairing.valid?(%{e | "open_window_seconds" => old}, env)
