@@ -424,7 +424,9 @@ paths:
         All addresses support external/gitea workflow start and completion and
         external/multica agent.notification. Availability is not a subscription.
         The `pmo` requirement types `requirement.created`, `requirement.updated`,
-        `requirement.archived` and `requirement.status_changed` are webhook-only.
+        `requirement.archived` and `requirement.status_changed` support outbound
+        webhooks and persistent channels. A rule selecting any of these types
+        cannot also select a Feishu target.
       responses:
         '200':
           description: Read predefined event keys and normalized sources
@@ -502,7 +504,12 @@ paths:
     post:
       tags: [Notifications]
       operationId: registerNotificationTarget
-      summary: Register webhook or ready bot binding
+      summary: Register a webhook, ready bot binding, or persistent channel
+      description: >
+        A persistent target is one channel. Its name is trimmed and unique
+        among persistent targets (case-sensitive); a conflict is 409 with
+        error.code channel_name_taken. The channel ID is the target UUID.
+        Creation does not return rule_count; use the list endpoint for it.
       requestBody:
         required: true
         content:
@@ -510,7 +517,7 @@ paths:
             schema: {$ref: '#/components/schemas/BusTargetInput'}
       responses:
         '201':
-          description: Register webhook or ready bot binding
+          description: Standard target. A persistent target is immediately ready and enabled, with id equal to version_id.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/BusTarget'}
@@ -568,6 +575,76 @@ paths:
               schema: {$ref: '#/components/schemas/BusProbe'}
         '401': {$ref: '#/components/responses/NotifyError'}
         '404': {$ref: '#/components/responses/NotifyError'}
+  /notifications/pull:
+    post:
+      tags: [Notifications]
+      operationId: pullNotifications
+      summary: Take unread notifications or reread retained notifications from one channel
+      description: |
+        Uses the standard installation Bearer token, which also grants
+        management access. Only trusted clients should hold this token; the
+        channel selector is not an authorization boundary. Select a channel
+        by target UUID or exact name in the JSON body, not in the URL.
+        Unread marks the next batch before responding. If the response is
+        lost, use read to recover retained items after the last verified
+        sequence; do not blindly retry unread. Read does not change progress,
+        and may include items first taken by other clients. The newest 1000
+        notifications are retained per channel, whether read or unread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BusPullInput'}
+      responses:
+        '200':
+          description: Channel identity and ascending page; messages is empty if nothing qualifies.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NotificationNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BusPullPage'}
+        '400':
+          description: Malformed JSON (invalid_json).
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NotificationNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
+        '401':
+          description: Missing or invalid installation Bearer token.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NotificationNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
+        '404':
+          description: No persistent channel matches the selector (not_found).
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NotificationNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
+        '413':
+          description: JSON request exceeds the HTTP body limit (request_too_large).
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NotificationNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
+        '422':
+          description: Invalid fields, selector, or mode/option combination (invalid_fields).
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NotificationNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
+        '503':
+          description: Storage temporarily unavailable (queue_unavailable). If the outcome is unclear, check read before taking the next unread batch.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/NotificationNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotifyError'}
   /notifications/rules:
     get:
       tags: [Notifications]
@@ -589,7 +666,7 @@ paths:
       tags: [Notifications]
       operationId: createNotificationRule
       summary: Create a named multi-input multi-target rule
-      description: Any matching source and event input routes to all selected targets.
+      description: Any matching source and event input routes to all selected targets. Rules with requirement events can select outbound webhooks and persistent targets, not Feishu.
       requestBody:
         required: true
         content:
@@ -5833,6 +5910,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
 components:
+  headers:
+    NotificationNoStore:
+      schema: {type: string, enum: [no-store]}
   securitySchemes:
     ActorToken:
       type: http
@@ -6194,7 +6274,7 @@ components:
                   id: {type: string, format: uuid}
                   status: {type: string, enum: [queued]}
     InvalidNotificationRule:
-      description: Invalid selection, legacy override or no active path to enable. No partial update.
+      description: Invalid selection (including a Feishu target with requirement events), legacy override or no active path to enable. No partial update.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/NotifyError'}
@@ -6613,6 +6693,53 @@ components:
           properties:
             channel: {type: string, enum: [feishu]}
             bot_id: {type: string, format: uuid}
+        - type: object
+          additionalProperties: false
+          required: [channel, name]
+          properties:
+            channel: {type: string, enum: [persistent]}
+            name: {type: string, minLength: 1, description: 1–255 UTF-8 bytes before trim. No NUL; nonblank after trim.}
+    BusPullInput:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      allOf:
+        - oneOf:
+            - required: [channel_id]
+            - required: [channel_name]
+        - oneOf:
+            - properties:
+                mode: {enum: [unread]}
+              not: {required: [after_seq]}
+            - properties:
+                mode: {enum: [read]}
+      properties:
+        channel_id: {type: string, format: uuid}
+        channel_name: {type: string, minLength: 1, description: Same normalization as a persistent target name.}
+        mode: {type: string, enum: [unread, read]}
+        limit: {type: integer, minimum: 1, maximum: 100, default: 20}
+        after_seq:
+          type: string
+          pattern: '^[0-9]+$'
+          description: Nonnegative signed bigint in decimal, exclusive lower bound. It may refer to an evicted row.
+    BusPullPage:
+      type: object
+      required: [channel_id, channel_name, messages]
+      properties:
+        channel_id: {type: string, format: uuid}
+        channel_name: {type: string}
+        messages: {type: array, items: {$ref: '#/components/schemas/BusChannelMessage'}}
+    BusChannelMessage:
+      type: object
+      required: [seq, delivery_id, read_at, source, event_id, type, payload]
+      properties:
+        seq: {type: string, pattern: '^[1-9][0-9]*$', description: Positive channel-local bigint in decimal.}
+        delivery_id: {type: string, format: uuid, description: Stable delivery identity; use for deduplication.}
+        read_at: {type: string, format: date-time, description: First server-side unread take; not a client acknowledgement.}
+        source: {type: string}
+        event_id: {type: string}
+        type: {type: string}
+        payload: {type: object, description: Saved outbound payload without private adapter context.}
     BusProbe:
       type: object
       nullable: true
@@ -6628,7 +6755,7 @@ components:
       properties:
         id: {type: string, format: uuid}
         version_id: {type: string, format: uuid}
-        channel: {type: string}
+        channel: {type: string, description: Adapter type (webhook, feishu, or persistent). For persistent targets the channel name is name and the channel UUID is id.}
         name: {type: string, nullable: true}
         ready: {type: boolean}
         rule_count: {type: integer, description: Present when listing targets; counts distinct named rules}
@@ -6764,8 +6891,8 @@ components:
         delivery_id: {type: string, format: uuid}
         target_id: {type: string, format: uuid}
         version_id: {type: string, format: uuid}
-        channel: {type: string}
-        state: {type: string}
+        channel: {type: string, description: Adapter type at delivery time. Includes persistent.}
+        state: {type: string, description: For persistent targets succeeded proves enqueue only, not read or retention.}
         attempts: {type: integer}
         reason: {type: string, nullable: true}
         uncertain: {type: boolean}

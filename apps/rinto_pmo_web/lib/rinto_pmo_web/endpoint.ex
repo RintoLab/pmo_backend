@@ -55,6 +55,7 @@ defmodule RintoPMOWeb.Endpoint do
 
   plug Plug.RequestId
   plug RintoPMOWeb.Plugs.CredentialIngress
+  plug RintoPMOWeb.Plugs.PullRequest
   plug :instrument_request
 
   plug RintoPMOWeb.Plugs.NotifyRequest
@@ -75,6 +76,8 @@ defmodule RintoPMOWeb.Endpoint do
                  [parsers: [:urlencoded, :multipart, {:json, length: @mcp_json_limit}]] ++
                    @parser_options
                )
+  defp parse_request_body(%{private: %{notification_pull: true}} = conn, _opts), do: conn
+
   defp parse_request_body(%{method: "POST", request_path: "/mcp"} = conn, _opts),
     do: Plug.Parsers.call(conn, @mcp_parsers)
 
@@ -83,6 +86,8 @@ defmodule RintoPMOWeb.Endpoint do
   # Plug.Telemetry observes resp_body before the adapter sends it. Credential
   # and signed download responses must not be published as event metadata.
   @request_telemetry Plug.Telemetry.init(event_prefix: [:phoenix, :endpoint])
+  defp instrument_request(%{private: %{notification_pull: true}} = conn, _opts), do: conn
+
   defp instrument_request(conn, _opts) do
     if CredentialIngress.surface(conn) in [:management, :mcp] do
       conn

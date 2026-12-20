@@ -32,16 +32,45 @@ defmodule RintoPMOWeb.Plugs.ActorToken do
   import Plug.Conn
 
   alias RintoPMO.Actors
+  alias RintoPMO.EventBus.PersistentQueue
+  alias RintoPMOWeb.NotifyResponse
 
   @impl Plug
   def init(opts), do: opts
 
   @impl Plug
-  def call(conn, _opts) do
-    case Actors.authenticate(token(conn)) do
+  def call(conn, :notification_pull) do
+    given = token(conn)
+    conn |> delete_req_header("authorization") |> authenticate_pull(given)
+  end
+
+  def call(
+        %Plug.Conn{
+          private: %{notification_pull: true},
+          assigns: %{current_actor: %Actors.Actor{}}
+        } = conn,
+        _opts
+      ),
+      do: conn
+
+  def call(conn, _opts), do: authenticate(conn, token(conn))
+
+  defp authenticate(conn, token) do
+    case Actors.authenticate(token) do
       {:ok, actor} -> assign(conn, :current_actor, actor)
       {:error, code} -> refuse(conn, code)
     end
+  end
+
+  defp authenticate_pull(conn, token) do
+    authenticate(conn, token)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      if PersistentQueue.unavailable?(error) do
+        conn |> NotifyResponse.error(:queue_unavailable) |> halt()
+      else
+        reraise "notification pull authentication storage failed", __STACKTRACE__
+      end
   end
 
   @doc """

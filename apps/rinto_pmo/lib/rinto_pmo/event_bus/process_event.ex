@@ -93,7 +93,7 @@ defmodule RintoPMO.EventBus.ProcessEvent do
   end
 
   defp matching_channel(type) when type in @requirement_types,
-    do: dynamic([_, t], t.channel == "webhook")
+    do: dynamic([_, t], t.channel in ["webhook", "persistent"])
 
   defp matching_channel(_), do: true
 
