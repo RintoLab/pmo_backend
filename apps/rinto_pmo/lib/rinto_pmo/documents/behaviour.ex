@@ -47,6 +47,8 @@ defmodule RintoPMO.Documents.Behaviour do
   @callback read_content(Document.t(), Actor.t(), map()) :: {:ok, map()} | {:error, atom(), map()}
   @callback update_content(Document.t(), Actor.t(), map()) ::
               {:ok, map()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
+  @callback update_scoped_content(Document.t(), Actor.t(), map()) ::
+              {:ok, map()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
 
   @callback commit_proposals(Document.t(), map()) ::
               {:ok, publication()}

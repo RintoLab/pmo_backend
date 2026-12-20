@@ -18,7 +18,7 @@ defmodule RintoPMO.Documents.ChangeCache do
 
       active = Enum.map(changes, &reuse_or_create(previous, document_id, base_id, &1))
 
-      active_by_change = Map.new(active, &{{&1.base_revision_id, &1.actor_id, &1.change}, &1})
+      active_by_change = Map.new(active, &{key(&1), &1})
       retired = Map.drop(previous, Map.keys(active_by_change)) |> Map.values()
       history = Enum.take(retired ++ history, @extra_per_document)
 
@@ -72,18 +72,26 @@ defmodule RintoPMO.Documents.ChangeCache do
 
   defp find_change(nil, _id), do: nil
 
-  defp reuse_or_create(previous, document_id, base_id, {actor_id, change}) do
-    Map.get_lazy(previous, {base_id, actor_id, change}, fn ->
-      %ChangeSnapshot{
-        id: UUIDv7.generate(),
-        document_id: document_id,
-        base_revision_id: base_id,
-        actor_id: actor_id,
-        change: change,
-        computed_at: DateTime.utc_now()
-      }
+  defp reuse_or_create(previous, document_id, base_id, {actor_id, change}),
+    do: reuse_or_create(previous, document_id, base_id, {actor_id, change, nil, nil})
+
+  defp reuse_or_create(previous, document_id, base_id, {actor_id, change, copy_id, version}) do
+    descriptor = %ChangeSnapshot{
+      document_id: document_id,
+      base_revision_id: base_id,
+      actor_id: actor_id,
+      change: change,
+      source_copy_id: copy_id,
+      source_copy_version: version
+    }
+
+    Map.get_lazy(previous, key(descriptor), fn ->
+      %{descriptor | id: UUIDv7.generate(), computed_at: DateTime.utc_now()}
     end)
   end
+
+  defp key(s),
+    do: {s.base_revision_id, s.actor_id, s.source_copy_id, s.source_copy_version, s.change}
 
   defp evict(cache) when map_size(cache) <= @max_documents, do: cache
 

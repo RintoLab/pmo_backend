@@ -1,8 +1,5 @@
 defmodule RintoPMO.Documents.NativeDocuments do
   @moduledoc false
-  import Ecto.Query
-
-  alias RintoPMO.Actors
   alias RintoPMO.Actors.Actor
 
   alias RintoPMO.Documents.{
@@ -10,7 +7,6 @@ defmodule RintoPMO.Documents.NativeDocuments do
     ContentRevision,
     Document,
     NativeDrafts,
-    Revisions,
     Scope
   }
 
@@ -81,7 +77,14 @@ defmodule RintoPMO.Documents.NativeDocuments do
     end
   end
 
-  defp update_content_locked(repo, document, head, actor, attrs) do
+  @doc false
+  def update_content_locked(
+        repo,
+        %Document{content_format: :blocks_v2} = document,
+        head,
+        actor,
+        attrs
+      ) do
     with :ok <- assert_writable(document),
          :ok <- Scope.verify_binding(document, attrs),
          {:ok, mode} <- content_intent(attrs),
@@ -92,7 +95,7 @@ defmodule RintoPMO.Documents.NativeDocuments do
   end
 
   def update_lock(document_id, %Actor{} = actor, attrs) do
-    with :ok <- require_owner(actor) do
+    with :ok <- Scope.require_owner(actor) do
       with_locked_head(document_id, &update_lock_locked(&1, &2, &3, attrs))
     end
   end
@@ -110,24 +113,16 @@ defmodule RintoPMO.Documents.NativeDocuments do
 
   defp with_locked_head(id, fun) do
     Repo.transact(fn repo ->
-      case repo.one(from d in Document, where: d.id == ^id and d.is_native, lock: "FOR UPDATE") do
-        %Document{content_format: :blocks_v2, requirement_id: nil} = document ->
-          run_with_head(repo, document, fun)
-
-        _ ->
-          {:error, {:not_found, %{}}}
+      with {:ok, document, head} <- Scope.locked_head(repo, id, :write),
+           :ok <- require_independent(document) do
+        fun.(repo, document, head)
       end
     end)
     |> Guard.unwrap_error()
   end
 
-  defp run_with_head(repo, document, fun) do
-    case repo.one(
-           from r in Revisions.latest(), where: r.document_id == ^document.id, preload: [:blocks]
-         ) do
-      nil -> {:error, {:document_read_only, %{}}}
-      head -> fun.(repo, document, head)
-    end
+  defp require_independent(document) do
+    if Scope.ownership(document) == :native, do: :ok, else: {:error, {:not_found, %{}}}
   end
 
   defp assert_writable(%Document{archived_at: nil}), do: :ok
@@ -199,11 +194,11 @@ defmodule RintoPMO.Documents.NativeDocuments do
     end
   end
 
-  defp check_mode(%Document{locked: true}, _head, :manual), do: :ok
-  defp check_mode(%Document{locked: false}, _head, :direct), do: :ok
-
-  defp check_mode(document, head, _expected),
-    do: {:error, {:publish_mode_conflict, current(document, head)}}
+  defp check_mode(document, head, expected) do
+    if Scope.effective_mode(document) == expected,
+      do: :ok,
+      else: {:error, {:publish_mode_conflict, current(document, head)}}
+  end
 
   defp check_base(document, head, %{"base_revision_id" => base}) when is_binary(base) do
     case UUIDv7.cast(base) do
@@ -304,21 +299,12 @@ defmodule RintoPMO.Documents.NativeDocuments do
 
   defp current(document, head),
     do: %{
-      scope: "native",
+      scope: Atom.to_string(Scope.ownership(document)),
       scope_binding_id: document.scope_binding_id,
       current_revision_id: head.id,
       locked: document.locked,
-      publish_mode: if(document.locked, do: "manual", else: "direct")
+      publish_mode: Atom.to_string(Scope.effective_mode(document))
     }
-
-  defp require_owner(actor) do
-    with :ok <- require_enabled(actor) do
-      case Actors.get_owner() do
-        %Actor{id: id, enabled: true, archived_at: nil} when id == actor.id -> :ok
-        _ -> {:error, :forbidden, %{}}
-      end
-    end
-  end
 
   defp require_enabled(%Actor{id: id, enabled: true, archived_at: nil}) when not is_nil(id),
     do: :ok

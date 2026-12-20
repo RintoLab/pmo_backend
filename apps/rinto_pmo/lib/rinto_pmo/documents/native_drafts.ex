@@ -24,44 +24,79 @@ defmodule RintoPMO.Documents.NativeDrafts do
     |> wrap_validation()
   end
 
-  def blockers(repo, document, head) do
+  def live(repo, document, head) do
     copies =
       repo.all(from c in WorkingCopy, where: c.document_id == ^document.id, order_by: c.actor_id)
 
     base = draft_body(head.blocks)
 
     Enum.reduce_while(copies, {:ok, []}, fn copy, {:ok, acc} ->
-      case blocker(copy, head, base) do
-        {:ok, nil} -> {:cont, {:ok, acc}}
-        {:ok, entry} -> {:cont, {:ok, [entry | acc]}}
-        error -> {:halt, error}
+      with true <- copy.base_revision_id == head.id,
+           {:ok, entries, pending} <- recover(copy, head) do
+        body = draft_body(entries)
+
+        {:cont,
+         {:ok,
+          [
+            %{copy: copy, body: body, changes: WorkingDiff.changes(base, body), pending: pending}
+            | acc
+          ]}}
+      else
+        _ -> {:halt, conflict(copy)}
       end
     end)
     |> case do
-      {:ok, blocked} -> {:ok, Enum.reverse(blocked)}
+      {:ok, live} -> {:ok, Enum.reverse(live)}
       error -> error
     end
   end
 
-  defp blocker(copy, head, base) do
-    with true <- copy.base_revision_id == head.id,
-         {:ok, entries, pending} <- recover(copy, head) do
-      proposals = length(WorkingDiff.changes(base, draft_body(entries)))
+  def blockers(repo, document, head) do
+    with {:ok, drafts} <- live(repo, document, head) do
+      {:ok, Enum.map(Enum.reject(drafts, &clean?/1), &blocker/1)}
+    end
+  end
 
-      if proposals == 0 and pending == [] do
-        {:ok, nil}
+  def clean?(draft), do: draft.changes == [] and draft.pending == []
+
+  def blocker(%{copy: copy, changes: changes, pending: pending}) do
+    %{
+      actor_id: copy.actor_id,
+      working_copy_id: copy.id,
+      working_copy_version: copy.version,
+      proposal_count: length(changes),
+      pending_count: length(pending)
+    }
+  end
+
+  def replace_after_publication(repo, revision, drafts) do
+    Enum.reduce_while(drafts, :ok, fn draft, :ok ->
+      with {:ok, _} <- repo.delete(draft.copy),
+           :ok <- insert_successor(repo, revision, draft) do
+        {:cont, :ok}
       else
-        {:ok,
-         %{
-           actor_id: copy.actor_id,
-           working_copy_id: copy.id,
-           working_copy_version: copy.version,
-           proposal_count: proposals,
-           pending_count: length(pending)
-         }}
+        error -> {:halt, error}
       end
+    end)
+  end
+
+  defp insert_successor(repo, revision, draft) do
+    pending = draft.pending ++ Enum.map(draft.new_pending, &Map.put(&1, "id", UUIDv7.generate()))
+
+    if draft.changes == [] and pending == [] do
+      :ok
     else
-      _ -> conflict(copy)
+      case repo.insert(%WorkingCopy{
+             document_id: revision.document_id,
+             base_revision_id: revision.id,
+             actor_id: draft.copy.actor_id,
+             version: 1,
+             body: draft.body,
+             pending: pending
+           }) do
+        {:ok, _} -> :ok
+        error -> error
+      end
     end
   end
 
@@ -184,7 +219,14 @@ defmodule RintoPMO.Documents.NativeDrafts do
     end
   end
 
-  defp draft_body([title | body]) do
+  def entries([title | _], %{"title" => text, "title_actor_id" => author, "blocks" => blocks}) do
+    [
+      %{role: :title, block_id: title.block_id, content: text, actor_id: author}
+      | Enum.map(blocks, &body_entry/1)
+    ]
+  end
+
+  def draft_body([title | body]) do
     %{
       "title" => title.content,
       "title_actor_id" => title.actor_id,

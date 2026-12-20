@@ -1,7 +1,9 @@
 defmodule RintoPMO.Documents.Scope do
   @moduledoc "Document purpose and requirement scope, shared by browsing and semantic recall."
   import Ecto.Query
-  alias RintoPMO.Documents.Document
+  alias RintoPMO.Actors
+  alias RintoPMO.Actors.Actor
+  alias RintoPMO.Documents.{Document, Revisions}
 
   @doc "Classifies the persisted ownership, not the request's preferred projection."
   def ownership(%Document{is_native: false}), do: :dedicated
@@ -9,31 +11,92 @@ defmodule RintoPMO.Documents.Scope do
   def ownership(%Document{content_format: :blocks_v2}), do: :native
   def ownership(%Document{}), do: :legacy
 
+  @doc "Fetch a real visible parent and its published head in the caller's transaction."
+  def locked_head(repo, id, lock) when lock in [:read, :write] do
+    true = repo.in_transaction?()
+    query = from(d in Document, where: d.id == ^id and d.is_native)
+    query = if lock == :write, do: lock(query, "FOR UPDATE"), else: lock(query, "FOR SHARE")
+
+    with %Document{} = document <- repo.one(query),
+         head when not is_nil(head) <-
+           repo.one(from r in Revisions.latest(), where: r.document_id == ^id, preload: [:blocks]) do
+      {:ok, document, head}
+    else
+      _ -> {:error, {:not_found, %{}}}
+    end
+  end
+
+  def require_owner(%Actor{id: id, enabled: true, archived_at: nil}) do
+    case Actors.get_owner() do
+      %Actor{id: ^id, enabled: true, archived_at: nil} -> :ok
+      _ -> {:error, :forbidden, %{}}
+    end
+  end
+
+  def require_owner(_), do: {:error, :forbidden, %{}}
+
+  def effective_mode(%Document{archived_at: timestamp}) when not is_nil(timestamp), do: :read_only
+
+  def effective_mode(%Document{requirement_id: req, status: :draft}) when not is_nil(req),
+    do: :direct
+
+  def effective_mode(%Document{requirement_id: req, status: :formal}) when not is_nil(req),
+    do: :manual
+
+  def effective_mode(%Document{
+        content_format: :blocks_v2,
+        is_native: true,
+        requirement_id: nil,
+        locked: false
+      }),
+      do: :direct
+
+  def effective_mode(%Document{
+        content_format: :blocks_v2,
+        is_native: true,
+        requirement_id: nil,
+        locked: true
+      }),
+      do: :manual
+
+  def effective_mode(%Document{}), do: :read_only
+
   def verify_binding(%Document{} = document, attrs) do
     case ownership(document) do
-      :native -> binding(document, attrs, "native", [])
-      :requirement -> binding(document, attrs, "requirement", ["expected_requirement_id"])
-      :legacy -> {:error, {:document_read_only, %{}}}
-      :dedicated -> {:error, {:not_found, %{}}}
+      :native ->
+        binding(document, attrs, "native", [])
+
+      :requirement ->
+        binding(document, attrs, "requirement", ["expected_requirement_id"])
+
+      :legacy ->
+        with :ok <- require_binding_keys(attrs, []), do: {:error, {:document_read_only, %{}}}
+
+      :dedicated ->
+        {:error, {:not_found, %{}}}
     end
   end
 
   defp binding(document, attrs, scope, extra) do
-    keys = ["scope", "scope_binding_id" | extra]
-    missing = Enum.reject(keys, &Map.has_key?(attrs, &1))
+    with :ok <- require_binding_keys(attrs, []),
+         :ok <- compare_binding(document, attrs, scope),
+         :ok <- require_binding_keys(attrs, extra) do
+      if scope != "requirement" or attrs["expected_requirement_id"] == document.requirement_id,
+        do: :ok,
+        else: scope_conflict(document, scope)
+    end
+  end
 
-    cond do
-      missing != [] ->
-        {:error, {:intent_required, %{missing: missing}}}
+  defp compare_binding(document, attrs, scope) do
+    if attrs["scope_binding_id"] == document.scope_binding_id and attrs["scope"] == scope,
+      do: :ok,
+      else: scope_conflict(document, scope)
+  end
 
-      attrs["scope_binding_id"] != document.scope_binding_id or attrs["scope"] != scope ->
-        scope_conflict(document, scope)
-
-      scope == "requirement" and attrs["expected_requirement_id"] != document.requirement_id ->
-        scope_conflict(document, scope)
-
-      true ->
-        :ok
+  defp require_binding_keys(attrs, extra) do
+    case Enum.reject(["scope", "scope_binding_id" | extra], &Map.has_key?(attrs, &1)) do
+      [] -> :ok
+      missing -> {:error, {:intent_required, %{missing: missing}}}
     end
   end
 

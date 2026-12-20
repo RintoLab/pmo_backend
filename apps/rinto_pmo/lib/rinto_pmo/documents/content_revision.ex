@@ -33,10 +33,12 @@ defmodule RintoPMO.Documents.ContentRevision do
   defp verify_snapshot(
          document,
          parent,
-         [%{role: :title, block_id: title} | body] = blocks,
+         [%{role: :title, block_id: title, content: text} | body] = blocks,
          source
        ) do
-    if valid_parent?(document, parent, title, source) and Enum.all?(body, &(&1.role == :body)) and
+    if valid_parent?(document, parent, title, source) and
+         (is_nil(document.requirement_id) or String.trim(text) != "") and
+         Enum.all?(body, &(&1.role == :body)) and
          MapSet.size(MapSet.new(blocks, & &1.block_id)) == length(blocks) do
       :ok
     else

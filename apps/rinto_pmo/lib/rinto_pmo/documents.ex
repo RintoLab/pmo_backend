@@ -13,6 +13,8 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.DocumentLabel
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Markdown
+  alias RintoPMO.Documents.NativeDocuments
+  alias RintoPMO.Documents.RequirementContent
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Documents.WorkingCopies
@@ -215,7 +217,7 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def get_document!(id) do
-    document = Repo.get!(Document, id)
+    document = Repo.get!(from(d in Document, where: d.is_native), id)
     %{document | latest_revision: latest_revision!(document, preload_blocks?: true)}
   end
 
@@ -577,6 +579,74 @@ defmodule RintoPMO.Documents do
     |> unwrap_error()
   end
 
+  @doc "Public content write; resolves the protocol from the persisted scope under the document lock."
+  @impl true
+  def update_scoped_content(
+        %Document{id: id},
+        %Actor{enabled: true, archived_at: nil} = actor,
+        attrs
+      ) do
+    Repo.transact(fn repo ->
+      with {:ok, current, head} <- Scope.locked_head(repo, id, :write),
+           :ok <- Scope.verify_binding(current, attrs) do
+        scoped_content(repo, current, head, actor, attrs)
+      end
+    end)
+    |> unwrap_error()
+  end
+
+  def update_scoped_content(_document, _actor, _attrs), do: {:error, :forbidden, %{}}
+
+  defp scoped_content(repo, %Document{requirement_id: nil} = document, head, actor, attrs),
+    do: NativeDocuments.update_content_locked(repo, document, head, actor, attrs)
+
+  defp scoped_content(repo, document, head, actor, attrs) do
+    with {:ok, attrs} <- RequirementContent.verify(document, head, attrs) do
+      if document.content_format == :blocks_v2,
+        do: NativeDocuments.update_content_locked(repo, document, head, actor, attrs),
+        else: write_legacy_scoped_content(repo, document, head, actor, attrs)
+    end
+  end
+
+  defp write_legacy_scoped_content(repo, document, head, actor, attrs) do
+    if Map.has_key?(attrs, "base_revision_id") do
+      with :ok <- check_base(head, attrs),
+           :ok <- legacy_scoped_content_present(document, attrs) do
+        save_legacy_scoped(repo, document, head, actor, attrs)
+      end
+    else
+      {:error, {:intent_required, %{missing: ["base_revision_id"]}}}
+    end
+  end
+
+  defp legacy_scoped_content_present(%Document{status: :formal}, %{
+         "resolve_pending_ids" => [_ | _]
+       }),
+       do: :ok
+
+  defp legacy_scoped_content_present(_document, attrs), do: content_present(attrs)
+
+  defp save_legacy_scoped(repo, %Document{status: :draft} = document, head, actor, attrs) do
+    attrs =
+      attrs
+      |> Map.update("block_ops", [], &BlockOps.credit(&1, actor.id))
+      |> Web.normalize_fields([:change_summary])
+
+    case insert_revision(repo, document, head, attrs, skip_unchanged: true) do
+      {:ok, :unchanged} ->
+        {:ok, %{outcome: :unchanged, current_revision_id: head.id}}
+
+      {:ok, revision} ->
+        {:ok, %{outcome: :published, revision: revision, previous_revision_id: head.id}}
+
+      error ->
+        error
+    end
+  end
+
+  defp save_legacy_scoped(repo, document, head, actor, attrs),
+    do: write_content(repo, document, head, actor, attrs)
+
   defp editable_content(%Document{archived_at: nil, status: status})
        when status in [:draft, :formal], do: :ok
 
@@ -745,7 +815,7 @@ defmodule RintoPMO.Documents do
     end)
   end
 
-  defp insert_revision(repo, document, parent, attrs) do
+  defp insert_revision(repo, document, parent, attrs, opts \\ []) do
     revision = %DocumentRevision{
       id: next_revision_id(parent),
       document_id: document.id,
@@ -764,12 +834,24 @@ defmodule RintoPMO.Documents do
       true ->
         case BlockOps.apply(parent.blocks, attr(attrs, :block_ops, [])) do
           {:ok, block_entries} ->
-            bind_and_insert_revision(repo, parent, changeset, block_entries, attrs)
+            maybe_append(repo, parent, changeset, block_entries, attrs, opts[:skip_unchanged])
 
           {:error, code, details} ->
             {:error, {code, details}}
         end
     end
+  end
+
+  defp maybe_append(repo, parent, changeset, entries, attrs, skip?) do
+    if skip? && unchanged?(parent, changeset, entries),
+      do: {:ok, :unchanged},
+      else: bind_and_insert_revision(repo, parent, changeset, entries, attrs)
+  end
+
+  defp unchanged?(parent, changeset, entries) do
+    parent.title == Changeset.get_field(changeset, :title) and
+      Enum.map(parent.blocks, &{&1.block_id, &1.content}) ==
+        Enum.map(entries, &{&1.block_id, &1.content})
   end
 
   defp bind_and_insert_revision(repo, parent, changeset, entries, attrs) do

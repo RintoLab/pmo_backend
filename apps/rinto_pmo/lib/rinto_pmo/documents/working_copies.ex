@@ -9,6 +9,7 @@ defmodule RintoPMO.Documents.WorkingCopies do
     ChangeCache,
     ChangeSnapshot,
     Document,
+    NativeProposals,
     WorkingCopy,
     WorkingDiff
   }
@@ -102,7 +103,7 @@ defmodule RintoPMO.Documents.WorkingCopies do
   end
 
   def pin(document, id) do
-    with {:ok, snapshot} <- Guard.unwrap_error(pin(Repo, document, id)) do
+    with {:ok, snapshot} <- Guard.unwrap_error(Repo.transact(&pin(&1, document, id))) do
       {:ok, Map.put(ChangeSnapshot.view(snapshot), "uri", "rinto://proposal/#{snapshot.id}")}
     end
   end
@@ -110,7 +111,16 @@ defmodule RintoPMO.Documents.WorkingCopies do
   @doc false
   def pin(repo, document, id) do
     with {:ok, snapshot} <- lookup(repo, document, id) do
-      if snapshot.inserted_at, do: {:ok, snapshot}, else: persist(repo, snapshot)
+      case snapshot do
+        %ChangeSnapshot{source_copy_id: source} when not is_nil(source) ->
+          NativeProposals.pin_active(repo, snapshot)
+
+        %ChangeSnapshot{inserted_at: nil} ->
+          persist(repo, snapshot)
+
+        %ChangeSnapshot{} ->
+          {:ok, snapshot}
+      end
     end
   end
 
