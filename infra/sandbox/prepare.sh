@@ -6,7 +6,6 @@ for file in .env .env.dev config/*.secret.exs; do
   if [ -e "$file" ]; then echo "unexpected local configuration" >&2; exit 1; fi
 done
 export MIX_ENV=dev SHELL=/bin/sh DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused
-export MISE_TRUSTED_CONFIG_PATHS="$PWD" MISE_AUTO_INSTALL=0
 case "${1:-}" in
   cold)
     # No cached port or stale build can count as a cold compile.

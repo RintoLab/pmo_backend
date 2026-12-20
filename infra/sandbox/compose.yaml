@@ -7,6 +7,8 @@ services:
       context: .
       dockerfile: Dockerfile
     platform: linux/amd64
+    # Keep the image's fixed toolchain PATH and default CMD. One-offs may change cwd.
+    working_dir: /app
     env_file:
       - path: "${PMO_BACKEND_ENV_FILE:?set the path to the restricted API env file}"
         format: raw
