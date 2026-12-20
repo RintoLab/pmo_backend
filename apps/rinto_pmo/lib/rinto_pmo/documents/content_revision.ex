@@ -142,13 +142,18 @@ defmodule RintoPMO.Documents.ContentRevision do
   defp project_event(%Document{is_native: true, requirement_id: nil}, event) do
     type = if event.source == :create, do: "document.created", else: "document.updated"
 
-    EventBus.record_document(type, %{
+    payload = %{
       "document_id" => event.document_id,
       "revision_id" => event.revision_id,
       "parent_revision_id" => event.parent_revision_id,
       "creator_id" => event.creator_id,
       "source" => Atom.to_string(event.source)
-    })
+    }
+
+    case EventBus.record_document(type, payload) do
+      :ok -> :ok
+      {:error, _} -> {:error, {:admission_unavailable, %{}}}
+    end
   end
 
   defp project_event(_document, _event), do: :ok

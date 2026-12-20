@@ -57,6 +57,27 @@ defmodule RintoPMO.Documents.D2ContentStorageTest do
     assert id == revision.id
   end
 
+  test "public event admission failure rolls back the head, internal event and index job", c do
+    {:ok, document} = create(c.owner, "Original", "Body")
+    previous = document.latest_revision
+    jobs = Repo.aggregate(Oban.Job, :count)
+    chunks = Repo.aggregate(Chunk, :count)
+
+    Repo.query!(
+      "ALTER TABLE bus_receipts ADD CONSTRAINT d2_probe CHECK (type <> 'document.updated')"
+    )
+
+    assert {:error, :admission_unavailable, %{}} =
+             edit(document, c.agent, %{"title" => "Refused"})
+
+    assert Repo.get!(DocumentRevision, previous.id).is_latest
+    assert Repo.aggregate(DocumentRevision, :count) == 1
+    assert Repo.aggregate(RevisionEvent, :count) == 1
+    assert Repo.aggregate(Chunk, :count) == chunks
+    assert Repo.aggregate(Oban.Job, :count) == jobs
+    assert published_receipts(document.id) == ["document.created"]
+  end
+
   test "manual draft identity is retired on clean, and save/lock never generates an event", c do
     {:ok, document} = create(c.owner, "Original", "Body")
     assert {:error, :forbidden, %{}} = set_lock(document, c.agent, true)
