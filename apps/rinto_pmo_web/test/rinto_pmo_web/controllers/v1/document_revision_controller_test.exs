@@ -44,7 +44,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
       "block_ops" => []
     }
 
-    expect(DocumentsMock, :update_content, fn ^document, _actor, ^params ->
+    expect(DocumentsMock, :update_scoped_content, fn ^document, _actor, ^params ->
       {:ok, %{outcome: :published, revision: revision}}
     end)
 
@@ -67,7 +67,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     revision = %{insert_revision_after(parent, document: document) | blocks: []}
     impostor = insert(:actor)
 
-    expect(DocumentsMock, :update_content, fn ^document, ^current_actor, attrs ->
+    expect(DocumentsMock, :update_scoped_content, fn ^document, ^current_actor, attrs ->
       assert hd(attrs["block_ops"])["actor_id"] == impostor.id
       {:ok, %{outcome: :published, revision: revision}}
     end)
@@ -94,7 +94,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
   test "PUT content leaves a malformed block_ops for the context to refuse", %{conn: conn} do
     document = expect_document()
 
-    expect(DocumentsMock, :update_content, fn ^document, _actor, attrs ->
+    expect(DocumentsMock, :update_scoped_content, fn ^document, _actor, attrs ->
       assert attrs["block_ops"] == "not a list"
       {:error, :invalid_block_op, %{index: nil}}
     end)
@@ -113,7 +113,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     current_revision_id = document.latest_revision.id
     params = %{"base_revision_id" => UUIDv7.generate(), "block_ops" => []}
 
-    expect(DocumentsMock, :update_content, fn ^document, _actor, ^params ->
+    expect(DocumentsMock, :update_scoped_content, fn ^document, _actor, ^params ->
       {:error, :stale_document, %{current_revision_id: current_revision_id}}
     end)
 

@@ -27,10 +27,12 @@
 
 ## 更新正文
 
-调用 `document-update_content`，传实际所读的 `base_revision_id`，以及 `title`、`block_ops` 之一或两者。操作是 `update`、`delete`、`insert_after`、`move_after`。未提交的部分不变。
+用 `document-get_content` 实读 `scope`、`scope_binding_id`、当前发布头及 `publish_mode`。更新时原样提交范围、绑定和所读的 `base_revision_id`；需求另传实读关联值 `expected_requirement_id`。缺失与显式 null 不同，旧无前件报文会拒绝，不可用当前值猜旧稿归属。
 
-- **Draft**：返回 `outcome: published` 与新 revision。遇到 `stale_document` 时读 `current_revision_id` 并重做改动，不能换 ID 重放。
-- **Formal**：编辑前用 `document-get_content` 传 `working_copy: true, actor_id: "me"`，读取自己的工作稿及其 `version`，提交时传 `working_copy_version`；首稿版本 0。返回 `outcome: working_copy_saved`，不会改变正式正文；只有安装所有者可明确选择改动并发版。
+- **direct**：独立文档必须显式 `intent=publish_now, expected_mode=direct`；需求且实际为 Draft 也可用该组合。写标题和/或正文操作，绝不发送任何稿键（包括 null、0、空数组）。成功返回 published 或 unchanged。
+- **manual**：用 `working_copy:true, actor_id:"me"` 实读本人稿；明确 `intent=proposal_only, expected_mode=manual`。blocks_v2 首稿同时提交 `working_copy_id:null` 与 `working_copy_version:0`，续稿使用真实 ID 和版本；旧需求格式仅使用原稿版。成功只存稿，不改变已发布版。
+- **正文操作**：update/delete/insert_after/move_after。blocks_v2 新块使用请求内唯一 `client_ref`，不得自报 `block_id`；引用本批较早插入的前驱使用 `after_client_ref`，不能同时填 `after_block_id`。保留服务器回传的真实块 ID，不自行映射。
+- **拒绝或超时**：保留输入，回读归属、发布头、本人稿后重新决定；不切换意图、不盲重放、不自动删除稿字段再发布。
 - **审阅**：读全部工作稿用 `working_copy: true`；按 actor 筛另传其 UUID。用 `document-list_proposals` 看净差异和冲突 ID，`document-get_proposal` 看单条。失效的临时 UUID 需要刷新。不要替所有者选中、发版或确认批注。
 - **历史**：`document-show` 返回版本索引；用 `document-get_content` 带 `revision_id` 读取本版及其父版。
 

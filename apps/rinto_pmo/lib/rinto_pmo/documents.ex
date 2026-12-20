@@ -14,6 +14,7 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Markdown
   alias RintoPMO.Documents.NativeDocuments
+  alias RintoPMO.Documents.NativeDrafts
   alias RintoPMO.Documents.RequirementContent
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
@@ -501,11 +502,13 @@ defmodule RintoPMO.Documents do
   @impl true
   def read_content(%Document{} = document, %Actor{} = actor, attrs) do
     with {:ok, target} <- content_target(attrs, actor) do
-      Repo.transact(fn repo ->
-        {current, parent} = locked_head(repo, document, "FOR SHARE")
-        read_content_target(repo, current, parent, target)
-      end)
-      |> unwrap_error()
+      Repo.transact(&read_scoped_target(&1, document.id, target, actor)) |> unwrap_error()
+    end
+  end
+
+  defp read_scoped_target(repo, id, target, actor) do
+    with {:ok, current, parent} <- Scope.locked_head(repo, id, :read) do
+      read_content_target(repo, current, parent, target, actor)
     end
   end
 
@@ -539,7 +542,7 @@ defmodule RintoPMO.Documents do
 
   defp content_target(_attrs, _actor), do: {:ok, {:revision, nil}}
 
-  defp read_content_target(repo, document, base, {:revision, id}) do
+  defp read_content_target(repo, document, base, {:revision, id}, _actor) do
     revision =
       if id, do: repo.get_by(DocumentRevision, document_id: document.id, id: id), else: base
 
@@ -555,7 +558,19 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  defp read_content_target(repo, document, base, target) do
+  defp read_content_target(
+         repo,
+         %Document{content_format: :blocks_v2} = document,
+         base,
+         target,
+         actor
+       ) do
+    with {:ok, copies} <- NativeDrafts.read(repo, document, base, target, actor) do
+      {:ok, %{document: document, current_revision_id: base.id, working_copies: copies}}
+    end
+  end
+
+  defp read_content_target(repo, document, base, target, _actor) do
     copies = WorkingCopies.read_current(repo, document, base, target)
     {:ok, %{document: document, current_revision_id: base.id, working_copies: copies}}
   end

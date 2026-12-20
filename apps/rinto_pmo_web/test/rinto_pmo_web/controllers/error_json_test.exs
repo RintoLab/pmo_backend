@@ -71,6 +71,17 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{base_version: 2, current_version: 3, diff: []}},
     working_copy_conflict:
       {409, "Read your current working copy before saving again.", %{current_version: 2}},
+    intent_required:
+      {422, "Read the document and send the required write preconditions.", %{missing: ["scope"]}},
+    document_scope_conflict:
+      {409, "The document's ownership binding has changed. Re-read before editing.",
+       %{scope: "requirement"}},
+    publish_mode_conflict:
+      {409, "Re-read the document's current publication mode.", %{publish_mode: "manual"}},
+    publication_preview_changed:
+      {409, "Review the current publication preview before confirming.", %{}},
+    unpublished_changes:
+      {409, "Unpublished work must be resolved before this action.", %{pending_count: 1}},
     proposal_publication_requires_formal:
       {409, "Only formal documents have proposals to publish.", %{}},
     proposal_expired:

@@ -23,7 +23,7 @@ defmodule RintoPMOWeb.V1.DocumentContentController do
     attrs = Map.delete(params, "document_id")
 
     with {:ok, updated} <-
-           documents().update_content(document(id), ActorToken.current_actor!(conn), attrs) do
+           documents().update_scoped_content(document(id), ActorToken.current_actor!(conn), attrs) do
       status = if updated.outcome == :published, do: :created, else: :ok
       conn |> put_status(status) |> json(%{data: DocumentContentJSON.updated(updated)})
     end

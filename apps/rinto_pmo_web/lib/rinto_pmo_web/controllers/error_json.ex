@@ -98,6 +98,13 @@ defmodule RintoPMOWeb.ErrorJSON do
       {409, "Task synchronization conflicts with existing work. No tasks were changed."},
     stale_document: {409, "Read the current revision and rebase your changes before retrying."},
     working_copy_conflict: {409, "Read your current working copy before saving again."},
+    intent_required: {422, "Read the document and send the required write preconditions."},
+    document_scope_conflict:
+      {409, "The document's ownership binding has changed. Re-read before editing."},
+    publish_mode_conflict: {409, "Re-read the document's current publication mode."},
+    publication_preview_changed:
+      {409, "Review the current publication preview before confirming."},
+    unpublished_changes: {409, "Unpublished work must be resolved before this action."},
     proposal_publication_requires_formal:
       {409, "Only formal documents have proposals to publish."},
     proposal_expired: {409, "This proposal has changed or expired. Refresh the review."},

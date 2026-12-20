@@ -2801,7 +2801,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   } do
     stub_with(RintoPMO.DocumentsMock, Documents)
     agent = insert(:multica_agent)
-    revision = insert(:document_revision, title: "Published")
+    requirement = insert(:requirement)
+
+    revision =
+      insert(:document_revision,
+        title: "Published",
+        document: build(:document, requirement_id: requirement.id)
+      )
+
     doc = revision.document_id
     assert {:ok, _} = Documents.formalize_document(revision.document)
     {_, writer} = seed_grant(agent, ["tool:document-update_content"])
@@ -2811,7 +2818,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                call(base, writer, "document-update_content", %{
                  document_id: doc,
                  base_revision_id: revision.id,
-                 title: "Proposed"
+                 title: "Proposed",
+                 scope: "requirement",
+                 scope_binding_id: revision.document.scope_binding_id,
+                 expected_requirement_id: requirement.id
                })
              )
 
@@ -4988,7 +4998,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
        ctx do
     holder = insert(:multica_agent)
     reader = insert(:multica_agent)
-    revision = insert(:document_revision)
+    requirement = insert(:requirement)
+
+    revision =
+      insert(:document_revision, document: build(:document, requirement_id: requirement.id))
+
     id = revision.document_id
     base = ctx.base
 
@@ -5002,7 +5016,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert names(mcp(base, read_token, "tools/list")) == ["document-get_content"]
 
-    args = %{"document_id" => id, "base_revision_id" => revision.id, "title" => "Draft revision"}
+    args = %{
+      "document_id" => id,
+      "base_revision_id" => revision.id,
+      "title" => "Draft revision",
+      "scope" => "requirement",
+      "scope_binding_id" => revision.document.scope_binding_id,
+      "expected_requirement_id" => requirement.id
+    }
+
     unavailable = rejection(call(base, read_token, "unregistered_tool"))
     assert rejection(call(base, read_token, "document-update_content", args)) == unavailable
     assert rejection(call(base, read_token, "doc_propose", args)) == unavailable
@@ -5048,7 +5070,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                "id" => id,
                "revision_id" => head,
                "title" => "Draft revision",
-               "labels" => [],
+               "labels_status" => "not_applicable",
                "markdown" => ""
              }
     end

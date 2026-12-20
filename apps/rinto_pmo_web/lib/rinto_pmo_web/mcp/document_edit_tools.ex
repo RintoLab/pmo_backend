@@ -10,7 +10,12 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
   @block_op Schema.object(
               %{
                 "op" => Schema.enum("Operation", ~w(insert_after update delete move_after)),
-                "block_id" => Schema.uuid("Block ID (optional only for insert)"),
+                "block_id" =>
+                  Schema.uuid("Existing logical block ID; forbidden for independent inserts"),
+                "client_ref" =>
+                  Schema.string("Unique request-local label for an independent insertion"),
+                "after_client_ref" =>
+                  Schema.string("A previously inserted request-local predecessor"),
                 "after_block_id" =>
                   Schema.nullable(Schema.uuid("Predecessor, or null for the beginning")),
                 "content" => Schema.string("Markdown block for an insert or update")
@@ -47,11 +52,21 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
       Tool.new("document-update_content", &__MODULE__.update_content/2,
         title: "Update document content",
         description:
-          "Send title, block_ops, or both. Draft publishes directly; formal saves only your working copy. Use the actual base_revision_id and, for subsequent formal saves, the working_copy_version you read.",
+          "Use the exact scope, scope_binding_id and base_revision_id you read. Independent writes require explicit intent and mode. Requirement writes also require expected_requirement_id; a draft publishes clean content and a formal document saves only your draft. Never carry draft fields into a direct write.",
         input_schema:
           Schema.object(
             Map.merge(@document, %{
+              "scope" =>
+                Schema.enum("The document scope read from the server", ~w(native requirement)),
+              "scope_binding_id" =>
+                Schema.nullable(Schema.uuid("The binding read from the server")),
+              "expected_requirement_id" =>
+                Schema.uuid("Current linked requirement, for requirement scope"),
               "base_revision_id" => Schema.uuid("The published revision you actually read"),
+              "intent" => Schema.enum("Write intent", ~w(publish_now proposal_only)),
+              "expected_mode" => Schema.enum("The current mode that was read", ~w(direct manual)),
+              "working_copy_id" =>
+                Schema.nullable(Schema.uuid("Own D2 copy ID; explicitly null for the first save")),
               "title" => Schema.string("New title when changing it"),
               "block_ops" => Schema.array("Operations on stable block IDs", @block_op),
               "working_copy_version" =>
@@ -118,7 +133,8 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
 
   def update_content(%{"document_id" => id} = attrs, ctx) do
     Reply.run(fn ->
-      with {:ok, updated} <- documents().update_content(document(id), Caller.actor(ctx), attrs) do
+      with {:ok, updated} <-
+             documents().update_scoped_content(document(id), Caller.actor(ctx), attrs) do
         {:ok, DocumentContentJSON.updated(updated)}
       end
     end)

@@ -32,11 +32,17 @@ defmodule RintoPMOWeb.V1.DocumentRevisionJSON do
       id: revision.id,
       document_id: revision.document_id,
       parent_id: revision.parent_id,
-      title: revision.title,
+      title: title(revision),
+      creator_id: revision.creator_id,
       change_summary: revision.change_summary,
       inserted_at: revision.inserted_at
     }
   end
+
+  def title(%DocumentRevision{blocks: [%DocumentBlock{role: :title, content: title} | _]}),
+    do: title
+
+  def title(%DocumentRevision{title: title}), do: title
 
   def data(%DocumentRevision{} = revision) do
     revision
@@ -57,5 +63,9 @@ defmodule RintoPMOWeb.V1.DocumentRevisionJSON do
       content: block.content,
       position: block.position
     }
+    |> maybe_role(block.role)
   end
+
+  defp maybe_role(block, nil), do: block
+  defp maybe_role(block, role), do: Map.put(block, :role, role)
 end

@@ -2,7 +2,7 @@ defmodule RintoPMO.Documents.NativeDrafts do
   @moduledoc false
   import Ecto.Query
 
-  alias RintoPMO.Documents.{ContentBlocks, WorkingCopy, WorkingDiff}
+  alias RintoPMO.Documents.{ContentBlocks, Scope, WorkingCopy, WorkingDiff}
   alias RintoPMO.References.Guard
 
   def save(repo, document, head, actor, attrs) do
@@ -17,11 +17,47 @@ defmodule RintoPMO.Documents.NativeDrafts do
        %{
          outcome: :working_copy_saved,
          current_revision_id: head.id,
-         working_copy: view(saved, head, entries, pending),
+         working_copy: view(saved, head, entries, pending) |> Map.put(:actor_id, actor.id),
          inserted_block_ids: refs
        }}
     end
     |> wrap_validation()
+  end
+
+  def read(repo, document, head, {:own_copy, id}, %{id: id}) do
+    with {:ok, copy} <- current_copy(repo, document, head, id) do
+      read_own(copy, head, id, Scope.effective_mode(document))
+    end
+  end
+
+  def read(repo, document, head, {:copies, id}, actor) do
+    with :ok <- authorize_copies(id, actor),
+         {:ok, drafts} <- live(repo, document, head) do
+      copies =
+        for %{copy: copy, body: body, pending: pending} <- drafts,
+            is_nil(id) or id == copy.actor_id,
+            do: view(copy, head, entries(head.blocks, body), pending)
+
+      {:ok, copies}
+    else
+      {:error, code, details} -> {:error, {code, details}}
+      error -> error
+    end
+  end
+
+  defp authorize_copies(id, %{id: id}), do: :ok
+  defp authorize_copies(_id, actor), do: Scope.require_owner(actor)
+
+  defp read_own(_copy, head, actor_id, :direct),
+    do:
+      {:ok, [%{view(nil, head, head.blocks, []) | version: nil} |> Map.put(:actor_id, actor_id)]}
+
+  defp read_own(nil, _head, _actor_id, :read_only), do: {:ok, []}
+
+  defp read_own(copy, head, actor_id, _mode) do
+    with {:ok, entries, pending} <- recover(copy, head) do
+      {:ok, [view(copy, head, entries, pending) |> Map.put(:actor_id, actor_id)]}
+    end
   end
 
   def live(repo, document, head) do
@@ -243,13 +279,13 @@ defmodule RintoPMO.Documents.NativeDrafts do
     Guard.bind_and_check(repo, changed)
   end
 
-  defp view(nil, head, entries, []),
+  defp view(nil, head, _entries, []),
     do: %{
       id: nil,
       version: 0,
       persisted: false,
       base_revision_id: head.id,
-      blocks: entries,
+      blocks: head.blocks,
       pending: []
     }
 

@@ -4124,7 +4124,7 @@ paths:
     put:
       tags: [Documents]
       operationId: updateDocumentContent
-      summary: Publish a draft revision or save the caller's formal working copy
+      summary: Publish directly or save the caller's working copy under the observed scope and head
       requestBody:
         required: true
         content:
@@ -4133,13 +4133,13 @@ paths:
               $ref: "#/components/schemas/DocumentContentInput"
       responses:
         "200":
-          description: Formal working copy saved without publishing.
+          description: Working copy saved without publishing, or published content was unchanged.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DocumentContentUpdateResponse"
         "201":
-          description: Draft revision published.
+          description: A changed revision was published.
           content:
             application/json:
               schema:
@@ -4147,7 +4147,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Stale base, stale working version, read-only document or expired citation.
+          description: Stale scope binding, base, mode or working version; read-only document, unpublished changes or expired citation.
           content:
             application/json:
               schema:
@@ -8516,8 +8516,13 @@ components:
       additionalProperties: false
     InsertAfterBlockOperation:
       type: object
-      required: [op, after_block_id, content]
+      required: [op, content]
+      oneOf:
+        - required: [after_block_id]
+        - required: [after_client_ref]
       properties:
+        client_ref: {type: string, minLength: 1, description: Required and unique in a blocks_v2 request.}
+        after_client_ref: {type: string, description: Earlier insertion in the same blocks_v2 request.}
         op:
           type: string
           enum: [insert_after]
@@ -8558,8 +8563,12 @@ components:
       additionalProperties: false
     MoveAfterBlockOperation:
       type: object
-      required: [op, block_id, after_block_id]
+      required: [op, block_id]
+      oneOf:
+        - required: [after_block_id]
+        - required: [after_client_ref]
       properties:
+        after_client_ref: {type: string, description: Earlier insertion in the same blocks_v2 request.}
         op:
           type: string
           enum: [move_after]
@@ -8915,6 +8924,7 @@ components:
           type: string
           format: uuid
           description: Stable logical block identifier across revisions.
+        role: {type: string, enum: [title, body], description: Present for blocks_v2.}
         actor_id:
           type: string
           format: uuid
@@ -8930,6 +8940,7 @@ components:
       required:
         [id, document_id, parent_id, title, change_summary, inserted_at]
       properties:
+        creator_id: {type: string, format: uuid, nullable: true}
         id:
           type: string
           format: uuid
@@ -8954,6 +8965,7 @@ components:
       type: object
       required: [id, document_id, parent_id, title, change_summary, inserted_at, blocks]
       properties:
+        creator_id: {type: string, format: uuid, nullable: true}
         id:
           type: string
           format: uuid
@@ -10106,13 +10118,35 @@ components:
       additionalProperties: false
     DocumentContentInput:
       type: object
-      required: [base_revision_id]
+      required: [scope, scope_binding_id, base_revision_id]
+      description: >-
+        Read these preconditions from the actual document first. A native request
+        requires explicit intent and expected_mode; a requirement request also
+        requires the current expected_requirement_id and can omit both intent and
+        expected_mode only together. Direct requests forbid working_copy_id,
+        working_copy_version and resolve_pending_ids even if null, zero or empty.
+        A blocks_v2 manual first save requires explicit null ID and version 0;
+        later saves require the current ID and positive version. Scope and head
+        are checked under the same lock as the write. Missing preconditions are
+        returned as intent_required; the server never guesses the caller's source.
+      oneOf:
+        - required: [intent, expected_mode]
+          properties: {scope: {enum: [native]}}
+        - required: [expected_requirement_id]
+          properties: {scope: {enum: [requirement]}}
       anyOf:
         - required: [title]
         - required: [block_ops]
+        - required: [resolve_pending_ids]
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        expected_requirement_id: {type: string, format: uuid}
         base_revision_id: {type: string, format: uuid}
-        title: {type: string, minLength: 1}
+        intent: {type: string, enum: [publish_now, proposal_only]}
+        expected_mode: {type: string, enum: [direct, manual]}
+        title: {type: string}
+        working_copy_id: {type: string, format: uuid, nullable: true}
         block_ops:
           type: array
           items:
@@ -10121,7 +10155,7 @@ components:
           type: integer
           minimum: 0
           default: 0
-          description: Formal working copy version, ignored for draft updates.
+          description: Draft version for a manual update; forbidden for a direct update.
         change_summary: {type: string, description: Summary for draft publication.}
         resolve_pending_ids:
           type: array
@@ -10138,9 +10172,16 @@ components:
             - $ref: "#/components/schemas/WorkingDocumentContent"
     PublishedDocumentContent:
       type: object
-      required: [document_id, status, current_revision_id, revision_id, parent_id, title, markdown, blocks]
+      required: [document_id, content_format, scope_binding_id, publish_mode, current_revision_id, revision_id, parent_id, title, markdown, blocks]
       properties:
         document_id: {type: string, format: uuid}
+        scope: {type: string, enum: [native, requirement], description: Omitted for a legacy unclassified document.}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        requirement_id: {type: string, format: uuid}
+        locked: {type: boolean}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
+        creator_id: {type: string, format: uuid, nullable: true}
         status: {type: string, enum: [draft, formal, applied]}
         current_revision_id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
@@ -10153,9 +10194,15 @@ components:
             $ref: "#/components/schemas/DocumentBlock"
     WorkingDocumentContent:
       type: object
-      required: [document_id, status, current_revision_id, working_copies]
+      required: [document_id, content_format, scope_binding_id, publish_mode, current_revision_id, working_copies]
       properties:
         document_id: {type: string, format: uuid}
+        scope: {type: string, enum: [native, requirement]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        requirement_id: {type: string, format: uuid}
+        locked: {type: boolean}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
         status: {type: string, enum: [draft, formal, applied]}
         current_revision_id: {type: string, format: uuid}
         working_copies:
@@ -10172,23 +10219,38 @@ components:
               required: [outcome, revision]
               properties:
                 outcome: {type: string, enum: [published]}
+                previous_revision_id: {type: string, format: uuid}
+                current_revision_id: {type: string, format: uuid}
+                inserted_block_ids:
+                  type: object
+                  additionalProperties: {type: string, format: uuid}
                 revision:
                   $ref: "#/components/schemas/DocumentRevision"
             - type: object
               required: [outcome, working_copy]
               properties:
                 outcome: {type: string, enum: [working_copy_saved]}
+                current_revision_id: {type: string, format: uuid}
+                inserted_block_ids:
+                  type: object
+                  additionalProperties: {type: string, format: uuid}
                 working_copy:
                   $ref: "#/components/schemas/WorkingCopy"
+            - type: object
+              required: [outcome, current_revision_id]
+              properties:
+                outcome: {type: string, enum: [unchanged]}
+                current_revision_id: {type: string, format: uuid}
     WorkingCopy:
       type: object
-      required: [id, document_id, actor_id, base_revision_id, version, title, blocks, pending, updated_at]
+      required: [id, actor_id, base_revision_id, version, title, blocks, pending]
       properties:
         id: {type: string, format: uuid, nullable: true}
         document_id: {type: string, format: uuid}
         actor_id: {type: string, format: uuid}
         base_revision_id: {type: string, format: uuid}
-        version: {type: integer, minimum: 0}
+        version: {type: integer, minimum: 0, nullable: true}
+        persisted: {type: boolean}
         updated_at: {type: string, format: date-time, nullable: true}
         title: {type: string}
         markdown: {type: string, description: Returned by content reads only.}
@@ -10690,6 +10752,11 @@ components:
       - unsupported_image
       - stale_document
       - working_copy_conflict
+      - intent_required
+      - document_scope_conflict
+      - publish_mode_conflict
+      - publication_preview_changed
+      - unpublished_changes
       - proposal_publication_requires_formal
       - proposal_expired
       - base_revision_required
