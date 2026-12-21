@@ -2,6 +2,8 @@
 
 Choose [PostgreSQL](#postgresql), [MinIO](#minio), or the [Sandbox API](#sandbox-api). These are references, not a stack you must start together. PostgreSQL and MinIO can run independently. You can prepare the API without either one; running it requires both. For Web use the frontend repository's `infra/README.md` at the paired revision.
 
+Formal image build, publication, and Compose deployment definitions live in [`release/`](release/README.md). Development, testing, QA, and Sandbox components must not depend on `infra/release/`.
+
 Use the Sandbox Skill for resource allocation, instance lifecycle, and general configuration operations. For standalone PostgreSQL or MinIO, set `instance_project` to the verified project assigned to this component instance, not a directory default. From the chosen component directory, check the exact options you will use to start it:
 
 ```sh

@@ -14,7 +14,7 @@ export SMOKE_DB_PASSWORD=$(openssl rand -hex 16)
 token="$(openssl rand -hex 32)"'$PMO_SMOKE_RAW'
 hosts_a=before.example.org
 hosts_b=after.example.org
-dc() { docker compose --env-file /dev/null -p "$project" -f compose.yaml -f deploy/compose/smoke-db.yaml "$@"; }
+dc() { docker compose --env-file /dev/null -p "$project" -f infra/release/compose.yaml -f infra/release/smoke-db.yaml "$@"; }
 cleanup() {
   dc down -v --remove-orphans
   rm -rf -- "$sandbox"
@@ -28,7 +28,7 @@ write_frontend_env() {
 write_frontend_env "$hosts_a"
 dc config -q
 dc up --wait --wait-timeout 90 db
-dc run --rm -T --no-deps api sh -s < deploy/compose/prepare-db.sh
+dc run --rm -T --no-deps api sh -s < infra/release/prepare-db.sh
 dc up --wait --wait-timeout 120
 # Probe nginx inside the internal network; no host ports or outbound access needed.
 webcurl() { dc exec -T api curl -fsS "$@"; }

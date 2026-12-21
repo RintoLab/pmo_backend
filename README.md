@@ -7,7 +7,7 @@ To start your Phoenix server:
 
 Run `mise run check` for the backend checks.
 
-RINTO-268: [properties define labels](HABIT_LABELS.md); PostgreSQL normalizes names and values to lowercase; resource bindings still use label UUIDs. All six label tables must be empty at cutover. This is a [hard cut with mandatory writer drain](deploy/compose/README.md#rinto-268), not a rolling deployment.
+RINTO-268: [properties define labels](HABIT_LABELS.md); PostgreSQL normalizes names and values to lowercase; resource bindings still use label UUIDs. All six label tables must be empty at cutover. This is a [hard cut with mandatory writer drain](infra/release/README.md#rinto-268), not a rolling deployment.
 
 Mise loads `.env` into the project terminal for shared values. Copy
 `.env.dev.example` to `.env.dev` for development overrides: every repository
@@ -120,7 +120,7 @@ callable. Use the `draft_book-*` protocol names and `draft_book_id` for tools;
 issuance uses the same-name `tool:draft_book-*` grants; existing legacy grants
 remain valid until an administrator removes them manually (RINTO-262).
 
-For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](deploy/compose/README.md).
+For Gitea image publication and Compose deployment, the isolated persistence smoke test, and cutover/rollback procedures, see the [PMO deployment runbook](infra/release/README.md).
 
 ### Attachment MCP tools
 

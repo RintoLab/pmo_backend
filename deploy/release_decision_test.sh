@@ -20,10 +20,10 @@ assert_decision publish push tag 1.0.1 same-sha 1.0.0 same-sha
 assert_decision publish workflow_dispatch branch 1.0.0 same-sha 1.0.0 same-sha
 
 for valid in 0.0.0 1.2.3 10.20.30; do
-  "${root}/validate_version.sh" "${valid}"
+  "${root}/../infra/release/validate_version.sh" "${valid}"
 done
 for invalid in 01.2.3 1.02.3 1.2.03 1.2 1.2.3-rc.1; do
-  if "${root}/validate_version.sh" "${invalid}" >/dev/null 2>&1; then
+  if "${root}/../infra/release/validate_version.sh" "${invalid}" >/dev/null 2>&1; then
     echo "accepted non-canonical version: ${invalid}" >&2
     exit 1
   fi
