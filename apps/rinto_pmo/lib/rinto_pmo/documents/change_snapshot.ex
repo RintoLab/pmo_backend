@@ -9,6 +9,8 @@ defmodule RintoPMO.Documents.ChangeSnapshot do
     belongs_to :published_revision, RintoPMO.Documents.DocumentRevision
     field :change, :map
     field :computed_at, :utc_datetime_usec
+    field :source_copy_id, UUIDv7
+    field :source_copy_version, :integer
     timestamps(updated_at: false)
   end
 

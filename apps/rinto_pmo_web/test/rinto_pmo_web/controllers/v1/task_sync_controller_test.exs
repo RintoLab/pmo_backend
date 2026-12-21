@@ -16,6 +16,9 @@ defmodule RintoPMOWeb.V1.TaskSyncControllerTest do
     revision = insert(:document_revision, document: document)
 
     input = %{
+      scope: "requirement",
+      scope_binding_id: document.scope_binding_id,
+      expected_requirement_id: requirement.id,
       base_revision_id: revision.id,
       tasks: [%{key: "T001", title: "Work"}]
     }

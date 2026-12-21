@@ -2,12 +2,18 @@ defmodule RintoPMOWeb.V1.DocumentController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Documents
-  alias RintoPMO.Documents.Scope
+  alias RintoPMO.Documents.{Categories, NativeDocuments, NativeLibrary, Scope, ScopeTransfer}
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.DocumentFilter
   alias RintoPMOWeb.V1.DocumentLibraryParams
   alias RintoPMOWeb.V1.TaskJSON
+
+  def index(conn, %{"scope" => "requirement_candidates", "requirement_id" => requirement_id}) do
+    with {:ok, documents} <- NativeLibrary.requirement_candidates(requirement_id) do
+      render(conn, :index, documents: documents)
+    end
+  end
 
   def index(conn, params) do
     with {:ok, filter} <- DocumentFilter.parse(params),
@@ -20,7 +26,25 @@ defmodule RintoPMOWeb.V1.DocumentController do
 
   def library(conn, params) do
     with {:ok, filters} <- DocumentLibraryParams.parse(params) do
-      render(conn, :library, Documents.list_library(filters))
+      page =
+        if filters[:scope] == :native,
+          do: NativeLibrary.page(filters),
+          else: Documents.list_library(filters)
+
+      render(conn, :library, page)
+    end
+  end
+
+  def update(conn, %{"id" => id, "scope" => "requirement"} = params),
+    do: transfer(conn, id, params)
+
+  def update(conn, %{"id" => id, "requirement_id" => _} = params),
+    do: transfer(conn, id, params)
+
+  def update(conn, %{"id" => id, "scope" => "native", "category_id" => _} = params) do
+    with :ok <- Scope.require_owner(ActorToken.current_actor!(conn)),
+         {:ok, document} <- Categories.assign(id, params) do
+      render(conn, :show, document: Documents.with_creator(document))
     end
   end
 
@@ -29,6 +53,15 @@ defmodule RintoPMOWeb.V1.DocumentController do
 
     with {:ok, document} <- context.update_document_metadata(context.get_document!(id), params) do
       render(conn, :show, document: document)
+    end
+  end
+
+  defp transfer(conn, id, params) do
+    actor = ActorToken.current_actor!(conn)
+
+    with :ok <- Scope.require_owner(actor),
+         {:ok, document} <- ScopeTransfer.perform(id, actor, params) do
+      render(conn, :show, document: Documents.with_creator(document))
     end
   end
 
@@ -42,7 +75,25 @@ defmodule RintoPMOWeb.V1.DocumentController do
 
   Credits the authenticated actor, ignoring any actor supplied in the body.
   """
-  def create(conn, params) do
+  def create(conn, %{"scope" => "native"} = params) do
+    with {:ok, document} <- NativeDocuments.create(ActorToken.current_actor!(conn), params) do
+      conn |> put_status(:created) |> render(:show, document: document)
+    end
+  end
+
+  def create(conn, %{"requirement_id" => id} = params) when is_binary(id) and id != "" do
+    if Map.get(params, "scope", "requirement") == "requirement",
+      do: create_requirement(conn, params),
+      else: {:error, :validation_error, %{scope: ["must be native or requirement"]}}
+  end
+
+  def create(_conn, %{"scope" => "requirement"}),
+    do: {:error, :validation_error, %{requirement_id: ["is required for requirement creation"]}}
+
+  def create(_conn, _params),
+    do: {:error, :intent_required, %{missing: ["scope or explicit requirement_id"]}}
+
+  defp create_requirement(conn, params) do
     attrs = Map.put(params, "actor_id", ActorToken.current_actor!(conn).id)
 
     with {:ok, document} <- Utils.module(:documents).create_document(attrs) do
@@ -58,6 +109,19 @@ defmodule RintoPMOWeb.V1.DocumentController do
   The split is the server's decision, so this is the only way an author can see
   the grain before living with it.
   """
+  def preview_blocks(conn, %{"scope" => "native"} = params) do
+    with {:ok, %{title: title, body: body}} <- NativeDocuments.preview(params) do
+      sections = [
+        %{position: 0, role: :title, content: title}
+        | Enum.map(Enum.with_index(body, 1), fn {text, position} ->
+            %{position: position, role: :body, content: text}
+          end)
+      ]
+
+      json(conn, %{data: %{blocks: sections}})
+    end
+  end
+
   def preview_blocks(conn, %{"markdown" => markdown}) when is_binary(markdown) do
     case Utils.module(:documents).preview_blocks(markdown) do
       {:ok, contents} -> render(conn, :preview_blocks, contents: contents)
@@ -68,6 +132,22 @@ defmodule RintoPMOWeb.V1.DocumentController do
 
   def preview_blocks(_conn, _params) do
     {:error, :bad_request, %{markdown: ["can't be blank"]}}
+  end
+
+  def publish_lock(conn, %{"id" => id} = params) do
+    case NativeDocuments.update_lock(id, ActorToken.current_actor!(conn), params) do
+      {:ok, document} ->
+        render(conn, :show, document: Documents.with_creator(document))
+
+      {:error, :unpublished_changes, details} ->
+        conn
+        |> put_resp_header("cache-control", "no-store")
+        |> put_status(:conflict)
+        |> json(%{error: "unpublished_changes", message: "存在未提交的修改，请先提交修改", details: details})
+
+      error ->
+        error
+    end
   end
 
   def delete(conn, %{"id" => id}) do
@@ -86,12 +166,17 @@ defmodule RintoPMOWeb.V1.DocumentController do
   reachable only here. An `applied` document is
   refused: there is no way back along this axis.
   """
-  def formalize(conn, %{"id" => id}) do
+  def formalize(conn, %{"id" => id} = params) do
     context = Utils.module(:documents)
-    document = context.get_document!(id)
 
-    with {:ok, document} <- context.formalize_document(document) do
-      render(conn, :show, document: document)
+    with {:ok, document} <-
+           Scope.requirement_action(
+             id,
+             ActorToken.current_actor!(conn),
+             params,
+             &context.formalize_document/1
+           ) do
+      render(conn, :show, document: Documents.with_creator(document))
     end
   end
 
@@ -139,10 +224,16 @@ defmodule RintoPMOWeb.V1.DocumentController do
   afterwards changes nothing about the tasks, deliberately: work that turned
   out wrong is cancelled, work that is missing comes from another document.
   """
-  def file_breakdown(conn, %{"id" => id}) do
-    breakdown = Utils.module(:documents).get_document!(id)
+  def file_breakdown(conn, %{"id" => id} = params) do
+    tasks_context = Utils.module(:tasks)
 
-    with {:ok, tasks} <- Utils.module(:tasks).file_breakdown(breakdown) do
+    with {:ok, tasks} <-
+           Scope.requirement_action(
+             id,
+             ActorToken.current_actor!(conn),
+             params,
+             &tasks_context.file_breakdown/1
+           ) do
       conn
       |> put_status(:created)
       |> put_view(TaskJSON)
@@ -151,9 +242,16 @@ defmodule RintoPMOWeb.V1.DocumentController do
   end
 
   def sync_tasks(conn, %{"id" => id} = params) do
-    document = Utils.module(:documents).get_document!(id)
+    tasks_context = Utils.module(:tasks)
+    attrs = Map.drop(params, ["id", "scope", "scope_binding_id", "expected_requirement_id"])
 
-    with {:ok, result} <- Utils.module(:tasks).sync_document(document, Map.delete(params, "id")) do
+    with {:ok, result} <-
+           Scope.requirement_action(
+             id,
+             ActorToken.current_actor!(conn),
+             params,
+             &tasks_context.sync_document(&1, attrs)
+           ) do
       conn |> put_view(TaskJSON) |> render(:sync, result: result)
     end
   end

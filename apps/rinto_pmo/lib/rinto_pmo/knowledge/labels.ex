@@ -166,7 +166,7 @@ defmodule RintoPMO.Knowledge.Labels do
 
   defp resource_query(:document, id) do
     from d in Document,
-      where: d.id == ^id and is_nil(d.archived_at) and is_nil(d.requirement_id)
+      where: d.id == ^id and d.is_native and is_nil(d.archived_at) and is_nil(d.requirement_id)
   end
 
   defp resource_query(:requirement, id), do: from(r in Requirement, where: r.id == ^id)

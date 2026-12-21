@@ -3313,7 +3313,11 @@ paths:
         revision timestamp or case-insensitive title, then document ID ascending.
         Total is the complete match count, even when the requested page is empty.
       parameters:
-        - {name: status, in: query, schema: {type: string, enum: [draft, formal]}}
+        - {name: scope, in: query, schema: {type: string, enum: [native]}}
+        - {name: category_id, in: query, schema: {type: string}, description: Category UUID or the literal none}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: locked, in: query, schema: {type: boolean}}
+        - {name: status, in: query, schema: {type: string, enum: [draft, formal]}, description: Legacy projection only}
         - {name: pin, in: query, schema: {type: boolean}}
         - name: kind
           in: query
@@ -3529,21 +3533,18 @@ paths:
       operationId: search
       summary: Find things by meaning
       description: >-
-        Document, block and annotation search excludes requirement artifacts by
-        default. Supply requirement_id to select one requirement or all artifacts.
-        Supplying document filters with other search types returns 400.
+        Document, block and annotation search defaults to scope=native (independent
+        D2 documents). To search one requirement, use scope=requirement with its
+        exact requirement_id; no all-requirements selector is offered. Other
+        search types do not accept document scope filters.
 
-        Two stages. The query is embedded, the nearest hundred rows are pulled by
-        cosine distance, and a reranker then reads the query against each and
-        scores it properly. The first stage is cheap and rough; the second is the
-        one that is right.
-
-
-        A hundred is measured rather than chosen for comfort: across three
-        queries on this system's own content, the best result after reranking sat
-        at cosine rank 27, 25 and 56, so a candidate set of twenty would have
-        missed all three. The embedding model is small and its recall is
-        correspondingly rough, which is what reranking is for.
+        Document search recalls from current, visible title and body Chunks of
+        the current index profile. Legacy requirement blocks use a separate
+        recall bucket. The permitted passages are reranked together as text and
+        their real version and ownership are rechecked before returning. Missing
+        current Chunks are reported as building or incomplete, never filled
+        from older profiles or older heads. Inference failures for document
+        search return search_unavailable.
 
 
         **One kind of thing per request.** Nothing merges a ranking across types,
@@ -3579,18 +3580,14 @@ paths:
         query share a conservative 7680-byte UTF-8 budget, leaving 512 tokens
         for the model's prompt template.
       parameters:
+        - {name: scope, in: query, schema: {type: string, enum: [native, requirement]}}
         - name: requirement_id
           in: query
-          description: Omit or use none for documents outside requirements; use a UUID for one requirement, or all to include requirement artifacts. Applies to document, block and annotation searches only.
-          schema:
-            oneOf:
-              - type: string
-                format: uuid
-              - type: string
-                enum: [none, all]
+          description: Required for requirement scope and forbidden with native scope.
+          schema: {type: string, format: uuid}
         - name: kind
           in: query
-          description: Filter document purpose. Applies to document, block and annotation searches only.
+          description: Optional document purpose filter for requirement scope only.
           schema:
             $ref: "#/components/schemas/DocumentKind"
         - name: q
@@ -3644,8 +3641,9 @@ paths:
           in: query
           required: false
           description: >-
-            Candidates the cosine stage pulls for the reranker to read.
-            Defaults to 100.
+            Candidate limit per recall bucket before reranking. Document,
+            block and annotation searches default to 40 per bucket, maximum 100.
+            Other search types retain their existing configured limits.
 
 
             This decides what *can* be found: a result outside the candidate set
@@ -3742,12 +3740,15 @@ paths:
             schema:
               $ref: "#/components/schemas/BatchCommitInput"
       responses:
+        '200': {$ref: '#/components/responses/PublicationPreview'}
         "201":
           description: One revision per document, in the order asked for
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicationListResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/ScopedPublicationResult"
+                  - $ref: "#/components/schemas/PublicationListResponse"
         "400":
           description: "`commits` is missing, empty, or an entry names no document"
           content:
@@ -3960,6 +3961,16 @@ paths:
   /documents/{document_id}:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
+    get:
+      tags: [Documents]
+      operationId: getDocument
+      responses:
+        '200':
+          description: Current document with its actual scope, format and head
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocumentResponse'}
+        '404': {$ref: '#/components/responses/NotFound'}
     patch:
       tags: [Documents]
       operationId: updateDocumentMetadata
@@ -3985,6 +3996,93 @@ paths:
           $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /document-categories:
+    get:
+      tags: [Documents]
+      operationId: listDocumentCategories
+      responses:
+        '200':
+          description: Categories in display order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/DocumentCategory'}
+    post:
+      tags: [Documents]
+      operationId: createDocumentCategory
+      requestBody: {$ref: '#/components/requestBodies/DocumentCategoryInput'}
+      responses:
+        '201': {$ref: '#/components/responses/DocumentCategory'}
+        '409': {$ref: '#/components/responses/DocumentCategoryConflict'}
+  /document-categories/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    patch:
+      tags: [Documents]
+      operationId: updateDocumentCategory
+      requestBody: {$ref: '#/components/requestBodies/DocumentCategoryInput'}
+      responses:
+        '200': {$ref: '#/components/responses/DocumentCategory'}
+        '409': {$ref: '#/components/responses/DocumentCategoryConflict'}
+    delete:
+      tags: [Documents]
+      operationId: deleteDocumentCategory
+      responses:
+        '204': {description: Category deleted}
+        '409': {$ref: '#/components/responses/DocumentCategoryConflict'}
+  /documents/{document_id}/publish-lock:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    put:
+      tags: [Documents]
+      operationId: updateDocumentPublishLock
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, scope_binding_id, base_revision_id, expected_locked, locked]
+              properties:
+                scope: {type: string, enum: [native]}
+                scope_binding_id: {type: string, format: uuid, nullable: true}
+                base_revision_id: {type: string, format: uuid}
+                expected_locked: {type: boolean}
+                locked: {type: boolean}
+      responses:
+        '200':
+          description: Current document, with the new lock state and the same head
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DocumentResponse'}
+        '409':
+          description: Stale scope, revision or mode, or unresolved unpublished work
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+              example:
+                error: unpublished_changes
+                message: 存在未提交的修改，请先提交修改
+                details:
+                  scope: native
+                  scope_binding_id: '0193f001-0000-7000-8000-000000000004'
+                  current_revision_id: '0193f001-0000-7000-8000-000000000006'
+                  publish_mode: manual
+                  locked: true
+                  proposal_count: 0
+                  pending_count: 1
+                  blockers:
+                    - actor_id: '0193f001-0000-7000-8000-000000000003'
+                      working_copy_id: '0193f001-0000-7000-8000-000000000009'
+                      working_copy_version: 2
+                      proposal_count: 0
+                      pending_count: 1
+                      pending_ids: ['0193f001-0000-7000-8000-00000000000b']
   /documents/{document_id}/formalize:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -4201,7 +4299,7 @@ paths:
     put:
       tags: [Documents]
       operationId: updateDocumentContent
-      summary: Publish a draft revision or save the caller's formal working copy
+      summary: Publish directly or save the caller's working copy under the observed scope and head
       requestBody:
         required: true
         content:
@@ -4210,13 +4308,13 @@ paths:
               $ref: "#/components/schemas/DocumentContentInput"
       responses:
         "200":
-          description: Formal working copy saved without publishing.
+          description: Working copy saved without publishing, or published content was unchanged.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DocumentContentUpdateResponse"
         "201":
-          description: Draft revision published.
+          description: A changed revision was published.
           content:
             application/json:
               schema:
@@ -4224,13 +4322,111 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Stale base, stale working version, read-only document or expired citation.
+          description: Stale scope binding, base, mode or working version; read-only document, unpublished changes or expired citation.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /documents/{document_id}/pending/{pending_id}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+      - name: pending_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Documents]
+      operationId: resolveDocumentPending
+      summary: Preview or confirm resolution of one active independent-document conflict
+      description: >-
+        Only the current installation owner may resolve a conflict on a locked independent document.
+        Preview neither consumes the item nor contacts object storage. Confirmation rechecks the same
+        head, working copy, scope, operator and preview. Discard changes no revision; merge publishes
+        one revision. Neither unlocks. Normal proposal selection uses the separate commit action.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PendingResolutionInput'}
+      responses:
+        '200':
+          description: Read-only preview or a confirmed discard on the same head.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    oneOf:
+                      - $ref: '#/components/schemas/PendingResolutionPreview'
+                      - $ref: '#/components/schemas/PendingResolutionResult'
+        '201':
+          description: One merged revision and its resolution receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/PendingResolutionResult'}
+        '401': {description: Unauthenticated}
+        '403': {description: Not authorized to resolve a pending item}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Scope, head, mode, draft or preview changed. No resolution was written.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+        '422':
+          description: Invalid resolution or reference. No resolution was written.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+  /documents/{document_id}/pending-resolutions:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [Documents]
+      operationId: listDocumentPendingResolutions
+      summary: Read authorized resolution history independently of active drafts
+      description: >-
+        Only the current independent document scope exposes this history. An empty result does not
+        prove that a previous operation did not execute or is no longer in flight.
+      parameters:
+        - name: pending_id
+          in: query
+          schema: {type: string, format: uuid}
+          description: A specific item; incompatible with limit and cursor.
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+        - name: cursor
+          in: query
+          schema: {type: string}
+      responses:
+        '200':
+          description: Immutable facts within current read authority.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/PendingResolutionReceipt'}
+                  meta:
+                    type: object
+                    required: [next_cursor]
+                    properties:
+                      next_cursor: {type: string, nullable: true}
+        '401': {description: Unauthenticated}
+        '403': {description: No current read authority}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
   /documents/{document_id}/proposals:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -4261,6 +4457,17 @@ paths:
                     required: [current_revision_id]
                     properties:
                       current_revision_id: {type: string, format: uuid}
+                      scope: {type: string, enum: [native, requirement]}
+                      scope_binding_id: {type: string, format: uuid, nullable: true}
+                      content_format: {type: string, enum: [legacy, blocks_v2]}
+                      requirement_id: {type: string, format: uuid}
+                      status: {type: string, enum: [draft, formal, applied]}
+                      publish_mode: {type: string, enum: [direct, manual, read_only]}
+                      proposal_count: {type: integer, minimum: 0}
+                      pending_count: {type: integer, minimum: 0}
+                      blockers:
+                        type: array
+                        items: {$ref: '#/components/schemas/UnpublishedBlocker'}
         "409":
           description: The requested base, working version, state or proposal is no longer current.
           content:
@@ -4329,12 +4536,15 @@ paths:
             schema:
               $ref: "#/components/schemas/CommitInput"
       responses:
+        '200': {$ref: '#/components/responses/PublicationPreview'}
         "201":
           description: Published revision. Unselected work is rebased onto this revision.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PublicationResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/ScopedPublicationResult"
+                  - $ref: "#/components/schemas/PublicationResponse"
         "403":
           description: Only the installation owner may publish a formal working change.
           content:
@@ -4348,7 +4558,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/APIError"
         "422":
-          $ref: "#/components/responses/ValidationError"
+          description: >-
+            Invalid publication selection. If an insertion or move depends on a predecessor
+            that another proposal in the same draft inserts or moves, publish that predecessor
+            first or select both. An unresolved position dependency may identify the selected
+            `details.proposal_id` and `details.predecessor_block_id`. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   /documents/{document_id}/annotations:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -5926,6 +6144,15 @@ components:
         the query string, would end up in access logs and in the shell history
         of anyone who copied the URL.
   requestBodies:
+    DocumentCategoryInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              name: {type: string}
+              position: {type: integer, minimum: 0}
     TaskCreate:
       required: true
       content:
@@ -6287,6 +6514,44 @@ components:
       content:
         application/json:
           schema: {type: object, required: [receipt_id, duplicate], properties: {receipt_id: {type: string, format: uuid}, duplicate: {type: boolean}}}
+    DocumentCategory:
+      description: Category record
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: {$ref: '#/components/schemas/DocumentCategory'}
+    DocumentCategoryConflict:
+      description: Duplicate category name or category still in use
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/APIError'}
+    PublicationPreview:
+      description: Read-only comparison of the exact selected operations, with expected selection in server order
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [preview_match, previews]
+            properties:
+              preview_match: {type: string}
+              previews:
+                type: array
+                items:
+                  type: object
+                  required: [document_id, before, after, expected_selection, remaining]
+                  properties:
+                    document_id: {type: string, format: uuid}
+                    before: {$ref: '#/components/schemas/PublicationBody'}
+                    after: {$ref: '#/components/schemas/PublicationBody'}
+                    expected_selection:
+                      type: array
+                      items: {$ref: '#/components/schemas/PublicationSelection'}
+                    remaining:
+                      type: array
+                      items: {type: object}
     NotificationDeleteConflict:
       description: The resource was not deleted because references or evidence still exist.
       content:
@@ -8643,8 +8908,13 @@ components:
       additionalProperties: false
     InsertAfterBlockOperation:
       type: object
-      required: [op, after_block_id, content]
+      required: [op, content]
+      oneOf:
+        - required: [after_block_id]
+        - required: [after_client_ref]
       properties:
+        client_ref: {type: string, minLength: 1, description: Required and unique in a blocks_v2 request.}
+        after_client_ref: {type: string, description: Earlier insertion in the same blocks_v2 request.}
         op:
           type: string
           enum: [insert_after]
@@ -8685,8 +8955,12 @@ components:
       additionalProperties: false
     MoveAfterBlockOperation:
       type: object
-      required: [op, block_id, after_block_id]
+      required: [op, block_id]
+      oneOf:
+        - required: [after_block_id]
+        - required: [after_client_ref]
       properties:
+        after_client_ref: {type: string, description: Earlier insertion in the same blocks_v2 request.}
         op:
           type: string
           enum: [move_after]
@@ -8729,32 +9003,52 @@ components:
       description: Content purpose, independent of requirement ownership and lifecycle. Existing documents default to general.
     DocumentMetadataInput:
       type: object
+      description: Existing scoped records require observed ownership and head; requirement changes also check effective mode and lifecycle. Clearing category is not detachment.
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        base_revision_id: {type: string, format: uuid}
+        expected_requirement_id: {type: string, format: uuid, nullable: true}
+        expected_mode: {type: string, enum: [direct, manual]}
+        expected_status: {type: string, enum: [draft, formal]}
+        category_id: {type: string, format: uuid, nullable: true}
         kind:
           $ref: "#/components/schemas/DocumentKind"
         requirement_id:
           type: string
           format: uuid
           nullable: true
-          description: Attach to an unarchived requirement; null detaches. Omission preserves ownership.
+          description: Explicit transfer target; null requests detachment. Unverifiable legacy detachment is refused. Omission preserves ownership.
       additionalProperties: false
     DocumentCreateInput:
       type: object
       required: [title]
+      oneOf:
+        - required: [scope, markdown]
+          properties:
+            scope: {type: string, enum: [native]}
+          not:
+            anyOf:
+              - required: [requirement_id]
+              - required: [kind]
+        - required: [requirement_id]
+          properties:
+            scope: {type: string, enum: [requirement]}
+            title: {type: string, minLength: 1}
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        category_id: {type: string, format: uuid, nullable: true, description: Independent documents only}
         kind:
           $ref: "#/components/schemas/DocumentKind"
         requirement_id:
           type: string
           format: uuid
-          nullable: true
-          description: Optional. Attaches the document to an unarchived requirement. Kind defaults to general.
+          description: Required for legacy requirement creation. Kind defaults to general.
         title:
           type: string
-          minLength: 1
           description: >-
-            The only source of the document title. It is never read out of the body,
-            so an H1 in the body is ordinary content and a body may carry several.
+            The title is separate from the Markdown. Independent documents may
+            have an empty title when the body is not blank.
         change_summary:
           type: string
           nullable: true
@@ -8766,12 +9060,10 @@ components:
         markdown:
           type: string
           description: >-
-            The document body as one Markdown document. The server cuts it into
-            blocks at every top-level H1, H2 and H3 heading; H4 and deeper stay with
-            their section, and headings inside code blocks, lists or block quotes do
-            not cut. Blocks are stored as Markdown re-rendered from the parsed
-            document, so formatting is normalised. Use
-            `POST /documents/preview_blocks` to see the split before creating anything.
+            Independent Markdown retains source slices including headings and whitespace.
+            Only the legacy requirement path keeps AST re-rendering and the old
+            section split. Use the same explicit scope at `POST /documents/preview_blocks`
+            to preview independent content without writes.
       additionalProperties: false
     BacklinksResponse:
       type: object
@@ -8860,6 +9152,7 @@ components:
       type: object
       required: [data]
       properties:
+        index_status: {type: string, enum: [ready, building, incomplete], description: Current-head Chunk index completeness in the chosen document scope}
         data:
           type: array
           items:
@@ -8868,6 +9161,10 @@ components:
       type: object
       required: [uri, type, score, archived]
       properties:
+        revision_id: {type: string, format: uuid}
+        block_id: {type: string, format: uuid, nullable: true, description: Stable logical ID, not the physical row}
+        start_byte: {type: integer, minimum: 0, description: Inclusive UTF-8 byte offset in the named logical block}
+        end_byte: {type: integer, minimum: 1, description: Exclusive UTF-8 byte offset in the named logical block}
         uri:
           type: string
           description: >
@@ -9042,6 +9339,7 @@ components:
           type: string
           format: uuid
           description: Stable logical block identifier across revisions.
+        role: {type: string, enum: [title, body], description: Present for blocks_v2.}
         actor_id:
           type: string
           format: uuid
@@ -9055,8 +9353,9 @@ components:
     DocumentRevisionSummary:
       type: object
       required:
-        [id, document_id, parent_id, title, change_summary, inserted_at]
+        [id, document_id, parent_id, title, creator_id, change_summary, inserted_at]
       properties:
+        creator_id: {type: string, format: uuid, nullable: true}
         id:
           type: string
           format: uuid
@@ -9079,8 +9378,9 @@ components:
       additionalProperties: false
     DocumentRevision:
       type: object
-      required: [id, document_id, parent_id, title, change_summary, inserted_at, blocks]
+      required: [id, document_id, parent_id, title, creator_id, change_summary, inserted_at, blocks]
       properties:
+        creator_id: {type: string, format: uuid, nullable: true}
         id:
           type: string
           format: uuid
@@ -9105,10 +9405,67 @@ components:
           items:
             $ref: "#/components/schemas/DocumentBlock"
       additionalProperties: false
+    DocumentRevisionWithScope:
+      type: object
+      additionalProperties: false
+      required: [id, document_id, parent_id, title, creator_id, change_summary, inserted_at, blocks, scope, content_format, scope_binding_id, publish_mode]
+      properties:
+        creator_id: {type: string, format: uuid, nullable: true}
+        id:
+          type: string
+          format: uuid
+          description: Time-sortable UUIDv7 identifier.
+        document_id:
+          type: string
+          format: uuid
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+        change_summary:
+          type: string
+          nullable: true
+        inserted_at:
+          type: string
+          format: date-time
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentBlock"
+        scope: {type: string, enum: [native, requirement]}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
+        locked: {type: boolean}
+        category_id: {type: string, format: uuid, nullable: true}
+        requirement_id: {type: string, format: uuid}
+        status: {type: string, enum: [draft, formal, applied]}
+      oneOf:
+        - required: [locked, category_id]
+          properties:
+            scope: {enum: [native]}
+          not:
+            anyOf: [{required: [requirement_id]}, {required: [status]}]
+        - required: [requirement_id, status]
+          properties:
+            scope: {enum: [requirement]}
+          not:
+            anyOf: [{required: [locked]}, {required: [category_id]}]
     DocumentSummary:
       type: object
-      required: [id, kind, requirement_id, archived_at, status, pin, latest_revision, inserted_at, updated_at]
+      required: [id, archived_at, pin, latest_revision, inserted_at, updated_at, content_format, scope_binding_id, publish_mode, creator_id, last_updated_by_id]
+      description: Native omits kind, requirement_id and lifecycle status; requirement includes them and omits locked/category_id. Unbound legacy rows have no scope.
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
+        locked: {type: boolean}
+        category_id: {type: string, format: uuid, nullable: true}
+        creator_id: {type: string, format: uuid, nullable: true}
+        last_updated_by_id: {type: string, format: uuid, nullable: true}
         kind:
           $ref: "#/components/schemas/DocumentKind"
         requirement_id:
@@ -9150,10 +9507,46 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+      oneOf:
+        - required: [scope, locked, category_id]
+          properties:
+            scope: {enum: [native]}
+            content_format: {enum: [blocks_v2]}
+          not:
+            anyOf: [{required: [kind]}, {required: [requirement_id]}, {required: [status]}]
+        - required: [scope, requirement_id, kind, status]
+          properties:
+            scope: {enum: [requirement]}
+            requirement_id: {type: string, format: uuid}
+          not:
+            anyOf: [{required: [locked]}, {required: [category_id]}]
+        - required: [requirement_id, kind, status]
+          properties:
+            content_format: {enum: [legacy]}
+            publish_mode: {enum: [read_only]}
+            requirement_id: {enum: [null]}
+          not:
+            anyOf: [{required: [scope]}, {required: [locked]}, {required: [category_id]}]
+    DocumentCategory:
+      type: object
+      required: [id, name, position]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        position: {type: integer}
     Document:
       type: object
-      required: [id, kind, requirement_id, archived_at, status, pin, latest_revision, inserted_at, updated_at]
+      required: [id, archived_at, pin, latest_revision, inserted_at, updated_at, content_format, scope_binding_id, publish_mode, creator_id, last_updated_by_id]
+      description: Native omits kind, requirement_id and lifecycle status; requirement includes them and omits locked/category_id. Unbound legacy rows have no scope.
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
+        locked: {type: boolean}
+        category_id: {type: string, format: uuid, nullable: true}
+        creator_id: {type: string, format: uuid, nullable: true}
+        last_updated_by_id: {type: string, format: uuid, nullable: true}
         kind:
           $ref: "#/components/schemas/DocumentKind"
         requirement_id:
@@ -9195,6 +9588,26 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+      oneOf:
+        - required: [scope, locked, category_id]
+          properties:
+            scope: {enum: [native]}
+            content_format: {enum: [blocks_v2]}
+          not:
+            anyOf: [{required: [kind]}, {required: [requirement_id]}, {required: [status]}]
+        - required: [scope, requirement_id, kind, status]
+          properties:
+            scope: {enum: [requirement]}
+            requirement_id: {type: string, format: uuid}
+          not:
+            anyOf: [{required: [locked]}, {required: [category_id]}]
+        - required: [requirement_id, kind, status]
+          properties:
+            content_format: {enum: [legacy]}
+            publish_mode: {enum: [read_only]}
+            requirement_id: {enum: [null]}
+          not:
+            anyOf: [{required: [scope]}, {required: [locked]}, {required: [category_id]}]
     DocumentResponse:
       type: object
       required: [data]
@@ -9216,7 +9629,9 @@ components:
       required: [data]
       properties:
         data:
-          $ref: "#/components/schemas/DocumentRevision"
+          oneOf:
+            - $ref: "#/components/schemas/DocumentRevisionWithScope"
+            - $ref: "#/components/schemas/DocumentRevision"
       additionalProperties: false
     DocumentRevisionListResponse:
       type: object
@@ -10233,13 +10648,35 @@ components:
       additionalProperties: false
     DocumentContentInput:
       type: object
-      required: [base_revision_id]
+      required: [scope, scope_binding_id, base_revision_id]
+      description: >-
+        Read these preconditions from the actual document first. A native request
+        requires explicit intent and expected_mode; a requirement request also
+        requires the current expected_requirement_id and can omit both intent and
+        expected_mode only together. Direct requests forbid working_copy_id,
+        working_copy_version and resolve_pending_ids even if null, zero or empty.
+        A blocks_v2 manual first save requires explicit null ID and version 0;
+        later saves require the current ID and positive version. Scope and head
+        are checked under the same lock as the write. Missing preconditions are
+        returned as intent_required; the server never guesses the caller's source.
+      oneOf:
+        - required: [intent, expected_mode]
+          properties: {scope: {enum: [native]}}
+        - required: [expected_requirement_id]
+          properties: {scope: {enum: [requirement]}}
       anyOf:
         - required: [title]
         - required: [block_ops]
+        - required: [resolve_pending_ids]
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        expected_requirement_id: {type: string, format: uuid}
         base_revision_id: {type: string, format: uuid}
-        title: {type: string, minLength: 1}
+        intent: {type: string, enum: [publish_now, proposal_only]}
+        expected_mode: {type: string, enum: [direct, manual]}
+        title: {type: string}
+        working_copy_id: {type: string, format: uuid, nullable: true}
         block_ops:
           type: array
           items:
@@ -10248,11 +10685,11 @@ components:
           type: integer
           minimum: 0
           default: 0
-          description: Formal working copy version, ignored for draft updates.
+          description: Draft version for a manual update; forbidden for a direct update.
         change_summary: {type: string, description: Summary for draft publication.}
         resolve_pending_ids:
           type: array
-          description: Formal pending items the caller has explicitly handled.
+          description: Explicit pending items on the caller's own draft. A nonempty native request returns one receipt per item and does not publish.
           items: {type: string, format: uuid}
       additionalProperties: false
     DocumentContentResponse:
@@ -10265,9 +10702,17 @@ components:
             - $ref: "#/components/schemas/WorkingDocumentContent"
     PublishedDocumentContent:
       type: object
-      required: [document_id, status, current_revision_id, revision_id, parent_id, title, markdown, blocks]
+      required: [document_id, content_format, scope_binding_id, publish_mode, current_revision_id, revision_id, parent_id, title, markdown, blocks]
       properties:
         document_id: {type: string, format: uuid}
+        scope: {type: string, enum: [native, requirement], description: Omitted for a legacy unclassified document.}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        requirement_id: {type: string, format: uuid}
+        locked: {type: boolean}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
+        action_permissions: {$ref: '#/components/schemas/DocumentActionPermissions'}
+        creator_id: {type: string, format: uuid, nullable: true}
         status: {type: string, enum: [draft, formal, applied]}
         current_revision_id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
@@ -10280,11 +10725,18 @@ components:
             $ref: "#/components/schemas/DocumentBlock"
     WorkingDocumentContent:
       type: object
-      required: [document_id, status, current_revision_id, working_copies]
+      required: [document_id, content_format, scope_binding_id, publish_mode, current_revision_id, working_copies]
       properties:
         document_id: {type: string, format: uuid}
+        scope: {type: string, enum: [native, requirement]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        requirement_id: {type: string, format: uuid}
+        locked: {type: boolean}
+        content_format: {type: string, enum: [legacy, blocks_v2]}
+        publish_mode: {type: string, enum: [direct, manual, read_only]}
         status: {type: string, enum: [draft, formal, applied]}
         current_revision_id: {type: string, format: uuid}
+        action_permissions: {$ref: '#/components/schemas/DocumentActionPermissions'}
         working_copies:
           type: array
           items:
@@ -10299,23 +10751,43 @@ components:
               required: [outcome, revision]
               properties:
                 outcome: {type: string, enum: [published]}
+                previous_revision_id: {type: string, format: uuid}
+                current_revision_id: {type: string, format: uuid}
+                inserted_block_ids:
+                  type: object
+                  additionalProperties: {type: string, format: uuid}
                 revision:
                   $ref: "#/components/schemas/DocumentRevision"
             - type: object
               required: [outcome, working_copy]
               properties:
                 outcome: {type: string, enum: [working_copy_saved]}
+                current_revision_id: {type: string, format: uuid}
+                inserted_block_ids:
+                  type: object
+                  additionalProperties: {type: string, format: uuid}
                 working_copy:
                   $ref: "#/components/schemas/WorkingCopy"
+                pending_resolutions:
+                  type: array
+                  minItems: 1
+                  description: Required for a successful native save with a nonempty resolve_pending_ids. Receipts correspond to exactly the requested items.
+                  items: {$ref: '#/components/schemas/PendingResolutionReceipt'}
+            - type: object
+              required: [outcome, current_revision_id]
+              properties:
+                outcome: {type: string, enum: [unchanged]}
+                current_revision_id: {type: string, format: uuid}
     WorkingCopy:
       type: object
-      required: [id, document_id, actor_id, base_revision_id, version, title, blocks, pending, updated_at]
+      required: [id, actor_id, base_revision_id, version, title, blocks, pending]
       properties:
         id: {type: string, format: uuid, nullable: true}
         document_id: {type: string, format: uuid}
         actor_id: {type: string, format: uuid}
         base_revision_id: {type: string, format: uuid}
-        version: {type: integer, minimum: 0}
+        version: {type: integer, minimum: 0, nullable: true}
+        persisted: {type: boolean}
         updated_at: {type: string, format: date-time, nullable: true}
         title: {type: string}
         markdown: {type: string, description: Returned by content reads only.}
@@ -10341,6 +10813,215 @@ components:
               block_id: {type: string, format: uuid, nullable: true}
               before: {type: string, nullable: true}
               after: {type: string, nullable: true}
+              actor_id: {type: string, format: uuid}
+              source_copy_id: {type: string, format: uuid}
+              source_copy_version: {type: integer, minimum: 1}
+              before_after_block_id: {type: string, format: uuid, nullable: true}
+              after_block_id: {type: string, format: uuid, nullable: true}
+    PendingResolutionInput:
+      type: object
+      required: [action, decision, scope, scope_binding_id, base_revision_id, expected_mode, working_copy_id, working_copy_version, expected_source_actor_id]
+      additionalProperties: false
+      properties:
+        action: {type: string, enum: [preview, confirm]}
+        decision: {type: string, enum: [merge_publish, discard]}
+        scope: {type: string, enum: [native]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        base_revision_id: {type: string, format: uuid}
+        expected_mode: {type: string, enum: [manual]}
+        working_copy_id: {type: string, format: uuid}
+        working_copy_version: {type: integer, minimum: 1}
+        expected_source_actor_id: {type: string, format: uuid}
+        preview_match: {type: string}
+        resolution: {$ref: '#/components/schemas/PendingMergeOperation'}
+      allOf:
+        - oneOf:
+            - properties: {action: {enum: [preview]}}
+              not: {required: [preview_match]}
+            - properties: {action: {enum: [confirm]}}
+              required: [preview_match]
+        - oneOf:
+            - properties: {decision: {enum: [merge_publish]}}
+              required: [resolution]
+            - properties: {decision: {enum: [discard]}}
+              not: {required: [resolution]}
+    PendingMergeOperation:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [operation, title]
+          properties:
+            operation: {type: string, enum: [set_title]}
+            title: {type: string}
+        - type: object
+          additionalProperties: false
+          required: [operation, content]
+          properties:
+            operation: {type: string, enum: [update_block]}
+            content: {type: string}
+        - type: object
+          additionalProperties: false
+          required: [operation]
+          properties:
+            operation: {type: string, enum: [delete_block]}
+        - type: object
+          additionalProperties: false
+          required: [operation, after_block_id]
+          properties:
+            operation: {type: string, enum: [move_block]}
+            after_block_id: {type: string, format: uuid, nullable: true}
+        - type: object
+          additionalProperties: false
+          required: [operation, after_block_id, client_ref, content]
+          properties:
+            operation: {type: string, enum: [insert_block]}
+            after_block_id: {type: string, format: uuid, nullable: true}
+            client_ref: {type: string, minLength: 1}
+            content: {type: string}
+    PendingResolutionSource:
+      type: object
+      required: [actor_id, base_revision_id, source_copy_id, source_copy_version]
+      properties:
+        actor_id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid}
+        source_copy_id: {type: string, format: uuid}
+        source_copy_version: {type: integer, minimum: 1}
+        operation: {type: string, enum: [title, update, delete, insert, move]}
+        reason: {type: string}
+        block_id: {type: string, format: uuid, nullable: true, description: 'The original body block ID; null for a title conflict.'}
+        before: {type: string, nullable: true}
+        after: {type: string, nullable: true}
+        before_after_block_id: {type: string, format: uuid, nullable: true}
+        after_block_id: {type: string, format: uuid, nullable: true}
+        anchors:
+          type: array
+          items: {type: string, format: uuid, nullable: true}
+        gap_ordinal: {type: integer, minimum: 0}
+    PendingResolutionCarrier:
+      type: object
+      required: [actor_id, working_copy_id, working_copy_version]
+      properties:
+        actor_id: {type: string, format: uuid}
+        working_copy_id: {type: string, format: uuid}
+        working_copy_version: {type: integer, minimum: 1}
+    PendingResolutionRemaining:
+      type: object
+      required: [proposal_count, pending_count, blockers]
+      properties:
+        proposal_count: {type: integer, minimum: 0}
+        pending_count: {type: integer, minimum: 0}
+        blockers:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/UnpublishedBlocker'
+              - type: object
+                required: [pending_ids]
+                properties:
+                  pending_ids:
+                    type: array
+                    uniqueItems: true
+                    items: {type: string, format: uuid}
+                  estimated_pending:
+                    type: array
+                    description: Only in preview, where new conflict IDs have not been allocated yet.
+                    items: {$ref: '#/components/schemas/PendingResolutionSource'}
+    PendingResolutionBody:
+      type: object
+      required: [title, markdown]
+      properties:
+        title: {type: string}
+        markdown: {type: string}
+    PendingResolutionPreview:
+      type: object
+      required: [document_id, current_revision_id, scope_binding_id, locked, decision, pending_id, source, carrier, operator, before, after, effect, remaining, preview_match]
+      properties:
+        document_id: {type: string, format: uuid}
+        current_revision_id: {type: string, format: uuid}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        locked: {type: boolean, enum: [true]}
+        decision: {type: string, enum: [discard, merge_publish]}
+        pending_id: {type: string, format: uuid}
+        source: {$ref: '#/components/schemas/PendingResolutionSource'}
+        carrier: {$ref: '#/components/schemas/PendingResolutionCarrier'}
+        operator:
+          type: object
+          required: [actor_id]
+          properties:
+            actor_id: {type: string, format: uuid}
+        before: {$ref: '#/components/schemas/PendingResolutionBody'}
+        after: {$ref: '#/components/schemas/PendingResolutionBody'}
+        effect:
+          oneOf:
+            - $ref: '#/components/schemas/PendingMergeOperation'
+            - type: object
+              required: [operation, pending_id]
+              properties:
+                operation: {type: string, enum: [drop_pending]}
+                pending_id: {type: string, format: uuid}
+        remaining: {$ref: '#/components/schemas/PendingResolutionRemaining'}
+        preview_match: {type: string}
+    PendingResolutionResult:
+      type: object
+      required: [resolution, previous_revision_id, current_revision_id, locked, remaining]
+      properties:
+        resolution: {$ref: '#/components/schemas/PendingResolutionReceipt'}
+        previous_revision_id: {type: string, format: uuid}
+        current_revision_id: {type: string, format: uuid}
+        locked: {type: boolean, enum: [true]}
+        remaining: {$ref: '#/components/schemas/PendingResolutionRemaining'}
+        inserted_block_ids:
+          type: object
+          additionalProperties: {type: string, format: uuid}
+    PendingResolutionReceipt:
+      type: object
+      required: [document_id, pending_id, outcome, scope_binding_id, source, carrier, resolved_by_actor_id, before_revision_id, after_revision_id, result_working_copy, remaining_at_resolution, resolved_at, result]
+      properties:
+        document_id: {type: string, format: uuid}
+        pending_id: {type: string, format: uuid}
+        outcome: {type: string, enum: [merged_published, discarded, saved_by_author]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        source: {$ref: '#/components/schemas/PendingResolutionSource'}
+        carrier: {$ref: '#/components/schemas/PendingResolutionCarrier'}
+        resolved_by_actor_id: {type: string, format: uuid}
+        before_revision_id: {type: string, format: uuid}
+        after_revision_id: {type: string, format: uuid}
+        result_working_copy:
+          type: object
+          nullable: true
+          required: [id, version]
+          properties:
+            id: {type: string, format: uuid}
+            version: {type: integer, minimum: 1}
+        remaining_at_resolution:
+          type: object
+          required: [proposal_count, pending_count]
+          properties:
+            proposal_count: {type: integer, minimum: 0}
+            pending_count: {type: integer, minimum: 0}
+        resolved_at: {type: string, format: date-time}
+        result:
+          type: object
+          description: The normalized operation and block for merges; content_changed=false for a discard; title_changed and body_changed for an author save. History may include the authorized excerpt.
+          properties:
+            operation: {type: string, enum: [set_title, update_block, delete_block, move_block, insert_block]}
+            block_id: {type: string, format: uuid, nullable: true, description: 'For set_title, the actual title block ID in the resulting revision, not the null source block ID.'}
+            after_block_id: {type: string, format: uuid, nullable: true}
+            content_changed: {type: boolean}
+            title_changed: {type: boolean}
+            body_changed: {type: boolean}
+            content: {type: string}
+            title: {type: string}
+    DocumentActionPermissions:
+      type: object
+      required: [review_all_pending, resolve_pending, unlock, read_resolution_history, save_own_pending_with_receipt]
+      additionalProperties: false
+      properties:
+        review_all_pending: {type: boolean}
+        resolve_pending: {type: boolean}
+        unlock: {type: boolean}
+        read_resolution_history: {type: string, enum: [all, own, none]}
+        save_own_pending_with_receipt: {type: boolean}
     WorkingChangeResponse:
       type: object
       required: [data]
@@ -10382,6 +11063,16 @@ components:
       properties:
         start: {type: integer, minimum: 0}
         end: {type: integer, minimum: 1}
+    AnnotationSelectionInput:
+      type: object
+      nullable: true
+      required: [start, end]
+      description: The exact quote is mandatory for blocks_v2; a legacy selection without a quote remains compatible.
+      properties:
+        start: {type: integer, minimum: 0}
+        end: {type: integer, minimum: 1}
+        quote: {type: string, minLength: 1}
+      additionalProperties: false
     AnnotationSummary:
       type: object
       required:
@@ -10482,12 +11173,13 @@ components:
     AnnotationCreateInput:
       type: object
       required: [content]
+      description: D2 documents require exactly one visible revision or proposal target.
       properties:
         revision_id: {type: string, format: uuid, nullable: true}
         proposal_id: {type: string, format: uuid, nullable: true}
         side: {type: string, enum: [before, after], nullable: true}
         selection:
-          $ref: "#/components/schemas/AnnotationSelection"
+          $ref: "#/components/schemas/AnnotationSelectionInput"
         actor_id:
           type: string
           format: uuid
@@ -10543,6 +11235,41 @@ components:
             a selected-text reference to start a discussion without a comment.
             Otherwise at least one non-whitespace character is required.
       additionalProperties: false
+    ScopedPublicationResult:
+      type: object
+      required: [publications]
+      properties:
+        publications:
+          type: array
+          items:
+            type: object
+            required: [document_id, scope, scope_binding_id, content_format, previous_revision_id, current_revision_id, creator_id, accepted, remaining]
+            properties:
+              document_id: {type: string, format: uuid}
+              scope: {type: string, enum: [native, requirement]}
+              scope_binding_id: {type: string, format: uuid, nullable: true}
+              content_format: {type: string, enum: [legacy, blocks_v2]}
+              locked: {type: boolean, description: Native only}
+              status: {type: string, enum: [formal], description: Requirement only}
+              requirement_id: {type: string, format: uuid, description: Requirement only}
+              previous_revision_id: {type: string, format: uuid}
+              current_revision_id: {type: string, format: uuid}
+              creator_id: {type: string, format: uuid}
+              accepted:
+                type: array
+                items: {type: string, format: uuid}
+              remaining:
+                type: array
+                items:
+                  allOf:
+                    - $ref: "#/components/schemas/UnpublishedBlocker"
+                    - type: object
+                      required: [base_revision_id, pending]
+                      properties:
+                        base_revision_id: {type: string, format: uuid}
+                        pending:
+                          type: array
+                          items: {type: object}
     PublicationResponse:
       type: object
       required: [data, meta]
@@ -10573,10 +11300,56 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PublicationMeta"
+    UnpublishedBlocker:
+      type: object
+      required: [actor_id, working_copy_id, working_copy_version, proposal_count, pending_count]
+      properties:
+        actor_id: {type: string, format: uuid}
+        working_copy_id: {type: string, format: uuid}
+        working_copy_version: {type: integer, minimum: 1}
+        proposal_count: {type: integer, minimum: 0}
+        pending_count: {type: integer, minimum: 0}
+        pending_ids:
+          type: array
+          uniqueItems: true
+          description: Supplied for authorized unlock blockers; identifies the exact pending items.
+          items: {type: string, format: uuid}
+    PublicationBody:
+      type: object
+      required: [title, markdown]
+      properties:
+        title: {type: string}
+        markdown: {type: string}
+    PublicationSelection:
+      type: object
+      required: [proposal_id, actor_id, working_copy_id, working_copy_version, diff]
+      properties:
+        proposal_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        working_copy_id: {type: string, format: uuid}
+        working_copy_version: {type: integer, minimum: 1}
+        diff:
+          type: object
+          description: Echo the exact returned operation, anchor, before and after.
+          required: [operation, anchor, before, after]
+          properties:
+            operation: {type: string}
+            anchor: {nullable: true}
+            before: {type: string, nullable: true}
+            after: {type: string, nullable: true}
     CommitInput:
       type: object
-      required: [base_revision_id, proposal_ids]
+      required: [scope, scope_binding_id, base_revision_id, proposal_ids]
       properties:
+        scope: {type: string, enum: [native, requirement]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        expected_requirement_id: {type: string, format: uuid, description: Required for requirement scope}
+        expected_mode: {type: string, enum: [manual], description: Required for preview and publish}
+        action: {type: string, enum: [preview, publish], description: Required except for compatible legacy requirement submission}
+        preview_match: {type: string, description: Echo the preview value when confirming}
+        expected_selection:
+          type: array
+          items: {$ref: '#/components/schemas/PublicationSelection'}
         actor_id:
           type: string
           format: uuid
@@ -10597,6 +11370,8 @@ components:
       type: object
       required: [commits]
       properties:
+        action: {type: string, enum: [preview, publish], description: Always required when any entry is not a legacy requirement}
+        preview_match: {type: string, description: Required when action is publish}
         commits:
           type: array
           minItems: 1
@@ -10811,12 +11586,21 @@ components:
       enum:
       - bad_request
       - unauthorized
+      - forbidden
       - token_not_configured
       - not_found
       - image_too_large
       - unsupported_image
       - stale_document
       - working_copy_conflict
+      - intent_required
+      - document_scope_conflict
+      - publish_mode_conflict
+      - publication_preview_changed
+      - unpublished_changes
+      - duplicate_document_category
+      - document_category_in_use
+      - search_unavailable
       - proposal_publication_requires_formal
       - proposal_expired
       - base_revision_required

@@ -32,7 +32,7 @@ RINTO-240 将绑定工具改名为 `requirement-bind_multica_issue`，用它显�
 
 从 `requirement_show` 的 documents 中取 ID，再用 `document-get_content` 读完整正文。`document-list` 传 `requirement_id`、可选 `kind` 筛选。父子需求文档不会自动合并，所需约束要显式读取。同类型允许多篇，按范围选择而非只取第一篇。
 
-`document-create` 传 `requirement_id`、`kind`、`title`、`body`。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档用 `document-update_content`，服务端按状态决定直发还是存稿；详细规则读 `guide` 的 rinto-document-authoring，不用需求描述编辑绕过审阅。
+`document-create` 传 `requirement_id`、`kind`、`title`、`body`。kind 为 general、rfc、spec、plan、task，任务清单类型用单数 task。先 dry_run 检查分块。已有文档先用 `document-get_content` 实读 `scope=requirement`、`scope_binding_id` 及发布头。更新必须回送这些前件（头 ID 放入 `base_revision_id`）和 `expected_requirement_id`：Draft 只发送直发内容，不带稿字段；Formal 先读本人稿再提交稿前件；Applied 只读。详细规则见 rinto-document-authoring 的说明，不用需求描述编辑绕过审阅。
 
 ## 状态与估值
 
@@ -55,7 +55,7 @@ RINTO-240 将绑定工具改名为 `requirement-bind_multica_issue`，用它显�
 
 检查需求现有任务和所有 task 文档，编号在同一需求内跨文档、跨批次唯一，不能每批重从 T001 开始。用 `task_list`（可传 `document_id`）取候选，再核对需求归属。
 
-调用 `task_sync`，参数为 document_id、实际阅读的 base_revision_id 和 tasks 数组。每项含稳定 key、title、可选 description；title 必须保留完整编号前缀，例如 key=T001 对应标题“T001 实现验证码校验”。提交前核对正文编号、key、标题一致。任务按可独立验收的业务范围拆分。
+MCP 不发布 `task_sync`，不要重试或猜替代工具。有授权的操作者用既有 Web 或认证 REST 的 `POST /api/v1/documents/:id/tasks/sync`，传实际阅读的 base_revision_id 和 tasks 数组。每项含稳定 key、title、可选 description；title 必须保留完整编号前缀，例如 key=T001 对应标题“T001 实现验证码校验”。提交前核对正文编号、key、标题一致。任务按可独立验收的业务范围拆分。
 
 系统不解析 Markdown、复选框或依赖声明。只同步明确的执行条目，不把待决事项和剩余范围变成任务。同一文档的 key 标识同一任务，不能为规避冲突换 key 或文档。没有编号先提案修正文档，采纳后同步。
 

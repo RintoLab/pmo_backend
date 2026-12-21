@@ -1,14 +1,24 @@
 defmodule RintoPMOWeb.V1.DocumentRevisionJSON do
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
+  alias RintoPMOWeb.V1.DocumentContentJSON
 
   def index(%{revisions: revisions}) do
     %{data: Enum.map(revisions, &summary/1)}
   end
 
-  def show(%{revision: revision}) do
-    %{data: data(revision)}
+  def show(%{revision: revision, document: document}) do
+    projection = DocumentContentJSON.projection(document)
+
+    exact =
+      if Map.has_key?(projection, :scope),
+        do: Map.merge(data(revision), projection),
+        else: data(revision)
+
+    %{data: exact}
   end
+
+  def show(%{revision: revision}), do: %{data: data(revision)}
 
   @doc "Returns the new revision and the IDs of the selected proposals it applied."
   def published(%{publication: publication}),
@@ -32,11 +42,17 @@ defmodule RintoPMOWeb.V1.DocumentRevisionJSON do
       id: revision.id,
       document_id: revision.document_id,
       parent_id: revision.parent_id,
-      title: revision.title,
+      title: title(revision),
+      creator_id: revision.creator_id,
       change_summary: revision.change_summary,
       inserted_at: revision.inserted_at
     }
   end
+
+  def title(%DocumentRevision{blocks: [%DocumentBlock{role: :title, content: title} | _]}),
+    do: title
+
+  def title(%DocumentRevision{title: title}), do: title
 
   def data(%DocumentRevision{} = revision) do
     revision
@@ -57,5 +73,9 @@ defmodule RintoPMOWeb.V1.DocumentRevisionJSON do
       content: block.content,
       position: block.position
     }
+    |> maybe_role(block.role)
   end
+
+  defp maybe_role(block, nil), do: block
+  defp maybe_role(block, role), do: Map.put(block, :role, role)
 end

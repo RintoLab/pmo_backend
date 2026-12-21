@@ -29,6 +29,7 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     chat_unexpected_response: {502, "Multica returned an unexpected chat response.", %{}},
     bad_request: {400, "The request is invalid.", %{parameter: "limit", reason: "is invalid"}},
     unauthorized: {401, "The request carries no valid actor token.", %{}},
+    forbidden: {403, "The caller is not allowed to perform this action.", %{}},
     invalid_mcp_token_request: {422, "Send a valid MCP credential issue request as JSON.", %{}},
     invalid_mcp_token_update_request:
       {422, "Send a valid MCP credential replacement request as JSON.", %{}},
@@ -71,6 +72,20 @@ defmodule RintoPMOWeb.ErrorJSONTest do
        %{base_version: 2, current_version: 3, diff: []}},
     working_copy_conflict:
       {409, "Read your current working copy before saving again.", %{current_version: 2}},
+    intent_required:
+      {422, "Read the document and send the required write preconditions.", %{missing: ["scope"]}},
+    document_scope_conflict:
+      {409, "The document's ownership binding has changed. Re-read before editing.",
+       %{scope: "requirement"}},
+    publish_mode_conflict:
+      {409, "Re-read the document's current publication mode.", %{publish_mode: "manual"}},
+    publication_preview_changed:
+      {409, "Review the current publication preview before confirming.", %{}},
+    unpublished_changes:
+      {409, "Unpublished work must be resolved before this action.", %{pending_count: 1}},
+    duplicate_document_category: {409, "A document category with this name already exists.", %{}},
+    document_category_in_use: {409, "A document still uses this category.", %{}},
+    search_unavailable: {503, "Search inference is temporarily unavailable.", %{}},
     proposal_publication_requires_formal:
       {409, "Only formal documents have proposals to publish.", %{}},
     proposal_expired:

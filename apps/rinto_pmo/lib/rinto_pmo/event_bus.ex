@@ -83,7 +83,7 @@ defmodule RintoPMO.EventBus do
   # Called inside the document transaction. Neither the fact nor its routing job
   # can become visible if the document operation (including a batch) rolls back.
   def record_document(type, %{"document_id" => id} = payload)
-      when type in ["document.created", "document.published"] do
+      when type in ["document.created", "document.updated", "document.published"] do
     true = Repo.in_transaction?()
 
     links =

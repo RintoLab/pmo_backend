@@ -1,8 +1,11 @@
 defmodule RintoPMOWeb.V1.DocumentRevisionController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Documents
+  alias RintoPMO.References.Guard
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
+  alias RintoPMOWeb.V1.CommitController
 
   def index(conn, %{"document_id" => document_id}) do
     document = get_document!(document_id)
@@ -15,10 +18,16 @@ defmodule RintoPMOWeb.V1.DocumentRevisionController do
     document = get_document!(document_id)
     revision = Utils.module(:documents).get_revision!(document, revision_id)
 
-    render(conn, :show, revision: revision)
+    render(conn, :show, revision: revision, document: document)
   end
 
   @doc "Publishes only the owner's selected formal net changes."
+  def commit(conn, %{"document_id" => _, "action" => _} = params) do
+    outer = Map.take(params, ["action", "preview_match"])
+    entry = Map.drop(params, ["action", "preview_match"])
+    CommitController.publication_action(conn, Map.put(outer, "commits", [entry]))
+  end
+
   def commit(conn, %{"document_id" => document_id} = params) do
     document = get_document!(document_id)
 
@@ -27,7 +36,8 @@ defmodule RintoPMOWeb.V1.DocumentRevisionController do
       |> Map.delete("document_id")
       |> Map.put("actor_id", ActorToken.current_actor!(conn).id)
 
-    with {:ok, publication} <- Utils.module(:documents).commit_proposals(document, attrs) do
+    with :ok <- Guard.unwrap_error(Documents.reject_resolution_command(attrs)),
+         {:ok, publication} <- Utils.module(:documents).commit_scoped_legacy(document, attrs) do
       conn
       |> put_status(:created)
       |> render(:published, publication: publication)

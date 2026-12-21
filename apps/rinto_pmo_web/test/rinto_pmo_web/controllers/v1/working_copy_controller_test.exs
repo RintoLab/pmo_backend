@@ -14,6 +14,7 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
       Documents.create_document(%{
         title: "Guide",
         markdown: "Original",
+        requirement_id: insert(:requirement).id,
         actor_id: c.human_actor.id
       })
 
@@ -29,6 +30,9 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
              json_response(
                post(owner.(), url <> "/commit", %{
                  "base_revision_id" => base,
+                 "scope" => "requirement",
+                 "scope_binding_id" => doc.scope_binding_id,
+                 "expected_requirement_id" => doc.requirement_id,
                  "proposal_ids" => [UUIDv7.generate()]
                }),
                409
@@ -43,7 +47,10 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
              json_response(
                put(owner.(), url <> "/content", %{
                  "base_revision_id" => base,
-                 "title" => "Draft title"
+                 "title" => "Draft title",
+                 "scope" => "requirement",
+                 "scope_binding_id" => doc.scope_binding_id,
+                 "expected_requirement_id" => doc.requirement_id
                }),
                201
              )
@@ -60,6 +67,9 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
       "document_id" => id,
       "base_revision_id" => head,
       "title" => "Formal title",
+      "scope" => "requirement",
+      "scope_binding_id" => doc.scope_binding_id,
+      "expected_requirement_id" => doc.requirement_id,
       "block_ops" => [
         %{"op" => "update", "block_id" => block.block_id, "content" => "Candidate text"}
       ]
@@ -140,6 +150,9 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
              json_response(
                post(owner.(), url <> "/commit", %{
                  "base_revision_id" => head,
+                 "scope" => "requirement",
+                 "scope_binding_id" => doc.scope_binding_id,
+                 "expected_requirement_id" => doc.requirement_id,
                  "proposal_ids" => [title]
                }),
                201

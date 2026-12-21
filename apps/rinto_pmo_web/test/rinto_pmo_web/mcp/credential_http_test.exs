@@ -24,7 +24,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
-  alias RintoPMO.Documents.{ChangeCache, ChangeSnapshot, DocumentRevision, WorkingCopy}
+
+  alias RintoPMO.Documents.{
+    Categories,
+    ChangeCache,
+    ChangeSnapshot,
+    Document,
+    DocumentBlock,
+    DocumentRevision,
+    NativeDocuments,
+    WorkingCopy
+  }
+
   alias RintoPMO.EventBus.{KnowledgeCard, Receipt}
 
   alias RintoPMO.Knowledge.{
@@ -89,6 +100,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            habit-unbind_label label-list property-list property-write
                            document-list document-show document-create document-classify
                            document-get_content document-update_content document-list_proposals
+                           document-list_categories document-set_category document-list_revisions document-search
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
                            document-reply_annotation link-convert skill-create skill-list
@@ -169,6 +181,45 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     requirement_estimate_request_show requirement_estimate_resolve requirement_estimate_retry
     requirement_list requirement_set_estimate requirement_transition requirement_update
   )
+
+  test "native own conflict save returns one receipt under the existing grant", %{
+    base: base,
+    current_actor: owner
+  } do
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    author = insert(:multica_agent)
+    fixture = RintoPMO.PendingResolutionFixture.seed(owner, author)
+    {credential_id, token} = seed_grant(author, ["tool:document-update_content"])
+
+    args =
+      RintoPMO.PendingResolutionFixture.scope(fixture.doc)
+      |> Map.merge(%{
+        "document_id" => fixture.doc.id,
+        "intent" => "proposal_only",
+        "expected_mode" => "manual",
+        "working_copy_id" => fixture.blocker.working_copy_id,
+        "working_copy_version" => fixture.blocker.working_copy_version,
+        "resolve_pending_ids" => [fixture.p]
+      })
+
+    assert names(mcp(base, token, "tools/list")) == ["document-update_content"]
+    pending_id = fixture.p
+    author_id = author.id
+
+    assert %{
+             "outcome" => "working_copy_saved",
+             "pending_resolutions" => [
+               %{
+                 "outcome" => "saved_by_author",
+                 "pending_id" => ^pending_id,
+                 "resolved_by_actor_id" => ^author_id
+               }
+             ]
+           } = value(call(base, token, "document-update_content", args))
+
+    assert :ok = MCPCredentials.revoke(owner, credential_id)
+    assert %{status: 401} = call(base, token, "document-update_content", args)
+  end
 
   test "tools/list paginates the credential's exact authorized tool set" do
     allowed = for n <- 1..101, do: "pagination-fixture-#{1000 + 2 * n}"
@@ -1409,7 +1460,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.2"
+    assert catalog["mapping_version"] == "r8.3"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -2801,7 +2852,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   } do
     stub_with(RintoPMO.DocumentsMock, Documents)
     agent = insert(:multica_agent)
-    revision = insert(:document_revision, title: "Published")
+    requirement = insert(:requirement)
+
+    revision =
+      insert(:document_revision,
+        title: "Published",
+        document: build(:document, requirement_id: requirement.id)
+      )
+
     doc = revision.document_id
     assert {:ok, _} = Documents.formalize_document(revision.document)
     {_, writer} = seed_grant(agent, ["tool:document-update_content"])
@@ -2811,7 +2869,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                call(base, writer, "document-update_content", %{
                  document_id: doc,
                  base_revision_id: revision.id,
-                 title: "Proposed"
+                 title: "Proposed",
+                 scope: "requirement",
+                 scope_binding_id: revision.document.scope_binding_id,
+                 expected_requirement_id: requirement.id
                })
              )
 
@@ -2858,8 +2919,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     refute Repo.get(ChangeSnapshot, id)
 
+    assert tool_error(call(base, pinner, pin, args)) =~ "422 (intent_required)"
+
+    pin_args =
+      Map.merge(args, %{
+        scope: "requirement",
+        scope_binding_id: revision.document.scope_binding_id,
+        expected_requirement_id: requirement.id,
+        base_revision_id: revision.id
+      })
+
     assert %{"id" => ^id, "uri" => uri, "captured_at" => time} =
-             value(call(base, pinner, pin, args))
+             value(call(base, pinner, pin, pin_args))
 
     assert uri == "rinto://proposal/#{id}"
     assert {:ok, _, 0} = DateTime.from_iso8601(time)
@@ -4984,11 +5055,245 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Repo.get!(PMOTask, task.id).status == :open
   end
 
+  test "current document grants and templates cannot read dedicated storage", ctx do
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    stub_with(RintoPMO.SearchMock, RintoPMO.Search)
+
+    d =
+      Repo.insert!(%Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    r = Repo.insert!(%DocumentRevision{document_id: d.id, creator_id: ctx.current_actor.id})
+
+    b =
+      Repo.insert!(%DocumentBlock{
+        revision_id: r.id,
+        role: :title,
+        position: 0,
+        content: "Private fixture",
+        block_id: UUIDv7.generate(),
+        actor_id: ctx.current_actor.id
+      })
+
+    a =
+      Repo.insert!(%Annotation{
+        document_id: d.id,
+        revision_id: r.id,
+        content: "Private note",
+        actor_id: ctx.current_actor.id
+      })
+
+    p =
+      Repo.insert!(%ChangeSnapshot{
+        document_id: d.id,
+        base_revision_id: r.id,
+        actor_id: ctx.current_actor.id,
+        computed_at: DateTime.utc_now(),
+        change: %{"after" => "Private proposal"}
+      })
+
+    holder = insert(:multica_agent)
+
+    tool_set =
+      ~w(document-show document-get_content document-list_revisions document-get_annotation document-get_proposal document-search)
+
+    resource_set = [
+      {"document", d.id},
+      {"block", b.block_id},
+      {"annotation", a.id},
+      {"proposal", p.id}
+    ]
+
+    keys =
+      Enum.map(tool_set, &("tool:" <> &1)) ++
+        Enum.map(resource_set, fn {type, _} -> resource_grant(type) end)
+
+    {_, token} = seed_grant(holder, keys)
+    assert names(mcp(ctx.base, token, "tools/list")) == Enum.sort(tool_set)
+
+    input = %{"document_id" => d.id}
+
+    for {tool, args} <- [
+          {"document-show", input},
+          {"document-get_content", Map.put(input, "revision_id", r.id)},
+          {"document-list_revisions", input},
+          {"document-get_annotation", Map.put(input, "annotation_id", a.id)},
+          {"document-get_proposal", Map.put(input, "proposal_id", p.id)}
+        ] do
+      assert tool_error(call(ctx.base, token, tool, args)) =~ "404 (not_found)"
+    end
+
+    assert %{"data" => [], "index_status" => "ready"} =
+             value(
+               call(ctx.base, token, "document-search", %{"q" => "Private", "type" => "document"})
+             )
+
+    for {type, id} <- resource_set do
+      assert resource_error(ctx.base, token, "rinto://#{type}/#{id}") ==
+               {-31_000, "Resource unavailable"}
+    end
+  end
+
+  test "r8.3 category and revision grants are separate from creation and template grants", ctx do
+    holder = insert(:multica_agent)
+    {:ok, category} = Categories.create(%{"name" => "Operations"})
+
+    {:ok, document} =
+      NativeDocuments.create(ctx.current_actor, %{
+        "scope" => "native",
+        "title" => "New document",
+        "markdown" => "Revision content"
+      })
+
+    {_, reader} =
+      seed_grant(holder, ["tool:document-list_categories", "tool:document-list_revisions"])
+
+    {_, creator} = seed_grant(holder, ["tool:document-create"])
+    {_, writer} = seed_grant(holder, ["tool:document-set_category"])
+    {_, searcher} = seed_grant(holder, ["tool:document-search"])
+
+    assert names(mcp(ctx.base, reader, "tools/list")) ==
+             ~w(document-list_categories document-list_revisions)
+
+    assert names(mcp(ctx.base, writer, "tools/list")) == ["document-set_category"]
+    assert names(mcp(ctx.base, searcher, "tools/list")) == ["document-search"]
+
+    assert tool_error(
+             call(ctx.base, searcher, "document-search", %{
+               "scope" => "native",
+               "q" => "Revision",
+               "type" => "block"
+             })
+           ) =~ "403 (forbidden)"
+
+    input = %{
+      "document_id" => document.id,
+      "scope" => "native",
+      "scope_binding_id" => document.scope_binding_id,
+      "category_id" => category.id
+    }
+
+    assert %{"categories" => [%{"id" => id}]} =
+             value(call(ctx.base, reader, "document-list_categories"))
+
+    assert id == category.id
+
+    assert %{"revisions" => [%{"id" => revision_id, "title" => "New document"}]} =
+             value(
+               call(ctx.base, reader, "document-list_revisions", Map.take(input, ["document_id"]))
+             )
+
+    assert revision_id == document.latest_revision.id
+
+    assert rejection(call(ctx.base, reader, "document-set_category", input)) ==
+             rejection(call(ctx.base, reader, "unregistered_tool"))
+
+    assert tool_error(
+             call(ctx.base, creator, "document-create", %{
+               "title" => "No category permission",
+               "body" => "Content",
+               "scope" => "native",
+               "category_id" => category.id
+             })
+           ) =~ "403 (forbidden)"
+
+    assert %{"category_id" => ^id} = value(call(ctx.base, writer, "document-set_category", input))
+    assert Documents.get_document!(document.id).latest_revision.id == revision_id
+  end
+
+  test "document-show reports the D2 head title and original/latest authors; D2 selections require a quote",
+       ctx do
+    writer = insert(:multica_agent)
+    creator = ctx.current_actor.id
+    last_author = writer.id
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    stub_with(RintoPMO.AnnotationsMock, RintoPMO.Annotations)
+    stub_with(RintoPMO.LinksMock, RintoPMO.Links)
+
+    {:ok, doc} =
+      NativeDocuments.create(ctx.current_actor, %{
+        "scope" => "native",
+        "title" => "First title",
+        "markdown" => "甲🙂甲🙂"
+      })
+
+    first_id = doc.latest_revision.id
+    block = List.last(doc.latest_revision.blocks).block_id
+    id = doc.id
+
+    {_, token} =
+      seed_grant(
+        writer,
+        ~w(tool:document-show tool:document-update_content tool:document-create_annotation)
+      )
+
+    args = %{
+      "document_id" => id,
+      "scope" => "native",
+      "scope_binding_id" => doc.scope_binding_id,
+      "base_revision_id" => first_id,
+      "expected_mode" => "direct",
+      "intent" => "publish_now",
+      "title" => "Latest title"
+    }
+
+    assert %{"current_revision_id" => head} =
+             value(call(ctx.base, token, "document-update_content", args))
+
+    assert %{
+             "title" => "Latest title",
+             "creator_id" => ^creator,
+             "last_updated_by_id" => ^last_author,
+             "current_revision_id" => ^head,
+             "revisions" => [%{"title" => "Latest title"}, %{"title" => "First title"}]
+           } =
+             value(call(ctx.base, token, "document-show", %{"document_id" => id}))
+
+    note = %{
+      "document_id" => id,
+      "revision_id" => first_id,
+      "block_id" => block,
+      "body" => "Exact segment"
+    }
+
+    range = %{"start" => 7, "end" => 14}
+
+    for selection <- [range, Map.put(range, "quote", "wrong")] do
+      assert tool_error(
+               call(
+                 ctx.base,
+                 token,
+                 "document-create_annotation",
+                 Map.put(note, "selection", selection)
+               )
+             ) =~ "validation_error"
+    end
+
+    accepted = Map.put(note, "selection", Map.put(range, "quote", "甲🙂"))
+
+    assert %{status: 200, body: response} =
+             call(ctx.base, token, "document-create_annotation", accepted)
+
+    assert %{"result" => result} = rpc_body(response)
+    refute result["isError"]
+
+    assert %RintoPMO.Annotations.Annotation{selected_text: "甲🙂", selection: ^range} =
+             Repo.one!(RintoPMO.Annotations.Annotation)
+  end
+
   test "public MCP exposes only explicit document grants and dispatches draft/formal updates",
        ctx do
     holder = insert(:multica_agent)
     reader = insert(:multica_agent)
-    revision = insert(:document_revision)
+    requirement = insert(:requirement)
+
+    revision =
+      insert(:document_revision, document: build(:document, requirement_id: requirement.id))
+
     id = revision.document_id
     base = ctx.base
 
@@ -5002,7 +5307,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert names(mcp(base, read_token, "tools/list")) == ["document-get_content"]
 
-    args = %{"document_id" => id, "base_revision_id" => revision.id, "title" => "Draft revision"}
+    args = %{
+      "document_id" => id,
+      "base_revision_id" => revision.id,
+      "title" => "Draft revision",
+      "scope" => "requirement",
+      "scope_binding_id" => revision.document.scope_binding_id,
+      "expected_requirement_id" => requirement.id
+    }
+
     unavailable = rejection(call(base, read_token, "unregistered_tool"))
     assert rejection(call(base, read_token, "document-update_content", args)) == unavailable
     assert rejection(call(base, read_token, "doc_propose", args)) == unavailable
@@ -5048,7 +5361,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                "id" => id,
                "revision_id" => head,
                "title" => "Draft revision",
-               "labels" => [],
+               "labels_status" => "not_applicable",
                "markdown" => ""
              }
     end
@@ -5485,8 +5798,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.2"
-      assert length(catalog["cells"]) == 31
+      assert catalog["mapping_version"] == "r8.3"
+      assert length(catalog["cells"]) == 35
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -5611,7 +5924,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 31
+      assert length(gen1.metadata.cells) == 35
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -5619,7 +5932,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 30
+      assert length(gen2.metadata.cells) == 34
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -5659,7 +5972,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 31
+      assert length(gen3.metadata.cells) == 35
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

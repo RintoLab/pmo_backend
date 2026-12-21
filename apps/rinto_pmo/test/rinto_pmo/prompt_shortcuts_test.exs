@@ -34,7 +34,14 @@ defmodule RintoPMO.PromptShortcutsTest do
 
     for shortcut <- workflow do
       assert shortcut.prompt =~ "rinto-spec-workflow"
-      assert shortcut.prompt =~ "requirement_show"
+
+      if shortcut.label == "同步任务" do
+        assert shortcut.prompt =~ "rinto://requirement/{id}"
+        assert shortcut.prompt =~ "MCP 不发布该动作"
+        refute shortcut.prompt =~ "task_sync"
+      else
+        assert shortcut.prompt =~ "requirement_show"
+      end
     end
 
     plan = Enum.find(workflow, &(&1.label == "设计方案"))
@@ -184,7 +191,11 @@ defmodule RintoPMO.PromptShortcutsTest do
       assert conflict.prompt =~ "with_block_ids"
 
       assert conflict.prompt =~
-               "document-update_content(document_id, base_revision_id, working_copy_version, block_ops:"
+               "document-update_content(document_id, base_revision_id, working_copy_version, scope, scope_binding_id"
+
+      assert conflict.prompt =~ ~s(intent: "proposal_only", expected_mode: "manual")
+      assert conflict.prompt =~ "expected_requirement_id"
+      assert conflict.prompt =~ "working_copy_id"
     end
 
     test "the review one writes nothing and says so" do
@@ -269,7 +280,11 @@ defmodule RintoPMO.PromptShortcutsTest do
       assert cited.prompt =~ "不要选中发布"
 
       assert cited.prompt =~
-               "document-update_content(document_id, base_revision_id, working_copy_version, block_ops:"
+               "document-update_content(document_id, base_revision_id, working_copy_version, scope, scope_binding_id"
+
+      assert cited.prompt =~ ~s(intent: "proposal_only", expected_mode: "manual")
+      assert cited.prompt =~ "expected_requirement_id"
+      assert cited.prompt =~ "working_copy_id"
 
       # It merges what was cited, not every argument on the document.
       refute cited.prompt =~ "先找出所有冲突"
@@ -292,8 +307,48 @@ defmodule RintoPMO.PromptShortcutsTest do
       assert whole.prompt =~ "不要选中发布"
 
       assert whole.prompt =~
-               "document-update_content(document_id, base_revision_id, working_copy_version, block_ops:"
+               "document-update_content(document_id, base_revision_id, working_copy_version, scope, scope_binding_id"
+
+      assert whole.prompt =~ ~s(intent: "proposal_only", expected_mode: "manual")
+      assert whole.prompt =~ "expected_requirement_id"
+      assert whole.prompt =~ "working_copy_id"
     end
+  end
+
+  test "D2 refresh updates only existing affected defaults and preserves renames, edits and deletions" do
+    presets = Presets.seed()
+    {:created, old} = outcome_for(presets, "按批注提案")
+    {:created, edited} = outcome_for(presets, "解决所有冲突")
+    {:created, absent} = outcome_for(presets, "拆成任务")
+    {:created, outside} = outcome_for(presets, "提案评审")
+
+    {:ok, old} = PromptShortcuts.update_preset(old, %{prompt: "old", default_prompt: "old"})
+    {:ok, rename} = PromptShortcuts.update_shortcut(old, %{"label" => "我的批注"})
+
+    {:ok, edited} =
+      PromptShortcuts.update_preset(edited, %{prompt: "personal wording", default_prompt: "old"})
+
+    {:ok, outside} =
+      PromptShortcuts.update_preset(outside, %{
+        prompt: "leave alone",
+        default_prompt: "leave alone"
+      })
+
+    {:ok, _} = PromptShortcuts.delete_shortcut(absent)
+
+    assert {:ok, changed} = Presets.sync_d2_existing()
+    assert {:followed, followed} = outcome_for(changed, rename.label)
+    assert followed.prompt == followed.default_prompt and followed.prompt =~ "scope_binding_id"
+    assert followed.label == rename.label and followed.icon == rename.icon
+    assert {:default_only, preserved} = outcome_for(changed, edited.label)
+    assert preserved.prompt == "personal wording"
+    assert preserved.default_prompt =~ "scope_binding_id"
+    assert PromptShortcuts.get_shortcut_by_key(outside.key) == outside
+    assert PromptShortcuts.get_shortcut_by_key(absent.key) == nil
+    assert {:ok, repeated} = Presets.sync_d2_existing()
+
+    assert Enum.all?(repeated, &match?({:unchanged, _}, &1))
+    assert PromptShortcuts.get_shortcut_by_key(edited.key) == preserved
   end
 
   describe "Presets.seed/0" do

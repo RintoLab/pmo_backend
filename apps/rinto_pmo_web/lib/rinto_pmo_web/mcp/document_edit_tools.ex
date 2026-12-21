@@ -1,6 +1,6 @@
 defmodule RintoPMOWeb.MCP.DocumentEditTools do
   @moduledoc false
-  alias RintoPMO.Documents.WorkingCopies
+  alias RintoPMO.Documents.{NativeProposals, Scope, WorkingCopies}
   alias RintoPMO.{Repo, Utils}
   alias RintoPMOWeb.MCP.{Caller, Reply, ResourceDetails, Schema, Tool}
   alias RintoPMOWeb.V1.DocumentContentJSON
@@ -10,7 +10,12 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
   @block_op Schema.object(
               %{
                 "op" => Schema.enum("Operation", ~w(insert_after update delete move_after)),
-                "block_id" => Schema.uuid("Block ID (optional only for insert)"),
+                "block_id" =>
+                  Schema.uuid("Existing logical block ID; forbidden for independent inserts"),
+                "client_ref" =>
+                  Schema.string("Unique request-local label for an independent insertion"),
+                "after_client_ref" =>
+                  Schema.string("A previously inserted request-local predecessor"),
                 "after_block_id" =>
                   Schema.nullable(Schema.uuid("Predecessor, or null for the beginning")),
                 "content" => Schema.string("Markdown block for an insert or update")
@@ -47,11 +52,21 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
       Tool.new("document-update_content", &__MODULE__.update_content/2,
         title: "Update document content",
         description:
-          "Send title, block_ops, or both. Draft publishes directly; formal saves only your working copy. Use the actual base_revision_id and, for subsequent formal saves, the working_copy_version you read.",
+          "Use the exact scope, scope_binding_id and base_revision_id you read. Independent writes require explicit intent and mode. Requirement writes also require expected_requirement_id; a draft publishes clean content and a formal document saves only your draft. Never carry draft fields into a direct write.",
         input_schema:
           Schema.object(
             Map.merge(@document, %{
+              "scope" =>
+                Schema.enum("The document scope read from the server", ~w(native requirement)),
+              "scope_binding_id" =>
+                Schema.nullable(Schema.uuid("The binding read from the server")),
+              "expected_requirement_id" =>
+                Schema.uuid("Current linked requirement, for requirement scope"),
               "base_revision_id" => Schema.uuid("The published revision you actually read"),
+              "intent" => Schema.enum("Write intent", ~w(publish_now proposal_only)),
+              "expected_mode" => Schema.enum("The current mode that was read", ~w(direct manual)),
+              "working_copy_id" =>
+                Schema.nullable(Schema.uuid("Own D2 copy ID; explicitly null for the first save")),
               "title" => Schema.string("New title when changing it"),
               "block_ops" => Schema.array("Operations on stable block IDs", @block_op),
               "working_copy_version" =>
@@ -61,7 +76,7 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
               "change_summary" => Schema.string("Draft publication summary"),
               "resolve_pending_ids" =>
                 Schema.array(
-                  "Formal pending items explicitly handled",
+                  "Explicitly handled pending items on your own draft. Independent documents return a receipt per item; saving does not publish.",
                   Schema.uuid("Pending item ID")
                 )
             }),
@@ -89,7 +104,16 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
         title: "Pin a diff for external citation",
         description:
           "Returns a durable rinto:// URI preserving the original UUID. PMO writes and chat automatically pin cited proposals.",
-        input_schema: Schema.object(@proposal, ~w(document_id proposal_id))
+        input_schema:
+          Schema.object(
+            Map.merge(@proposal, %{
+              "scope" => Schema.enum("Observed scope", ~w(native requirement)),
+              "scope_binding_id" => Schema.nullable(Schema.uuid("Observed ownership binding")),
+              "expected_requirement_id" => Schema.uuid("Observed claim for requirement scope"),
+              "base_revision_id" => Schema.uuid("Observed head")
+            }),
+            ~w(document_id proposal_id)
+          )
       )
     ]
   end
@@ -118,25 +142,56 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
 
   def update_content(%{"document_id" => id} = attrs, ctx) do
     Reply.run(fn ->
-      with {:ok, updated} <- documents().update_content(document(id), Caller.actor(ctx), attrs) do
+      actor = Caller.actor(ctx)
+
+      with {:ok, updated} <- update_scoped(document(id), actor, attrs, ctx) do
         {:ok, DocumentContentJSON.updated(updated)}
       end
     end)
   end
 
+  defp update_scoped(
+         doc,
+         actor,
+         %{"scope" => "native", "resolve_pending_ids" => [_ | _]} = attrs,
+         ctx
+       ),
+       do:
+         RintoPMO.Documents.update_scoped_content(
+           doc,
+           actor,
+           attrs,
+           {:mcp, ctx.auth[:credential_id]}
+         )
+
+  defp update_scoped(doc, actor, attrs, _ctx),
+    do: documents().update_scoped_content(doc, actor, attrs)
+
   def list_proposals(%{"document_id" => id} = attrs, _ctx) do
     Reply.run(fn ->
       with {:ok, filter} <- WorkingCopies.filter(attrs) do
-        WorkingCopies.review(document(id), filter)
+        review(document(id), filter)
       end
     end)
+  end
+
+  defp review(d, filter) do
+    if Scope.ownership(d) in [:native, :requirement],
+      do: NativeProposals.review_granted(d.id, filter),
+      else: WorkingCopies.review(d, filter)
   end
 
   def get_proposal(%{"document_id" => id, "proposal_id" => proposal_id}, _ctx),
     do: Reply.run(fn -> WorkingCopies.show(document(id), proposal_id) end)
 
-  def pin_proposal(%{"document_id" => id, "proposal_id" => proposal_id}, _ctx),
-    do: Reply.run(fn -> WorkingCopies.pin(document(id), proposal_id) end)
+  def pin_proposal(%{"document_id" => id, "proposal_id" => proposal_id} = attrs, _ctx),
+    do: Reply.run(fn -> pin(document(id), proposal_id, attrs) end)
+
+  defp pin(d, proposal_id, attrs) do
+    if Scope.ownership(d) in [:native, :requirement],
+      do: WorkingCopies.pin_scoped(d.id, proposal_id, attrs),
+      else: WorkingCopies.pin(d, proposal_id)
+  end
 
   defp document(id), do: documents().get_document!(id)
   defp documents, do: Utils.module(:documents)

@@ -6,7 +6,19 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.{Actors, Annotations, Documents, PublishWebhooks, Repo}
-  alias RintoPMO.Documents.{ChangeSnapshot, WorkingCopies}
+
+  alias RintoPMO.Documents.{
+    ChangeSnapshot,
+    DocumentRevision,
+    NativeDocuments,
+    NativeProposals,
+    Publication,
+    RevisionEvent,
+    WorkingCopies
+  }
+
+  alias RintoPMO.EventBus.{Deliver, Instance, ProcessEvent, Receipt, Rule, Targets}
+  alias RintoPMO.EventBus.Delivery, as: BusDelivery
   alias RintoPMO.PublishWebhooks.{Attempt, Delivery, Worker}
 
   setup do
@@ -26,6 +38,77 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
     %{url: "http://localhost:#{port}"}
+  end
+
+  test "mixed D2 batch routes only requirement Formal to the old two chains; 503 does not recreate revisions",
+       ctx do
+    rule(ctx, "Old publishes", "/fail")
+
+    {:ok, bus_target} =
+      Targets.register(%{
+        "channel" => "webhook",
+        "name" => "Old bus rule",
+        "destination_url" => ctx.url <> "/fail"
+      })
+
+    Repo.insert!(%Rule{source: "pmo", type: "document.published", target_id: bus_target.id})
+
+    {legacy, legacy_input} = legacy_manual(ctx.current_actor)
+    {native, native_input} = native_manual(ctx.current_actor)
+    entries = [native_input, legacy_input]
+    assert {:ok, preview} = Publication.preview(ctx.current_actor, %{"commits" => entries})
+    assert Repo.aggregate(Delivery, :count) == 0
+
+    assert Repo.aggregate(
+             from(r in Receipt, where: r.type in ["document.updated", "document.published"]),
+             :count
+           ) == 0
+
+    confirmed =
+      Enum.zip_with(
+        entries,
+        preview.previews,
+        &Map.put(&1, "expected_selection", &2.expected_selection)
+      )
+
+    packet = %{"commits" => confirmed, "preview_match" => preview.preview_match}
+
+    assert {:ok, %{publications: [independent, requirement]}} =
+             Publication.publish(ctx.current_actor, packet)
+
+    assert independent.document_id == native.id and independent.scope == :native and
+             independent.locked
+
+    assert requirement.document_id == legacy.id and requirement.scope == :requirement and
+             requirement.status == :formal
+
+    assert Repo.aggregate(RevisionEvent, :count) == 2
+
+    published = Repo.get_by!(Receipt, type: "document.published")
+    updated = Repo.get_by!(Receipt, type: "document.updated")
+    assert published.payload["document_id"] == legacy.id
+    assert updated.payload["document_id"] == native.id
+
+    assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, updated.job_id))
+    assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, published.job_id))
+    assert Repo.get_by!(Instance, receipt_id: updated.id).result == "no_match"
+    assert Repo.get_by!(Instance, receipt_id: published.id).result == "matched"
+    assert [legacy_delivery] = Repo.all(Delivery)
+    assert [bus_delivery] = Repo.all(BusDelivery)
+    assert JSON.decode!(legacy_delivery.body)["revision_id"] == requirement.current_revision_id
+
+    count = Repo.aggregate(DocumentRevision, :count)
+    receipts = Repo.aggregate(Receipt, :count)
+    assert %{success: 1} = Oban.drain_queue(queue: :publish_webhooks)
+    assert_receive {:webhook, "/fail", _, _, _}
+    assert {:error, _} = Deliver.perform(%{Repo.get!(Oban.Job, bus_delivery.job_id) | attempt: 1})
+    assert_receive {:webhook, "/fail", _, _, _}
+    assert Repo.aggregate(DocumentRevision, :count) == count
+    assert Repo.get!(DocumentRevision, independent.current_revision_id).is_latest
+    assert Repo.get!(DocumentRevision, requirement.current_revision_id).is_latest
+    assert {:error, _, _} = Publication.publish(ctx.current_actor, packet)
+    assert Repo.aggregate(DocumentRevision, :count) == count
+    assert Repo.aggregate(Receipt, :count) == receipts
   end
 
   test "a publication sends the accepted subset once per matching enabled rule", ctx do
@@ -461,6 +544,93 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
     assert {:ok, %{status: :failed, attempts: [%{http_status: 307}]}} =
              PublishWebhooks.get_delivery(delivery.id)
+  end
+
+  defp legacy_manual(actor) do
+    requirement = insert(:requirement)
+
+    {:ok, draft} =
+      Documents.create_document(%{
+        actor_id: actor.id,
+        requirement_id: requirement.id,
+        title: "Legacy",
+        markdown: "Deadline"
+      })
+
+    preconditions = %{
+      "scope" => "requirement",
+      "scope_binding_id" => draft.scope_binding_id,
+      "expected_requirement_id" => requirement.id
+    }
+
+    assert {:ok, %{revision: new_head}} =
+             Documents.update_scoped_content(
+               draft,
+               actor,
+               Map.merge(preconditions, %{
+                 "base_revision_id" => draft.latest_revision.id,
+                 "title" => "Legacy edited"
+               })
+             )
+
+    {:ok, _} = Documents.formalize_document(draft)
+    doc = Documents.get_document!(draft.id)
+    input = Map.put(preconditions, "base_revision_id", new_head.id)
+
+    assert {:ok, %{outcome: :working_copy_saved}} =
+             Documents.update_scoped_content(
+               doc,
+               actor,
+               Map.merge(input, %{"title" => "Selected legacy title", "working_copy_version" => 0})
+             )
+
+    {doc, selected_entry(doc, actor, input)}
+  end
+
+  defp native_manual(actor) do
+    {:ok, doc} =
+      NativeDocuments.create(actor, %{
+        "scope" => "native",
+        "title" => "Native",
+        "markdown" => "Deadline"
+      })
+
+    input = %{
+      "scope" => "native",
+      "scope_binding_id" => doc.scope_binding_id,
+      "base_revision_id" => doc.latest_revision.id
+    }
+
+    {:ok, locked} =
+      NativeDocuments.update_lock(
+        doc.id,
+        actor,
+        Map.merge(input, %{"expected_locked" => false, "locked" => true})
+      )
+
+    draft =
+      Map.merge(input, %{
+        "intent" => "proposal_only",
+        "expected_mode" => "manual",
+        "working_copy_id" => nil,
+        "working_copy_version" => 0,
+        "title" => "Selected native title"
+      })
+
+    assert {:ok, %{outcome: :working_copy_saved}} =
+             Documents.update_scoped_content(locked, actor, draft)
+
+    {locked, selected_entry(locked, actor, input)}
+  end
+
+  defp selected_entry(doc, actor, input) do
+    assert {:ok, %{proposals: [%{"id" => id}]}} = NativeProposals.review(doc.id, actor)
+
+    Map.merge(input, %{
+      "document_id" => doc.id,
+      "proposal_ids" => [id],
+      "expected_mode" => "manual"
+    })
   end
 
   defp receive_webhook(conn, {test_pid, seen}) do

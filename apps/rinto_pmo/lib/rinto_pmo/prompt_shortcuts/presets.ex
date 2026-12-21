@@ -44,9 +44,9 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   over -- is the preset. It writes only after the person has settled which way
   to go, which is the second half of the same prompt.
 
-  "同步任务" reads an adopted task document and submits structured items through
-  `task_sync`. The server owns scope validation, stable item identity
-  and conflict handling; the shortcut owns reading the document's layout.
+  "同步任务" reads an adopted requirement task document and prepares structured
+  items for the owner's Web sync action. There is no MCP task sync tool. The
+  server owns scope validation, stable item identity and conflict handling.
 
   "解决冲突" and "解决所有冲突" produce that extra candidate without the pause:
   the model picks a merge from the document as a whole and proposes it. One is
@@ -97,8 +97,13 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   button in the composer until somebody deletes it by hand.
   """
 
+  import Ecto.Query
+
   alias RintoPMO.PromptShortcuts
   alias RintoPMO.PromptShortcuts.PromptShortcut
+  alias RintoPMO.Repo
+
+  @d2_document_keys ~w(q3xv5na2kh7up4zd c6m2q8v7pk4r9xan d7kw3n5p2r8v6xac t8vn4c6x2m5q7pka s9pr4m6v2k8x5nca fuhl3zroeyqvfg6v rhbmy27l64mhvwef rrr3oped347jziqn rxt67rwqqi4d34ls 2fj3dqkwanw23i3g bpjkq5bgew2aw2ms)
 
   @typedoc """
   What running the task did to one row.
@@ -132,7 +137,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       先运行 `requirement_show(id)` 读取最新需求和相关文档。
       生成或修订 spec，先明确用户场景、范围、可测试要求和验收标准。
       可标明独立场景的交付批次，保留完整目标和剩余范围；不省略后续 plan / task。
-      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
+      只完成本阶段。既有文档用 document-get_content 实读 scope、scope_binding_id、requirement_id、revision_id 及 publish_mode，再用 document-update_content：需求 Draft 发干净直写包，不带任何稿字段；需求 Formal 先读本人稿版本，只保存本人稿。新文档用 document-create 显式关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -146,7 +151,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       先运行 `requirement_show(id)` 读取最新需求和相关文档。
       检查现有 spec 的关键歧义，按技能集中提出阻断问题和推荐答案，已有决定不重复询问。
       合并本轮回答后局部提案，按影响范围复查；共享规则变化或基线不明时扩大检查。
-      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
+      只完成本阶段。既有文档用 document-get_content 实读 scope、scope_binding_id、requirement_id、revision_id 及 publish_mode，再用 document-update_content：需求 Draft 发干净直写包，不带任何稿字段；需求 Formal 先读本人稿版本，只保存本人稿。新文档用 document-create 显式关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -161,7 +166,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       基于已采纳 spec 和相关 Repo 的现状，生成或修订 plan，明确分仓库改动和共享契约。
       详细设计前定位直接相关需求的共享接口、实体和状态，引用唯一规则来源，冲突集中提出。
       按可独立验收和部署的场景安排交付，保留必要依赖、兼容性及发布顺序，不扫描无关需求。
-      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
+      只完成本阶段。既有文档用 document-get_content 实读 scope、scope_binding_id、requirement_id、revision_id 及 publish_mode，再用 document-update_content：需求 Draft 发干净直写包，不带任何稿字段；需求 Formal 先读本人稿版本，只保存本人稿。新文档用 document-create 显式关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -176,7 +181,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       基于已采纳 spec / plan，生成或修订 kind=task 清单，提供稳定编号和每项的 Repo。
       每批覆盖完整用户路径和必要依赖，明确剩余范围及最终验收；未决范围不编成可执行任务。
       部分交付不等于整个需求完成；检查聚焦影响实现和验收的问题，不因措辞或格式阻断。
-      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
+      只完成本阶段。既有文档用 document-get_content 实读 scope、scope_binding_id、requirement_id、revision_id 及 publish_mode，再用 document-update_content：需求 Draft 发干净直写包，不带任何稿字段；需求 Formal 先读本人稿版本，只保存本人稿。新文档用 document-create 显式关联 requirement_id。
       关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
       """
     },
@@ -202,12 +207,9 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       label: "同步任务",
       icon: "list-checks",
       prompt: """
-      请用 `guide` 读取 rinto-spec-workflow 指南，对当前引用的 Requirement 执行「同步任务」阶段。
-      先运行 `requirement_show(id)` 读取最新需求和相关文档。
-      读取本需求已采纳的 task 文档，按 task_sync 的输入 schema 提交结构化任务。
-      按文档中明确的执行条目同步，不把剩余范围或待决问题转换成任务，不把本批同步当作整个需求完成。
-      只完成本阶段。已有同范围文档按 rinto-document-authoring 读取基版和工作稿版本，再用 document-update_content；新文档通过 document-create 关联 requirement_id。
-      关键歧义先询问；不要自行采纳文档、修改代码或跳到下一阶段。
+      按 rinto-spec-workflow 的阶段边界，通过有权的 rinto://requirement/{id} 核对当前需求；确认其为开放叶节点后，用 document-show 核本需求 task 文档的 kind=task、status=formal，再用 document-get_content 实读 scope、scope_binding_id、requirement_id 和 revision_id。绑定不明就停，不猜归属。
+      仅整理文档中明确的执行条目，保留编号，区分剩余范围和待决问题，不当作整个需求完成。
+      任务同步仅限所有者网页入口，MCP 不发布该动作。交回目标文档、实读前件和条目供所有者确认；不要自行采纳、派发或修改文档、代码、任务。
       """
     },
     %{
@@ -242,7 +244,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
 
       执行 `requirement_show(id)` 读取需求及相关文档，使用已采纳 task 文档中的条目。
 
-      读取 `task_sync` 工具的输入 schema。
+      只整理给所有者在网页同步。MCP 不发布任务同步动作。以实读 requirement 归属、scope_binding_id 和 revision_id 标明本次准备的准确目标。
       每项使用文档中稳定的任务编号作为 key，例如 T001；不要按新顺序重新编号。
       没有编号时，先通过文档提案补充编号，等采纳后再同步。
       从正文提取标题、说明和验收条件；如条目注明仓库，保留在说明中。
@@ -250,14 +252,13 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       不把清单顺序或 [P] 标记猜成依赖关系。
       分批交付时按文档中明确的执行条目同步，剩余范围和待决问题不是执行条目；本批同步不代表整个需求完成。
 
-      调用 `task_sync`，传入 document_id、刚读到的 base_revision_id，以及结构化的 tasks 数组。
-      不需要再传 requirement；系统会从文档确定归属。
+      交回 document_id、实读 requirement_id / scope_binding_id / base_revision_id 和结构化条目。请所有者用网页同步，不替所有者提交。
       相同文档与 key 会沿用同一个任务；遗漏的条目不会删除或取消已有任务。
       人工修改、已开始的工作或同一 revision 下出现不同内容会报告冲突，整个批次不落库。
       遇到冲突就解释具体条目；不要换 key、创建新文档或直接 task_update 绕过保护。
       遇到 stale_document，重新读取正文再生成输入，不能只换 revision id 重试。
 
-      完成后简要报告新增、更新和保持不变的任务数量及对应 ID。
+      报告拟同步范围和条目，不把准备结果写成已同步。
       """
     },
     %{
@@ -276,7 +277,7 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       按可独立运行、验收和部署的场景组织任务，保留必要依赖、剩余范围及最终整体验收安排。
       未决范围不编成可执行任务，部分场景交付不能标记整个需求完成。
       使用技能规定的稳定编号、单一 Repo 归属和可定位依据，不新增业务规则或技术方案。
-      已有同范围 task 文档用 document-update_content 局部修订并保留编号；首次创建先用 document-create（dry_run: true）检查。
+      已有同范围 task 文档先实读 scope、scope_binding_id、requirement_id、基版和实际方式，再用 document-update_content 局部修订并保留编号。Draft 直写不带任何稿字段，Formal 读本人稿并只存稿；首次创建用 document-create（dry_run: true）检查。
 
       这一步只生成供我审阅的文档，不创建系统任务。
       报告文档 ID；我采纳后可用「同步任务」将条目转成系统任务。
@@ -414,9 +415,11 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       用 `document-get_content(document_id, working_copy: true, actor_id: "me")` 读自己的稿，核对与已读基版一致。
       只更新所讨论的块，传该稿的 version 为 working_copy_version：
 
-          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
+          document-update_content(document_id, base_revision_id, working_copy_version, scope, scope_binding_id, intent: "proposal_only", expected_mode: "manual", block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
 
-      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时先用 document-pin_proposal。
+      用实读的归属和 binding；需求篇额外传 expected_requirement_id。若 content_format 为 blocks_v2，另传实读的本人 working_copy_id；首存才是 null/0。非 manual 或前件不全只报告，不换意图重试。
+
+      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时用同一实读 scope、binding、base_revision_id（需求篇还要 expected_requirement_id）调用 document-pin_proposal。
 
       争的是标题而不是某一段时，用 `title`，不要传 `block_ops`。
 
@@ -477,10 +480,12 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       `document-get_content` 给的是已发布的正文；正式稿的提案发布前要由人审阅。提示词里的 `[block:b3]`
       是给人读的标签，**不是 id**。
 
-      先确认文档是 formal；对 draft 只报告建议，不将请求提案擅自转为直接发版。
+      先确认实际 publish_mode 为 manual；需求文档还须是 Formal。否则只报告建议，不将提案请求擅自转为直接发版。
       用 document-get_content(document_id, working_copy: true, actor_id: "me") 读自己的工作稿，核对基版与 `version`。
 
-          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
+          document-update_content(document_id, base_revision_id, working_copy_version, scope, scope_binding_id, intent: "proposal_only", expected_mode: "manual", block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
+
+      用实读的归属和 binding；需求篇额外传 expected_requirement_id。若 content_format 为 blocks_v2，另传实读的本人 working_copy_id；首存才是 null/0。非 manual 或前件不全只报告，不换意图重试。
 
       需要增删或移动块时使用相应操作。用 document-list_proposals 核对净差异，不发布正文。
 
@@ -581,9 +586,11 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       用 `document-get_content(document_id, working_copy: true, actor_id: "me")` 读自己的稿，核对与已读基版一致。
       只更新所讨论的块，传该稿的 version 为 working_copy_version：
 
-          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
+          document-update_content(document_id, base_revision_id, working_copy_version, scope, scope_binding_id, intent: "proposal_only", expected_mode: "manual", block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
 
-      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时先用 document-pin_proposal。
+      用实读的归属和 binding；需求篇额外传 expected_requirement_id。若 content_format 为 blocks_v2，另传实读的本人 working_copy_id；首存才是 null/0。非 manual 或前件不全只报告，不换意图重试。
+
+      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时用同一实读 scope、binding、base_revision_id（需求篇还要 expected_requirement_id）调用 document-pin_proposal。
 
       **一个 block 只保留你的净差异。** 再保存只更新你的工作稿。
 
@@ -652,9 +659,11 @@ defmodule RintoPMO.PromptShortcuts.Presets do
       用 `document-get_content(document_id, working_copy: true, actor_id: "me")` 读自己的稿，核对与已读基版一致。
       只更新所讨论的块，传该稿的 version 为 working_copy_version：
 
-          document-update_content(document_id, base_revision_id, working_copy_version, block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
+          document-update_content(document_id, base_revision_id, working_copy_version, scope, scope_binding_id, intent: "proposal_only", expected_mode: "manual", block_ops: [{op: "update", block_id: ..., content: <修改后的段落>}])
 
-      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时先用 document-pin_proposal。
+      用实读的归属和 binding；需求篇额外传 expected_requirement_id。若 content_format 为 blocks_v2，另传实读的本人 working_copy_id；首存才是 null/0。非 manual 或前件不全只报告，不换意图重试。
+
+      调用后用 document-list_proposals 读取实际净差异；需提供永久链接时用同一实读 scope、binding、base_revision_id（需求篇还要 expected_requirement_id）调用 document-pin_proposal。
 
       争的是标题而不是某一段时，用 `title`，不要传 `block_ops`。
 
@@ -719,6 +728,46 @@ defmodule RintoPMO.PromptShortcuts.Presets do
   """
   @spec seed() :: [outcome()]
   def seed, do: Enum.map(@presets, &seed_one/1) ++ reap_retired()
+
+  @doc "Updates only installed D2-affected defaults; never creates or reaps shortcuts."
+  def sync_d2_existing do
+    @presets
+    |> Enum.filter(&(&1.key in @d2_document_keys))
+    |> Enum.sort_by(& &1.key)
+    |> Enum.reduce_while({:ok, []}, &sync_installed/2)
+    |> case do
+      {:ok, rows} -> {:ok, Enum.reverse(rows)}
+      error -> error
+    end
+  end
+
+  defp sync_installed(preset, {:ok, outcomes}) do
+    case Repo.transact(&refresh_installed(&1, preset)) do
+      {:ok, nil} -> {:cont, {:ok, outcomes}}
+      {:ok, outcome} -> {:cont, {:ok, [outcome | outcomes]}}
+      error -> {:halt, error}
+    end
+  end
+
+  defp refresh_installed(repo, preset) do
+    query =
+      from s in PromptShortcut,
+        where: s.key == ^preset.key and not is_nil(s.default_prompt),
+        lock: "FOR UPDATE"
+
+    case repo.one(query) do
+      nil -> {:ok, nil}
+      %{default_prompt: default} = row when default == preset.prompt -> {:ok, {:unchanged, row}}
+      row -> wrap_refresh(row, preset)
+    end
+  end
+
+  defp wrap_refresh(row, preset) do
+    case refresh(row, preset) do
+      {:error, key, changeset} -> {:error, {key, changeset}}
+      outcome -> {:ok, outcome}
+    end
+  end
 
   @doc """
   One line describing what `seed/0` did to a row, for a deploy script to print.

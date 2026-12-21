@@ -12,7 +12,7 @@
 2. 读取父需求的明确约束，不自动带入兄弟需求范围。父需求可完善总体 spec；既有叶子也可直接编写 spec，无须先拆分。已归档或结束的需求只读分析。
 3. `document-get_content` 读相关文档全文和 revision。同类文档可互补；同范围有冲突候选时请用户选择，不按更新时间猜。
 4. 下游生成及同步必须依据已采纳文档。有影响本次范围的待决问题或新提案时先处理，不能用旧正式正文冒充刚讨论的新决定。`doc_proposals` 和 `doc_proposal` 用来核对待处理修改。
-5. 新输出用 `document-create`，传 title、body、kind、requirement_id，先 dry_run；不需要本地 Markdown 文件。不在代码仓库生成 specs 目录、分支或提交。同范围文档已存在则按 rinto-document-authoring 用 `document-update_content`，服务端按状态决定直发还是存稿，以刚读到的已发布修订为基础。用文档 ID 和提案 ID 查看已有候选。
+5. 新输出用 `document-create`，传 title、body、kind、requirement_id，先 dry_run；不需要本地 Markdown 文件。不在代码仓库生成 specs 目录、分支或提交。同范围文档已存在则按 rinto-document-authoring 用 `document-update_content`，按实际读到的归属、绑定和头提交 `scope`、`scope_binding_id`、`base_revision_id` 与 `expected_requirement_id`，按 Draft/Formal 分开构包（Draft 不带任何稿键；Formal 用实读的本人工作稿前件）。拒绝或超时先回读，不改意图重放。用文档 ID 和提案 ID 查看已有候选。
 6. 提案须指向实际阅读的文档修订，提交不代表采纳。plan/task 记录实际采用的上游文档与 revision，不声称系统自动使旧下游失效。
 
 ## 范围与共享契约

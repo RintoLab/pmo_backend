@@ -262,11 +262,14 @@ defmodule RintoPMO.References.Resolver do
 
   defp load("document", ids) do
     Document
-    |> join(:inner, [document], revision in subquery(Revisions.latest()),
+    |> join(:inner, [document], revision in subquery(Revisions.ordinary_latest()),
       on: revision.document_id == document.id
     )
     |> where([document], document.id in ^ids)
-    |> select([document, revision], {document, revision.title})
+    |> join(:left, [_document, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
+    |> select([document, revision, title], {document, coalesce(title.content, revision.title)})
     |> Repo.all()
     |> Map.new(fn {document, title} ->
       {document.id,
@@ -284,23 +287,29 @@ defmodule RintoPMO.References.Resolver do
   # snapshots and the old ones never go away.
   defp load("block", ids) do
     DocumentBlock
-    |> join(:inner, [block], revision in subquery(Revisions.latest()),
+    |> join(:inner, [block], revision in subquery(Revisions.ordinary_latest()),
       on: revision.id == block.revision_id
     )
     |> join(:inner, [_block, revision], document in Document,
       on: document.id == revision.document_id
     )
     |> where([block], block.block_id in ^ids)
-    |> select([block, revision, document], {block, revision, document.archived_at})
+    |> join(:left, [_block, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
+    |> select(
+      [block, revision, document, title],
+      {block, revision, document.archived_at, coalesce(title.content, revision.title)}
+    )
     |> Repo.all()
-    |> Map.new(fn {block, revision, archived_at} ->
+    |> Map.new(fn {block, revision, archived_at, title} ->
       {block.block_id,
        projection(%{
          title: Text.heading(block.content),
-         subtitle: revision.title,
+         subtitle: title,
          excerpt: excerpt(block.content),
          document_id: revision.document_id,
-         document_title: revision.title,
+         document_title: title,
          archived: not is_nil(archived_at)
        })}
     end)
@@ -308,11 +317,23 @@ defmodule RintoPMO.References.Resolver do
 
   defp load("annotation", ids) do
     Annotation
-    |> join(:inner, [annotation], revision in subquery(Revisions.latest()),
-      on: revision.document_id == annotation.document_id
+    |> join(:inner, [annotation], revision in DocumentRevision,
+      on:
+        revision.document_id == annotation.document_id and
+          (revision.id == annotation.revision_id or
+             (is_nil(annotation.revision_id) and revision.is_latest))
+    )
+    |> join(:inner, [annotation], document in Document,
+      on: document.id == annotation.document_id and document.is_native
+    )
+    |> join(:left, [_annotation, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
     )
     |> where([annotation], annotation.id in ^ids)
-    |> select([annotation, revision], {annotation, revision.title})
+    |> select(
+      [annotation, revision, _document, title],
+      {annotation, coalesce(title.content, revision.title)}
+    )
     |> Repo.all()
     |> Map.new(fn {annotation, document_title} ->
       {annotation.id,
@@ -333,12 +354,20 @@ defmodule RintoPMO.References.Resolver do
     titles =
       Repo.all(
         from revision in DocumentRevision,
+          join: document in Document,
+          on: document.id == revision.document_id and document.is_native,
+          left_join: title in DocumentBlock,
+          on: title.revision_id == revision.id and title.role == :title,
           where: revision.id in ^base_ids,
-          select: {revision.id, revision.title}
+          select: {revision.id, coalesce(title.content, revision.title)}
       )
       |> Map.new()
 
-    for {id, snapshot} <- snapshots, title = titles[snapshot.base_revision_id], into: %{} do
+    for {id, snapshot} <- snapshots,
+        Map.has_key?(titles, snapshot.base_revision_id),
+        visible_proposal?(snapshot),
+        title = titles[snapshot.base_revision_id] || "",
+        into: %{} do
       {id,
        projection(%{
          title: title,
@@ -390,6 +419,9 @@ defmodule RintoPMO.References.Resolver do
        projection(%{title: attachment.filename, subtitle: attachment.mime_type})}
     end)
   end
+
+  defp visible_proposal?(%{source_copy_id: nil}), do: true
+  defp visible_proposal?(snapshot), do: match?({:ok, _}, WorkingCopies.show(nil, snapshot.id))
 
   defp proposal_label(%{published_revision_id: id}) when not is_nil(id), do: "published"
   defp proposal_label(%{inserted_at: nil}), do: "provisional"

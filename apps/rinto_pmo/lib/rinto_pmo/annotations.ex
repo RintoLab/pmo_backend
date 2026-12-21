@@ -35,7 +35,7 @@ defmodule RintoPMO.Annotations do
   alias RintoPMO.Annotations.Anchor
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Documents.Document
+  alias RintoPMO.Documents.{Document, DocumentRevision}
   alias RintoPMO.Links
   alias RintoPMO.References.{Guard, Web}
 
@@ -129,7 +129,9 @@ defmodule RintoPMO.Annotations do
     Repo.transact(fn repo ->
       target_attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
 
-      with {:ok, target} <- Anchor.resolve(repo, document, target_attrs),
+      with {:ok, current} <- live_parent(repo, document.id),
+           anchor_doc = %{current | latest_revision: document.latest_revision},
+           {:ok, target} <- Anchor.resolve(repo, anchor_doc, target_attrs),
            :ok <- Guard.bind_and_check(repo, [content_of(attrs)]) do
         {annotation, attrs} = anchored_annotation(document, attrs, target)
 
@@ -167,11 +169,13 @@ defmodule RintoPMO.Annotations do
   def update_annotation(%Annotation{} = annotation, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    Guard.save(Guard.prose(attrs, [:content], annotation), fn repo ->
-      annotation
-      |> Annotation.update_changeset(attrs)
-      |> repo.update()
-      |> index(repo)
+    on_live_parent(annotation.document_id, fn repo ->
+      with :ok <- Guard.bind_and_check(repo, Guard.prose(attrs, [:content], annotation)) do
+        annotation
+        |> Annotation.update_changeset(attrs)
+        |> repo.update()
+        |> index(repo)
+      end
     end)
   end
 
@@ -180,7 +184,7 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def delete_annotation(%Annotation{} = annotation) do
-    Repo.transact(fn repo ->
+    on_live_parent(annotation.document_id, fn repo ->
       # Before the delete, not after: the database cascades the replies away,
       # and their index rows have to be read out while they still exist.
       Links.purge_annotation(repo, annotation)
@@ -202,9 +206,12 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def confirm_annotation(%Annotation{} = annotation, attrs) do
-    annotation
-    |> Annotation.confirm_changeset(attrs)
-    |> Repo.update()
+    on_live_parent(annotation.document_id, fn repo ->
+      annotation
+      |> Annotation.confirm_changeset(attrs)
+      |> check_confirmation_revision(repo, annotation.document_id)
+      |> repo.update()
+    end)
   end
 
   @doc """
@@ -220,9 +227,9 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def unconfirm_annotation(%Annotation{} = annotation) do
-    annotation
-    |> Annotation.unconfirm_changeset()
-    |> Repo.update()
+    on_live_parent(annotation.document_id, fn repo ->
+      annotation |> Annotation.unconfirm_changeset() |> repo.update()
+    end)
   end
 
   @doc """
@@ -236,7 +243,7 @@ defmodule RintoPMO.Annotations do
   def create_reply(%Annotation{} = annotation, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    Repo.transact(fn repo ->
+    on_live_parent(annotation.document_id, fn repo ->
       locked =
         Annotation
         |> where([candidate], candidate.id == ^annotation.id)
@@ -252,7 +259,6 @@ defmodule RintoPMO.Annotations do
         |> index_reply(repo)
       end
     end)
-    |> Guard.unwrap_error()
   end
 
   # Both key shapes, because a controller hands this string keys and everything
@@ -282,11 +288,13 @@ defmodule RintoPMO.Annotations do
   def update_reply(%AnnotationReply{} = reply, attrs) do
     attrs = Web.normalize_fields(attrs, [:content])
 
-    Guard.save(Guard.prose(attrs, [:content], reply), fn repo ->
-      reply
-      |> AnnotationReply.update_changeset(attrs)
-      |> repo.update()
-      |> index_reply(repo)
+    on_live_thread(reply.annotation_id, fn repo ->
+      with :ok <- Guard.bind_and_check(repo, Guard.prose(attrs, [:content], reply)) do
+        reply
+        |> AnnotationReply.update_changeset(attrs)
+        |> repo.update()
+        |> index_reply(repo)
+      end
     end)
   end
 
@@ -295,7 +303,7 @@ defmodule RintoPMO.Annotations do
   """
   @impl true
   def delete_reply(%AnnotationReply{} = reply) do
-    Repo.transact(fn repo ->
+    on_live_thread(reply.annotation_id, fn repo ->
       with {:ok, deleted} <- repo.delete(reply) do
         # After the delete, not before: the annotation is re-projected as its
         # own text plus its replies, and this one must already be gone from it.
@@ -314,6 +322,39 @@ defmodule RintoPMO.Annotations do
     |> Ecto.assoc(:replies)
     |> where([reply], reply.id == ^id)
     |> Repo.one!()
+  end
+
+  defp on_live_thread(annotation_id, fun) do
+    if document_id =
+         Repo.one(from a in Annotation, where: a.id == ^annotation_id, select: a.document_id),
+       do: on_live_parent(document_id, fun),
+       else: {:error, :not_found, %{}}
+  end
+
+  defp on_live_parent(document_id, fun) do
+    Repo.transact(fn repo ->
+      with {:ok, _} <- live_parent(repo, document_id), do: fun.(repo)
+    end)
+    |> Guard.unwrap_error()
+  end
+
+  defp live_parent(repo, id) do
+    case repo.one(from d in Document, where: d.id == ^id and d.is_native, lock: "FOR SHARE") do
+      %Document{archived_at: nil} = d -> {:ok, d}
+      %Document{} -> {:error, {:document_read_only, %{}}}
+      nil -> {:error, {:not_found, %{}}}
+    end
+  end
+
+  defp check_confirmation_revision(changeset, repo, document_id) do
+    id = Ecto.Changeset.get_change(changeset, :confirmed_by_revision_id)
+
+    if is_nil(id) or
+         repo.exists?(
+           from r in DocumentRevision, where: r.id == ^id and r.document_id == ^document_id
+         ),
+       do: changeset,
+       else: Ecto.Changeset.add_error(changeset, :confirmed_by_revision_id, "does not exist")
   end
 
   # In the same transaction as the write, so that the body and "who points at

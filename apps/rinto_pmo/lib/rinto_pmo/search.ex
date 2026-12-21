@@ -54,6 +54,7 @@ defmodule RintoPMO.Search do
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
+  alias RintoPMO.Embeddings
   alias RintoPMO.References
   alias RintoPMO.References.Reference
   alias RintoPMO.Tasks.Task
@@ -86,6 +87,9 @@ defmodule RintoPMO.Search do
   defmodule Behaviour do
     @moduledoc false
 
+    @callback search_documents(String.t(), keyword()) ::
+                {:ok, %{data: [map()], index_status: atom()}} | {:error, atom(), map()}
+
     @callback search(String.t(), keyword()) ::
                 {:ok, [RintoPMO.Search.result()]}
                 | {:error,
@@ -98,6 +102,9 @@ defmodule RintoPMO.Search do
   end
 
   @behaviour Behaviour
+
+  @impl true
+  defdelegate search_documents(query, opts), to: RintoPMO.Documents.NativeSearch, as: :search
 
   @doc """
   Searches one kind of thing, best first.
@@ -314,6 +321,7 @@ defmodule RintoPMO.Search do
   # them has to be rewritten when the original changes.
   defp block_candidates(vector, opts, answering_as) do
     DocumentBlock
+    |> document_profile()
     |> where([row], not is_nil(row.embedding))
     |> join(:inner, [row], revision in subquery(Revisions.latest()),
       on: revision.id == row.revision_id
@@ -347,6 +355,7 @@ defmodule RintoPMO.Search do
 
   defp annotation_candidates(vector, opts) do
     Annotation
+    |> document_profile()
     |> nearest(vector, opts)
     |> join(:inner, [row], document in Document,
       as: :document,
@@ -369,6 +378,7 @@ defmodule RintoPMO.Search do
   # thread it belongs to, which is what its `annotation_id` becomes here.
   defp reply_candidates(vector, opts) do
     AnnotationReply
+    |> document_profile()
     |> nearest(vector, opts)
     |> join(:inner, [row], annotation in Annotation, on: annotation.id == row.annotation_id)
     |> join(:inner, [_row, annotation], document in Document,
@@ -410,6 +420,11 @@ defmodule RintoPMO.Search do
     |> select([revision], {revision.document_id, revision.title})
     |> Repo.all()
     |> Map.new()
+  end
+
+  defp document_profile(query) do
+    profile = Embeddings.document_profile()
+    where(query, [row], row.embedding_profile == ^profile)
   end
 
   # A row with no vector cannot be compared to anything, so it is not a

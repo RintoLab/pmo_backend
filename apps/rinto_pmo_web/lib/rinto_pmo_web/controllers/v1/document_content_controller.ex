@@ -15,7 +15,17 @@ defmodule RintoPMOWeb.V1.DocumentContentController do
 
     with {:ok, content} <-
            documents().read_content(document(id), ActorToken.current_actor!(conn), attrs) do
-      json(conn, %{data: DocumentContentJSON.content(content, params["with_block_ids"] == "true")})
+      data = DocumentContentJSON.content(content, params["with_block_ids"] == "true")
+
+      case content do
+        %{action_permissions: permissions} ->
+          conn
+          |> put_resp_header("cache-control", "no-store")
+          |> json(%{data: Map.put(data, :action_permissions, permissions)})
+
+        _ ->
+          json(conn, %{data: data})
+      end
     end
   end
 
@@ -23,7 +33,7 @@ defmodule RintoPMOWeb.V1.DocumentContentController do
     attrs = Map.delete(params, "document_id")
 
     with {:ok, updated} <-
-           documents().update_content(document(id), ActorToken.current_actor!(conn), attrs) do
+           documents().update_scoped_content(document(id), ActorToken.current_actor!(conn), attrs) do
       status = if updated.outcome == :published, do: :created, else: :ok
       conn |> put_status(status) |> json(%{data: DocumentContentJSON.updated(updated)})
     end

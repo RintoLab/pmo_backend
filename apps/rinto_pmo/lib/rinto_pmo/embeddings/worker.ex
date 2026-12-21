@@ -62,8 +62,8 @@ defmodule RintoPMO.Embeddings.Worker do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Documents.DocumentBlock
-  alias RintoPMO.Documents.Revisions
+  alias RintoPMO.Documents.{Document, DocumentBlock, Revisions}
+  alias RintoPMO.Embeddings
   alias RintoPMO.Knowledge.{FactIndex, HabitIndex}
   alias RintoPMO.Repo
   alias RintoPMO.Tasks.Task
@@ -111,27 +111,32 @@ defmodule RintoPMO.Embeddings.Worker do
   end
 
   defp fill(schema, fields) do
-    case pending(schema, fields) do
+    profile = if schema != Task, do: Embeddings.document_profile()
+
+    case pending(schema, fields, profile) do
       [] ->
         :empty
 
       rows ->
-        rows |> Enum.map(& &1.text) |> ai().embed_documents() |> store(schema, rows)
+        inputs = Enum.map(rows, &text_of(&1, fields))
+        store(ai().embed_documents(inputs), schema, rows, profile)
     end
   end
 
-  defp store({:ok, embeddings}, schema, rows) do
-    rows
-    |> Enum.zip(embeddings)
-    |> Enum.each(fn {row, embedding} -> write(schema, row.id, embedding) end)
+  defp store({:ok, embeddings}, schema, rows, profile) do
+    if is_nil(profile) or profile == Embeddings.document_profile() do
+      rows
+      |> Enum.zip(embeddings)
+      |> Enum.each(fn {row, embedding} -> write(schema, row, embedding, profile) end)
 
-    if length(rows) == batch_size(), do: :full, else: :done
+      if length(rows) == batch_size(), do: :full, else: :done
+    else
+      {:failed, :embedding_profile_changed}
+    end
   end
 
-  # Leave the rows alone and let the next pass try again -- the null column
-  # already says what is outstanding, so there is nothing to record. The reason
-  # is carried back only so that `report/1` can say it out loud.
-  defp store({:error, reason}, _schema, _rows), do: {:failed, reason}
+  # The missing or mismatched profile remains discoverable on the next pass.
+  defp store({:error, reason}, _schema, _rows, _profile), do: {:failed, reason}
 
   # One line for the pass, not one per source: every source asks the same
   # service, so a service that refused one refused all of them.
@@ -154,21 +159,30 @@ defmodule RintoPMO.Embeddings.Worker do
   # embed -- an unnamed topic, an empty block -- would otherwise be selected by
   # every pass forever, never gaining a vector and never stopping being
   # outstanding.
-  defp pending(schema, fields) do
+  defp pending(schema, fields, profile) do
     has_text =
       Enum.reduce(fields, dynamic(false), fn field, acc ->
         dynamic([row], ^acc or fragment("btrim(coalesce(?, '')) <> ''", field(row, ^field)))
       end)
 
     schema
-    |> where([row], is_nil(row.embedding))
+    |> needs_embedding(profile)
     |> where(^has_text)
     |> current_only(schema)
     |> order_by([row], asc: row.id)
     |> limit(^batch_size())
     |> select([row], map(row, ^[:id | fields]))
     |> Repo.all()
-    |> Enum.map(&%{id: &1.id, text: text_of(&1, fields)})
+  end
+
+  defp needs_embedding(query, nil), do: where(query, [row], is_nil(row.embedding))
+
+  defp needs_embedding(query, profile) do
+    where(
+      query,
+      [row],
+      is_nil(row.embedding) or is_nil(row.embedding_profile) or row.embedding_profile != ^profile
+    )
   end
 
   # Joined in the declared order with blanks dropped, so a task with no
@@ -185,18 +199,47 @@ defmodule RintoPMO.Embeddings.Worker do
   # historical snapshot would look like outstanding work and be embedded again
   # on every pass, forever.
   defp current_only(query, DocumentBlock) do
-    join(query, :inner, [row], revision in subquery(Revisions.latest()),
+    query
+    |> join(:inner, [row], revision in subquery(Revisions.latest()),
       on: revision.id == row.revision_id
+    )
+    |> join(:inner, [_row, revision], document in Document,
+      on: document.id == revision.document_id
+    )
+    |> where(
+      [row, _revision, document],
+      is_nil(row.role) and document.is_native and document.content_format == :legacy
+    )
+  end
+
+  defp current_only(query, Annotation) do
+    join(query, :inner, [note], document in Document,
+      on: document.id == note.document_id and document.is_native
+    )
+  end
+
+  defp current_only(query, AnnotationReply) do
+    query
+    |> join(:inner, [reply], note in Annotation, on: note.id == reply.annotation_id)
+    |> join(:inner, [_reply, note], document in Document,
+      on: document.id == note.document_id and document.is_native
     )
   end
 
   defp current_only(query, _schema), do: query
 
-  defp write(schema, id, embedding) do
+  defp write(schema, %{id: id}, embedding, nil) do
     schema
     |> where([row], row.id == ^id)
-    |> where([row], is_nil(row.embedding))
+    |> needs_embedding(nil)
     |> Repo.update_all(set: [embedding: Pgvector.new(embedding)])
+  end
+
+  defp write(schema, %{id: id, content: content}, embedding, profile) do
+    schema
+    |> where([row], row.id == ^id and row.content == ^content)
+    |> needs_embedding(profile)
+    |> Repo.update_all(set: [embedding: Pgvector.new(embedding), embedding_profile: profile])
   end
 
   defp ai, do: Utils.module(:ai)

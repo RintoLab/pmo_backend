@@ -5,7 +5,7 @@ defmodule RintoPMO.Tasks do
 
   alias Ecto.Changeset
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Documents.Document
+  alias RintoPMO.Documents.{Document, Revisions}
   alias RintoPMO.Links
   alias RintoPMO.References
   alias RintoPMO.References.Guard
@@ -294,29 +294,42 @@ defmodule RintoPMO.Tasks do
   @doc "Files an adopted task document as executable tasks and marks it applied in one transaction."
   @impl true
   def file_breakdown(%Document{} = breakdown) do
-    with {:ok, blocks} <- breakdown_blocks(breakdown),
+    with {:ok, head, blocks} <- breakdown_blocks(breakdown),
          {:ok, chunks} <- Breakdown.parse(blocks) do
       chunks
-      |> file(breakdown, spec_of(blocks))
+      |> file(breakdown, head, spec_of(blocks))
       |> unwrap_refusal()
     end
   end
 
   # The work and the document's last state move together or not at all.
-  defp file(chunks, %Document{} = breakdown, spec) do
+  defp file(chunks, %Document{} = breakdown, parsed_revision_id, spec) do
     Repo.transact(fn repo ->
-      current = repo.one!(from d in Document, where: d.id == ^breakdown.id, lock: "FOR UPDATE")
+      current =
+        repo.one!(
+          from d in Document, where: d.id == ^breakdown.id and d.is_native, lock: "FOR UPDATE"
+        )
 
-      with :ok <- validate_legacy_filing(current),
+      with :ok <- validate_filing_head(repo, current, parsed_revision_id),
+           :ok <- validate_legacy_filing(current),
            {:ok, filed} <- insert_chunks(chunks, current, spec, repo),
            :ok <- Guard.bind_and_check(repo, [], Enum.map(filed, & &1.description)),
-           {:ok, _applied} <- documents().apply_document(breakdown) do
+           {:ok, _applied} <- documents().apply_document(current) do
         {:ok, filed}
       end
     end)
   end
 
-  defp validate_legacy_filing(%Document{status: :formal} = document) do
+  defp validate_filing_head(repo, document, parsed_revision_id) do
+    current_id =
+      repo.one(from r in Revisions.latest(), where: r.document_id == ^document.id, select: r.id)
+
+    if is_binary(current_id) and current_id == parsed_revision_id,
+      do: :ok,
+      else: {:error, {:stale_document, %{current_revision_id: current_id}}}
+  end
+
+  defp validate_legacy_filing(%Document{status: :formal, archived_at: nil} = document) do
     if Repo.exists?(
          from entry in RintoPMO.Tasks.DocumentEntry, where: entry.document_id == ^document.id
        ),
@@ -335,13 +348,8 @@ defmodule RintoPMO.Tasks do
   # wrong button is told which document and what state, rather than getting a
   # changeset error about a field they never sent.
   defp breakdown_blocks(%Document{status: :formal} = breakdown) do
-    blocks =
-      breakdown.id
-      |> documents().get_document!()
-      |> Map.fetch!(:latest_revision)
-      |> Map.fetch!(:blocks)
-
-    {:ok, blocks}
+    head = documents().get_document!(breakdown.id).latest_revision
+    {:ok, head.id, Enum.reject(head.blocks, &match?(%{role: :title}, &1))}
   end
 
   defp breakdown_blocks(%Document{status: status}) do

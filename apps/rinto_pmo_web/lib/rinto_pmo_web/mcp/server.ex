@@ -40,6 +40,7 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:document-list_backlinks tool:document-list_annotations tool:document-get_annotation
     tool:document-create_annotation tool:document-reply_annotation
     tool:document-bind_label tool:document-unbind_label
+    tool:document-list_categories tool:document-set_category tool:document-list_revisions tool:document-search
     tool:draft_book-list tool:draft_book-create tool:draft_book-update
     tool:draft_book-archive tool:draft_book-restore
     tool:draft_book-document_create tool:draft_book-document_update tool:draft_book-show_document

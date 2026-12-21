@@ -31,14 +31,13 @@ defmodule RintoPMO.Links do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Annotations.AnnotationReply
+  alias RintoPMO.Documents.ChangeSnapshot
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Links.Link
   alias RintoPMO.References
-  alias RintoPMO.Tasks.Task
   alias RintoPMO.Tasks.Task
   alias RintoPMO.Text
 
@@ -88,11 +87,46 @@ defmodule RintoPMO.Links do
       id ->
         Link
         |> where([link], link.target_type == ^reference.type and link.target_id == ^id)
+        |> join(:left, [link], source in Document, on: source.id == link.source_document_id)
+        |> where([link, source], is_nil(link.source_document_id) or source.is_native)
+        |> exclude_dedicated_target(reference.type, id)
         |> order_by([link], desc: link.id)
         |> Repo.all()
         |> describe()
     end
   end
+
+  defp exclude_dedicated_target(query, type, id) do
+    case dedicated_target(type, id) do
+      nil -> query
+      target -> where(query, not exists(subquery(target)))
+    end
+  end
+
+  # Deleted or genuinely absent targets still show broken incoming links. An
+  # existing dedicated target has no ordinary surface at all.
+  defp dedicated_target("document", id),
+    do: from(d in Document, where: d.id == ^id and not d.is_native)
+
+  defp dedicated_target("block", id) do
+    from b in DocumentBlock,
+      join: r in DocumentRevision,
+      on: r.id == b.revision_id,
+      join: d in Document,
+      on: d.id == r.document_id,
+      where: b.block_id == ^id and not d.is_native
+  end
+
+  defp dedicated_target(type, id) when type in ["annotation", "proposal"] do
+    schema = if type == "annotation", do: Annotation, else: ChangeSnapshot
+
+    from row in schema,
+      join: d in Document,
+      on: d.id == row.document_id,
+      where: row.id == ^id and not d.is_native
+  end
+
+  defp dedicated_target(_type, _id), do: nil
 
   @doc """
   Rewrites the index for one piece of text.
@@ -103,7 +137,11 @@ defmodule RintoPMO.Links do
   @spec sync(Ecto.Repo.t(), String.t(), UUIDv7.t(), String.t() | nil, keyword()) :: :ok
   def sync(repo, source_type, source_id, content, opts \\ []) do
     purge(repo, source_type, source_id)
-    insert_all(repo, source_type, source_id, Keyword.get(opts, :document_id), content)
+    document_id = Keyword.get(opts, :document_id)
+
+    if ordinary_document?(repo, document_id),
+      do: insert_all(repo, source_type, source_id, document_id, content)
+
     :ok
   end
 
@@ -121,9 +159,13 @@ defmodule RintoPMO.Links do
     |> where([link], link.source_document_id == ^revision.document_id)
     |> repo.delete_all()
 
-    Enum.each(blocks, fn block ->
-      insert_all(repo, "document_block", block.block_id, revision.document_id, block.content)
-    end)
+    if ordinary_document?(repo, revision.document_id) do
+      blocks
+      |> Enum.reject(&(&1.role == :title))
+      |> Enum.each(
+        &insert_all(repo, "document_block", &1.block_id, revision.document_id, &1.content)
+      )
+    end
 
     :ok
   end
@@ -221,8 +263,13 @@ defmodule RintoPMO.Links do
   # Only the newest revision of each document, matching what the write path
   # indexes. Loaded a page at a time rather than streamed with a preload, which
   # `Repo.stream/2` does not do.
+  defp ordinary_document?(_repo, nil), do: true
+
+  defp ordinary_document?(repo, id),
+    do: repo.exists?(from d in Document, where: d.id == ^id and d.is_native)
+
   defp rebuild_documents(repo) do
-    Revisions.latest()
+    Revisions.ordinary_latest()
     |> order_by([revision], asc: revision.document_id)
     |> repo.all()
     |> Enum.chunk_every(100)
@@ -237,10 +284,16 @@ defmodule RintoPMO.Links do
   # so reading every annotation covers both -- but each reply's own links still
   # have to be read, since those are per-reply.
   defp rebuild_annotations(repo) do
-    annotations = repo.all(Annotation)
+    annotations =
+      repo.all(
+        from a in Annotation, join: d in Document, on: d.id == a.document_id and d.is_native
+      )
+
     Enum.each(annotations, &sync_annotation(repo, &1))
 
     AnnotationReply
+    |> join(:inner, [reply], a in Annotation, on: a.id == reply.annotation_id)
+    |> join(:inner, [_reply, a], d in Document, on: d.id == a.document_id and d.is_native)
     |> repo.all()
     |> Enum.each(&sync_reply(repo, &1))
 
@@ -293,21 +346,27 @@ defmodule RintoPMO.Links do
   # from rather than any historical copy.
   defp load_source("document_block", block_ids) do
     DocumentBlock
-    |> join(:inner, [block], revision in subquery(Revisions.latest()),
+    |> join(:inner, [block], revision in subquery(Revisions.ordinary_latest()),
       on: revision.id == block.revision_id
     )
     |> join(:inner, [_block, revision], document in Document,
       on: document.id == revision.document_id
     )
+    |> join(:left, [_block, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
     |> where([block], block.block_id in ^block_ids)
-    |> select([block, revision, document], {block, revision, document.archived_at})
+    |> select(
+      [block, revision, document, title],
+      {block, revision.document_id, coalesce(title.content, revision.title), document.archived_at}
+    )
     |> Repo.all()
-    |> Map.new(fn {block, revision, archived_at} ->
+    |> Map.new(fn {block, document_id, title, archived_at} ->
       {{"document_block", block.block_id},
        %{
-         document_id: revision.document_id,
-         document_title: revision.title,
-         title: revision.title,
+         document_id: document_id,
+         document_title: title,
+         title: title,
          excerpt: excerpt(block.content),
          archived: not is_nil(archived_at)
        }}
@@ -316,11 +375,17 @@ defmodule RintoPMO.Links do
 
   defp load_source("annotation", ids) do
     Annotation
-    |> join(:inner, [annotation], revision in subquery(Revisions.latest()),
+    |> join(:inner, [annotation], revision in subquery(Revisions.ordinary_latest()),
       on: revision.document_id == annotation.document_id
     )
+    |> join(:left, [_annotation, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
     |> where([annotation], annotation.id in ^ids)
-    |> select([annotation, revision], {annotation, revision.title})
+    |> select(
+      [annotation, revision, title],
+      {annotation, coalesce(title.content, revision.title)}
+    )
     |> Repo.all()
     |> Map.new(fn {annotation, title} ->
       {{"annotation", annotation.id},
@@ -336,11 +401,17 @@ defmodule RintoPMO.Links do
   defp load_source("annotation_reply", ids) do
     AnnotationReply
     |> join(:inner, [reply], annotation in Annotation, on: annotation.id == reply.annotation_id)
-    |> join(:inner, [_reply, annotation], revision in subquery(Revisions.latest()),
+    |> join(:inner, [_reply, annotation], revision in subquery(Revisions.ordinary_latest()),
       on: revision.document_id == annotation.document_id
     )
+    |> join(:left, [_reply, _annotation, revision], title in DocumentBlock,
+      on: title.revision_id == revision.id and title.role == :title
+    )
     |> where([reply], reply.id in ^ids)
-    |> select([reply, annotation, revision], {reply, annotation.document_id, revision.title})
+    |> select(
+      [reply, annotation, revision, title],
+      {reply, annotation.document_id, coalesce(title.content, revision.title)}
+    )
     |> Repo.all()
     |> Map.new(fn {reply, document_id, title} ->
       {{"annotation_reply", reply.id},

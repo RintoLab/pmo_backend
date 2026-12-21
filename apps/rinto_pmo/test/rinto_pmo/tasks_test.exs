@@ -161,8 +161,10 @@ defmodule RintoPMO.TasksTest do
 
   describe "the work pool" do
     test "reads all tasks as one pool" do
-      here = insert(:task)
-      there = insert(:task)
+      # UUIDv7 random bits do not promise insertion order within one millisecond.
+      [here_id, there_id] = Enum.sort([UUIDv7.generate(), UUIDv7.generate()])
+      here = insert(:task, id: here_id)
+      there = insert(:task, id: there_id)
 
       assert [here.id, there.id] == ids(Tasks.list_tasks(%{}))
     end

@@ -2,10 +2,14 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   @moduledoc "MCP tools for document metadata, discussions and backlinks."
 
   alias RintoPMO.Documents.Document
+  alias RintoPMO.Documents.NativeDocuments
   alias RintoPMO.Documents.Scope
+  alias RintoPMO.Documents.ScopeTransfer
   alias RintoPMO.References
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Caller
+  alias RintoPMOWeb.MCP.Capabilities
+  alias RintoPMOWeb.MCP.DocumentCatalogTools
   alias RintoPMOWeb.MCP.DocumentEditTools
   alias RintoPMOWeb.MCP.DocumentLabelTools
   alias RintoPMOWeb.MCP.Params
@@ -47,13 +51,18 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
       Tool.new("document-create", &__MODULE__.create_document/2,
         title: "Create a document",
         description:
-          "Creates a draft document from Markdown. `title` and `body` are supplied " <>
-            "separately: the title is never read out of the body. The server splits the " <>
-            "body into blocks at `#`, `##` and `###` headings. `dry_run: true` reports the " <>
-            "split without creating anything.",
+          "Creates independent published content with scope=native, or a legacy draft when you " <>
+            "explicitly supply its requirement_id. Title is separate from the Markdown body. Only " <>
+            "legacy normalizes Markdown layout. dry_run previews without creating anything.",
         input_schema:
           Schema.object(
             %{
+              "scope" =>
+                Schema.enum("Choose independent or requirement creation", ~w(native requirement)),
+              "category_id" =>
+                Schema.nullable(
+                  Schema.uuid("Independent document category; requires the category-bind grant")
+                ),
               "title" => Schema.string("The document's title"),
               "body" => Schema.string("The document as Markdown"),
               "kind" => Schema.enum("The document's purpose", @kinds),
@@ -67,15 +76,23 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
       Tool.new("document-classify", &__MODULE__.classify_document/2,
         title: "Classify a document",
         description:
-          "Changes a document's purpose or owning requirement without revising its " <>
-            "content. Pass at least one of `kind` and `requirement_id`; " <>
-            "`requirement_id: \"none\"` removes the association.",
+          "Changes a requirement document's purpose or owning requirement without revising its content. " <>
+            "Use its observed scope, binding, head, mode and status. Request detachment explicitly; " <>
+            "unsafe transfers of legacy documents are refused.",
         input_schema:
           Schema.object(
             %{
               "document_id" => @document_id,
               "kind" => Schema.enum("The document's purpose", @kinds),
-              "requirement_id" => Schema.string("A requirement id, or \"none\"")
+              "requirement_id" =>
+                Schema.nullable(Schema.string("New requirement UUID, none or null")),
+              "scope" => Schema.enum("Observed scope", ~w(native requirement)),
+              "scope_binding_id" => Schema.nullable(Schema.uuid("Observed binding")),
+              "base_revision_id" => Schema.uuid("Observed head"),
+              "expected_requirement_id" => Schema.nullable(Schema.uuid("Observed requirement")),
+              "expected_mode" => Schema.enum("Observed mode", ~w(direct manual read_only)),
+              "expected_status" =>
+                Schema.enum("Observed requirement-document status", ~w(draft formal))
             },
             ["document_id"]
           )
@@ -117,7 +134,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         title: "Open a note on a document",
         description:
           "Open a discussion on a published revision or on an individual proposal. " <>
-            "Use revision_id for a whole document or block; proposal_id pins one diff atomically.",
+            "Use revision_id for a whole document or block; proposal_id pins one diff atomically. " <>
+            "Every D2 selection must include the exact quote; separate cross-block selections into individual notes.",
         input_schema:
           Schema.object(
             %{
@@ -132,7 +150,9 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
                 Schema.object(
                   %{
                     "start" => Schema.integer("Inclusive UTF-8 byte offset", minimum: 0),
-                    "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1)
+                    "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1),
+                    "quote" =>
+                      Schema.string("Exact text at the named range; required for D2 selections")
                   },
                   ~w(start end)
                 )
@@ -162,7 +182,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         input_schema: Schema.object(%{"document_id" => @document_id}, ["document_id"]),
         annotations: Tool.read_only()
       )
-    ] ++ DocumentEditTools.tools() ++ DocumentLabelTools.tools()
+    ] ++ DocumentEditTools.tools() ++ DocumentLabelTools.tools() ++ DocumentCatalogTools.tools()
   end
 
   @doc false
@@ -179,6 +199,14 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
+  def create_document(%{"scope" => "native", "body" => body} = args, ctx) do
+    attrs = Map.put(args, "markdown", body)
+
+    Reply.run(fn ->
+      with :ok <- category_grant(args, ctx), do: create_native(attrs, ctx)
+    end)
+  end
+
   def create_document(%{"body" => body} = args, ctx) do
     cond do
       String.trim(body) == "" ->
@@ -188,7 +216,32 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
         Reply.run(fn -> dry_run(args["title"], body) end)
 
       true ->
-        Reply.run(fn -> create(args, ctx) end)
+        Reply.run(fn -> create_requirement(args, ctx) end)
+    end
+  end
+
+  defp create_requirement(%{"requirement_id" => id} = args, ctx) when is_binary(id) do
+    if Map.get(args, "scope", "requirement") == "requirement",
+      do: create(args, ctx),
+      else: {:error, :validation_error, %{scope: ["must be native or requirement"]}}
+  end
+
+  defp create_requirement(_args, _ctx),
+    do: {:error, :intent_required, %{missing: ["scope or explicit requirement_id"]}}
+
+  defp category_grant(%{"category_id" => id}, ctx) when not is_nil(id) do
+    if Capabilities.tool_available?(ctx, "document-set_category"),
+      do: :ok,
+      else: {:error, :forbidden, %{}}
+  end
+
+  defp category_grant(_args, _ctx), do: :ok
+
+  defp create_native(%{"dry_run" => true} = attrs, _ctx), do: NativeDocuments.preview(attrs)
+
+  defp create_native(attrs, ctx) do
+    with {:ok, document} <- NativeDocuments.create(Caller.actor(ctx), attrs) do
+      {:ok, Reply.as_json(DocumentJSON.show(%{document: document}))}
     end
   end
 
@@ -206,7 +259,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def classify_document(%{"document_id" => id} = args, _ctx) do
+  def classify_document(%{"document_id" => id} = args, ctx) do
     attrs =
       args
       |> Map.take(["kind", "requirement_id"])
@@ -215,17 +268,32 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
     if attrs == %{} do
       Reply.input_error("pass kind or requirement_id; content and revision history are unchanged")
     else
-      Reply.run(fn -> classify(id, attrs) end)
+      Reply.run(fn -> classify(id, Map.merge(args, attrs), attrs, ctx) end)
     end
   end
 
-  defp classify(id, attrs) do
+  defp classify(id, request, attrs, ctx) do
     document = documents().get_document!(id)
 
-    with {:ok, _document} <- documents().update_document_metadata(document, attrs) do
+    with {:ok, _document} <- change_classification(document, request, attrs, ctx) do
       {:ok, "updated document metadata #{id}"}
     end
   end
+
+  # The existing MCP classification grant does not admit D2 independent
+  # documents into requirements. That transition remains the human REST flow.
+  defp change_classification(%{content_format: :blocks_v2, requirement_id: nil}, _, _, _),
+    do: {:error, :forbidden, %{}}
+
+  defp change_classification(document, %{"requirement_id" => _} = request, _attrs, ctx),
+    do: ScopeTransfer.perform(document.id, Caller.actor(ctx), request)
+
+  defp change_classification(%{requirement_id: id} = document, request, _attrs, ctx)
+       when not is_nil(id),
+       do: ScopeTransfer.perform(document.id, Caller.actor(ctx), request)
+
+  defp change_classification(document, _request, attrs, _ctx),
+    do: documents().update_document_metadata(document, attrs)
 
   @doc false
   def list_annotations(%{"document_id" => id} = args, _ctx) do

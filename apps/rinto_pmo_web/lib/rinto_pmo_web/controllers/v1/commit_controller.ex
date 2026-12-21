@@ -1,6 +1,9 @@
 defmodule RintoPMOWeb.V1.CommitController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Documents
+  alias RintoPMO.Documents.Publication
+  alias RintoPMO.References.Guard
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
 
@@ -25,14 +28,46 @@ defmodule RintoPMOWeb.V1.CommitController do
   same one -- the single-document call's rule, applied to the batch. An entry
   naming its own author would be a caller deciding who agreed to what.
   """
+  def create(conn, %{"action" => _} = params), do: publication_action(conn, params)
+
   def create(conn, params) do
-    with {:ok, entries} <- entries(params, ActorToken.current_actor!(conn).id),
-         {:ok, publications} <- Utils.module(:documents).commit_many(entries) do
+    with :ok <- reject_resolution_attrs(params),
+         {:ok, entries} <- entries(params, ActorToken.current_actor!(conn).id),
+         {:ok, publications} <- Utils.module(:documents).commit_scoped_legacy_many(entries) do
       conn
       |> put_status(:created)
       |> put_view(json: RintoPMOWeb.V1.DocumentRevisionJSON)
       |> render(:published_many, publications: publications)
     end
+  end
+
+  @doc false
+  def publication_action(conn, %{"action" => "preview"} = params) do
+    with :ok <- reject_resolution_attrs(params),
+         {:ok, preview} <- Publication.preview(ActorToken.current_actor!(conn), params),
+         do: json(conn, preview)
+  end
+
+  def publication_action(conn, %{"action" => "publish"} = params) do
+    with :ok <- reject_resolution_attrs(params),
+         {:ok, publication} <- Publication.publish(ActorToken.current_actor!(conn), params) do
+      conn |> put_status(:created) |> json(publication)
+    end
+  end
+
+  def publication_action(_conn, _params),
+    do: {:error, :validation_error, %{action: ["must be preview or publish"]}}
+
+  defp reject_resolution_attrs(params) do
+    entries =
+      if is_list(params["commits"]), do: Enum.filter(params["commits"], &is_map/1), else: []
+
+    Enum.reduce_while([params | entries], :ok, fn attrs, :ok ->
+      case Documents.reject_resolution_command(attrs) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, Guard.unwrap_error(error)}
+      end
+    end)
   end
 
   defp entries(%{"commits" => commits}, actor_id) when is_list(commits) and commits != [] do

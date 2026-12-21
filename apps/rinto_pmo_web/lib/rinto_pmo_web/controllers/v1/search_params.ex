@@ -28,8 +28,8 @@ defmodule RintoPMOWeb.V1.SearchParams do
     with {:ok, opts} <- put_positive(opts, params, "limit", :limit),
          {:ok, opts} <- put_positive(opts, params, "recall_limit", :recall_limit),
          {:ok, scope} <- Scope.parse(params),
-         :ok <- validate_document_scope(type, scope) do
-      {:ok, Keyword.merge(opts, Map.to_list(scope))}
+         {:ok, target} <- document_scope(type, params, scope) do
+      {:ok, Keyword.merge(opts, target)}
     end
   end
 
@@ -38,13 +38,33 @@ defmodule RintoPMOWeb.V1.SearchParams do
 
   def parse(_params), do: {:error, :bad_request, %{q: ["can't be blank"]}}
 
-  defp validate_document_scope(type, scope) do
-    if map_size(scope) == 0 or type in @document_types,
-      do: :ok,
-      else:
-        {:error, :bad_request,
-         %{type: ["document filters require document, block or annotation"]}}
+  defp document_scope(type, params, scope) when type in @document_types do
+    case {Map.get(params, "scope", "native"), scope} do
+      {"native", empty} when map_size(empty) == 0 ->
+        {:ok, [scope: :native]}
+
+      {"requirement", %{requirement_id: id}} when id not in ["none", "all"] ->
+        {:ok, [scope: :requirement] ++ Map.to_list(scope)}
+
+      {"requirement", _} ->
+        {:error, :validation_error,
+         %{requirement_id: ["an explicit requirement UUID is required"]}}
+
+      {"native", _} ->
+        {:error, :validation_error, %{scope: ["native search cannot take requirement filters"]}}
+
+      _ ->
+        {:error, :validation_error, %{scope: ["must be native or requirement"]}}
+    end
   end
+
+  defp document_scope(_type, params, scope)
+       when map_size(scope) == 0 and not is_map_key(params, "scope"),
+       do: {:ok, []}
+
+  defp document_scope(_type, _params, _scope),
+    do:
+      {:error, :bad_request, %{type: ["document filters require document, block or annotation"]}}
 
   # Absent means "use the default", so only a present-and-unusable value is a
   # mistake. Zero and negative are refused rather than floored: a caller asking

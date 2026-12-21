@@ -189,10 +189,9 @@ defmodule Mix.Tasks.Rinto.Index.Audit do
 
   defp blocks do
     DocumentBlock
-    # The same predicate `RintoPMO.Search` uses, so the audit covers exactly
-    # what a search can return and nothing it cannot.
-    |> where([block], not is_nil(block.embedding))
-    |> join(:inner, [block], revision in subquery(Revisions.latest()),
+    # This audit probes legacy block vectors, never D2 Chunks or dedicated data.
+    |> where([block], not is_nil(block.embedding) and is_nil(block.role))
+    |> join(:inner, [block], revision in subquery(Revisions.ordinary_latest()),
       on: revision.id == block.revision_id
     )
     |> select([block], %{block_id: block.block_id, content: block.content})
@@ -204,7 +203,7 @@ defmodule Mix.Tasks.Rinto.Index.Audit do
   defp titles(block_ids) do
     DocumentBlock
     |> where([block], block.block_id in ^block_ids)
-    |> join(:inner, [block], revision in subquery(Revisions.latest()),
+    |> join(:inner, [block], revision in subquery(Revisions.ordinary_latest()),
       on: revision.id == block.revision_id
     )
     |> select([block, revision], {block.block_id, revision.title, block.content})

@@ -124,6 +124,90 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end
   end
 
+  @doc false
+  def resolution_snapshot(repo, texts, actor_id) do
+    with {:ok, keys} <- collect(texts, &new_keys/1) do
+      resolution_rows(repo, Enum.sort(keys), actor_id)
+    end
+  end
+
+  @doc false
+  def bind_resolution_references(repo, texts, actor_id, expected) do
+    true = repo.in_transaction?()
+
+    with {:ok, initial} <- resolution_snapshot(repo, texts, actor_id),
+         :ok <- verify_resolution_snapshot(expected, initial),
+         :ok <- lock_resolution_rows(repo, initial),
+         {:ok, current} <- resolution_snapshot(repo, texts, actor_id),
+         :ok <- verify_resolution_snapshot(initial, current) do
+      uploads = for {:staged, _, upload} <- current, do: upload
+      bind_uploads(repo, uploads, true)
+    end
+  end
+
+  defp resolution_rows(repo, keys, actor_id) do
+    ids = Enum.map(keys, &Key.id/1)
+
+    uploads =
+      repo.all(
+        from u in Upload,
+          where: u.id in ^ids and u.purpose == :general and u.actor_id == ^actor_id
+      )
+      |> Map.new(&{Key.from_record(&1), &1})
+
+    bound =
+      repo.all(from a in Attachment, where: a.id in ^ids, select: map(a, [:id, :extension]))
+      |> MapSet.new(&Key.from_record/1)
+
+    Enum.reduce_while(keys, {:ok, []}, fn key, {:ok, rows} ->
+      case resolution_row(key, uploads[key], MapSet.member?(bound, key)) do
+        nil -> {:halt, refusal([key], :attachment_not_found)}
+        row -> {:cont, {:ok, [row | rows]}}
+      end
+    end)
+    |> case do
+      {:ok, rows} -> {:ok, Enum.reverse(rows)}
+      error -> error
+    end
+  end
+
+  defp resolution_row(key, _, true), do: {:bound, key}
+
+  defp resolution_row(key, %Upload{} = upload, false) do
+    if check_deadline(upload) == :ok, do: {:staged, key, upload}
+  end
+
+  defp resolution_row(_, _, _), do: nil
+
+  defp verify_resolution_snapshot(nil, _actual), do: :ok
+  defp verify_resolution_snapshot(expected, expected), do: :ok
+  defp verify_resolution_snapshot(_, _), do: changed_resolution_attachment()
+
+  defp lock_resolution_rows(repo, rows) do
+    Enum.each(rows, fn
+      {:staged, _, upload} ->
+        repo.one(
+          from(u in Upload, where: u.id == ^upload.id, select: u.id, lock: "FOR UPDATE NOWAIT")
+        )
+
+      {:bound, key} ->
+        id = Key.id(key)
+
+        repo.one(
+          from(a in Attachment, where: a.id == ^id, select: a.id, lock: "FOR SHARE NOWAIT")
+        )
+    end)
+
+    :ok
+  rescue
+    e in Postgrex.Error ->
+      if match?(%{code: :lock_not_available}, e.postgres),
+        do: changed_resolution_attachment(),
+        else: reraise(e, __STACKTRACE__)
+  end
+
+  defp changed_resolution_attachment, do: {:error, {:publication_preview_changed, %{}}}
+
   defp collect(items, extract) do
     Enum.reduce_while(items, {:ok, MapSet.new()}, fn item, {:ok, keys} ->
       case extract.(item) do
@@ -183,20 +267,20 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end
   end
 
-  defp bind_uploads(repo, uploads) do
+  defp bind_uploads(repo, uploads, protected? \\ false) do
     uploads
     |> Enum.reject(&is_nil/1)
     |> Enum.reduce_while(:ok, fn upload, :ok ->
-      case bind_upload(repo, upload) do
+      case bind_upload(repo, upload, protected?) do
         :ok -> {:cont, :ok}
         {:error, reason} -> {:halt, refusal([Key.from_record(upload)], reason)}
       end
     end)
   end
 
-  defp bind_upload(repo, upload) do
+  defp bind_upload(repo, upload, protected?) do
     with :ok <- check_deadline(upload),
-         {:ok, size} <- promote(upload),
+         {:ok, size} <- promote(upload, protected?),
          :ok <- check_deadline(upload) do
       repo.insert!(%Attachment{
         id: upload.id,
@@ -216,11 +300,12 @@ defmodule RintoPMO.Attachments.Lifecycle do
     if expired?(upload, DateTime.utc_now()), do: {:error, :binding_expired}, else: :ok
   end
 
-  defp promote(upload) do
+  defp promote(upload, protected?) do
     key = Key.from_record(upload)
 
     with {:ok, source} <- direct_upload().inspect_upload(key),
          :ok <- validate_metadata(source, upload.content_type),
+         :ok <- if(protected?, do: check_deadline(upload), else: :ok),
          :ok <- direct_upload().promote(key, source) do
       {:ok, source.size}
     else

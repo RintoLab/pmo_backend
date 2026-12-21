@@ -32,6 +32,7 @@ defmodule RintoPMO.Annotations.AnnotationReply do
     # by the worker that computes it, and voided by whichever changeset rewrites
     # the content it was made from. See `RintoPMO.Embeddings`.
     field :embedding, Pgvector.Ecto.Vector
+    field :embedding_profile, :string
 
     belongs_to :annotation, Annotation
     belongs_to :actor, Actor

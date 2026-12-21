@@ -6,6 +6,27 @@
 
 凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布能力对应的授权键。未被显式保留的历史键不可签发；既有凭据及存储授权原样保留，历史范围不会自动迁移到新键。
 
+## RINTO-24 D2 文档目录（r8.3）
+
+签发目录新增四项独立授权；现存凭据不自动获得任何新项：
+
+| 工具 | 授权格 |
+|---|---|
+| `document-list_categories` | `document_category/read` |
+| `document-set_category` | `document_category/bind` |
+| `document-list_revisions` | `document_history/read` |
+| `document-search` | `document_search/read` |
+
+新建独立篇用 `document-create` 声明 `scope=native`，分别传 `title` 和原样 Markdown `body`；指定分类另需分类绑定权。旧需求创建保留明确的 `requirement_id`；没有显式独立 scope 或需求目标不会创建。改分类用实读 `scope_binding_id` 与显式 `category_id`，仅 `null` 清空。历史列表只有发布版摘要，取正文仍需正文工具或适用模板的独立授权。当前版、具体版、本人稿是不同投影，不要以标题或需求字段猜格式、归属或稿身份。
+
+检索默认独立范围；需求范围必须传 `scope=requirement` 和一个适用的 `requirement_id`。搜索还需正文读权，批注目标再核批注读权。当前版未完成索引不补用旧版；命中给实际版、逻辑块和适用 UTF-8 字节位置。旧授权不随目录更新增加，参照运行目录而不是缓存旧 schema。
+
+另有授权时，使用 `mix rinto.index.chunks --limit 20` 分批排当前 profile 的索引工作，按输出 `next` 为下一次的 `--after`，直至没有游标；不抹历史、不移动文档头。升级现有 D2 相关默认快捷词可用 `mix rinto.prompt_shortcuts.sync_d2`，只处理现存受影响预设；不要为这一步用全量 seed，后者会复活已删行。此处是运行说明，不是运行或切流授权。
+
+既有正文写和显式 proposal 固定以实际 scope、binding 和 base revision 为前件，需求篇另传实读 requirement ID。独立正文写必须同时声明意图与方式；直写禁止稿字段。切锁、审核发布和采纳仍由 Web 处理，不新增 MCP 工具。普通文档模板不能读取专属存储，模板不会因为可转换地址或授予任一新工具而开放。
+
+独立锁定篇的 `document-update_content` 可按原权限用 `resolve_pending_ids` 明确处理本人稿中的具体项；成功逐项返回 `pending_resolutions`（`saved_by_author`），不换头、不发布。提交时重验当前凭据与稿版本，不可引入他人的未绑定上传。未得到完整逐项回执时不要重发；有权人端可通过该篇「处理记录」核对终局及当前稿。人端单项合并/舍弃和历史只走 REST，不给旧 Token 新动作、历史工具或模板；目录仍为 r8.3。
+
 ## RINTO-268 单调属性目录
 
 `property-list` 读目录定义（含空 key、版本、有序选项）；`property-list` 的 name、`label-list` 的 k/v 与写入同样先验原文 ≤4096B、UTF-8、无 NUL，去首尾空白后按 PostgreSQL lower 转换，再验名 1–128B、值 1–256B，精确匹配小写值。`label-list` 要求有 v 必有 k，返回 `{属性名: {选项值: Label UUID}}`，含未绑定选项，不含空属性；单项仍保留两层，无匹配返回 `{}`。UUID 即绑定和 `label_ids` 筛选使用的选项 ID，管理字段与顺序见 `property-list`。`property-write` 只接受 create/update，保守标注 destructiveHint=true 因为改名和调序覆盖所有引用的展示；不能删、不能绑定。update 必带 property_id 和 expected_lock_version；省略 options 仅改名，传 options 时旧 ID 各一次，新项不传 ID。create 或同时传 name/options 返 property；部分更新只返 property_id、value_type、lock_version 及本次提交字段。重名拒绝仅 code；过期仅 code、property_id、current_lock_version，不回传 current。绑定写仅回 id/name/value，解绑只回 unbound，错误不附目录数据。
