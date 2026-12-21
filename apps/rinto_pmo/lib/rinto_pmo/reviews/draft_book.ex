@@ -143,6 +143,15 @@ defmodule RintoPMO.Reviews.DraftBook do
     })
   end
 
+  def check_attachment_upload(_repo, %{content_source: :legacy}, _base),
+    do: {:error, :draft_book_attachment_unsupported}
+
+  def check_attachment_upload(repo, item, base) do
+    with :ok <- check_base(item, base),
+         {:ok, _} <- Content.resolve(repo, item, :current),
+         do: :ok
+  end
+
   def read_document(caller, book_id, item_id) do
     with {:ok, auth} <- Authority.read(caller),
          :ok <- Authority.need(auth, @current),

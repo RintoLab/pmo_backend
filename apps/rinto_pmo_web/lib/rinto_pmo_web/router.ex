@@ -52,6 +52,11 @@ defmodule RintoPMOWeb.Router do
     delete "/:id", MCPTokenController, :delete
   end
 
+  scope "/api/v1/worksets/:id/attachments", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+    post "/uploads", DraftBookUploadController, :create, log: false
+  end
+
   scope "/api/v1/worksets/:id/documents/:document_id/revisions/:revision_id", RintoPMOWeb.V1 do
     pipe_through [:no_store, :api]
     get "/annotations", DraftBookDiscussionController, :list

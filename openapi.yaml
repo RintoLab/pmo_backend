@@ -1802,6 +1802,57 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/worksets/{id}/attachments/uploads":
+    post:
+      summary: "Prepare a browser upload for a DraftBook write"
+      operationId: prepareDraftBookAttachmentUpload
+      security: [{ActorToken: []}]
+      description: >-
+        The owner stages one general upload, not a chat image. This request checks the
+        active book and write target. It does not create a bound attachment or authorize
+        a subsequent save. After uploading, reference the URI in the normal body, root
+        discussion, or reply submission, which checks authority and binds transactionally.
+        Never forward the API bearer to the storage URL or persist the signed grant.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DraftBookUploadInput"}
+      responses:
+        "201":
+          description: "One signed staging request; not yet bound (Cache-Control: no-store)."
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/DraftBookUploadGrant"}
+        "400":
+          description: "Malformed book UUID (bad_request)."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "review_archived, stale_review_document or draft_book_discussion_closed."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "422":
+          description: "validation_error, draft_book_attachment_unsupported (legacy edit), or draft_book_discussion_unsupported (legacy discussion)."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "500":
+          description: "content_integrity_error for an inconsistent dedicated version."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "503":
+          description: "storage_unavailable; no grant issued."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
   "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations":
     parameters:
       - name: id
@@ -8478,6 +8529,76 @@ components:
       additionalProperties: false
       properties:
         result: {type: string, enum: [committed]}
+    DraftBookUploadInput:
+      type: object
+      additionalProperties: false
+      required: [content_type, target]
+      properties:
+        content_type:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: "Declared HTTP media type. Use application/octet-stream if unknown."
+        filename: {type: string, maxLength: 255}
+        target:
+          oneOf:
+            - type: object
+              description: "Create a new draft in the book."
+              additionalProperties: false
+              maxProperties: 0
+            - type: object
+              description: "Edit the current dedicated draft, on this base version."
+              additionalProperties: false
+              required: [document_id, base_version]
+              properties:
+                document_id: {type: string, format: uuid}
+                base_version: {type: integer, minimum: 1}
+            - type: object
+              description: "Create a root discussion at this exact business revision."
+              additionalProperties: false
+              required: [document_id, revision_id]
+              properties:
+                document_id: {type: string, format: uuid}
+                revision_id: {type: string, format: uuid}
+            - type: object
+              description: "Reply to this open root at the exact business revision."
+              additionalProperties: false
+              required: [document_id, revision_id, annotation_id]
+              properties:
+                document_id: {type: string, format: uuid}
+                revision_id: {type: string, format: uuid}
+                annotation_id: {type: string, format: uuid}
+    DraftBookUploadGrant:
+      type: object
+      additionalProperties: false
+      required: [res_key, uri, upload, upload_expires_at, bind_expires_at]
+      properties:
+        res_key: {type: string}
+        uri:
+          type: string
+          pattern: '^rinto://attachment/'
+        upload_expires_at: {type: string, format: date-time}
+        bind_expires_at: {type: string, format: date-time}
+        upload:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [method, url, headers]
+              properties:
+                method: {type: string, enum: [PUT]}
+                url: {type: string, format: uri}
+                headers:
+                  type: object
+                  additionalProperties: {type: string}
+            - type: object
+              additionalProperties: false
+              required: [method, url, fields]
+              properties:
+                method: {type: string, enum: [POST]}
+                url: {type: string, format: uri}
+                fields:
+                  type: object
+                  additionalProperties: {type: string}
     DraftBookDiscussionInput:
       type: object
       additionalProperties: false

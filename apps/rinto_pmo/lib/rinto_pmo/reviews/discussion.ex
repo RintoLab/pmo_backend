@@ -55,6 +55,17 @@ defmodule RintoPMO.Reviews.Discussion do
     end)
   end
 
+  def check_attachment_upload(repo, auth, item, revision_id, root_id) do
+    with {:ok, revision} <- version(repo, auth, item, revision_id),
+         do: check_reply_target(repo, revision, root_id)
+  end
+
+  defp check_reply_target(_repo, _revision, nil), do: :ok
+
+  defp check_reply_target(repo, revision, root_id) do
+    with {:ok, root} <- root(repo, revision, root_id), do: open(root)
+  end
+
   def confirm({:web, _, _} = caller, target, root_id, ended?) do
     mutate(caller, target, @list, fn repo, _auth, _item, _d, revision ->
       change_confirmation(repo, revision, root_id, ended?)

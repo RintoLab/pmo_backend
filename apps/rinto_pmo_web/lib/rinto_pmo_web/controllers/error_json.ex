@@ -121,6 +121,8 @@ defmodule RintoPMOWeb.ErrorJSON do
     draft_book_discussion_unsupported:
       {422, "This older draft does not support version-bound discussion."},
     draft_book_discussion_closed: {409, "Reopen this discussion before replying."},
+    draft_book_attachment_unsupported:
+      {422, "This older draft does not support dedicated attachment uploads."},
     search_changed: {409, "The search results changed. Restart at the first page."},
     content_read_changed: {409, "Current content changed. Start again from its first page."},
     content_result_too_large: {422, "Read complete current content with page=content."},
