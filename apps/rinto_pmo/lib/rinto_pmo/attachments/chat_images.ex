@@ -83,7 +83,7 @@ defmodule RintoPMO.Attachments.ChatImages do
   end
 
   defp bound_keys(repo, ids) do
-    Attachment
+    Attachment.ordinary()
     |> where([a], a.id in ^ids)
     |> select([a], map(a, [:id, :extension]))
     |> repo.all()
