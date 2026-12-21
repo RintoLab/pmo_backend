@@ -2,13 +2,25 @@
 
 Choose [PostgreSQL](#postgresql), [MinIO](#minio), or the [Sandbox API](#sandbox-api). These are references, not a stack you must start together. PostgreSQL and MinIO can run independently. You can prepare the API without either one; running it requires both. For Web use the frontend repository's `infra/README.md` at the paired revision.
 
-Use the Sandbox Skill for resource allocation, instance lifecycle, and general configuration operations. From the chosen component directory, `docker compose --env-file "$assembly_file" config --quiet` checks Compose references, not runtime readiness. The assembly file supplies non-secret image coordinates and paths, not service credentials. Use Compose 2.30 or later for `env_file.format: raw`.
+Use the Sandbox Skill for resource allocation, instance lifecycle, and general configuration operations. For standalone PostgreSQL or MinIO, set `instance_project` to the verified project assigned to this component instance, not a directory default. From the chosen component directory, check the exact options you will use to start it:
+
+```sh
+docker compose --project-name "${instance_project:?set the verified instance project}" \
+  --env-file "$assembly_file" -f compose.yaml config --quiet
+```
+
+This checks Compose syntax and references, not ownership, isolation, or readiness. With the same options, verify that the resolved service, data volume and private network match the approved allocation and that any existing resources belong to this instance. Do not start if ownership or isolation is unclear. If the allocation uses different volume or network names, use the verified instance Compose configuration that maps those resources instead of starting the raw fragment. The assembly file supplies non-secret image coordinates and paths, not service credentials. Use Compose 2.30 or later for `env_file.format: raw`.
 
 ## PostgreSQL
 
 [Reference Compose](postgres/compose.yaml) · [Bootstrap sample](postgres/db.env.example)
 
-`db` serves PostgreSQL 17 with pgvector on private port 5432; its own volume mounts at `/var/lib/postgresql/data`. Set `PMO_POSTGRES_ENV_FILE` to the restricted `-db` file. With the private network and volume ready, run `docker compose --env-file "$assembly_file" up -d db` from `infra/postgres/`.
+`db` serves PostgreSQL 17 with pgvector on private port 5432; its own volume mounts at `/var/lib/postgresql/data`. Set `PMO_POSTGRES_ENV_FILE` to the restricted `-db` file. From `infra/postgres/`, run this only if `${instance_project}_pg-data` and `${instance_project}_default` are the verified volume and private network for this instance:
+
+```sh
+docker compose --project-name "${instance_project:?set the verified instance project}" \
+  --env-file "$assembly_file" -f compose.yaml up -d db
+```
 
 The upstream entrypoint bootstraps fresh clusters in the `postgres` maintenance database with SCRAM for TCP. This does not provision a PMO database or login, enable `vector` in your target database, or rotate a password on an existing volume. Enable the extension where needed. Bootstrap credentials stay with PostgreSQL and the authorized initializer.
 
@@ -16,7 +28,12 @@ The upstream entrypoint bootstraps fresh clusters in the `postgres` maintenance 
 
 [Reference Compose](minio/compose.yaml) · [Server sample](minio/minio.env.example)
 
-`minio` serves S3 on private port 9000 (`server /data`). Set `PMO_MINIO_ENV_FILE` to the restricted `-minio` file and `PMO_MINIO_IMAGE` to the approved Chainguard image by digest. Keep `nocopy`. Verify UID 65532, the actual GID and host mapping; only on a confirmed fresh, dedicated volume give that identity a writable `/data` root with mode 0700. Do not recursively change ownership on a used volume or run MinIO as root. With these inputs ready, run `docker compose --env-file "$assembly_file" up -d minio` from `infra/minio/`.
+`minio` serves S3 on private port 9000 (`server /data`). Set `PMO_MINIO_ENV_FILE` to the restricted `-minio` file and `PMO_MINIO_IMAGE` to the approved Chainguard image by digest. Keep `nocopy`. Verify UID 65532, the actual GID and host mapping; only on a confirmed fresh, dedicated volume give that identity a writable `/data` root with mode 0700. Do not recursively change ownership on a used volume or run MinIO as root. From `infra/minio/`, run this only if `${instance_project}_minio-data` and `${instance_project}_default` are the verified volume and private network for this instance:
+
+```sh
+docker compose --project-name "${instance_project:?set the verified instance project}" \
+  --env-file "$assembly_file" -f compose.yaml up -d minio
+```
 
 From the private network, make bounded, unauthenticated GET requests to `/minio/health/ready` and `/minio/health/cluster`. Both must return **200 directly**, with `x-minio-server-status` not equal to `offline` (case-insensitive). Do not follow redirects; a timeout, 503 or one healthy endpoint is not a pass. This checks readiness, not persistence, authorization or pairing. The component does not create buckets, accounts or policies; server administration credentials stay out of the app.
 
