@@ -23,8 +23,11 @@ defmodule RintoPMOWeb.V1.CaseController do
   def revisions(conn, %{"id" => id}),
     do: respond(conn, &Reads.revisions(&1, id, numeric_limit(conn.query_params)))
 
-  def revision(conn, %{"id" => id, "revision_id" => rid}),
-    do: respond(conn, fn _ -> Reads.revision(id, rid) end)
+  def revision(conn, %{"id" => id, "revision_id" => rid}) do
+    respond(conn, fn _ ->
+      with :ok <- Input.keys(conn.query_params, []), do: Reads.revision(id, rid)
+    end)
+  end
 
   def labels(conn, %{"id" => id}) do
     respond(conn, fn _ ->

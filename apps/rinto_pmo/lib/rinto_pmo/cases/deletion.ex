@@ -163,12 +163,15 @@ defmodule RintoPMO.Cases.Deletion do
 
     case selected do
       %{subject: subject, status: status} ->
-        {:ok, %{id: fact.id, subject: subject, status: status}}
+        {:ok, %{id: fact.id, subject: impact_subject(subject), status: status}}
 
       nil ->
         :error
     end
   end
+
+  defp impact_subject(nil), do: nil
+  defp impact_subject(subject), do: if(String.trim(subject) == "", do: nil, else: subject)
 
   def delete(access, id, expected) do
     with :ok <- human(access),

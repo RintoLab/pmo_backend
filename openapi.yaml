@@ -1277,6 +1277,7 @@ paths:
       tags: [Cases]
       operationId: readCaseRevision
       summary: "Read exact title and blocks in this case’s revision"
+      description: "This path accepts no query parameters. The scope=content selector is only available on the current Case detail path."
       parameters:
         - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
         - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
@@ -8113,8 +8114,8 @@ components:
               - type: object
                 required: [id, subject, status]
                 properties:
-                  id: {type: string, format: uuid}
-                  subject: {type: string, nullable: true}
+                  id: {type: string, format: uuid, description: Stable Fact or Habit ID for identifying this row even if its subject is absent or shared by another row.}
+                  subject: {type: string, nullable: true, description: Null when the subject is empty or whitespace-only.}
                   status: {type: string, enum: [pending, confirmed, rejected]}
         next_cursor: {type: string, nullable: true}
     KnowledgeSelectedRevision:
