@@ -188,6 +188,9 @@ defmodule RintoPMO.EventBus.History do
 
   defp retry_failed(_), do: {:error, :not_retryable}
 
+  defp retry_target?(%Delivery{channel: "persistent", uncertain: uncertain, target_id: id}),
+    do: not uncertain and Repo.exists?(Targets.persistent_query({:id, id}))
+
   defp retry_target?(%Delivery{channel: "feishu", target_id: id, job_attempt: attempt})
        when not is_nil(attempt),
        do: Targets.lock_selected_bots([id]) != [] and BotChannel.binding_ready?(id)

@@ -229,7 +229,8 @@ defmodule RintoPMO.EventBus.Routing do
   defp valid_channels?(inputs, ids) do
     not Enum.any?(inputs, fn {_, type} -> type in @requirement_types end) or
       not Repo.exists?(
-        from t in RintoPMO.EventBus.Target, where: t.id in ^ids and t.channel != "webhook"
+        from t in RintoPMO.EventBus.Target,
+          where: t.id in ^ids and t.channel not in ["webhook", "persistent"]
       )
   end
 

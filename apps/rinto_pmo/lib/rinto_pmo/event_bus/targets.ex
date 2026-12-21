@@ -31,7 +31,8 @@ defmodule RintoPMO.EventBus.Targets do
     from t in Target,
       left_join: b in Bot,
       on: b.id == t.bot_id,
-      where: t.current and t.channel in ["feishu", "webhook"] and is_nil(b.deleted_at)
+      where:
+        t.current and t.channel in ["feishu", "webhook", "persistent"] and is_nil(b.deleted_at)
   end
 
   # Called within a rule write. The FK points at the root, not its current version.
@@ -69,10 +70,36 @@ defmodule RintoPMO.EventBus.Targets do
       on: b.id == t.bot_id,
       where: t.current and t.enabled,
       where:
-        (t.channel == "webhook" and not is_nil(t.destination)) or
+        t.channel == "persistent" or
+          (t.channel == "webhook" and not is_nil(t.destination)) or
           (t.channel == "feishu" and is_nil(b.deleted_at) and b.secret_plaintext and
              b.state == "ready" and
              b.binding_version == t.binding_version)
+  end
+
+  @doc false
+  def persistent_query({:id, id}), do: from(t in persistent_targets(), where: t.id == ^id)
+
+  def persistent_query({:name, name}),
+    do: from(t in persistent_targets(), where: fragment("? COLLATE \"C\" = ?", t.name, ^name))
+
+  defp persistent_targets do
+    from t in Target,
+      where: t.channel == "persistent" and is_nil(t.logical_id) and t.current and t.enabled
+  end
+
+  def register(%{"channel" => "persistent", "name" => raw} = p) when map_size(p) == 2 do
+    with {:ok, name} <- channel_name(raw) do
+      changeset =
+        %Target{channel: "persistent", name: name}
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.unique_constraint(:name, name: :bus_targets_persistent_name_unique)
+
+      case Repo.insert(changeset, log: false) do
+        {:ok, target} -> {:ok, view(target, nil)}
+        {:error, _changeset} -> {:error, :channel_name_taken}
+      end
+    end
   end
 
   def register(%{"channel" => "webhook", "name" => name, "destination_url" => url} = p)
@@ -95,6 +122,13 @@ defmodule RintoPMO.EventBus.Targets do
   end
 
   def register(_), do: {:error, :invalid_fields}
+
+  @doc false
+  def channel_name(name) when is_binary(name) do
+    if String.valid?(name), do: Routing.name(name), else: {:error, :invalid_fields}
+  end
+
+  def channel_name(_), do: {:error, :invalid_fields}
 
   defp insert_webhook(name, dest, host, logical_id) do
     target =
@@ -228,22 +262,21 @@ defmodule RintoPMO.EventBus.Targets do
             t.channel == "webhook"
       )
 
-  defp view(t, bot) do
-    ready =
-      t.enabled and
-        if(bot,
-          do:
-            bot.secret_plaintext and bot.state == "ready" and
-              bot.binding_version == t.binding_version,
-          else: is_binary(t.destination)
-        )
+  defp ready?(%Target{channel: "persistent"}, _), do: true
+  defp ready?(%Target{channel: "webhook", destination: dest}, _), do: is_binary(dest)
 
+  defp ready?(%Target{channel: "feishu", binding_version: version}, %Bot{} = bot),
+    do: bot.secret_plaintext and bot.state == "ready" and bot.binding_version == version
+
+  defp ready?(_, _), do: false
+
+  defp view(t, bot) do
     t
     |> Map.take([:channel, :enabled, :host, :bot_id, :binding_version, :last_test])
     |> Map.merge(%{
       id: t.logical_id || t.id,
       version_id: t.id,
-      ready: ready,
+      ready: t.enabled and ready?(t, bot),
       name: if(bot, do: bot.name, else: t.name)
     })
   end

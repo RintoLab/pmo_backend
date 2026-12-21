@@ -1,8 +1,9 @@
 defmodule RintoPMOWeb.V1.NotificationController do
   use RintoPMOWeb, :controller
   alias RintoPMO.EventBus
-  alias RintoPMO.EventBus.{History, InboundWebhooks, Routing, Targets}
+  alias RintoPMO.EventBus.{History, InboundWebhooks, PersistentQueue, Routing, Targets}
   alias RintoPMOWeb.{Endpoint, NotifyResponse}
+  alias RintoPMOWeb.Plugs.PullRequest
 
   def events(conn, _), do: json(conn, %{events: Routing.events()})
 
@@ -70,6 +71,13 @@ defmodule RintoPMOWeb.V1.NotificationController do
 
   def retry(conn, %{"id" => id, "delivery_id" => delivery_id}),
     do: respond(conn, History.retry(id, delivery_id), 202)
+
+  def pull(conn, _) do
+    case PullRequest.body(conn) do
+      {:ok, parsed, params} -> respond(parsed, PersistentQueue.pull(params), 200)
+      {:error, parsed, reason} -> PullRequest.error(parsed, reason)
+    end
+  end
 
   def receipt(conn, %{"id" => id}) do
     case Routing.cast_id(id) do

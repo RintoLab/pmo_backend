@@ -28,6 +28,7 @@ defmodule RintoPMOWeb.Router do
   scope "/api/v1/notifications", RintoPMOWeb.V1 do
     pipe_through [:no_store, :api]
     get "/receipts/:id", NotificationController, :receipt
+    post "/pull", NotificationController, :pull, log: false
   end
 
   defp put_cache_control(conn, _opts),

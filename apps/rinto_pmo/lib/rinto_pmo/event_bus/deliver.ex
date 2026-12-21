@@ -11,6 +11,7 @@ defmodule RintoPMO.EventBus.Deliver do
     Delivery,
     GiteaDelivery,
     Instance,
+    PersistentQueue,
     Receipt,
     Target
   }
@@ -22,6 +23,9 @@ defmodule RintoPMO.EventBus.Deliver do
     case Repo.transact(fn -> prepare(id, job) end) do
       {:ok, :skip} ->
         :ok
+
+      {:ok, :persistent} ->
+        deliver_persistent(id, job)
 
       {:ok, {:gitea, work}} ->
         GiteaDelivery.run(work, job)
@@ -63,12 +67,99 @@ defmodule RintoPMO.EventBus.Deliver do
   defp prepare(id, job) do
     delivery = Repo.one!(from d in Delivery, where: d.id == ^id, lock: "FOR UPDATE")
 
-    if job.id != delivery.job_id or delivery.outcome in ["succeeded", "failed", "unconfirmed"] do
-      {:ok, :skip}
-    else
-      receipt = receipt(delivery.instance_id)
-      prepare_delivery(delivery, job, receipt)
+    cond do
+      not current_job?(delivery, job) ->
+        {:ok, :skip}
+
+      delivery.channel == "persistent" ->
+        # Enter a dedicated transaction so only local failures are recoverable here.
+        {:ok, :persistent}
+
+      true ->
+        prepare_delivery(delivery, job, receipt(delivery.instance_id))
     end
+  end
+
+  defp current_job?(delivery, job),
+    do:
+      job.id == delivery.job_id and delivery.outcome not in ["succeeded", "failed", "unconfirmed"]
+
+  defp deliver_persistent(id, job) do
+    case persistent_transaction(id, job, &enqueue_persistent/3) do
+      {:ok, :skip} -> :ok
+      {:ok, :recorded} -> :ok
+      {:error, :storage} -> record_persistent_failure(id, job)
+    end
+  end
+
+  defp persistent_transaction(id, job, operation) do
+    Repo.transact(
+      fn ->
+        delivery =
+          Repo.one!(from(d in Delivery, where: d.id == ^id, lock: "FOR UPDATE"), log: false)
+
+        attempt = delivery.attempt_offset + job.attempt
+
+        if delivery.channel == "persistent" and current_job?(delivery, job) and
+             not delivery.uncertain and delivery.attempts < attempt do
+          operation.(delivery, attempt, job)
+        else
+          {:ok, :skip}
+        end
+      end,
+      log: false
+    )
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      if PersistentQueue.unavailable?(error),
+        do: {:error, :storage},
+        else: reraise("persistent delivery storage invariant failed", __STACKTRACE__)
+  end
+
+  defp enqueue_persistent(delivery, attempt, _job) do
+    query = receipt_query(delivery.instance_id)
+
+    with false <- Repo.exists?(from(r in query, where: r.type == "conversation.stage_completed")),
+         :ok <- PersistentQueue.enqueue_locked(delivery) do
+      record_persistent_attempt(delivery, attempt, "succeeded", nil)
+    else
+      true ->
+        {:ok, :skip}
+
+      {:error, :not_found} ->
+        record_persistent_attempt(delivery, attempt, "failed", "target_revoked")
+    end
+  end
+
+  defp record_persistent_failure(id, job) do
+    # The original transaction is over. If it committed (including an ambiguous
+    # commit), its terminal outcome is now visible under the Delivery lock.
+    result =
+      persistent_transaction(id, job, fn delivery, attempt, job ->
+        state = if job.attempt >= job.max_attempts, do: "failed", else: "retry"
+        record_persistent_attempt(delivery, attempt, state, "queue_unavailable")
+      end)
+
+    case result do
+      {:ok, :skip} -> :ok
+      _ -> {:error, :queue_unavailable}
+    end
+  end
+
+  defp record_persistent_attempt(delivery, attempt, state, reason) do
+    log_attempt(delivery, attempt, state, reason)
+
+    Repo.update!(
+      Ecto.Changeset.change(delivery,
+        attempts: attempt,
+        outcome: state,
+        uncertain: false,
+        reason: reason
+      ),
+      log: false
+    )
+
+    {:ok, :recorded}
   end
 
   defp prepare_delivery(_, _, %Receipt{type: "conversation.stage_completed"}), do: {:ok, :skip}
@@ -89,14 +180,13 @@ defmodule RintoPMO.EventBus.Deliver do
     if d.attempts >= attempt, do: {:ok, :skip}, else: authorize(d, attempt, receipt)
   end
 
-  defp receipt(instance_id) do
-    Repo.one!(
-      from i in Instance,
-        join: r in Receipt,
-        on: r.id == i.receipt_id,
-        where: i.id == ^instance_id,
-        select: r
-    )
+  defp receipt(instance_id), do: Repo.one!(receipt_query(instance_id))
+
+  defp receipt_query(instance_id) do
+    from r in Receipt,
+      join: i in Instance,
+      on: r.id == i.receipt_id,
+      where: i.id == ^instance_id
   end
 
   defp authorize(d, attempt, receipt) do

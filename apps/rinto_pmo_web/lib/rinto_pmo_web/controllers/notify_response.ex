@@ -10,6 +10,8 @@ defmodule RintoPMOWeb.NotifyResponse do
     destination_blocked: {422, "The webhook destination is not allowed."},
     key_unavailable: {503, "The destination encryption key is unavailable."},
     invalid_fields: {422, "The request fields are invalid."},
+    channel_name_taken: {409, "A persistent target already uses that channel name."},
+    queue_unavailable: {503, "The notification queue is temporarily unavailable."},
     invalid_link: {422, "The link must use an allowed HTTPS origin."},
     not_found: {404, "The requested record does not exist."},
     idempotency_conflict:
