@@ -23,7 +23,7 @@ manager=$(openssl rand -hex 32)
 legacy_list_key=tool:workset_list
 # Simulate an already elapsed absolute T, holding the value fixed across N and forward.
 until=2000-01-01T00:00:00Z
-dc() { docker compose --env-file /dev/null -p "$project" -f compose.yaml -f deploy/compose/smoke-db.yaml "$@"; }
+dc() { docker compose --env-file /dev/null -p "$project" -f infra/release/compose.yaml -f infra/release/smoke-db.yaml "$@"; }
 cleanup() {
   dc down -v --remove-orphans >&2
   rm -rf -- "$sandbox"
@@ -96,7 +96,7 @@ call_list() {
 
 dc config -q
 dc up --pull never --wait --wait-timeout 90 db s3
-dc run --rm -T --no-deps api sh -s < deploy/compose/prepare-db.sh
+dc run --rm -T --no-deps api sh -s < infra/release/prepare-db.sh
 api_up
 actor=$(expect_http 200 "$manager" /api/v1/actors/me | jq -er '.data.id')
 b=$(issue)
