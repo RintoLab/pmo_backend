@@ -85,7 +85,8 @@ defmodule RintoPMO.Documents.Publication do
   defp plan_one(repo, entry, by_id, mode) do
     {document, head} = Map.fetch!(by_id, entry["document_id"])
 
-    with :ok <- publication_preconditions(document, head, entry),
+    with :ok <- Documents.reject_resolution_command(entry),
+         :ok <- publication_preconditions(document, head, entry),
          {:ok, ids} <- selection_ids(Map.get(entry, "proposal_ids")),
          {:ok, annotations} <- annotations_to_close(repo, document.id, entry, mode),
          {:ok, drafts} <- NativeDrafts.live(repo, document, head),

@@ -135,9 +135,18 @@ defmodule RintoPMOWeb.V1.DocumentController do
   end
 
   def publish_lock(conn, %{"id" => id} = params) do
-    with {:ok, document} <-
-           NativeDocuments.update_lock(id, ActorToken.current_actor!(conn), params) do
-      render(conn, :show, document: Documents.with_creator(document))
+    case NativeDocuments.update_lock(id, ActorToken.current_actor!(conn), params) do
+      {:ok, document} ->
+        render(conn, :show, document: Documents.with_creator(document))
+
+      {:error, :unpublished_changes, details} ->
+        conn
+        |> put_resp_header("cache-control", "no-store")
+        |> put_status(:conflict)
+        |> json(%{error: "unpublished_changes", message: "存在未提交的修改，请先提交修改", details: details})
+
+      error ->
+        error
     end
   end
 

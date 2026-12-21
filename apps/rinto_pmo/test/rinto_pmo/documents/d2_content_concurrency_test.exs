@@ -5,7 +5,7 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
 
   alias Ecto.Adapters.SQL.Sandbox
 
-  alias RintoPMO.{Documents, Repo, Tasks}
+  alias RintoPMO.{Documents, MCPCredentials, PendingResolutionFixture, Repo, Tasks}
 
   alias RintoPMO.Documents.{
     ChangeSnapshot,
@@ -14,6 +14,8 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
     DocumentBlock,
     DocumentRevision,
     NativeDocuments,
+    PendingResolution,
+    PendingResolutions,
     RevisionEvent,
     WorkingCopies,
     WorkingCopy
@@ -246,6 +248,128 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
                  1
       end)
     end
+  end
+
+  for change <- [:revoke, :disable, :remove_grant] do
+    @change change
+    test "#{change} admitted while a protected save is waiting on the parent lock" do
+      supervisor = start_supervised!(Task.Supervisor)
+
+      {fixture, credential} =
+        Sandbox.unboxed_run(Repo, fn ->
+          owner = insert(:human_profile)
+          author = insert(:multica_agent)
+          fixture = PendingResolutionFixture.seed(owner, author)
+
+          credential =
+            Repo.insert!(%MCPCredentials.Credential{
+              actor_id: author.id,
+              issued_by_id: owner.id,
+              capability_keys: ["tool:document-update_content"],
+              digest: :crypto.strong_rand_bytes(32)
+            })
+
+          {fixture, credential}
+        end)
+
+      on_exit(fn ->
+        Sandbox.unboxed_run(Repo, fn ->
+          Repo.delete!(credential)
+          Repo.delete_all(from s in ChangeSnapshot, where: s.document_id == ^fixture.doc.id)
+          clean(fixture.doc, [fixture.owner, fixture.author])
+        end)
+      end)
+
+      attrs =
+        Map.merge(PendingResolutionFixture.scope(fixture.doc), %{
+          "intent" => "proposal_only",
+          "expected_mode" => "manual",
+          "working_copy_id" => fixture.blocker.working_copy_id,
+          "working_copy_version" => fixture.blocker.working_copy_version,
+          "resolve_pending_ids" => [fixture.p],
+          "title" => "Must not be saved"
+        })
+
+      assert {:ok, waiter} =
+               Sandbox.unboxed_run(Repo, fn ->
+                 Repo.transact(fn ->
+                   lock(fixture.doc)
+
+                   waiter =
+                     on_connection(supervisor, fn ->
+                       Documents.update_scoped_content(
+                         fixture.doc,
+                         fixture.author,
+                         attrs,
+                         {:mcp, credential.id}
+                       )
+                     end)
+
+                   await_started(waiter)
+
+                   case @change do
+                     :revoke ->
+                       :ok = MCPCredentials.revoke(fixture.owner, credential.id)
+
+                     :disable ->
+                       fixture.author
+                       |> Ecto.Changeset.change(enabled: false, archived_at: DateTime.utc_now())
+                       |> Repo.update!()
+
+                     :remove_grant ->
+                       credential |> Ecto.Changeset.change(capability_keys: []) |> Repo.update!()
+                   end
+
+                   {:ok, waiter}
+                 end)
+               end)
+
+      assert {:error, :forbidden, %{}} = Task.await(waiter, 5_000)
+
+      Sandbox.unboxed_run(Repo, fn ->
+        assert Repo.get!(WorkingCopy, fixture.blocker.working_copy_id).pending == [fixture.item]
+        refute Repo.exists?(from r in PendingResolution, where: r.document_id == ^fixture.doc.id)
+        assert Repo.get!(DocumentRevision, fixture.doc.latest_revision.id).is_latest
+      end)
+    end
+  end
+
+  test "a history read waiting on the parent cannot outlive an earlier actor disable" do
+    supervisor = start_supervised!(Task.Supervisor)
+
+    fixture =
+      Sandbox.unboxed_run(Repo, fn ->
+        PendingResolutionFixture.seed(insert(:human_profile), insert(:multica_agent))
+      end)
+
+    on_exit(fn ->
+      Sandbox.unboxed_run(Repo, fn ->
+        Repo.delete_all(from s in ChangeSnapshot, where: s.document_id == ^fixture.doc.id)
+        clean(fixture.doc, [fixture.owner, fixture.author])
+      end)
+    end)
+
+    assert {:ok, waiter} =
+             Sandbox.unboxed_run(Repo, fn ->
+               Repo.transact(fn ->
+                 lock(fixture.doc)
+
+                 waiter =
+                   on_connection(supervisor, fn ->
+                     PendingResolutions.list(fixture.author, fixture.doc.id, %{})
+                   end)
+
+                 await_started(waiter)
+
+                 fixture.author
+                 |> Ecto.Changeset.change(enabled: false, archived_at: DateTime.utc_now())
+                 |> Repo.update!()
+
+                 {:ok, waiter}
+               end)
+             end)
+
+    assert {:error, :forbidden, %{}} = Task.await(waiter, 5_000)
   end
 
   defp seed_locked do

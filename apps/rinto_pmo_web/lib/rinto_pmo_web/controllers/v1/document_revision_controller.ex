@@ -1,6 +1,8 @@
 defmodule RintoPMOWeb.V1.DocumentRevisionController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Documents
+  alias RintoPMO.References.Guard
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.CommitController
@@ -34,7 +36,8 @@ defmodule RintoPMOWeb.V1.DocumentRevisionController do
       |> Map.delete("document_id")
       |> Map.put("actor_id", ActorToken.current_actor!(conn).id)
 
-    with {:ok, publication} <- Utils.module(:documents).commit_scoped_legacy(document, attrs) do
+    with :ok <- Guard.unwrap_error(Documents.reject_resolution_command(attrs)),
+         {:ok, publication} <- Utils.module(:documents).commit_scoped_legacy(document, attrs) do
       conn
       |> put_status(:created)
       |> render(:published, publication: publication)

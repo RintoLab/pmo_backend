@@ -1,7 +1,9 @@
 defmodule RintoPMOWeb.V1.CommitController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Documents
   alias RintoPMO.Documents.Publication
+  alias RintoPMO.References.Guard
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
 
@@ -29,7 +31,8 @@ defmodule RintoPMOWeb.V1.CommitController do
   def create(conn, %{"action" => _} = params), do: publication_action(conn, params)
 
   def create(conn, params) do
-    with {:ok, entries} <- entries(params, ActorToken.current_actor!(conn).id),
+    with :ok <- reject_resolution_attrs(params),
+         {:ok, entries} <- entries(params, ActorToken.current_actor!(conn).id),
          {:ok, publications} <- Utils.module(:documents).commit_scoped_legacy_many(entries) do
       conn
       |> put_status(:created)
@@ -40,18 +43,32 @@ defmodule RintoPMOWeb.V1.CommitController do
 
   @doc false
   def publication_action(conn, %{"action" => "preview"} = params) do
-    with {:ok, preview} <- Publication.preview(ActorToken.current_actor!(conn), params),
+    with :ok <- reject_resolution_attrs(params),
+         {:ok, preview} <- Publication.preview(ActorToken.current_actor!(conn), params),
          do: json(conn, preview)
   end
 
   def publication_action(conn, %{"action" => "publish"} = params) do
-    with {:ok, publication} <- Publication.publish(ActorToken.current_actor!(conn), params) do
+    with :ok <- reject_resolution_attrs(params),
+         {:ok, publication} <- Publication.publish(ActorToken.current_actor!(conn), params) do
       conn |> put_status(:created) |> json(publication)
     end
   end
 
   def publication_action(_conn, _params),
     do: {:error, :validation_error, %{action: ["must be preview or publish"]}}
+
+  defp reject_resolution_attrs(params) do
+    entries =
+      if is_list(params["commits"]), do: Enum.filter(params["commits"], &is_map/1), else: []
+
+    Enum.reduce_while([params | entries], :ok, fn attrs, :ok ->
+      case Documents.reject_resolution_command(attrs) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, Guard.unwrap_error(error)}
+      end
+    end)
+  end
 
   defp entries(%{"commits" => commits}, actor_id) when is_list(commits) and commits != [] do
     if Enum.all?(commits, &commit_shaped?/1) do

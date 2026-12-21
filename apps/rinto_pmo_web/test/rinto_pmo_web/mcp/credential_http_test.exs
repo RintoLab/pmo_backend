@@ -182,6 +182,45 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     requirement_list requirement_set_estimate requirement_transition requirement_update
   )
 
+  test "native own conflict save returns one receipt under the existing grant", %{
+    base: base,
+    current_actor: owner
+  } do
+    stub_with(RintoPMO.DocumentsMock, Documents)
+    author = insert(:multica_agent)
+    fixture = RintoPMO.PendingResolutionFixture.seed(owner, author)
+    {credential_id, token} = seed_grant(author, ["tool:document-update_content"])
+
+    args =
+      RintoPMO.PendingResolutionFixture.scope(fixture.doc)
+      |> Map.merge(%{
+        "document_id" => fixture.doc.id,
+        "intent" => "proposal_only",
+        "expected_mode" => "manual",
+        "working_copy_id" => fixture.blocker.working_copy_id,
+        "working_copy_version" => fixture.blocker.working_copy_version,
+        "resolve_pending_ids" => [fixture.p]
+      })
+
+    assert names(mcp(base, token, "tools/list")) == ["document-update_content"]
+    pending_id = fixture.p
+    author_id = author.id
+
+    assert %{
+             "outcome" => "working_copy_saved",
+             "pending_resolutions" => [
+               %{
+                 "outcome" => "saved_by_author",
+                 "pending_id" => ^pending_id,
+                 "resolved_by_actor_id" => ^author_id
+               }
+             ]
+           } = value(call(base, token, "document-update_content", args))
+
+    assert :ok = MCPCredentials.revoke(owner, credential_id)
+    assert %{status: 401} = call(base, token, "document-update_content", args)
+  end
+
   test "tools/list paginates the credential's exact authorized tool set" do
     allowed = for n <- 1..101, do: "pagination-fixture-#{1000 + 2 * n}"
     ungranted = ~w(pagination-fixture-1051 pagination-fixture-1199)

@@ -76,7 +76,7 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
               "change_summary" => Schema.string("Draft publication summary"),
               "resolve_pending_ids" =>
                 Schema.array(
-                  "Formal pending items explicitly handled",
+                  "Explicitly handled pending items on your own draft. Independent documents return a receipt per item; saving does not publish.",
                   Schema.uuid("Pending item ID")
                 )
             }),
@@ -142,12 +142,30 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
 
   def update_content(%{"document_id" => id} = attrs, ctx) do
     Reply.run(fn ->
-      with {:ok, updated} <-
-             documents().update_scoped_content(document(id), Caller.actor(ctx), attrs) do
+      actor = Caller.actor(ctx)
+
+      with {:ok, updated} <- update_scoped(document(id), actor, attrs, ctx) do
         {:ok, DocumentContentJSON.updated(updated)}
       end
     end)
   end
+
+  defp update_scoped(
+         doc,
+         actor,
+         %{"scope" => "native", "resolve_pending_ids" => [_ | _]} = attrs,
+         ctx
+       ),
+       do:
+         RintoPMO.Documents.update_scoped_content(
+           doc,
+           actor,
+           attrs,
+           {:mcp, ctx.auth[:credential_id]}
+         )
+
+  defp update_scoped(doc, actor, attrs, _ctx),
+    do: documents().update_scoped_content(doc, actor, attrs)
 
   def list_proposals(%{"document_id" => id} = attrs, _ctx) do
     Reply.run(fn ->

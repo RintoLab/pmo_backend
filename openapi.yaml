@@ -3990,8 +3990,22 @@ paths:
               schema: {$ref: '#/components/schemas/APIError'}
               example:
                 error: unpublished_changes
-                message: Unpublished work must be resolved before this action.
-                details: {proposal_count: 0, pending_count: 1}
+                message: 存在未提交的修改，请先提交修改
+                details:
+                  scope: native
+                  scope_binding_id: '0193f001-0000-7000-8000-000000000004'
+                  current_revision_id: '0193f001-0000-7000-8000-000000000006'
+                  publish_mode: manual
+                  locked: true
+                  proposal_count: 0
+                  pending_count: 1
+                  blockers:
+                    - actor_id: '0193f001-0000-7000-8000-000000000003'
+                      working_copy_id: '0193f001-0000-7000-8000-000000000009'
+                      working_copy_version: 2
+                      proposal_count: 0
+                      pending_count: 1
+                      pending_ids: ['0193f001-0000-7000-8000-00000000000b']
   /documents/{document_id}/formalize:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -4238,6 +4252,104 @@ paths:
                 $ref: "#/components/schemas/APIError"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /documents/{document_id}/pending/{pending_id}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+      - name: pending_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Documents]
+      operationId: resolveDocumentPending
+      summary: Preview or confirm resolution of one active independent-document conflict
+      description: >-
+        Only the current installation owner may resolve a conflict on a locked independent document.
+        Preview neither consumes the item nor contacts object storage. Confirmation rechecks the same
+        head, working copy, scope, operator and preview. Discard changes no revision; merge publishes
+        one revision. Neither unlocks. Normal proposal selection uses the separate commit action.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PendingResolutionInput'}
+      responses:
+        '200':
+          description: Read-only preview or a confirmed discard on the same head.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    oneOf:
+                      - $ref: '#/components/schemas/PendingResolutionPreview'
+                      - $ref: '#/components/schemas/PendingResolutionResult'
+        '201':
+          description: One merged revision and its resolution receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: '#/components/schemas/PendingResolutionResult'}
+        '401': {description: Unauthenticated}
+        '403': {description: Not authorized to resolve a pending item}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Scope, head, mode, draft or preview changed. No resolution was written.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+        '422':
+          description: Invalid resolution or reference. No resolution was written.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+  /documents/{document_id}/pending-resolutions:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [Documents]
+      operationId: listDocumentPendingResolutions
+      summary: Read authorized resolution history independently of active drafts
+      description: >-
+        Only the current independent document scope exposes this history. An empty result does not
+        prove that a previous operation did not execute or is no longer in flight.
+      parameters:
+        - name: pending_id
+          in: query
+          schema: {type: string, format: uuid}
+          description: A specific item; incompatible with limit and cursor.
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+        - name: cursor
+          in: query
+          schema: {type: string}
+      responses:
+        '200':
+          description: Immutable facts within current read authority.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/PendingResolutionReceipt'}
+                  meta:
+                    type: object
+                    required: [next_cursor]
+                    properties:
+                      next_cursor: {type: string, nullable: true}
+        '401': {description: Unauthenticated}
+        '403': {description: No current read authority}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
   /documents/{document_id}/proposals:
     parameters:
       - $ref: "#/components/parameters/DocumentId"
@@ -10450,7 +10562,7 @@ components:
         change_summary: {type: string, description: Summary for draft publication.}
         resolve_pending_ids:
           type: array
-          description: Formal pending items the caller has explicitly handled.
+          description: Explicit pending items on the caller's own draft. A nonempty native request returns one receipt per item and does not publish.
           items: {type: string, format: uuid}
       additionalProperties: false
     DocumentContentResponse:
@@ -10472,6 +10584,7 @@ components:
         locked: {type: boolean}
         content_format: {type: string, enum: [legacy, blocks_v2]}
         publish_mode: {type: string, enum: [direct, manual, read_only]}
+        action_permissions: {$ref: '#/components/schemas/DocumentActionPermissions'}
         creator_id: {type: string, format: uuid, nullable: true}
         status: {type: string, enum: [draft, formal, applied]}
         current_revision_id: {type: string, format: uuid}
@@ -10496,6 +10609,7 @@ components:
         publish_mode: {type: string, enum: [direct, manual, read_only]}
         status: {type: string, enum: [draft, formal, applied]}
         current_revision_id: {type: string, format: uuid}
+        action_permissions: {$ref: '#/components/schemas/DocumentActionPermissions'}
         working_copies:
           type: array
           items:
@@ -10527,6 +10641,11 @@ components:
                   additionalProperties: {type: string, format: uuid}
                 working_copy:
                   $ref: "#/components/schemas/WorkingCopy"
+                pending_resolutions:
+                  type: array
+                  minItems: 1
+                  description: Required for a successful native save with a nonempty resolve_pending_ids. Receipts correspond to exactly the requested items.
+                  items: {$ref: '#/components/schemas/PendingResolutionReceipt'}
             - type: object
               required: [outcome, current_revision_id]
               properties:
@@ -10567,6 +10686,215 @@ components:
               block_id: {type: string, format: uuid, nullable: true}
               before: {type: string, nullable: true}
               after: {type: string, nullable: true}
+              actor_id: {type: string, format: uuid}
+              source_copy_id: {type: string, format: uuid}
+              source_copy_version: {type: integer, minimum: 1}
+              before_after_block_id: {type: string, format: uuid, nullable: true}
+              after_block_id: {type: string, format: uuid, nullable: true}
+    PendingResolutionInput:
+      type: object
+      required: [action, decision, scope, scope_binding_id, base_revision_id, expected_mode, working_copy_id, working_copy_version, expected_source_actor_id]
+      additionalProperties: false
+      properties:
+        action: {type: string, enum: [preview, confirm]}
+        decision: {type: string, enum: [merge_publish, discard]}
+        scope: {type: string, enum: [native]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        base_revision_id: {type: string, format: uuid}
+        expected_mode: {type: string, enum: [manual]}
+        working_copy_id: {type: string, format: uuid}
+        working_copy_version: {type: integer, minimum: 1}
+        expected_source_actor_id: {type: string, format: uuid}
+        preview_match: {type: string}
+        resolution: {$ref: '#/components/schemas/PendingMergeOperation'}
+      allOf:
+        - oneOf:
+            - properties: {action: {enum: [preview]}}
+              not: {required: [preview_match]}
+            - properties: {action: {enum: [confirm]}}
+              required: [preview_match]
+        - oneOf:
+            - properties: {decision: {enum: [merge_publish]}}
+              required: [resolution]
+            - properties: {decision: {enum: [discard]}}
+              not: {required: [resolution]}
+    PendingMergeOperation:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [operation, title]
+          properties:
+            operation: {type: string, enum: [set_title]}
+            title: {type: string}
+        - type: object
+          additionalProperties: false
+          required: [operation, content]
+          properties:
+            operation: {type: string, enum: [update_block]}
+            content: {type: string}
+        - type: object
+          additionalProperties: false
+          required: [operation]
+          properties:
+            operation: {type: string, enum: [delete_block]}
+        - type: object
+          additionalProperties: false
+          required: [operation, after_block_id]
+          properties:
+            operation: {type: string, enum: [move_block]}
+            after_block_id: {type: string, format: uuid, nullable: true}
+        - type: object
+          additionalProperties: false
+          required: [operation, after_block_id, client_ref, content]
+          properties:
+            operation: {type: string, enum: [insert_block]}
+            after_block_id: {type: string, format: uuid, nullable: true}
+            client_ref: {type: string, minLength: 1}
+            content: {type: string}
+    PendingResolutionSource:
+      type: object
+      required: [actor_id, base_revision_id, source_copy_id, source_copy_version]
+      properties:
+        actor_id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid}
+        source_copy_id: {type: string, format: uuid}
+        source_copy_version: {type: integer, minimum: 1}
+        operation: {type: string, enum: [title, update, delete, insert, move]}
+        reason: {type: string}
+        block_id: {type: string, format: uuid, nullable: true}
+        before: {type: string, nullable: true}
+        after: {type: string, nullable: true}
+        before_after_block_id: {type: string, format: uuid, nullable: true}
+        after_block_id: {type: string, format: uuid, nullable: true}
+        anchors:
+          type: array
+          items: {type: string, format: uuid, nullable: true}
+        gap_ordinal: {type: integer, minimum: 0}
+    PendingResolutionCarrier:
+      type: object
+      required: [actor_id, working_copy_id, working_copy_version]
+      properties:
+        actor_id: {type: string, format: uuid}
+        working_copy_id: {type: string, format: uuid}
+        working_copy_version: {type: integer, minimum: 1}
+    PendingResolutionRemaining:
+      type: object
+      required: [proposal_count, pending_count, blockers]
+      properties:
+        proposal_count: {type: integer, minimum: 0}
+        pending_count: {type: integer, minimum: 0}
+        blockers:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/UnpublishedBlocker'
+              - type: object
+                required: [pending_ids]
+                properties:
+                  pending_ids:
+                    type: array
+                    uniqueItems: true
+                    items: {type: string, format: uuid}
+                  estimated_pending:
+                    type: array
+                    description: Only in preview, where new conflict IDs have not been allocated yet.
+                    items: {$ref: '#/components/schemas/PendingResolutionSource'}
+    PendingResolutionBody:
+      type: object
+      required: [title, markdown]
+      properties:
+        title: {type: string}
+        markdown: {type: string}
+    PendingResolutionPreview:
+      type: object
+      required: [document_id, current_revision_id, scope_binding_id, locked, decision, pending_id, source, carrier, operator, before, after, effect, remaining, preview_match]
+      properties:
+        document_id: {type: string, format: uuid}
+        current_revision_id: {type: string, format: uuid}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        locked: {type: boolean, enum: [true]}
+        decision: {type: string, enum: [discard, merge_publish]}
+        pending_id: {type: string, format: uuid}
+        source: {$ref: '#/components/schemas/PendingResolutionSource'}
+        carrier: {$ref: '#/components/schemas/PendingResolutionCarrier'}
+        operator:
+          type: object
+          required: [actor_id]
+          properties:
+            actor_id: {type: string, format: uuid}
+        before: {$ref: '#/components/schemas/PendingResolutionBody'}
+        after: {$ref: '#/components/schemas/PendingResolutionBody'}
+        effect:
+          oneOf:
+            - $ref: '#/components/schemas/PendingMergeOperation'
+            - type: object
+              required: [operation, pending_id]
+              properties:
+                operation: {type: string, enum: [drop_pending]}
+                pending_id: {type: string, format: uuid}
+        remaining: {$ref: '#/components/schemas/PendingResolutionRemaining'}
+        preview_match: {type: string}
+    PendingResolutionResult:
+      type: object
+      required: [resolution, previous_revision_id, current_revision_id, locked, remaining]
+      properties:
+        resolution: {$ref: '#/components/schemas/PendingResolutionReceipt'}
+        previous_revision_id: {type: string, format: uuid}
+        current_revision_id: {type: string, format: uuid}
+        locked: {type: boolean, enum: [true]}
+        remaining: {$ref: '#/components/schemas/PendingResolutionRemaining'}
+        inserted_block_ids:
+          type: object
+          additionalProperties: {type: string, format: uuid}
+    PendingResolutionReceipt:
+      type: object
+      required: [document_id, pending_id, outcome, scope_binding_id, source, carrier, resolved_by_actor_id, before_revision_id, after_revision_id, result_working_copy, remaining_at_resolution, resolved_at, result]
+      properties:
+        document_id: {type: string, format: uuid}
+        pending_id: {type: string, format: uuid}
+        outcome: {type: string, enum: [merged_published, discarded, saved_by_author]}
+        scope_binding_id: {type: string, format: uuid, nullable: true}
+        source: {$ref: '#/components/schemas/PendingResolutionSource'}
+        carrier: {$ref: '#/components/schemas/PendingResolutionCarrier'}
+        resolved_by_actor_id: {type: string, format: uuid}
+        before_revision_id: {type: string, format: uuid}
+        after_revision_id: {type: string, format: uuid}
+        result_working_copy:
+          type: object
+          nullable: true
+          required: [id, version]
+          properties:
+            id: {type: string, format: uuid}
+            version: {type: integer, minimum: 1}
+        remaining_at_resolution:
+          type: object
+          required: [proposal_count, pending_count]
+          properties:
+            proposal_count: {type: integer, minimum: 0}
+            pending_count: {type: integer, minimum: 0}
+        resolved_at: {type: string, format: date-time}
+        result:
+          type: object
+          description: The normalized operation and block for merges; content_changed=false for a discard; title_changed and body_changed for an author save. History may include the authorized excerpt.
+          properties:
+            operation: {type: string, enum: [set_title, update_block, delete_block, move_block, insert_block]}
+            block_id: {type: string, format: uuid, nullable: true}
+            after_block_id: {type: string, format: uuid, nullable: true}
+            content_changed: {type: boolean}
+            title_changed: {type: boolean}
+            body_changed: {type: boolean}
+            content: {type: string}
+            title: {type: string}
+    DocumentActionPermissions:
+      type: object
+      required: [review_all_pending, resolve_pending, unlock, read_resolution_history, save_own_pending_with_receipt]
+      additionalProperties: false
+      properties:
+        review_all_pending: {type: boolean}
+        resolve_pending: {type: boolean}
+        unlock: {type: boolean}
+        read_resolution_history: {type: string, enum: [all, own, none]}
+        save_own_pending_with_receipt: {type: boolean}
     WorkingChangeResponse:
       type: object
       required: [data]
@@ -10854,6 +11182,11 @@ components:
         working_copy_version: {type: integer, minimum: 1}
         proposal_count: {type: integer, minimum: 0}
         pending_count: {type: integer, minimum: 0}
+        pending_ids:
+          type: array
+          uniqueItems: true
+          description: Supplied for authorized unlock blockers; identifies the exact pending items.
+          items: {type: string, format: uuid}
     PublicationBody:
       type: object
       required: [title, markdown]

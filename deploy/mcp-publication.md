@@ -25,6 +25,8 @@
 
 既有正文写和显式 proposal 固定以实际 scope、binding 和 base revision 为前件，需求篇另传实读 requirement ID。独立正文写必须同时声明意图与方式；直写禁止稿字段。切锁、审核发布和采纳仍由 Web 处理，不新增 MCP 工具。普通文档模板不能读取专属存储，模板不会因为可转换地址或授予任一新工具而开放。
 
+独立锁定篇的 `document-update_content` 可按原权限用 `resolve_pending_ids` 明确处理本人稿中的具体项；成功逐项返回 `pending_resolutions`（`saved_by_author`），不换头、不发布。提交时重验当前凭据与稿版本，不可引入他人的未绑定上传。未得到完整逐项回执时不要重发；有权人端可通过该篇「处理记录」核对终局及当前稿。人端单项合并/舍弃和历史只走 REST，不给旧 Token 新动作、历史工具或模板；目录仍为 r8.3。
+
 ## RINTO-268 单调属性目录
 
 `property-list` 读目录定义（含空 key、版本、有序选项）；`property-list` 的 name、`label-list` 的 k/v 与写入同样先验原文 ≤4096B、UTF-8、无 NUL，去首尾空白后按 PostgreSQL lower 转换，再验名 1–128B、值 1–256B，精确匹配小写值。`label-list` 要求有 v 必有 k，返回 `{属性名: {选项值: Label UUID}}`，含未绑定选项，不含空属性；单项仍保留两层，无匹配返回 `{}`。UUID 即绑定和 `label_ids` 筛选使用的选项 ID，管理字段与顺序见 `property-list`。`property-write` 只接受 create/update，保守标注 destructiveHint=true 因为改名和调序覆盖所有引用的展示；不能删、不能绑定。update 必带 property_id 和 expected_lock_version；省略 options 仅改名，传 options 时旧 ID 各一次，新项不传 ID。create 或同时传 name/options 返 property；部分更新只返 property_id、value_type、lock_version 及本次提交字段。重名拒绝仅 code；过期仅 code、property_id、current_lock_version，不回传 current。绑定写仅回 id/name/value，解绑只回 unbound，错误不附目录数据。

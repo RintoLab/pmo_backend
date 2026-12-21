@@ -24,6 +24,7 @@ defmodule RintoPMO.References.Guard do
   """
 
   alias RintoPMO.Attachments
+  alias RintoPMO.Attachments.Lifecycle
   alias RintoPMO.References.{Proposals, Resolver}
   alias RintoPMO.Repo
 
@@ -58,6 +59,24 @@ defmodule RintoPMO.References.Guard do
     Enum.map(fields, fn field ->
       {Map.get(previous, field), Map.get(attrs, field, Map.get(attrs, Atom.to_string(field)))}
     end)
+  end
+
+  @doc false
+  def resolution_preview(repo, changed, actor_id) do
+    with :ok <- check_all(Enum.map(changed, &current_body/1), ["attachment"]),
+         do: Lifecycle.resolution_snapshot(repo, changed, actor_id)
+  end
+
+  @doc false
+  def bind_resolution_and_check(repo, changed, actor_id, expected) do
+    with :ok <- check_all(Enum.map(changed, &current_body/1), ["attachment"]),
+         :ok <- Proposals.bind(repo, Enum.map(changed, &current_body/1)),
+         :ok <- Lifecycle.bind_resolution_references(repo, changed, actor_id, expected) do
+      :ok
+    else
+      {:error, code, details} -> {:error, {code, details}}
+      error -> error
+    end
   end
 
   defp current_body({_previous, current}), do: current

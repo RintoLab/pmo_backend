@@ -51,7 +51,7 @@ defmodule RintoPMOWeb.V1.DocumentContentJSON do
 
   def updated(%{outcome: :working_copy_saved, working_copy: copy} = result) do
     result
-    |> Map.take([:outcome, :current_revision_id, :inserted_block_ids])
+    |> Map.take([:outcome, :current_revision_id, :inserted_block_ids, :pending_resolutions])
     |> Map.put(:working_copy, copy_wire(copy))
   end
 

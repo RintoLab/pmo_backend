@@ -2,27 +2,107 @@ defmodule RintoPMO.Documents.NativeDrafts do
   @moduledoc false
   import Ecto.Query
 
-  alias RintoPMO.Documents.{ContentBlocks, Scope, WorkingCopy, WorkingDiff}
+  alias RintoPMO.Documents.{
+    ContentBlocks,
+    PendingResolution,
+    ResolutionAuthority,
+    Scope,
+    WorkingCopy,
+    WorkingDiff
+  }
+
   alias RintoPMO.References.Guard
 
-  def save(repo, document, head, actor, attrs) do
-    with {:ok, copy} <- current_copy(repo, document, head, actor.id),
+  def save(repo, document, head, actor, attrs, transport) do
+    ids = Map.get(attrs, "resolve_pending_ids", [])
+    protected? = Scope.ownership(document) == :native and match?([_ | _], ids)
+
+    with {:ok, actor} <- save_actor(repo, actor, protected?, transport),
+         {:ok, copy} <- current_copy(repo, document, head, actor.id),
          :ok <- check_identity(copy, attrs),
          {:ok, prior, pending} <- recover(copy, head),
-         {:ok, pending} <- resolve(pending, Map.get(attrs, "resolve_pending_ids", [])),
+         {:ok, remaining} <- resolve(pending, ids),
+         {:ok, selected} <- resolution_items(repo, document, head, copy, pending, ids, protected?),
          {:ok, entries, refs} <- ContentBlocks.edit(prior, attrs, actor.id),
-         :ok <- check_references(repo, prior, entries),
-         {:ok, saved} <- store(repo, copy, document, head, actor.id, entries, pending) do
-      {:ok,
-       %{
-         outcome: :working_copy_saved,
-         current_revision_id: head.id,
-         working_copy: view(saved, head, entries, pending) |> Map.put(:actor_id, actor.id),
-         inserted_block_ids: refs
-       }}
+         :ok <- check_references(repo, prior, entries, actor, protected?),
+         {:ok, saved} <- store(repo, copy, document, head, actor.id, entries, remaining),
+         context = %{document: document, head: head, copy: copy, actor: actor},
+         {:ok, receipts} <- record_own(repo, context, selected, saved, prior, entries) do
+      result = %{
+        outcome: :working_copy_saved,
+        current_revision_id: head.id,
+        working_copy: view(saved, head, entries, remaining) |> Map.put(:actor_id, actor.id),
+        inserted_block_ids: refs
+      }
+
+      {:ok, if(receipts == [], do: result, else: Map.put(result, :pending_resolutions, receipts))}
     end
     |> wrap_validation()
   end
+
+  defp save_actor(repo, actor, true, transport),
+    do: ResolutionAuthority.authorize_own(repo, actor, transport)
+
+  defp save_actor(_repo, actor, false, _transport), do: {:ok, actor}
+
+  defp resolution_items(_repo, _document, _head, _copy, _pending, _ids, false), do: {:ok, []}
+
+  defp resolution_items(repo, document, head, copy, pending, ids, true) do
+    selected = Enum.map(ids, fn id -> Enum.find(pending, &(&1["id"] == id)) end)
+
+    with {:ok, drafts} <- live(repo, document, head),
+         :ok <- validate_resolutions(repo, document, copy, drafts, selected) do
+      {:ok, selected}
+    end
+  end
+
+  def validate_resolutions(repo, document, copy, drafts, selected) do
+    counts = drafts |> Enum.flat_map(& &1.pending) |> Enum.frequencies_by(& &1["id"])
+
+    Enum.reduce_while(selected, :ok, fn item, :ok ->
+      result =
+        if counts[item["id"]] == 1,
+          do: PendingResolution.validate_source(repo, document, copy, item),
+          else: conflict(copy)
+
+      if result == :ok, do: {:cont, :ok}, else: {:halt, result}
+    end)
+  end
+
+  defp record_own(_repo, _context, [], _saved, _prior, _entries), do: {:ok, []}
+
+  defp record_own(repo, context, selected, saved, [title | body], [next_title | next_body]) do
+    with {:ok, live} <- live(repo, context.document, context.head) do
+      result = %{
+        head: context.head,
+        copy: saved,
+        outcome: :saved_by_author,
+        remaining: remaining(live),
+        details: %{
+          title_changed: title.content != next_title.content,
+          body_changed: body_identity(body) != body_identity(next_body)
+        }
+      }
+
+      record_items(repo, context, selected, result)
+    end
+  end
+
+  defp record_items(repo, context, selected, result) do
+    selected
+    |> Enum.reduce_while({:ok, []}, fn item, {:ok, acc} ->
+      case PendingResolution.record(repo, Map.put(context, :item, item), result) do
+        {:ok, row} -> {:cont, {:ok, [PendingResolution.view(row) | acc]}}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, rows} -> {:ok, Enum.reverse(rows)}
+      error -> error
+    end
+  end
+
+  defp body_identity(entries), do: Enum.map(entries, &{&1.block_id, &1.content})
 
   def read(repo, document, head, {:own_copy, id}, %{id: id}) do
     with {:ok, copy} <- current_copy(repo, document, head, id) do
@@ -129,6 +209,34 @@ defmodule RintoPMO.Documents.NativeDrafts do
       pending_count: length(pending)
     }
   end
+
+  def remaining(drafts) do
+    blockers =
+      for draft <- drafts do
+        pending = draft.pending ++ Map.get(draft, :new_pending, [])
+
+        blocker(%{draft | pending: pending})
+        |> Map.put(:pending_ids, for(%{"id" => id} <- pending, do: id))
+        |> maybe_estimated_pending(Map.get(draft, :new_pending, []))
+      end
+      |> Enum.reject(&(&1.proposal_count == 0 and &1.pending_count == 0))
+
+    %{
+      blockers: blockers,
+      proposal_count: Enum.sum_by(blockers, & &1.proposal_count),
+      pending_count: Enum.sum_by(blockers, & &1.pending_count)
+    }
+  end
+
+  defp maybe_estimated_pending(blocker, []), do: blocker
+
+  defp maybe_estimated_pending(blocker, pending),
+    do: Map.put(blocker, :estimated_pending, Enum.map(pending, &PendingResolution.source/1))
+
+  def discard_pending(repo, %{changes: [], pending: [], copy: copy}), do: retire(repo, copy)
+
+  def discard_pending(repo, %{pending: pending, copy: copy}),
+    do: repo.update(Ecto.Changeset.change(copy, pending: pending, version: copy.version + 1))
 
   def replace_after_publication(repo, revision, drafts) do
     Enum.reduce_while(drafts, {:ok, []}, &replace_draft(repo, revision, &1, &2))
@@ -307,13 +415,15 @@ defmodule RintoPMO.Documents.NativeDrafts do
     }
   end
 
-  defp check_references(repo, [_title | prior], [_title_next | entries]) do
+  defp check_references(repo, [_title | prior], [_title_next | entries], actor, protected?) do
     previous = Map.new(prior, &{&1.block_id, &1.content})
 
     changed =
       for b <- entries, previous[b.block_id] != b.content, do: {previous[b.block_id], b.content}
 
-    Guard.bind_and_check(repo, changed)
+    if protected?,
+      do: Guard.bind_resolution_and_check(repo, changed, actor.id, nil),
+      else: Guard.bind_and_check(repo, changed)
   end
 
   defp view(nil, head, _entries, []),

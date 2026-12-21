@@ -16,6 +16,7 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.NativeDocuments
   alias RintoPMO.Documents.NativeDrafts
   alias RintoPMO.Documents.RequirementContent
+  alias RintoPMO.Documents.ResolutionAuthority
   alias RintoPMO.Documents.Revisions
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Documents.WorkingCopies
@@ -572,7 +573,16 @@ defmodule RintoPMO.Documents do
 
   defp read_scoped_target(repo, id, target, actor) do
     with {:ok, current, parent} <- Scope.locked_head(repo, id, :read) do
-      read_content_target(repo, current, parent, target, actor)
+      if Scope.ownership(current) == :native,
+        do: read_native_target(repo, current, parent, target, actor),
+        else: read_content_target(repo, current, parent, target, actor)
+    end
+  end
+
+  defp read_native_target(repo, current, parent, target, actor) do
+    with {:ok, actor} <- ResolutionAuthority.lock_actor(repo, actor, :editor),
+         {:ok, result} <- read_content_target(repo, current, parent, target, actor) do
+      {:ok, Map.put(result, :action_permissions, ResolutionAuthority.permissions(current, actor))}
     end
   end
 
@@ -660,26 +670,56 @@ defmodule RintoPMO.Documents do
 
   @doc "Public content write; resolves the protocol from the persisted scope under the document lock."
   @impl true
+  def update_scoped_content(document, actor, attrs),
+    do: update_scoped_content(document, actor, attrs, :rest)
+
+  @doc false
   def update_scoped_content(
         %Document{id: id},
         %Actor{enabled: true, archived_at: nil} = actor,
-        attrs
+        attrs,
+        transport
       ) do
     Repo.transact(fn repo ->
-      with {:ok, current, head} <- Scope.locked_head(repo, id, :write),
+      with :ok <- verify_content_command(attrs),
+           {:ok, current, head} <- Scope.locked_head(repo, id, :write),
            :ok <- Scope.verify_binding(current, attrs) do
-        scoped_content(repo, current, head, actor, attrs)
+        scoped_content(repo, current, head, actor, attrs, transport)
       end
     end)
     |> unwrap_error()
   end
 
-  def update_scoped_content(_document, _actor, _attrs), do: {:error, :forbidden, %{}}
+  def update_scoped_content(_document, _actor, _attrs, _transport), do: {:error, :forbidden, %{}}
 
-  defp scoped_content(repo, %Document{requirement_id: nil} = document, head, actor, attrs),
-    do: NativeDocuments.update_content_locked(repo, document, head, actor, attrs)
+  defp verify_content_command(%{"action" => _}),
+    do: {:error, {:validation_error, %{action: ["not a content write field"]}}}
 
-  defp scoped_content(repo, document, head, actor, attrs) do
+  defp verify_content_command(attrs), do: reject_resolution_command(attrs)
+
+  @doc false
+  def reject_resolution_command(attrs) do
+    if Enum.any?(
+         ~w(decision resolution pending_id expected_source_actor_id),
+         &Map.has_key?(attrs, &1)
+       ),
+       do:
+         {:error,
+          {:validation_error, %{resolution: ["use the single pending resolution endpoint"]}}},
+       else: :ok
+  end
+
+  defp scoped_content(
+         repo,
+         %Document{requirement_id: nil} = document,
+         head,
+         actor,
+         attrs,
+         transport
+       ),
+       do: NativeDocuments.update_content_locked(repo, document, head, actor, attrs, transport)
+
+  defp scoped_content(repo, document, head, actor, attrs, _transport) do
     with {:ok, attrs} <- RequirementContent.verify(document, head, attrs) do
       if document.content_format == :blocks_v2,
         do: NativeDocuments.update_content_locked(repo, document, head, actor, attrs),

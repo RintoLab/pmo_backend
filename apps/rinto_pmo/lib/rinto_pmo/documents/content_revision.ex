@@ -14,13 +14,14 @@ defmodule RintoPMO.Documents.ContentRevision do
         %Actor{id: actor_id},
         {%Document{content_format: :blocks_v2} = document, parent},
         blocks,
-        source
+        source,
+        opts \\ []
       )
       when not is_nil(actor_id) do
     true = repo.in_transaction?()
 
     with :ok <- verify_snapshot(document, parent, blocks, source),
-         :ok <- bind_references(repo, parent, blocks),
+         :ok <- bind_for_append(repo, parent, blocks, actor_id, opts),
          :ok <- mark_parent_superseded(repo, document, parent),
          {:ok, revision} <- insert_revision(repo, document, parent, actor_id, blocks),
          :ok <- index_links(repo, document, revision),
@@ -63,15 +64,22 @@ defmodule RintoPMO.Documents.ContentRevision do
   defp invalid_snapshot,
     do: {:error, {:validation_error, %{blocks: ["invalid revision snapshot"]}}}
 
-  defp bind_references(repo, parent, [_title | body]) do
+  defp bind_for_append(repo, parent, blocks, actor_id, opts) do
+    changed = changed_references(parent, blocks)
+
+    case Keyword.fetch(opts, :resolution_attachments) do
+      {:ok, snapshot} -> Guard.bind_resolution_and_check(repo, changed, actor_id, snapshot)
+      :error -> Guard.bind_and_check(repo, changed)
+    end
+  end
+
+  @doc false
+  def changed_references(parent, [_title | body]) do
     before = if parent, do: Map.new(parent.blocks, &{&1.block_id, &1.content}), else: %{}
 
-    changed =
-      for %{block_id: id, content: content} <- body, Map.get(before, id) != content do
-        {Map.get(before, id), content}
-      end
-
-    Guard.bind_and_check(repo, changed)
+    for %{block_id: id, content: content} <- body, Map.get(before, id) != content do
+      {Map.get(before, id), content}
+    end
   end
 
   defp mark_parent_superseded(repo, document, nil) do

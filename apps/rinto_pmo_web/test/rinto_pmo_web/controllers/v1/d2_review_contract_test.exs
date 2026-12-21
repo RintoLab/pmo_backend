@@ -1,7 +1,17 @@
 defmodule RintoPMOWeb.V1.D2ReviewContractTest do
   use RintoPMOWeb.ConnCase, async: false
 
-  alias RintoPMO.{AIMock, Annotations, Documents, Embeddings, Links, Repo, Search}
+  alias RintoPMO.{
+    AIMock,
+    Annotations,
+    Documents,
+    Embeddings,
+    Links,
+    PendingResolutionFixture,
+    Repo,
+    Search
+  }
+
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Documents.{ChangeSnapshot, NativeDocuments}
   alias RintoPMO.Embeddings.Worker
@@ -12,6 +22,67 @@ defmodule RintoPMOWeb.V1.D2ReviewContractTest do
     stub_with(RintoPMO.LinksMock, Links)
     stub_with(RintoPMO.SearchMock, Search)
     :ok
+  end
+
+  test "pending preview, receipt, history and own save match the OpenAPI projections", c do
+    schema = schemas()
+    p = PendingResolutionFixture.seed(c.current_actor, insert(:multica_agent))
+    route = "/documents/#{p.doc.id}/pending/#{p.p}/resolve"
+
+    input =
+      PendingResolutionFixture.command(
+        p,
+        "merge_publish",
+        PendingResolutionFixture.insert("new bytes")
+      )
+
+    assert_schema(input, "PendingResolutionInput", schema)
+    assert %{"data" => preview} = post_json(route, input, 200)
+    assert_schema(preview, "PendingResolutionPreview", schema)
+
+    confirm =
+      Map.merge(input, %{"action" => "confirm", "preview_match" => preview["preview_match"]})
+
+    assert_schema(confirm, "PendingResolutionInput", schema)
+    assert %{"data" => result} = post_json(route, confirm, 201)
+    assert_schema(result, "PendingResolutionResult", schema)
+
+    assert %{"data" => [fact]} =
+             get_json("/documents/#{p.doc.id}/pending-resolutions?pending_id=#{p.p}")
+
+    assert_schema(fact, "PendingResolutionReceipt", schema)
+
+    own =
+      PendingResolutionFixture.seed(
+        c.current_actor,
+        c.current_actor,
+        "Own edit",
+        insert(:multica_agent)
+      )
+
+    path = "/documents/#{own.doc.id}/content"
+    loaded = get_json(path <> "?working_copy=true&actor_id=me")
+    assert_schema(loaded, "DocumentContentResponse", schema)
+
+    attrs =
+      Map.merge(PendingResolutionFixture.scope(own.doc), %{
+        "intent" => "proposal_only",
+        "expected_mode" => "manual",
+        "working_copy_id" => own.blocker.working_copy_id,
+        "working_copy_version" => own.blocker.working_copy_version,
+        "resolve_pending_ids" => [own.p]
+      })
+
+    updated = authenticate(build_conn()) |> put("/api/v1" <> path, attrs) |> json_response(200)
+    assert_schema(updated, "DocumentContentUpdateResponse", schema)
+
+    assert %{
+             "data" => %{
+               "pending_resolutions" => [%{"outcome" => "saved_by_author", "pending_id" => id}]
+             }
+           } = updated
+
+    assert id == own.p
   end
 
   test "document and revision responses validate against OpenAPI for native and legacy requirements",

@@ -31,6 +31,7 @@
 
 - **direct**：独立文档必须显式 `intent=publish_now, expected_mode=direct`；需求且实际为 Draft 也可用该组合。写标题和/或正文操作，绝不发送任何稿键（包括 null、0、空数组）。成功返回 published 或 unchanged。
 - **manual**：用 `working_copy:true, actor_id:"me"` 实读本人稿；明确 `intent=proposal_only, expected_mode=manual`。blocks_v2 首稿同时提交 `working_copy_id:null` 与 `working_copy_version:0`，续稿使用真实 ID 和版本；旧需求格式仅使用原稿版。成功只存稿，不改变已发布版。
+- **处理本人冲突**：独立锁定篇只从 `actor_id:"me"` 的当前稿中取明确的 `resolve_pending_ids`。可以只处理条目而不改正文；成功返回 `saved_by_author` 的 `pending_resolutions` 逐项摘要，不是合并发布，不解锁。无完整逐项回执时保留输入，请有权人端核该篇处理记录，不把条目消失当作本次成功，也不重发。不要提交他人草稿或未绑定的他人附件；合并/舍弃与处理历史没有 MCP 工具。
 - **正文操作**：update/delete/insert_after/move_after。blocks_v2 新块使用请求内唯一 `client_ref`，不得自报 `block_id`；引用本批较早插入的前驱使用 `after_client_ref`，不能同时填 `after_block_id`。保留服务器回传的真实块 ID，不自行映射。
 - **拒绝或超时**：保留输入，回读归属、发布头、本人稿后重新决定；不切换意图、不盲重放、不自动删除稿字段再发布。
 - **审阅**：读全部工作稿用 `working_copy: true`；按 actor 筛另传其 UUID。用 `document-list_proposals` 看净差异和冲突 ID，`document-get_proposal` 看单条。失效的临时 UUID 需要刷新。不要替所有者选中、发版或确认批注。

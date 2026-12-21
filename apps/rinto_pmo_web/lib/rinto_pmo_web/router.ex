@@ -261,6 +261,8 @@ defmodule RintoPMOWeb.Router do
 
       get "/content", DocumentContentController, :show
       put "/content", DocumentContentController, :update
+      get "/pending-resolutions", PendingResolutionController, :index
+      post "/pending/:pending_id/resolve", PendingResolutionController, :resolve
       get "/proposals", ProposalController, :index
       get "/proposals/:proposal_id", ProposalController, :show
       post "/proposals/:proposal_id/pin", ProposalController, :pin

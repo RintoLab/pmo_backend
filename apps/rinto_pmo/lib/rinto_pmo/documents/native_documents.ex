@@ -7,6 +7,7 @@ defmodule RintoPMO.Documents.NativeDocuments do
     ContentRevision,
     Document,
     NativeDrafts,
+    ResolutionAuthority,
     Scope
   }
 
@@ -95,25 +96,27 @@ defmodule RintoPMO.Documents.NativeDocuments do
         %Document{content_format: :blocks_v2} = document,
         head,
         actor,
-        attrs
+        attrs,
+        transport \\ :rest
       ) do
     with :ok <- assert_writable(document),
          :ok <- Scope.verify_binding(document, attrs),
          {:ok, mode} <- content_intent(attrs),
          :ok <- check_mode(document, head, mode),
          :ok <- check_base(document, head, attrs) do
-      do_update(repo, document, head, actor, normalize_changes(attrs), mode)
+      do_update(repo, document, head, actor, normalize_changes(attrs), mode, transport)
     end
   end
 
   def update_lock(document_id, %Actor{} = actor, attrs) do
     with :ok <- Scope.require_owner(actor) do
-      with_locked_head(document_id, &update_lock_locked(&1, &2, &3, attrs))
+      with_locked_head(document_id, &update_lock_locked(&1, &2, &3, actor, attrs))
     end
   end
 
-  defp update_lock_locked(repo, document, head, attrs) do
-    with :ok <- assert_writable(document),
+  defp update_lock_locked(repo, document, head, actor, attrs) do
+    with {:ok, _current_actor} <- ResolutionAuthority.lock_actor(repo, actor, :owner),
+         :ok <- assert_writable(document),
          :ok <- Scope.verify_binding(document, attrs),
          {:ok, locked} <- lock_input(document, head, attrs),
          :ok <- check_base(document, head, attrs),
@@ -237,21 +240,18 @@ defmodule RintoPMO.Documents.NativeDocuments do
   defp check_drafts(repo, document, head, false), do: require_clean(repo, document, head, true)
 
   defp require_clean(repo, document, head, disclose?) do
-    case NativeDrafts.blockers(repo, document, head) do
-      {:ok, []} ->
-        :ok
+    case NativeDrafts.live(repo, document, head) do
+      {:ok, drafts} ->
+        case NativeDrafts.remaining(drafts) do
+          %{blockers: []} ->
+            :ok
 
-      {:ok, _blockers} when not disclose? ->
-        {:error, {:unpublished_changes, current(document, head)}}
+          details when disclose? ->
+            {:error, {:unpublished_changes, Map.merge(current(document, head), details)}}
 
-      {:ok, blockers} ->
-        {:error,
-         {:unpublished_changes,
-          Map.merge(current(document, head), %{
-            blockers: blockers,
-            proposal_count: Enum.sum_by(blockers, & &1.proposal_count),
-            pending_count: Enum.sum_by(blockers, & &1.pending_count)
-          })}}
+          _ ->
+            {:error, {:unpublished_changes, current(document, head)}}
+        end
 
       {:error, {code, _details}} when not disclose? ->
         {:error, {code, current(document, head)}}
@@ -261,10 +261,10 @@ defmodule RintoPMO.Documents.NativeDocuments do
     end
   end
 
-  defp do_update(repo, document, head, actor, attrs, :manual),
-    do: NativeDrafts.save(repo, document, head, actor, attrs)
+  defp do_update(repo, document, head, actor, attrs, :manual, transport),
+    do: NativeDrafts.save(repo, document, head, actor, attrs, transport)
 
-  defp do_update(repo, document, head, actor, attrs, :direct) do
+  defp do_update(repo, document, head, actor, attrs, :direct, _transport) do
     with :ok <- require_clean(repo, document, head, false),
          {:ok, entries, refs} <-
            ContentBlocks.edit(head.blocks, attrs, actor.id) |> wrap_validation() do

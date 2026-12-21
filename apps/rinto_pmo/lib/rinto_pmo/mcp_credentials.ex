@@ -46,6 +46,26 @@ defmodule RintoPMO.MCPCredentials do
 
   def authenticate(_token), do: {:error, :unauthorized}
 
+  @doc false
+  def lock_document_update_grant(repo, credential_id, actor) do
+    true = repo.in_transaction?()
+
+    keys =
+      repo.one(
+        from(c in Credential,
+          where: c.id == ^credential_id and c.actor_id == ^actor.id and is_nil(c.revoked_at),
+          select: c.capability_keys,
+          lock: "FOR SHARE"
+        ),
+        @private_query
+      )
+
+    if actor.source in @eligible_sources and is_list(keys) and
+         "tool:document-update_content" in Grants.canonical(keys),
+       do: :ok,
+       else: {:error, {:forbidden, %{}}}
+  end
+
   @spec eligible_actors() :: [Actor.t()]
   def eligible_actors do
     from(a in Actor, as: :recipient, order_by: [asc: a.name, asc: a.id])
