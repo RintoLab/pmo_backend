@@ -1,9 +1,9 @@
 defmodule RintoPMOWeb.MCP.RevisionTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{Facts, Habits, Input}
+  alias RintoPMO.Knowledge.{CaseDetails, Facts, Habits, Input}
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
+  alias RintoPMOWeb.MCP.{Caller, CaseTools, Reply, Schema, Tool}
 
   defp tools(type) do
     [
@@ -145,6 +145,12 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
         ~w(essential full)
       )
 
+  defp call(context, :show, args, ctx, _) do
+    type = if context == Facts, do: :fact, else: :habit
+    input = Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
+    Reply.run(fn -> CaseDetails.mcp(type, input, CaseTools.access(ctx)) end)
+  end
+
   defp call(context, operation, args, ctx, read_only?) do
     input = Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
     audit = %{actor_id: Caller.actor(ctx).id, channel: "mcp"}
@@ -161,8 +167,6 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
       end
     end)
   end
-
-  defp execute(context, :show, input, _audit), do: context.mcp_show(input)
 
   defp execute(context, operation, input, _audit)
        when operation in [:list, :list_candidates],

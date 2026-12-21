@@ -2,7 +2,8 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
   @moduledoc false
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Knowledge.{Change, Facts, HabitManagement, Input, Labels, Skills}
+  alias RintoPMO.Cases.Access
+  alias RintoPMO.Knowledge.{CaseDetails, Change, Facts, HabitManagement, Input, Labels, Skills}
 
   @tabs %{"habit" => :habit, "fact" => :fact, "skill" => :skill}
   @max_label_ids_bytes 50 * 37 - 1
@@ -17,9 +18,10 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
         {key, parse_query_value(key, value)}
       end)
 
-    with {:ok, filters} <- Input.parse(query, specs),
+    with :ok <- validate_revision_query(conn),
+         {:ok, filters} <- Input.parse(query, specs),
          :ok <- validate_labels(filters),
-         {:ok, view} <- view(Map.fetch!(@tabs, filters.tab), filters) do
+         {:ok, view} <- load_view(conn, Map.fetch!(@tabs, filters.tab), filters) do
       conn |> put_resp_header("cache-control", "no-store") |> json(view)
     end
   end
@@ -33,12 +35,36 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
       archived: optional(:boolean)
     ]
 
-    if is_map_key(@tabs, query["tab"]) and not Map.has_key?(query, "id") do
-      specs ++ [label_ids: optional(:ids), label_match: {:default, {:enum, ~w(any all)}, "any"}]
-    else
-      specs
+    cond do
+      is_map_key(@tabs, query["tab"]) and not Map.has_key?(query, "id") ->
+        specs ++ [label_ids: optional(:ids), label_match: {:default, {:enum, ~w(any all)}, "any"}]
+
+      query["tab"] in ["fact", "habit"] and Map.has_key?(query, "id") ->
+        specs ++ [revision_id: optional(:id)]
+
+      true ->
+        specs
     end
   end
+
+  defp validate_revision_query(conn) do
+    count =
+      Enum.count(URI.query_decoder(conn.query_string), fn {key, _} -> key == "revision_id" end)
+
+    if count > 1 or (count == 1 and not is_binary(conn.query_params["revision_id"])) do
+      Input.invalid(:revision_id, "must be a single revision UUID")
+    else
+      :ok
+    end
+  end
+
+  defp load_view(conn, type, %{id: id} = filters)
+       when type in [:fact, :habit] and not is_nil(id) do
+    access = Access.web(conn.assigns.current_actor)
+    CaseDetails.web(type, id, filters.revision_id, access, fn -> view(type, filters) end)
+  end
+
+  defp load_view(_, type, filters), do: view(type, filters)
 
   defp validate_labels(%{label_id: id, label_ids: ids}) when not is_nil(id) and not is_nil(ids),
     do: Input.invalid(:label_ids, "cannot be combined with label_id")

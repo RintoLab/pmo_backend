@@ -41,6 +41,13 @@ defmodule RintoPMOWeb.MCP.Capabilities do
     end)
   end
 
+  @doc false
+  def available_keys(%{server: server} = context) do
+    for component <- server.tools ++ server.resource_templates,
+        visible?(component) and granted?(component, context),
+        do: grant_key(component)
+  end
+
   defp granted?(component, context) do
     key = grant_key(component)
 

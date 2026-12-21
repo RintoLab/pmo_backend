@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   import Ecto.Query
 
   alias RintoPMO.Annotations.Annotation
+  alias RintoPMO.Cases.Reads
 
   alias RintoPMO.Documents.{
     ChangeSnapshot,
@@ -14,13 +15,13 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     WorkingCopies
   }
 
-  alias RintoPMO.Knowledge.{Facts, Habits, Labels, SkillRevisions}
+  alias RintoPMO.Knowledge.{CaseDetails, Labels, SkillRevisions}
   alias RintoPMO.{Repo, Requirements, Reviews}
   alias RintoPMO.Requirements.{Requirement, Tracking}
-  alias RintoPMOWeb.KnowledgeAPI
+  alias RintoPMOWeb.MCP.CaseTools
   alias RintoPMOWeb.V1.{AnnotationJSON, DocumentContentJSON, RequirementJSON}
 
-  @knowledge %{"fact" => Facts, "habit" => Habits}
+  @knowledge %{"fact" => :fact, "habit" => :habit}
 
   # These projections are reached only through an authorized resource template.
   def read("requirement", id, _parent, _selectors, _context) do
@@ -123,11 +124,15 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do
-    Map.fetch!(@knowledge, type).mcp_show(Map.put(selectors, :id, id))
-    |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
-      protocol_version: context.negotiated_protocol_version
+    CaseDetails.mcp(
+      Map.fetch!(@knowledge, type),
+      Map.put(selectors, :id, id),
+      CaseTools.access(context)
     )
   end
+
+  def read("case", id, _parent, selectors, context),
+    do: Reads.show(CaseTools.access(context), id, selectors[:scope])
 
   defp document_body(%{content_format: :legacy} = document, revision) do
     %{

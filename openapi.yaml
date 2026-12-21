@@ -1145,6 +1145,317 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/PropertyConflict'}
         '422': {$ref: '#/components/responses/PropertyValidation'}
+  /cases:
+    get:
+      tags: [Cases]
+      operationId: listCases
+      summary: "List cases without related knowledge"
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: pending_delete, schema: {type: boolean}}
+        - {in: query, name: view, schema: {type: string, enum: [essential, full]}}
+        - {in: query, name: label_ids, schema: {type: string}, description: "Comma-separated direct label UUIDs."}
+        - {in: query, name: label_match, schema: {type: string, enum: [all, any]}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CasePage'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+    post:
+      tags: [Cases]
+      operationId: registerCase
+      summary: "Create a case and its dedicated Document in one transaction"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CaseRegistration'}}}
+      responses:
+        '201':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseRegistered'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/search:
+    get:
+      tags: [Cases]
+      operationId: searchCases
+      summary: "Search case titles and current Markdown"
+      parameters:
+        - {in: query, name: q, required: true, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: pending_delete, schema: {type: boolean}}
+        - {in: query, name: view, schema: {type: string, enum: [essential, full]}}
+        - {in: query, name: label_ids, schema: {type: string}, description: "Comma-separated direct label UUIDs."}
+        - {in: query, name: label_match, schema: {type: string, enum: [all, any]}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CasePage'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}:
+    get:
+      tags: [Cases]
+      operationId: readCase
+      summary: "Read current Case detail or explicitly select current editing blocks"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: query, name: scope, schema: {type: string, enum: [content]}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {oneOf: [{$ref: '#/components/schemas/CaseDetail'}, {$ref: '#/components/schemas/CaseContent'}]}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+    patch:
+      tags: [Cases]
+      operationId: updateCase
+      summary: "Append a dedicated Document revision for this case"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CaseCorrection'}}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseUpdated'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+    delete:
+      tags: [Cases]
+      operationId: deleteCase
+      summary: "Permanently delete only in the human Web API, conditional on impact version"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: query, name: expected_impact, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Case permanently deleted."
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/revisions:
+    get:
+      tags: [Cases]
+      operationId: listCaseRevisions
+      summary: "List this case’s dedicated revision metadata"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseRevisionPage'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/revisions/{revision_id}:
+    get:
+      tags: [Cases]
+      operationId: readCaseRevision
+      summary: "Read exact title and blocks in this case’s revision"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseRevision'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/facts/{target_id}:
+    put:
+      tags: [Cases]
+      operationId: linkCaseFact
+      summary: "Associate a visible Fact entity with this case"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: target_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseAction'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+    delete:
+      tags: [Cases]
+      operationId: unlinkCaseFact
+      summary: "Remove this case’s Fact relation"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: target_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseAction'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/habits/{target_id}:
+    put:
+      tags: [Cases]
+      operationId: linkCaseHabit
+      summary: "Associate a visible Habit entity with this case"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: target_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseAction'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+    delete:
+      tags: [Cases]
+      operationId: unlinkCaseHabit
+      summary: "Remove this case’s Habit relation"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: target_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseAction'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/labels:
+    get:
+      tags: [Cases]
+      operationId: listCaseLabels
+      summary: "Read direct case labels"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/labels/{label_id}:
+    put:
+      tags: [Cases]
+      operationId: bindCaseLabel
+      summary: "Bind an existing label"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: label_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseAction'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+    delete:
+      tags: [Cases]
+      operationId: unbindCaseLabel
+      summary: "Remove only this direct label binding"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: label_id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseAction'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/pending-delete:
+    put:
+      tags: [Cases]
+      operationId: markCasePendingDelete
+      summary: "Mark a case pending deletion without removing it"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseMark'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+    delete:
+      tags: [Cases]
+      operationId: unmarkCasePendingDelete
+      summary: "Clear this case’s pending-deletion flag"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseMark'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
+  /cases/{id}/deletion-impact:
+    get:
+      tags: [Cases]
+      operationId: readCaseDeletionImpact
+      summary: "Preview the human Web deletion impact or read one group page"
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: query, name: group, schema: {type: string, enum: [facts, habits, labels]}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: expected_impact, schema: {type: string}}
+      responses:
+        '200':
+          description: "Request completed."
+          content: {application/json: {schema: {oneOf: [{$ref: '#/components/schemas/CaseImpact'}, {$ref: '#/components/schemas/CaseImpactContinuation'}]}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
+        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '503': {description: Required Case content or impact could not be read.}
   /knowledge-library:
     get:
       tags: ["Knowledge Library"]
@@ -1155,11 +1466,14 @@ paths:
         as well as archived and unarchived entries. Explicit confirmation, archive and label
         filters are ANDed. Summaries prefer the current confirmed revision, then the live
         pending revision, then the latest revision. Details include all revisions and their
-        states, direct labels, and change history. Skill list label filters match only
+        states, direct labels, and change history. Fact/Habit single-object responses may also
+        contain the selected revision and all authorized related Case bodies from the same snapshot.
+        Skill list label filters match only
         labels directly bound to the skill, not labels on its sources. No writes.
       parameters:
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
+        - {in: query, name: revision_id, description: Select one authorized revision of a Fact or Habit single-object detail., schema: {type: string, format: uuid}}
         - in: query
           name: label_id
           description: Legacy single-label filter. Do not combine with label_ids.
@@ -2349,7 +2663,7 @@ paths:
                 required: [actors, tools, prompts, resources, resource_templates, catalog_version, mapping_version, cells, completion_enabled]
                 properties:
                   catalog_version: {type: string, minLength: 1}
-                  mapping_version: {type: string, example: r8.2}
+                  mapping_version: {type: string, example: r8.4}
                   completion_enabled: {type: boolean}
                   cells:
                     type: array
@@ -2357,7 +2671,7 @@ paths:
                       type: object
                       required: [resource, operation, capability_keys]
                       properties:
-                        resource: {type: string, enum: [document, annotation, requirement, draft_book, fact, habit, skill, label, property, attachment, reference, planning]}
+                        resource: {type: string, enum: [document, document_category, document_history, document_search, annotation, requirement, draft_book, fact, habit, skill, case, label, property, attachment, reference, planning]}
                         operation: {type: string, enum: [read, write, bind, special]}
                         capability_keys: {type: array, uniqueItems: true, items: {type: string}}
                   actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
@@ -7606,6 +7920,215 @@ components:
         channel: {"type": "string", "enum": ["http_api", "mcp", "feishu_bot"]}
         channel_subject: {"type": "string", "nullable": true}
       required: ["action", "version", "performed_at", "operator_id", "channel", "channel_subject"]
+    CaseSummary:
+      type: object
+      required: [id, revision_id, title, pending_delete]
+      properties:
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        title: {type: string}
+        pending_delete: {type: boolean}
+    CaseLinked:
+      allOf:
+        - {$ref: '#/components/schemas/CaseSummary'}
+        - type: object
+          required: [markdown]
+          properties:
+            markdown: {type: string}
+    CasePeer:
+      type: object
+      required: [id, revision_id, type, status, subject, statement, applies_to, evidence]
+      properties:
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        type: {type: string, enum: [fact, habit]}
+        status: {type: string, enum: [confirmed, pending]}
+        subject: {type: string, nullable: true}
+        statement: {type: string}
+        applies_to: {type: string, nullable: true}
+        evidence: {type: string, nullable: true}
+        content_seq: {type: integer}
+    CaseDetail:
+      allOf:
+        - {$ref: '#/components/schemas/CaseLinked'}
+        - type: object
+          required: [creator_id, inserted_at, labels]
+          properties:
+            creator_id: {type: string, format: uuid}
+            inserted_at: {type: string, format: date-time}
+            labels: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+            facts: {type: array, items: {$ref: '#/components/schemas/CasePeer'}}
+            habits: {type: array, items: {$ref: '#/components/schemas/CasePeer'}}
+    CaseContent:
+      allOf:
+        - {$ref: '#/components/schemas/CaseSummary'}
+        - type: object
+          required: [blocks]
+          properties:
+            blocks: {type: array, items: {$ref: '#/components/schemas/CaseBlock'}}
+    CaseBlock:
+      type: object
+      required: [block_id, content]
+      properties:
+        block_id: {type: string, format: uuid}
+        content: {type: string}
+    CaseRevision:
+      type: object
+      required: [id, revision_id, title, blocks]
+      properties:
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        title: {type: string}
+        blocks: {type: array, items: {$ref: '#/components/schemas/CaseBlock'}}
+    CasePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/CaseSummary'}
+              - type: object
+                properties:
+                  markdown: {type: string}
+                  labels: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+        next_cursor: {type: string, nullable: true}
+    CaseRevisionPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, revision_id, parent_id, creator_id, inserted_at]
+            properties:
+              id: {type: string, format: uuid}
+              revision_id: {type: string, format: uuid}
+              parent_id: {type: string, format: uuid, nullable: true}
+              creator_id: {type: string, format: uuid}
+              inserted_at: {type: string, format: date-time}
+        next_cursor: {type: string, nullable: true}
+    CaseRegistration:
+      type: object
+      additionalProperties: false
+      required: [request_id, title, markdown]
+      properties:
+        request_id: {type: string, format: uuid}
+        title: {type: string, description: Nonblank single line up to 240 UTF-8 bytes.}
+        markdown: {type: string, description: Nonblank Markdown.}
+    CaseCorrection:
+      type: object
+      additionalProperties: false
+      required: [base_revision_id]
+      properties:
+        base_revision_id: {type: string, format: uuid}
+        title: {type: string}
+        block_ops: {type: array, items: {$ref: '#/components/schemas/CaseBlockOperation'}}
+      anyOf:
+        - required: [title]
+        - required: [block_ops]
+          properties:
+            block_ops: {minItems: 1}
+    CaseBlockOperation:
+      type: object
+      additionalProperties: false
+      required: [op]
+      description: Insertions require a unique client_ref and no block_id. Updates, deletes and moves identify an existing block. Insertions and moves specify exactly one predecessor, which may be null after_block_id for the start.
+      properties:
+        op: {type: string, enum: [update, delete, insert_after, move_after]}
+        block_id: {type: string, format: uuid}
+        client_ref: {type: string}
+        after_client_ref: {type: string}
+        after_block_id: {type: string, format: uuid, nullable: true}
+        content: {type: string}
+    CaseAction:
+      type: object
+      required: [id, changed]
+      properties:
+        id: {type: string, format: uuid}
+        changed: {type: boolean}
+    CaseRegistered:
+      type: object
+      required: [id, revision_id, replayed]
+      properties:
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        replayed: {type: boolean}
+    CaseUpdated:
+      allOf:
+        - {$ref: '#/components/schemas/CaseAction'}
+        - type: object
+          required: [revision_id]
+          properties:
+            revision_id: {type: string, format: uuid}
+    CaseMark:
+      allOf:
+        - {$ref: '#/components/schemas/CaseAction'}
+        - type: object
+          required: [replayed]
+          properties:
+            replayed: {type: boolean}
+    CaseImpact:
+      allOf:
+        - {$ref: '#/components/schemas/CaseSummary'}
+        - type: object
+          required: [impact_version, revision_count, counts, groups]
+          properties:
+            impact_version: {type: string}
+            revision_count: {type: integer}
+            counts:
+              type: object
+              required: [facts, habits, labels]
+              properties:
+                facts: {type: integer}
+                habits: {type: integer}
+                labels: {type: integer}
+            groups:
+              type: object
+              required: [facts, habits, labels]
+              properties:
+                facts: {$ref: '#/components/schemas/CaseImpactPage'}
+                habits: {$ref: '#/components/schemas/CaseImpactPage'}
+                labels: {$ref: '#/components/schemas/CaseImpactPage'}
+    CaseImpactContinuation:
+      allOf:
+        - {$ref: '#/components/schemas/CaseImpactPage'}
+        - type: object
+          required: [id, group, impact_version]
+          properties:
+            id: {type: string, format: uuid}
+            group: {type: string, enum: [facts, habits, labels]}
+            impact_version: {type: string}
+    CaseImpactPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - {$ref: '#/components/schemas/KnowledgeLabel'}
+              - type: object
+                required: [id, subject, status]
+                properties:
+                  id: {type: string, format: uuid}
+                  subject: {type: string, nullable: true}
+                  status: {type: string, enum: [pending, confirmed, rejected]}
+        next_cursor: {type: string, nullable: true}
+    KnowledgeSelectedRevision:
+      type: object
+      nullable: true
+      required: [revision_id, classification, current_revision_id, pending_revision_id, base_revision_id, archived_at, reviewable]
+      properties:
+        revision_id: {type: string, format: uuid}
+        classification: {type: string, enum: [current_confirmed, current_pending, superseded, historical_confirmed, rejected]}
+        current_revision_id: {type: string, format: uuid, nullable: true}
+        pending_revision_id: {type: string, format: uuid, nullable: true}
+        base_revision_id: {type: string, format: uuid, nullable: true}
+        archived_at: {type: string, format: date-time, nullable: true}
+        reviewable: {type: boolean}
     KnowledgeLibraryProjection:
       type: "object"
       properties:
@@ -7614,6 +8137,8 @@ components:
         detail: {"$ref": "#/components/schemas/KnowledgeLibraryRecord"}
         labels: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeLabel"}}
         changes: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeChange"}}
+        selected_revision: {$ref: '#/components/schemas/KnowledgeSelectedRevision'}
+        cases: {type: array, items: {$ref: '#/components/schemas/CaseLinked'}, description: Omitted without access to the selected knowledge view and Case details.}
       required: ["tab", "labels"]
     KnowledgeLibraryRecord:
       anyOf:

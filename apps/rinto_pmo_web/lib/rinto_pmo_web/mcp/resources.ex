@@ -22,7 +22,8 @@ defmodule RintoPMOWeb.MCP.Resources do
      "/documents/{document_id}/proposals/{id}"},
     {"fact", "Fact", "Current Fact.", "/facts?fact={id}"},
     {"habit", "Habit", "Current Habit.", "/habits/{id}"},
-    {"skill", "Skill", "Current Skill.", "/skills/{id}"}
+    {"skill", "Skill", "Current Skill.", "/skills/{id}"},
+    {"case", "Case", "Current case and authorized related knowledge.", "/cases/{id}"}
   ]
   @knowledge ~w(fact habit skill)
 
@@ -50,6 +51,10 @@ defmodule RintoPMOWeb.MCP.Resources do
       " Add include_revisions=true to the URI query to include revision history." <>
       full_view
   end
+
+  defp describe("case", description, page),
+    do:
+      "#{description} The configured HTTPS path #{page} is accepted. Use scope=content for current editing blocks."
 
   defp describe(type, description, page),
     do: "#{description} Also accepts the configured PMO HTTPS paths /r/#{type}/{id} and #{page}."
@@ -95,6 +100,9 @@ defmodule RintoPMOWeb.MCP.Resources do
 
       {:error, :knowledge_result_too_large, _details} ->
         raise Error, code: :internal_error, message: "Knowledge resource exceeds the read limit"
+
+      {:error, :case_content_unavailable} ->
+        raise Error, code: :internal_error, message: "Case content unavailable"
     end
   rescue
     Ecto.NoResultsError -> reraise unavailable(), __STACKTRACE__

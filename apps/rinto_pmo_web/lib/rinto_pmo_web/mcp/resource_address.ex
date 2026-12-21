@@ -9,7 +9,11 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   @history "include_revisions=true"
   @full "view=full"
 
-  @type selectors :: %{optional(:include_revisions) => true, optional(:view) => String.t()}
+  @type selectors :: %{
+          optional(:include_revisions) => true,
+          optional(:view) => String.t(),
+          optional(:scope) => String.t()
+        }
   @type identity :: {String.t(), String.t(), String.t() | nil, selectors()}
 
   @spec parse(String.t()) :: {:ok, identity()} | :error
@@ -28,6 +32,14 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   end
 
   def parse(_), do: :error
+
+  defp canonical("case", key) do
+    case String.split(key, "?", parts: 3) do
+      [id] -> case_identity(id, nil)
+      [id, query] -> case_identity(id, query)
+      _ -> :error
+    end
+  end
 
   defp canonical(type, key) when type in @knowledge do
     case String.split(key, "?", parts: 3) do
@@ -63,12 +75,18 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   defp page(%URI{path: "/skills/" <> id, query: query}),
     do: knowledge("skill", id, query_terms(query))
 
+  defp page(%URI{path: "/cases/" <> id, query: query}), do: case_identity(id, query)
+
   defp page(uri) do
     case Web.page_identity(uri) do
       {:ok, ref, parent} -> {:ok, {ref.type, ref.key, parent, %{}}}
       {:error, _} -> :error
     end
   end
+
+  defp case_identity(id, nil), do: identity("case", id, nil, %{})
+  defp case_identity(id, "scope=content"), do: identity("case", id, nil, %{scope: "content"})
+  defp case_identity(_, _), do: :error
 
   defp query_terms(nil), do: []
   defp query_terms(query), do: String.split(query, "&", parts: 4)
@@ -101,7 +119,7 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
     base = "rinto://#{type}/#{id}"
 
     query =
-      for {key, term} <- [view: @full, include_revisions: @history],
+      for {key, term} <- [view: @full, include_revisions: @history, scope: "scope=content"],
           Map.has_key?(selectors, key),
           do: term
 

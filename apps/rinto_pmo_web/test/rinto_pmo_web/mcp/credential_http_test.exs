@@ -530,9 +530,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert skill_snapshot() == before
   end
 
-  test "essential labels count toward both knowledge budgets without changing the revision", %{
-    base: base
-  } do
+  test "large knowledge detail labels stay complete across both protocols", %{base: base} do
     actor = insert(:multica_agent)
     audit = %{actor_id: actor.id, channel: "mcp"}
     {id, revision} = skill_source(Facts, audit, "unchanged")
@@ -557,30 +555,32 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       assert length(labels) == length(ids)
 
-      assert {_, "Knowledge resource exceeds the read limit"} =
-               resource_error(base, token, uri <> "?view=full", opts)
+      full_uri = uri <> "?view=full"
+
+      assert %{"revision_id" => ^revision, "labels" => full_labels} =
+               resource_value(base, token, full_uri, full_uri, opts)
+
+      assert length(full_labels) == length(ids)
     end
 
     pad_labels([one], count + 1)
     assert {:ok, _} = Facts.mcp_show(%{id: id})
 
     for opts <- sessions do
-      assert {_, "Knowledge resource exceeds the read limit"} =
-               resource_error(base, token, uri, opts)
+      assert %{"revision_id" => ^revision, "labels" => labels} =
+               resource_value(base, token, uri, uri, opts)
 
       response =
         mcp(base, token, "tools/call", %{"name" => "fact-show", "arguments" => %{id: id}}, opts)
 
-      assert tool_error(%{response | body: rpc_body(response.body)}) =~
-               "knowledge_result_too_large"
+      assert %{"revision_id" => ^revision, "labels" => ^labels} = value(response)
     end
 
     for n <- 91..231, do: bind_long_label(id, n)
 
-    assert {:error, :knowledge_result_too_large, %{required_bytes: size, available_bytes: 65_536}} =
-             Facts.mcp_show(%{id: id})
-
-    assert size > 65_536
+    assert {:ok, expanded} = Facts.mcp_show(%{id: id})
+    assert length(expanded.labels) == 231
+    assert byte_size(JSON.encode!(expanded)) > 65_536
     assert {:ok, %{revision_id: ^revision}} = Facts.show(%{id: id})
   end
 
@@ -1460,7 +1460,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.3"
+    assert catalog["mapping_version"] == "r8.4"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -5798,8 +5798,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.3"
-      assert length(catalog["cells"]) == 35
+      assert catalog["mapping_version"] == "r8.4"
+      assert length(catalog["cells"]) == 39
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -5924,7 +5924,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 35
+      assert length(gen1.metadata.cells) == 39
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -5972,7 +5972,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 35
+      assert length(gen3.metadata.cells) == 39
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 
