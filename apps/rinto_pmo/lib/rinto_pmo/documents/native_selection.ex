@@ -127,19 +127,19 @@ defmodule RintoPMO.Documents.NativeSelection do
 
   def rebase_after_merge(base, published, drafts) do
     effects = Enum.map(WorkingDiff.changes(base, published), &%{change: &1, source_copy_id: nil})
-    Enum.map(drafts, &rebase(&1, published, effects, :merge))
+    Enum.map(drafts, &rebase(&1, published, effects))
   end
 
-  defp rebase(draft, published, selected, mode \\ :selection) do
+  defp rebase(draft, published, selected) do
     {body, newly_pending} =
-      Enum.reduce(draft.changes, {published, []}, &rebase_one(&1, &2, draft.copy, selected, mode))
+      Enum.reduce(draft.changes, {published, []}, &rebase_one(&1, &2, draft.copy, selected))
 
     %{draft | body: body, changes: WorkingDiff.changes(published, body)}
     |> Map.put(:new_pending, Enum.reverse(newly_pending))
   end
 
-  defp rebase_one(change, {body, pending}, copy, selected, mode) do
-    with :ok <- retain_predecessor(change, pending, mode),
+  defp rebase_one(change, {body, pending}, copy, selected) do
+    with :ok <- retain_predecessor(change, pending),
          {:ok, body} <- remaining_change(change, body, copy, selected) do
       {body, pending}
     else
@@ -149,13 +149,13 @@ defmodule RintoPMO.Documents.NativeSelection do
 
   # A predecessor whose new position just became pending in this draft cannot
   # be treated as if it had safely moved to the draft's intended location.
-  defp retain_predecessor(%{"after_block_id" => id}, pending, :merge) when not is_nil(id) do
+  defp retain_predecessor(%{"after_block_id" => id}, pending) when not is_nil(id) do
     if Enum.any?(pending, &(&1["block_id"] == id and position_change?(&1))),
       do: {:error, :conflicting_publication},
       else: :ok
   end
 
-  defp retain_predecessor(_change, _pending, _mode), do: :ok
+  defp retain_predecessor(_change, _pending), do: :ok
 
   defp remaining_change(change, body, copy, selected) do
     cond do

@@ -28,23 +28,7 @@ defmodule RintoPMO.PendingResolutionFixture do
     {:ok, %{proposals: proposals}} = NativeProposals.review(doc.id, owner)
     delete = Enum.find(proposals, &(&1["operation"] == "delete"))
 
-    entry =
-      Map.merge(scope(doc), %{
-        "document_id" => doc.id,
-        "expected_mode" => "manual",
-        "proposal_ids" => [delete["id"]]
-      })
-
-    {:ok, preview} = Publication.preview(owner, %{"commits" => [entry]})
-    [view] = preview.previews
-
-    {:ok, %{publications: [published]}} =
-      Publication.publish(owner, %{
-        "commits" => [Map.put(entry, "expected_selection", view.expected_selection)],
-        "preview_match" => preview.preview_match
-      })
-
-    revision = read_head(published.current_revision_id)
+    {revision, published} = publish_one(doc, owner, delete["id"])
     [%{pending: [item]} = blocker] = published.remaining
 
     %{
@@ -58,6 +42,26 @@ defmodule RintoPMO.PendingResolutionFixture do
       author: author,
       source: source
     }
+  end
+
+  def publish_one(doc, owner, proposal_id) do
+    entry =
+      Map.merge(scope(doc), %{
+        "document_id" => doc.id,
+        "expected_mode" => "manual",
+        "proposal_ids" => [proposal_id]
+      })
+
+    {:ok, preview} = Publication.preview(owner, %{"commits" => [entry]})
+    [view] = preview.previews
+
+    {:ok, %{publications: [published]}} =
+      Publication.publish(owner, %{
+        "commits" => [Map.put(entry, "expected_selection", view.expected_selection)],
+        "preview_match" => preview.preview_match
+      })
+
+    {read_head(published.current_revision_id), published}
   end
 
   def scope(doc),
