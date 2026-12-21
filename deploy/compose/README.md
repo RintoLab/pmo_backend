@@ -2,6 +2,12 @@
 
 `compose.yaml` 是前后端共同的部署入口，无源码挂载、开发服务器或构建步骤。`api` 运行 Phoenix release，`web` 运行 Nginx 静态站点并按服务名代理 `/api/` 和 `/socket`。保留已有外部 PostgreSQL（含 pgvector），附件使用私有 S3 桶，不把数据库搬进新卷。两个 origin 默认仅发布到宿主机回环；TLS、域名、访问控制仍在可信前置代理。Gitea Actions 按下文的分支和标签规则自动构建并推送镜像；镜像发布不触发 Compose 部署或切换线上。
 
+### 书稿业务搜索的 HTTP 入口
+
+`GET /api/v1/business-search` 仍接受最多 4,096 字节的 UTF-8 查询（去首尾空白后）。按浏览器标准表单编码，查询最多占 12,288 字节；加现有 URL-safe 游标和 HTTP/1.1 请求行开销，最长标准请求行约 14,418 字节。Bandit HTTP/1 请求行上限为 16 KiB；未改 Header、请求体或 HTTP/2 的限制，浏览器代码和请求格式无需变更。
+
+使用 Web Nginx 或其他代理转发时，部署前须核对每一跳也能接收该请求行；只升级 API 镜像不会改变代理限制。Nginx 未显式配置时，一个默认 8 KiB 的大缓冲区不够（请求行不能跨缓冲区）；由代理责任人在适用的 `http`/`server` 层核对或设置 `large_client_header_buffers 4 16k;`，并在隔离路由实测最长查询的首页和游标续页。此处不授权修改共享代理。
+
 ## RINTO-268
 
 单次不兼容迁移，**禁止滚动混跑或直接套用下文日常更新**。仅限另经授权的发布人。旧 cleanup 能删除尚未绑定的标签，新外键和 NOT NULL 都挡不住。

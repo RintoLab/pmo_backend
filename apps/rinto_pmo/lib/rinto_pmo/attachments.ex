@@ -22,10 +22,14 @@ defmodule RintoPMO.Attachments do
                 {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback get_attachment!(String.t()) :: Attachment.t()
     @callback delete_attachment(Attachment.t()) ::
-                {:ok, Attachment.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
-    @callback read_attachment(Attachment.t()) :: {:ok, binary()} | {:error, atom(), map()}
+                {:ok, Attachment.t()}
+                | {:error, Ecto.Changeset.t()}
+                | {:error, :not_found | :attachment_in_use}
+                | {:error, atom(), map()}
+    @callback read_attachment(Attachment.t()) ::
+                {:ok, binary()} | {:error, :not_found} | {:error, atom(), map()}
     @callback download_url(Attachment.t()) ::
-                {:ok, String.t(), pos_integer()} | {:error, atom(), map()}
+                {:ok, String.t(), pos_integer()} | {:error, :not_found} | {:error, atom(), map()}
   end
 
   @behaviour Behaviour
@@ -52,13 +56,13 @@ defmodule RintoPMO.Attachments do
   end
 
   @doc """
-  Fetches metadata by the REST UUID or by an exact suffixed resource key.
+  Fetches ordinary metadata by the REST UUID or an exact suffixed resource key.
   """
   @impl true
   def get_attachment!(id_or_key) do
     case Key.parse(id_or_key) do
-      {:ok, {id, nil}} -> Repo.get!(Attachment, id)
-      {:ok, {id, extension}} -> Repo.get_by!(Attachment, id: id, extension: extension)
+      {:ok, {id, nil}} -> Repo.get!(Attachment.ordinary(), id)
+      {:ok, {id, extension}} -> Repo.get_by!(Attachment.ordinary(), id: id, extension: extension)
       :error -> raise Ecto.NoResultsError, queryable: Attachment
     end
   end
@@ -69,10 +73,19 @@ defmodule RintoPMO.Attachments do
   Roll back the metadata deletion if S3 is unavailable, so it can be retried.
   """
   @impl true
+  def delete_attachment(%Attachment{is_dedicated: true}), do: {:error, :not_found}
+
   def delete_attachment(%Attachment{} = attachment) do
+    deletion =
+      attachment
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.foreign_key_constraint(:id,
+        name: :dedicated_attachment_references_attachment_id_fkey
+      )
+
     result =
       Repo.transaction(fn ->
-        with {:ok, deleted} <- Repo.delete(attachment),
+        with {:ok, deleted} <- Repo.delete(deletion, mode: :savepoint),
              :ok <- Storage.delete(Key.from_record(attachment)) do
           deleted
         else
@@ -81,6 +94,11 @@ defmodule RintoPMO.Attachments do
       end)
 
     case result do
+      {:error, %Ecto.Changeset{errors: [id: {_, details}]} = changeset} ->
+        if details[:constraint_name] == "dedicated_attachment_references_attachment_id_fkey",
+          do: {:error, :attachment_in_use},
+          else: {:error, changeset}
+
       {:error, {:unsupported_capability, capability}} ->
         {:error, :attachment_undeletable,
          %{"reason" => "unsupported_capability", "capability" => to_string(capability)}}
@@ -97,6 +115,8 @@ defmodule RintoPMO.Attachments do
   Reads an attachment's raw bytes.
   """
   @impl true
+  def read_attachment(%Attachment{is_dedicated: true}), do: {:error, :not_found}
+
   def read_attachment(%Attachment{} = attachment) do
     case Storage.read(Key.from_record(attachment)) do
       {:ok, bytes} -> {:ok, bytes}
@@ -108,6 +128,8 @@ defmodule RintoPMO.Attachments do
   @spec download_url(Attachment.t() | String.t()) ::
           {:ok, String.t(), pos_integer()} | {:error, :not_found} | {:error, atom(), map()}
   @impl true
+  def download_url(%Attachment{is_dedicated: true}), do: {:error, :not_found}
+
   def download_url(%Attachment{} = attachment) do
     case Storage.download_url(Key.from_record(attachment), served_content_type(attachment)) do
       {:ok, _, _} = signed -> signed

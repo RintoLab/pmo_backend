@@ -166,6 +166,9 @@ defmodule RintoPMO.Documents.Scope do
       }}}
   end
 
+  def parse(%{"sources" => _}),
+    do: {:error, :bad_request, %{sources: ["requires the business search endpoint"]}}
+
   def parse(params) do
     with {:ok, kind} <- kind(params["kind"]),
          {:ok, requirement} <- requirement(params["requirement_id"]) do

@@ -1619,7 +1619,9 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/WorksetDocument"
+                    oneOf:
+                      - $ref: "#/components/schemas/WorksetDocument"
+                      - $ref: "#/components/schemas/DraftBookCommitted"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -1661,9 +1663,21 @@ paths:
         - "Worksets"
       operationId: "showWorksetDocument"
       summary: "Read current workset Markdown and version"
+      parameters:
+        - name: "page"
+          in: "query"
+          description: "Use content to read a bounded page of the current version. Omit for the original unpaged response."
+          schema:
+            type: "string"
+            enum: ["content"]
+        - name: "cursor"
+          in: "query"
+          description: "Opaque continuation from this exact reader. Use only with page=content."
+          schema:
+            type: "string"
       responses:
         "200":
-          description: "Saved resource"
+          description: "Saved resource or explicit current-content page"
           content:
             "application/json":
               schema:
@@ -1672,7 +1686,21 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/WorksetDocument"
+                    oneOf:
+                      - "$ref": "#/components/schemas/WorksetDocument"
+                      - "$ref": "#/components/schemas/DraftBookContentPage"
+        "409":
+          description: "Current content changed. The response contains content_read_changed and no page fragments; restart with no cursor."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "500":
+          description: "Current content does not have a consistent revision snapshot."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -1706,7 +1734,9 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/WorksetDocument"
+                    oneOf:
+                      - $ref: "#/components/schemas/WorksetDocument"
+                      - $ref: "#/components/schemas/DraftBookCommitted"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -1772,6 +1802,584 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/worksets/{id}/attachments/uploads":
+    post:
+      summary: "Prepare a browser upload for a DraftBook write"
+      operationId: prepareDraftBookAttachmentUpload
+      security: [{ActorToken: []}]
+      description: >-
+        The owner stages one general upload, not a chat image. This request checks the
+        active book and write target. It does not create a bound attachment or authorize
+        a subsequent save. After uploading, reference the URI in the normal body, root
+        discussion, or reply submission, which checks authority and binds transactionally.
+        Never forward the API bearer to the storage URL or persist the signed grant.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DraftBookUploadInput"}
+      responses:
+        "201":
+          description: "One signed staging request; not yet bound (Cache-Control: no-store)."
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/DraftBookUploadGrant"}
+        "400":
+          description: "Malformed book UUID (bad_request)."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "review_archived, stale_review_document or draft_book_discussion_closed."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "422":
+          description: "validation_error, draft_book_attachment_unsupported (legacy edit), or draft_book_discussion_unsupported (legacy discussion)."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "500":
+          description: "content_integrity_error for an inconsistent dedicated version."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+        "503":
+          description: "storage_unavailable; no grant issued."
+          content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations":
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: revision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: "List exact-version root discussions"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DraftBookDiscussionList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      summary: "Create a root discussion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DraftBookDiscussionInput"
+      responses:
+        "201":
+          description: "Success"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DraftBookDiscussionWrite"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "Archived book or ended discussion; no mutation."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}":
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: revision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: annotation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: "Read an exact-version discussion"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DraftBookDiscussion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies":
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: revision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: annotation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: "Reply to an open discussion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DraftBookReplyInput"
+      responses:
+        "201":
+          description: "Success"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DraftBookReplyWrite"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "Archived book or ended discussion; no mutation."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/confirm":
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: revision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: annotation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: "End discussion"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DraftBookDiscussionWrite"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "Archived book or ended discussion; no mutation."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+    delete:
+      summary: "Reopen discussion"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DraftBookDiscussionWrite"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "Archived book or ended discussion; no mutation."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/attachments/{attachment_id}/content":
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: revision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: attachment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: "Download an attachment referenced at this exact position"
+      responses:
+        "200":
+          description: "Authorized object bytes; the response is no-store."
+          headers:
+            cache-control:
+              schema:
+                type: string
+                enum: ["no-store"]
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            image/*:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/attachments/{attachment_id}/content":
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: revision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: annotation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: attachment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: "Download an attachment referenced at this exact position"
+      responses:
+        "200":
+          description: "Authorized object bytes; the response is no-store."
+          headers:
+            cache-control:
+              schema:
+                type: string
+                enum: ["no-store"]
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            image/*:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies/{reply_id}/attachments/{attachment_id}/content":
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: revision_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: annotation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: reply_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: attachment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: "Download an attachment referenced at this exact position"
+      responses:
+        "200":
+          description: "Authorized object bytes; the response is no-store."
+          headers:
+            cache-control:
+              schema:
+                type: string
+                enum: ["no-store"]
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            image/*:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations":
+    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}":
+    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies":
+    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1replies"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/confirm":
+    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1confirm"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/attachments/{attachment_id}/content":
+    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1attachments~1{attachment_id}~1content"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/attachments/{attachment_id}/content":
+    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1attachments~1{attachment_id}~1content"
+  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies/{reply_id}/attachments/{attachment_id}/content":
+    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1replies~1{reply_id}~1attachments~1{attachment_id}~1content"
+  "/mcp/attachment-download/{ticket}":
+    servers:
+      - url: "/"
+    get:
+      summary: "Read an exact-position attachment with the same MCP credential that obtained the ticket"
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: "Object bytes. The response is not cacheable."
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  "/business-search":
+    get:
+      summary: "Search authorized current business text (DraftBook items only)"
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: "Literal case-insensitive keyword, 1–4096 UTF-8 bytes after trimming."
+          schema:
+            type: string
+        - name: sources
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["draft_book_item"]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "Page of authorized results"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/BusinessSearchPage"
+        "400":
+          description: "Malformed parameters or an invalid, expired or mismatched cursor."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: "search_changed; the authorized result prefix or count changed. Drop the old page chain."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
   "/worksets/{id}/documents/{document_id}/revisions/{revision_id}":
     parameters:
       -
@@ -2123,7 +2731,9 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/ReviewDocument"
+                    oneOf:
+                      - $ref: "#/components/schemas/ReviewDocument"
+                      - $ref: "#/components/schemas/DraftBookCommitted"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -2166,9 +2776,21 @@ paths:
         - "Reviews"
       operationId: "showReviewDocument"
       summary: "Read current review Markdown and version"
+      parameters:
+        - name: "page"
+          in: "query"
+          description: "Use content to read a bounded page of the current version. Omit for the original unpaged response."
+          schema:
+            type: "string"
+            enum: ["content"]
+        - name: "cursor"
+          in: "query"
+          description: "Opaque continuation from this exact reader. Use only with page=content."
+          schema:
+            type: "string"
       responses:
         "200":
-          description: "Saved resource"
+          description: "Saved resource or explicit current-content page"
           content:
             "application/json":
               schema:
@@ -2177,7 +2799,21 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/ReviewDocument"
+                    oneOf:
+                      - "$ref": "#/components/schemas/ReviewDocument"
+                      - "$ref": "#/components/schemas/DraftBookContentPage"
+        "409":
+          description: "Current content changed. The response contains content_read_changed and no page fragments; restart with no cursor."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "500":
+          description: "Current content does not have a consistent revision snapshot."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -2212,7 +2848,9 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/ReviewDocument"
+                    oneOf:
+                      - $ref: "#/components/schemas/ReviewDocument"
+                      - $ref: "#/components/schemas/DraftBookCommitted"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -5911,6 +6549,12 @@ paths:
           description: Attachment deleted
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The attachment is still referenced (attachment_in_use); no bytes were removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "503":
           description: Storage could not confirm deletion (attachment_undeletable).
           content:
@@ -6660,6 +7304,12 @@ components:
       content:
         application/json:
           schema: {$ref: "#/components/schemas/APIError"}
+    Forbidden:
+      description: "The credential does not grant this operation."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/APIError"
     Unauthorized:
       description: >
         Three codes, because they are three different people's problems.
@@ -7865,6 +8515,250 @@ components:
         updated_at:
           type: "string"
           format: "date-time"
+    DraftBookBlock:
+      type: object
+      required: [role, position, block_id, content]
+      properties:
+        role: {type: string, enum: [title, body]}
+        position: {type: integer, minimum: 0}
+        block_id: {type: string, format: uuid}
+        content: {type: string}
+    DraftBookCommitted:
+      type: object
+      required: [result]
+      additionalProperties: false
+      properties:
+        result: {type: string, enum: [committed]}
+    DraftBookUploadInput:
+      type: object
+      additionalProperties: false
+      required: [content_type, target]
+      properties:
+        content_type:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: "Declared HTTP media type. Use application/octet-stream if unknown."
+        filename: {type: string, maxLength: 255}
+        target:
+          oneOf:
+            - type: object
+              description: "Create a new draft in the book."
+              additionalProperties: false
+              maxProperties: 0
+            - type: object
+              description: "Edit the current dedicated draft, on this base version."
+              additionalProperties: false
+              required: [document_id, base_version]
+              properties:
+                document_id: {type: string, format: uuid}
+                base_version: {type: integer, minimum: 1}
+            - type: object
+              description: "Create a root discussion at this exact business revision."
+              additionalProperties: false
+              required: [document_id, revision_id]
+              properties:
+                document_id: {type: string, format: uuid}
+                revision_id: {type: string, format: uuid}
+            - type: object
+              description: "Reply to this open root at the exact business revision."
+              additionalProperties: false
+              required: [document_id, revision_id, annotation_id]
+              properties:
+                document_id: {type: string, format: uuid}
+                revision_id: {type: string, format: uuid}
+                annotation_id: {type: string, format: uuid}
+    DraftBookUploadGrant:
+      type: object
+      additionalProperties: false
+      required: [res_key, uri, upload, upload_expires_at, bind_expires_at]
+      properties:
+        res_key: {type: string}
+        uri:
+          type: string
+          pattern: '^rinto://attachment/'
+        upload_expires_at: {type: string, format: date-time}
+        bind_expires_at: {type: string, format: date-time}
+        upload:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [method, url, headers]
+              properties:
+                method: {type: string, enum: [PUT]}
+                url: {type: string, format: uri}
+                headers:
+                  type: object
+                  additionalProperties: {type: string}
+            - type: object
+              additionalProperties: false
+              required: [method, url, fields]
+              properties:
+                method: {type: string, enum: [POST]}
+                url: {type: string, format: uri}
+                fields:
+                  type: object
+                  additionalProperties: {type: string}
+    DraftBookDiscussionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        content: {type: string}
+        block_id: {type: string, format: uuid}
+        selection:
+          type: object
+          required: [start, end, quote]
+          properties:
+            start: {type: integer, minimum: 0}
+            end: {type: integer, minimum: 1}
+            quote: {type: string}
+    DraftBookReplyInput:
+      type: object
+      required: [content]
+      additionalProperties: false
+      properties:
+        content: {type: string, minLength: 1}
+    DraftBookDiscussionWrite:
+      oneOf:
+        - $ref: "#/components/schemas/DraftBookDiscussion"
+        - $ref: "#/components/schemas/DraftBookCommitted"
+    DraftBookReplyWrite:
+      oneOf:
+        - $ref: "#/components/schemas/DraftBookReply"
+        - $ref: "#/components/schemas/DraftBookCommitted"
+    DraftBookDiscussionList:
+      type: array
+      items:
+        $ref: "#/components/schemas/DraftBookDiscussion"
+    DraftBookDiscussion:
+      type: object
+      required: [annotation_id, revision_id, actor_id, inserted_at, replies, content]
+      properties:
+        annotation_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        inserted_at: {type: string, format: date-time}
+        content: {type: string}
+        block_id: {type: string, format: uuid, nullable: true}
+        confirmed_at: {type: string, format: date-time, nullable: true}
+        selected_text: {type: string, nullable: true}
+        selection:
+          type: object
+          nullable: true
+          properties:
+            start: {type: integer, minimum: 0}
+            end: {type: integer, minimum: 1}
+        replies:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftBookReply"
+    DraftBookReply:
+      type: object
+      required: [reply_id, annotation_id, revision_id, actor_id, inserted_at, content, position]
+      properties:
+        reply_id: {type: string, format: uuid}
+        annotation_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        inserted_at: {type: string, format: date-time}
+        position: {type: integer, minimum: 0}
+        content: {type: string}
+    BusinessSearchPage:
+      type: object
+      required: [applied_sources, source_counts, total, items, next_cursor]
+      properties:
+        applied_sources:
+          type: array
+          items: {type: string, enum: [draft_book_item]}
+        source_counts:
+          type: object
+          properties:
+            draft_book_item: {type: integer, minimum: 0}
+        total: {type: integer, minimum: 0}
+        next_cursor: {type: string, nullable: true}
+        items:
+          type: array
+          items:
+            type: object
+            required: [source, draft_book_id, document_id, revision_id, version, title, excerpt]
+            properties:
+              source: {type: string, enum: [draft_book_item]}
+              draft_book_id: {type: string, format: uuid}
+              document_id: {type: string, format: uuid}
+              revision_id: {type: string, format: uuid}
+              version: {type: integer, minimum: 1}
+              title: {type: string}
+              excerpt: {type: string}
+              anchor:
+                type: object
+                required: [block_id, start, end]
+                properties:
+                  block_id: {type: string, format: uuid}
+                  start: {type: integer, minimum: 0}
+                  end: {type: integer, minimum: 1}
+    DraftBookContentPage:
+      type: "object"
+      description: "A current draft-book page. Fragments are ordered and their half-open offsets count UTF-8 bytes within the given position. Position 0 is the title. Legacy content has no logical block identity; dedicated fragments include block_id. Do not use an unfinished page chain for edits, comparisons or posts."
+      required: ["id", "revision_id", "version", "content_source", "creator_id", "inserted_at", "fragments", "next_cursor"]
+      oneOf:
+        - required: ["workset_id"]
+        - required: ["review_id"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+          description: "Document ID within the parent book."
+        workset_id:
+          type: "string"
+          format: "uuid"
+        review_id:
+          type: "string"
+          format: "uuid"
+        revision_id:
+          type: "string"
+          format: "uuid"
+        version:
+          type: "integer"
+          minimum: 1
+        content_source:
+          type: "string"
+          enum: ["legacy", "dedicated"]
+        creator_id:
+          type: "string"
+          format: "uuid"
+          nullable: true
+          description: "Authenticated creator of the exact revision, or null when not known for legacy content."
+        inserted_at:
+          type: "string"
+          format: "date-time"
+          description: "Time when this business revision was saved."
+        fragments:
+          type: "array"
+          items:
+            type: "object"
+            required: ["role", "position", "start_byte", "end_byte", "text"]
+            properties:
+              role:
+                type: "string"
+                enum: ["title", "body"]
+              position:
+                type: "integer"
+                minimum: 0
+              block_id:
+                type: "string"
+                format: "uuid"
+              start_byte:
+                type: "integer"
+                minimum: 0
+              end_byte:
+                type: "integer"
+                minimum: 1
+              text:
+                type: "string"
+        next_cursor:
+          type: "string"
+          nullable: true
+          description: "Return unchanged to the same reader; null means all content was read."
     WorksetDocument:
       type: "object"
       required:
@@ -7876,6 +8770,14 @@ components:
         - "updated_at"
         - "markdown"
       properties:
+        content_source: {type: string, enum: [legacy, dedicated]}
+        creator_id: {type: string, format: uuid}
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftBookBlock"
+        revision_id: {type: string, format: uuid}
+        result: {type: string, enum: [unchanged]}
         id:
           type: "string"
           format: "uuid"
@@ -7928,6 +8830,12 @@ components:
         - "inserted_at"
         - "markdown"
       properties:
+        content_source: {type: string, enum: [legacy, dedicated]}
+        creator_id: {type: string, format: uuid}
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftBookBlock"
         id:
           type: "string"
           format: "uuid"
@@ -8143,6 +9051,14 @@ components:
         - "updated_at"
         - "markdown"
       properties:
+        content_source: {type: string, enum: [legacy, dedicated]}
+        creator_id: {type: string, format: uuid}
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftBookBlock"
+        revision_id: {type: string, format: uuid}
+        result: {type: string, enum: [unchanged]}
         id:
           type: "string"
           format: "uuid"
@@ -8195,6 +9111,12 @@ components:
         - "inserted_at"
         - "markdown"
       properties:
+        content_source: {type: string, enum: [legacy, dedicated]}
+        creator_id: {type: string, format: uuid}
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftBookBlock"
         id:
           type: "string"
           format: "uuid"
@@ -11651,6 +12573,7 @@ components:
       - chat_image_snapshot_unavailable
       - chat_image_binding_unavailable
       - attachment_unwritable
+      - attachment_in_use
       - attachment_undeletable
       - attachment_unreadable
       - invalid_mcp_token_request

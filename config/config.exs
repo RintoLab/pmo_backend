@@ -246,6 +246,9 @@ config :rinto_pmo_web, :mcp_allowed_hosts, :localhost
 config :rinto_pmo_web, RintoPMOWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
+  # DraftBook search needs up to 14,418 bytes for the encoded 4 KiB term,
+  # cursor, and HTTP/1.1 request line. Keep the transport cap bounded.
+  http: [http_1_options: [max_request_line_length: 16_384]],
   render_errors: [
     formats: [json: RintoPMOWeb.ErrorJSON],
     layout: false

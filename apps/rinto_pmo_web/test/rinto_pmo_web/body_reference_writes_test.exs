@@ -159,32 +159,58 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
                "description" => "Updated\n\n" <> t.stable_body
              })
 
-    assert %{"data" => %{"id" => rest}} =
+    assert %{"error" => "content_preview_required", "details" => %{"markdown" => ^expected}} =
              t.web
              |> post(path <> "/documents", %{title: "REST", markdown: t.stable_body})
+             |> json_response(422)
+
+    create = %{"draft_book_id" => book, "title" => "MCP", "markdown" => t.current_body}
+
+    assert {:ok,
+            %FastestMCP.Tools.Result{
+              is_error: true,
+              structured_content: %{code: :content_preview_required, markdown: ^expected}
+            }} =
+             call(All, "draft_book-document_create", create)
+
+    assert %{"data" => []} = t.web |> get(path <> "/documents") |> json_response(200)
+
+    assert %{"data" => %{"id" => rest}} =
+             t.web
+             |> post(path <> "/documents", %{title: "REST", markdown: expected})
              |> json_response(201)
 
     assert {:ok, %{"id" => mcp}} =
-             call(All, "draft_book-document_create", %{
-               "draft_book_id" => book,
-               "title" => "MCP",
-               "markdown" => t.current_body
-             })
+             call(All, "draft_book-document_create", %{create | "markdown" => expected})
+
+    update = %{
+      "draft_book_id" => book,
+      "document_id" => rest,
+      "base_version" => 1,
+      "markdown" => "Updated\n\n" <> t.current_body
+    }
+
+    assert {:ok,
+            %FastestMCP.Tools.Result{
+              is_error: true,
+              structured_content: %{code: :content_preview_required, markdown: ^edited}
+            }} =
+             call(All, "draft_book-document_update", update)
 
     assert {:ok, %{"version" => 2}} =
-             call(All, "draft_book-document_update", %{
-               "draft_book_id" => book,
-               "document_id" => rest,
-               "base_version" => 1,
-               "markdown" => "Updated\n\n" <> t.current_body
-             })
+             call(All, "draft_book-document_update", %{update | "markdown" => edited})
 
-    assert %{"data" => %{"version" => 2}} =
+    assert %{"error" => "content_preview_required", "details" => %{"markdown" => ^edited}} =
              t.web
              |> patch(path <> "/documents/#{mcp}", %{
                base_version: 1,
                markdown: "Updated\n\n" <> t.stable_body
              })
+             |> json_response(422)
+
+    assert %{"data" => %{"version" => 2}} =
+             t.web
+             |> patch(path <> "/documents/#{mcp}", %{base_version: 1, markdown: edited})
              |> json_response(200)
 
     for id <- [rest, mcp] do

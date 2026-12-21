@@ -7,6 +7,12 @@ defmodule RintoPMO.Reviews.ReviewDocument do
     field :markdown, :string, default: ""
     field :version, :integer, default: 1
     field :base_version, :integer, virtual: true
+    field :content_source, Ecto.Enum, values: [:legacy, :dedicated], default: :legacy
+    belongs_to :content_document, RintoPMO.Documents.Document, foreign_key: :document_id
+    field :revision_id, UUIDv7, virtual: true
+    field :result, :string, virtual: true
+    field :creator_id, UUIDv7, virtual: true
+    field :blocks, :any, virtual: true
     belongs_to :review, RintoPMO.Reviews.Review
     timestamps()
   end
@@ -17,6 +23,7 @@ defmodule RintoPMO.Reviews.ReviewDocument do
     |> update_change(:title, &trim_title/1)
     |> validate_required([:title])
     |> validate_length(:title, min: 1, max: 255)
+    |> validate_format(:title, ~r/\A[^\r\n\x00]+\z/u, message: "must be one line")
     |> validate_markdown()
   end
 

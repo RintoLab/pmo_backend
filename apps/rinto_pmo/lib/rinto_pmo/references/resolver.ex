@@ -411,7 +411,7 @@ defmodule RintoPMO.References.Resolver do
   defp load("attachment", keys) do
     ids = Enum.map(keys, &AttachmentKey.id/1)
 
-    Attachment
+    Attachment.ordinary()
     |> where([attachment], attachment.id in ^ids)
     |> Repo.all()
     |> Map.new(fn attachment ->

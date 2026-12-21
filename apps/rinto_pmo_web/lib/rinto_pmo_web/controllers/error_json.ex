@@ -117,6 +117,16 @@ defmodule RintoPMOWeb.ErrorJSON do
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},
+    content_preview_required: {422, "Review the normalized content before saving."},
+    draft_book_discussion_unsupported:
+      {422, "This older draft does not support version-bound discussion."},
+    draft_book_discussion_closed: {409, "Reopen this discussion before replying."},
+    draft_book_attachment_unsupported:
+      {422, "This older draft does not support dedicated attachment uploads."},
+    search_changed: {409, "The search results changed. Restart at the first page."},
+    content_read_changed: {409, "Current content changed. Start again from its first page."},
+    content_result_too_large: {422, "Read complete current content with page=content."},
+    content_integrity_error: {500, "The requested content could not be read consistently."},
     invalid_prototype_bundle:
       {422, "Send a nonempty files array with relative paths and base64 content."},
     unsupported_prototype_media_type: {415, "Upload prototype bundles as application/json."},
@@ -211,6 +221,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     ai_unavailable: {503, "The inference service could not complete the search."},
     storage_unavailable: {503, "Attachment storage could not prepare a direct upload."},
     attachment_unwritable: {500, "The attachment could not be stored."},
+    attachment_in_use: {409, "This attachment is still referenced and cannot be deleted."},
     attachment_undeletable:
       {503, "The attachment could not be deleted from storage. Retry when storage is available."},
     attachment_unreadable: {500, "The attachment bytes are missing or unreadable."}

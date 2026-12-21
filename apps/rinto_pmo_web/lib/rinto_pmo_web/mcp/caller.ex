@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.MCP.Caller do
   @moduledoc "Turns the current request's grant record into the MCP actor and credential principal."
 
   alias RintoPMO.{Actors, MCPCredentials}
+  alias RintoPMOWeb.MCP.Capabilities
 
   @doc false
   def authenticate(input, _context) do
@@ -41,6 +42,12 @@ defmodule RintoPMOWeb.MCP.Caller do
 
   defp result({:error, :unavailable}),
     do: {:error, {:internal_error, "MCP authentication is temporarily unavailable"}}
+
+  @doc false
+  def draft_book_caller(%{auth: auth, server: server}) do
+    published = MapSet.new(Capabilities.catalog(server).tools, & &1.key)
+    {:mcp, auth.actor_id, auth.credential_id, published}
+  end
 
   @doc "Loads the current actor named by the authenticated request."
   @spec actor(FastestMCP.Context.t()) :: Actors.Actor.t()
