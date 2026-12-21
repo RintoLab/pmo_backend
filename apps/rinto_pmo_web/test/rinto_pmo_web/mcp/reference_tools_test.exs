@@ -40,7 +40,10 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     {:ok, book} = Reviews.create_review(%{title: "草稿本"})
 
     {:ok, _} =
-      Reviews.create_document(book.id, %{title: "Directory entry", markdown: "Not expanded"})
+      RintoPMO.LegacyDraftFixture.create(book.id, %{
+        title: "Directory entry",
+        markdown: "Not expanded"
+      })
 
     %{
       document: document,

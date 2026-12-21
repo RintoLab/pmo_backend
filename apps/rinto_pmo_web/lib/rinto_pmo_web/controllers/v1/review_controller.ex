@@ -2,7 +2,9 @@ defmodule RintoPMOWeb.V1.ReviewController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Reviews
+  alias RintoPMO.Reviews.{Authority, DraftBook}
   alias RintoPMOWeb.DraftBookContentPage
+  alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.ReviewFilter
   alias RintoPMOWeb.V1.ReviewJSON
 
@@ -35,46 +37,67 @@ defmodule RintoPMOWeb.V1.ReviewController do
   end
 
   def documents(conn, %{"id" => id} = params) do
-    with {:ok, q} <- ReviewFilter.query(params) do
-      json(conn, %{data: Enum.map(Reviews.list_documents(id, q), &ReviewJSON.document_summary/1)})
+    with {:ok, _} <- Authority.read(ActorToken.draft_book_caller(conn)),
+         {:ok, q} <- ReviewFilter.query(params),
+         {:ok, documents} <- Reviews.directory(id, q) do
+      json(conn, %{data: Enum.map(documents, &ReviewJSON.document_summary/1)})
     end
   end
 
   def document(conn, %{"id" => id, "document_id" => document_id}) do
     case DraftBookContentPage.rest(conn, :reviews, id, document_id) do
-      :inline -> json(conn, %{data: ReviewJSON.document(Reviews.get_document!(id, document_id))})
-      {:ok, page} -> json(conn, %{data: page})
-      error -> error
+      :inline ->
+        with {:ok, item} <-
+               DraftBook.read_document(ActorToken.draft_book_caller(conn), id, document_id),
+             do: json(conn, %{data: ReviewJSON.document(item)})
+
+      {:ok, page} ->
+        json(conn, %{data: page})
+
+      error ->
+        error
     end
   end
 
   def create_document(conn, %{"id" => id}) do
-    with {:ok, document} <- Reviews.create_document(id, conn.body_params) do
+    with {:ok, document} <-
+           DraftBook.create(ActorToken.draft_book_caller(conn), id, conn.body_params) do
       conn |> put_status(:created) |> json(%{data: ReviewJSON.document(document)})
     end
   end
 
   def update_document(conn, %{"id" => id, "document_id" => document_id}) do
-    with {:ok, document} <- Reviews.update_document(id, document_id, conn.body_params) do
+    with {:ok, document} <-
+           DraftBook.update(ActorToken.draft_book_caller(conn), id, document_id, conn.body_params) do
       json(conn, %{data: ReviewJSON.document(document)})
     end
   end
 
   def revisions(conn, %{"id" => id, "document_id" => document_id}) do
-    with :ok <- DraftBookContentPage.reject_history_paging(conn) do
-      json(conn, %{
-        data: Enum.map(Reviews.list_revisions(id, document_id), &ReviewJSON.revision_summary/1)
-      })
+    with :ok <- DraftBookContentPage.reject_history_paging(conn),
+         {:ok, versions} <-
+           DraftBook.revisions(ActorToken.draft_book_caller(conn), id, document_id) do
+      json(conn, %{data: Enum.map(versions, &ReviewJSON.revision_summary/1)})
     end
   end
 
   def revision(conn, %{"id" => id, "document_id" => document_id, "revision_id" => revision_id}) do
-    with :ok <- DraftBookContentPage.reject_history_paging(conn) do
-      json(conn, %{data: ReviewJSON.revision(Reviews.get_revision!(id, document_id, revision_id))})
+    with :ok <- DraftBookContentPage.reject_history_paging(conn),
+         {:ok, version} <-
+           DraftBook.read_revision(
+             ActorToken.draft_book_caller(conn),
+             id,
+             document_id,
+             revision_id
+           ) do
+      json(conn, %{data: Map.put(ReviewJSON.revision(version), :review_id, id)})
     end
   end
 
-  defp render_review(conn, id),
-    do:
-      render(conn, :show, review: Reviews.get_review!(id), documents: Reviews.list_documents(id))
+  defp render_review(conn, id) do
+    with {:ok, _} <- Authority.read(ActorToken.draft_book_caller(conn)),
+         {:ok, documents} <- Reviews.directory(id) do
+      render(conn, :show, review: Reviews.get_review!(id), documents: documents)
+    end
+  end
 end

@@ -274,6 +274,34 @@ defmodule RintoPMO.Attachments.Lifecycle do
     end
   end
 
+  @doc false
+  def promote_dedicated(repo, %Upload{purpose: :general, actor_id: actor_id} = upload, actor_id) do
+    true = repo.in_transaction?()
+
+    with :ok <- check_deadline(upload),
+         {:ok, size} <- promote(upload, true),
+         :ok <- check_deadline(upload) do
+      row =
+        repo.insert!(%Attachment{
+          id: upload.id,
+          actor_id: upload.actor_id,
+          filename: upload.filename,
+          extension: upload.extension,
+          mime_type: upload.content_type,
+          byte_size: size,
+          is_dedicated: true
+        })
+
+      repo.delete!(upload)
+      {:ok, row}
+    end
+  end
+
+  def promote_dedicated(_, _, _), do: {:error, :attachment_not_found}
+
+  @doc false
+  def reference_keys(texts), do: collect(texts, &attachment_keys/1)
+
   defp bind_uploads(repo, uploads, protected? \\ false) do
     uploads
     |> Enum.reject(&is_nil/1)

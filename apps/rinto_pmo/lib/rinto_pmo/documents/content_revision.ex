@@ -21,8 +21,30 @@ defmodule RintoPMO.Documents.ContentRevision do
     true = repo.in_transaction?()
 
     with :ok <- verify_snapshot(document, parent, blocks, source),
-         :ok <- bind_for_append(repo, parent, blocks, actor_id, opts),
-         :ok <- mark_parent_superseded(repo, document, parent),
+         :ok <- bind_for_append(repo, parent, blocks, actor_id, opts) do
+      persist(repo, document, parent, blocks, actor_id, source)
+    end
+  end
+
+  # The business transaction binds every exact-position reference before it
+  # commits. This entry cannot be used for a native document.
+  def append_dedicated(
+        repo,
+        %Actor{id: actor_id},
+        {%Document{is_native: false, content_format: :blocks_v2} = document, parent},
+        blocks,
+        source
+      )
+      when not is_nil(actor_id) do
+    true = repo.in_transaction?()
+
+    with :ok <- verify_snapshot(document, parent, blocks, source) do
+      persist(repo, document, parent, blocks, actor_id, source)
+    end
+  end
+
+  defp persist(repo, document, parent, blocks, actor_id, source) do
+    with :ok <- mark_parent_superseded(repo, document, parent),
          {:ok, revision} <- insert_revision(repo, document, parent, actor_id, blocks),
          :ok <- index_links(repo, document, revision),
          :ok <- ChunkIndex.stage(repo, revision),

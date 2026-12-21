@@ -115,9 +115,16 @@ defmodule RintoPMO.Actors do
   def update_actor(%Actor{} = actor, attrs) do
     attrs = Web.normalize_fields(attrs, [:description])
 
-    Guard.save([], Guard.prose(attrs, [:description], actor), fn repo ->
-      actor |> Actor.changeset(attrs) |> repo.update()
+    Repo.transact(fn repo ->
+      # Actor eligibility and draft-book writes share this row. Acquire it
+      # before any attachment locks, matching the business write order.
+      locked = repo.one!(from a in Actor, where: a.id == ^actor.id, lock: "FOR UPDATE")
+
+      with :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], locked)) do
+        locked |> Actor.changeset(attrs) |> repo.update()
+      end
     end)
+    |> Guard.unwrap_error()
   end
 
   @doc """
@@ -168,6 +175,13 @@ defmodule RintoPMO.Actors do
     |> Keyword.get(:token)
     |> presence()
   end
+
+  @doc false
+  def actor_token_generation, do: token_generation(configured_token())
+
+  @doc false
+  def token_generation(token) when is_binary(token), do: :crypto.hash(:sha256, token)
+  def token_generation(_), do: nil
 
   @doc "The human this installation belongs to, or `nil` before setup."
   @spec get_owner() :: Actor.t() | nil

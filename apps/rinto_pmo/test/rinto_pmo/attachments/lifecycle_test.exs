@@ -340,7 +340,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     attachment = insert(:attachment)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
     markdown = "[old file](rinto://attachment/#{attachment.id})"
-    {:ok, draft} = Reviews.create_document(review.id, %{title: "first", markdown: markdown})
+
+    {:ok, draft} =
+      RintoPMO.LegacyDraftFixture.create(review.id, %{title: "first", markdown: markdown})
+
     Repo.delete!(attachment)
 
     assert {:ok, _draft} =
@@ -350,7 +353,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
              })
 
     assert {:error, :unresolvable_references, _details} =
-             Reviews.create_document(review.id, %{title: "new draft", markdown: markdown})
+             RintoPMO.LegacyDraftFixture.create(review.id, %{
+               title: "new draft",
+               markdown: markdown
+             })
   end
 
   test "draft book snapshot and rejected stale save follow the same binding boundary", %{
@@ -360,7 +366,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     upload = application(actor)
     stage(objects, upload)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
-    {:ok, draft} = Reviews.create_document(review.id, %{title: "first", markdown: "draft"})
+
+    {:ok, draft} =
+      RintoPMO.LegacyDraftFixture.create(review.id, %{title: "first", markdown: "draft"})
+
     markdown = "[file](#{upload.uri})"
 
     assert {:error, :stale_review_document} =

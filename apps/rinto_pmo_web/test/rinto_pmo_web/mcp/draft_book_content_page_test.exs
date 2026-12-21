@@ -13,7 +13,10 @@ defmodule RintoPMOWeb.MCP.DraftBookContentPageTest do
        c do
     body = String.duplicate("甲🙂\r\n", 4_000)
     {:ok, book} = Reviews.create_review(%{title: "Synthetic book"})
-    {:ok, item} = Reviews.create_document(book.id, %{title: "Synthetic draft", markdown: body})
+
+    {:ok, item} =
+      RintoPMO.LegacyDraftFixture.create(book.id, %{title: "Synthetic draft", markdown: body})
+
     {cred, input} = show_only(c)
     {_, other} = show_only(c)
     args = %{"draft_book_id" => book.id, "document_id" => item.id}

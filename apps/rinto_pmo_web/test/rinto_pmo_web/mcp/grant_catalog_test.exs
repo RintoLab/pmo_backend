@@ -11,9 +11,30 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
     catalog = Grants.catalog([%{key: @unmapped, name: "unclassified", kind: "tool"} | entries])
     cells = catalog.metadata.cells
     assert catalog.valid
-    assert catalog.metadata.mapping_version == "r8.3"
-    assert length(cells) == 35
-    assert length(entries) == 79
+    assert catalog.metadata.mapping_version == "r8.4"
+    assert length(cells) == 38
+    assert length(entries) == 84
+
+    assert %{
+             resource: "draft_book_history",
+             operation: "read",
+             capability_keys: ~w(tool:draft_book-list_revisions tool:draft_book-get_revision)
+           } in cells
+
+    assert %{
+             resource: "draft_book_annotation",
+             operation: "read",
+             capability_keys: ["tool:draft_book-list_annotations"]
+           } in cells
+
+    assert %{
+             resource: "draft_book_annotation",
+             operation: "write",
+             capability_keys:
+               ~w(tool:draft_book-create_annotation tool:draft_book-reply_annotation)
+           } in cells
+
+    refute Enum.any?(entries, &(&1.key == "tool:business-search"))
 
     for {resource, operation, tool} <- [
           {"document_category", "read", "document-list_categories"},
@@ -28,8 +49,8 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 14,
-             "write" => 9,
+             "read" => 16,
+             "write" => 10,
              "bind" => 5,
              "special" => 7
            }
@@ -45,8 +66,8 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
       end)
 
     assert key_counts == %{
-             "read" => 37,
-             "write" => 19,
+             "read" => 40,
+             "write" => 21,
              "bind" => 9,
              "special" => 14
            }

@@ -2,12 +2,17 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   @moduledoc "The public draft book tools over the existing workset contexts."
 
   alias RintoPMO.{Reviews, WorksetPrototypes}
+  alias RintoPMO.Reviews.{Discussion, DraftBook}
   alias RintoPMOWeb.DraftBookContentPage
-  alias RintoPMOWeb.MCP.{Reply, Schema, Tool}
+  alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
   alias RintoPMOWeb.V1.{ReviewFilter, WorksetJSON}
 
   def register(server),
-    do: Tool.register(server, book_tools() ++ document_tools() ++ prototype_tools())
+    do:
+      Tool.register(
+        server,
+        book_tools() ++ document_tools() ++ version_tools() ++ prototype_tools()
+      )
 
   defp book_tools do
     book = book_schema()
@@ -117,6 +122,141 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
     ]
   end
 
+  defp version_tools do
+    item = Map.put(book_schema(), "document_id", Schema.uuid("The draft book item"))
+    exact = Map.put(item, "revision_id", Schema.uuid("The exact business revision"))
+    root = Map.put(exact, "annotation_id", Schema.uuid("Discussion root ID"))
+    content = Schema.string("Discussion Markdown")
+    parent = ~w(draft_book_id document_id)
+    version = parent ++ ["revision_id"]
+
+    anchor =
+      Schema.object(
+        %{
+          "start" => Schema.integer("Inclusive UTF-8 byte offset", minimum: 0),
+          "end" => Schema.integer("Exclusive UTF-8 byte offset", minimum: 1),
+          "quote" => Schema.string("Exact selected source text")
+        },
+        ~w(start end quote)
+      )
+
+    [
+      tool(
+        "list_revisions",
+        &list_revisions/2,
+        "List business versions, without full text.",
+        item,
+        parent,
+        annotations: Tool.read_only()
+      ),
+      tool("get_revision", &get_revision/2, "Read the exact business version.", exact, version,
+        annotations: Tool.read_only()
+      ),
+      tool(
+        "list_annotations",
+        &list_annotations/2,
+        "List or inspect exact-version discussion. Requires current show_document or get_revision; for a historical version requires get_revision.",
+        root,
+        version,
+        annotations: Tool.read_only()
+      ),
+      tool(
+        "create_annotation",
+        &create_annotation/2,
+        "Start a discussion on the entire version, a block, or an exact UTF-8 selection. Also requires full read of that version.",
+        Map.merge(exact, %{
+          "content" => content,
+          "block_id" => Schema.uuid("Logical block ID"),
+          "selection" => anchor
+        }),
+        version
+      ),
+      tool(
+        "reply_annotation",
+        &reply_annotation/2,
+        "Reply to the root in that exact version. Also requires full read of that version.",
+        Map.put(root, "content", content),
+        version ++ ~w(annotation_id content)
+      )
+    ]
+  end
+
+  defp list_revisions(args, ctx) do
+    version_reply(
+      fn ->
+        DraftBook.revisions(
+          Caller.draft_book_caller(ctx),
+          args["draft_book_id"],
+          args["document_id"]
+        )
+      end,
+      &%{revisions: &1}
+    )
+  end
+
+  defp get_revision(args, ctx) do
+    {book, item, version} = revision_target(args)
+
+    version_reply(
+      fn -> DraftBook.read_revision(Caller.draft_book_caller(ctx), book, item, version) end,
+      &Map.put(WorksetJSON.revision(&1), :draft_book_id, book)
+    )
+  end
+
+  defp list_annotations(args, ctx) do
+    version_reply(
+      fn ->
+        Discussion.list(
+          Caller.draft_book_caller(ctx),
+          revision_target(args),
+          args["annotation_id"]
+        )
+      end,
+      fn value -> if is_list(value), do: %{annotations: value}, else: value end
+    )
+  end
+
+  defp create_annotation(args, ctx) do
+    version_reply(
+      fn ->
+        Discussion.create(
+          Caller.draft_book_caller(ctx),
+          revision_target(args),
+          Map.take(args, ~w(content block_id selection))
+        )
+      end,
+      & &1
+    )
+  end
+
+  defp reply_annotation(args, ctx) do
+    version_reply(
+      fn ->
+        Discussion.reply(
+          Caller.draft_book_caller(ctx),
+          revision_target(args),
+          args["annotation_id"],
+          Map.take(args, ["content"])
+        )
+      end,
+      & &1
+    )
+  end
+
+  defp version_reply(operation, summarize) do
+    Reply.run(fn ->
+      case operation.() do
+        {:ok, value} -> value |> summarize.() |> Reply.as_json()
+        {:error, code} when is_atom(code) -> Reply.structured_error(code)
+        {:error, code, details} -> Reply.structured_error(code, details)
+        result -> result
+      end
+    end)
+  end
+
+  defp revision_target(args),
+    do: {args["draft_book_id"], args["document_id"], args["revision_id"]}
+
   defp prototype_tools do
     file =
       Schema.object(
@@ -177,8 +317,11 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   defp set_archived(%{"draft_book_id" => id}, _ctx, archived),
     do: reply(fn -> Reviews.set_archived(id, archived) end, &Map.take(&1, [:id, :archived_at]))
 
-  defp document_create(%{"draft_book_id" => id} = args, _ctx),
-    do: reply(fn -> Reviews.create_document(id, args) end, &document_summary/1)
+  defp document_create(%{"draft_book_id" => id} = args, ctx),
+    do:
+      write_reply(fn ->
+        DraftBook.create(Caller.draft_book_caller(ctx), id, Map.delete(args, "draft_book_id"))
+      end)
 
   defp show_document(
          %{"draft_book_id" => id, "document_id" => doc, "page" => "content"} = args,
@@ -186,9 +329,9 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
        ) do
     Reply.run(fn ->
       case DraftBookContentPage.mcp(ctx, id, doc, args["cursor"]) do
-        {:error, :content_read_changed} -> Reply.structured_error(:content_read_changed)
         {:ok, data} -> {:ok, Reply.as_json(data)}
-        refusal -> refusal
+        {:error, code} -> Reply.structured_error(code)
+        {:error, code, details} -> Reply.structured_error(code, details)
       end
     end)
   end
@@ -196,26 +339,56 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   defp show_document(%{"cursor" => _}, _ctx),
     do: Reply.error(:bad_request, %{page: ["must be content when a cursor is supplied"]})
 
-  defp show_document(%{"draft_book_id" => id, "document_id" => doc}, _ctx) do
+  defp show_document(%{"draft_book_id" => id, "document_id" => doc}, ctx) do
     Reply.run(fn ->
-      id
-      |> Reviews.get_document!(doc)
-      |> DraftBookContentPage.inline_mcp(fn document ->
-        {book_id, packet} = document |> WorksetJSON.document() |> Map.pop(:workset_id)
-        Map.put(packet, :draft_book_id, book_id)
-      end)
-      |> case do
-        {:ok, value} ->
-          Reply.as_json(value)
-
-        {:error, :content_result_too_large, details} ->
-          Reply.structured_error(:content_result_too_large, details)
-      end
+      with {:ok, item} <- DraftBook.read_document(Caller.draft_book_caller(ctx), id, doc),
+           do: inline_reply(item)
     end)
   end
 
-  defp document_update(%{"draft_book_id" => id, "document_id" => doc} = args, _ctx),
-    do: reply(fn -> Reviews.update_document(id, doc, args) end, &document_summary/1)
+  defp inline_reply(item) do
+    case DraftBookContentPage.inline_mcp(item, &mcp_document/1) do
+      {:ok, value} ->
+        Reply.as_json(value)
+
+      {:error, :content_result_too_large, details} ->
+        Reply.structured_error(:content_result_too_large, details)
+    end
+  end
+
+  defp mcp_document(item) do
+    {book_id, packet} = item |> WorksetJSON.document() |> Map.pop(:workset_id)
+
+    packet =
+      if item.content_source == :legacy,
+        do: Map.drop(packet, [:content_source, :revision_id]),
+        else: packet
+
+    Map.put(packet, :draft_book_id, book_id)
+  end
+
+  defp document_update(%{"draft_book_id" => id, "document_id" => doc} = args, ctx),
+    do:
+      write_reply(fn ->
+        DraftBook.update(
+          Caller.draft_book_caller(ctx),
+          id,
+          doc,
+          Map.drop(args, ~w(draft_book_id document_id))
+        )
+      end)
+
+  defp write_reply(operation) do
+    Reply.run(fn ->
+      case operation.() do
+        {:ok, %{result: "committed"} = receipt} -> Reply.as_json(receipt)
+        {:ok, item} -> Reply.as_json(document_summary(item))
+        {:error, code} when is_atom(code) -> Reply.structured_error(code)
+        {:error, code, details} -> Reply.structured_error(code, details)
+        error -> error
+      end
+    end)
+  end
 
   defp prototype_create(%{"draft_book_id" => id} = args, _ctx),
     do: reply(fn -> WorksetPrototypes.create(id, args) end, &prototype_summary/1)
@@ -228,6 +401,9 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
 
   defp book_summary(book),
     do: Map.take(book, [:id, :title, :description, :status, :archived_at, :meta])
+
+  defp document_summary(%{result: "unchanged"} = document),
+    do: Map.take(document, [:id, :version, :result])
 
   defp document_summary(document), do: Map.take(document, [:id, :version])
 

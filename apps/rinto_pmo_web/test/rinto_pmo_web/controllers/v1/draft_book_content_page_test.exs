@@ -6,7 +6,7 @@ defmodule RintoPMOWeb.V1.DraftBookContentPageTest do
   setup do
     markdown = String.duplicate("甲🙂\r\n", 2_000)
     {:ok, book} = Reviews.create_review(%{title: "Synthetic book"})
-    {:ok, item} = Reviews.create_document(book.id, %{title: "期限", markdown: markdown})
+    {:ok, item} = RintoPMO.LegacyDraftFixture.create(book.id, %{title: "期限", markdown: markdown})
     path = "/api/v1/worksets/#{book.id}/documents/#{item.id}"
     mirror = "/api/v1/reviews/#{book.id}/documents/#{item.id}"
     %{book: book, item: item, path: path, mirror: mirror, markdown: markdown}

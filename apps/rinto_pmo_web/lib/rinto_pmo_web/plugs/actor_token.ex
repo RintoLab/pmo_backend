@@ -60,7 +60,7 @@ defmodule RintoPMOWeb.Plugs.ActorToken do
       {:ok, actor} ->
         conn
         |> assign(:current_actor, actor)
-        |> put_private(:actor_token_generation, generation(token))
+        |> put_private(:actor_token_generation, Actors.token_generation(token))
 
       {:error, code} ->
         refuse(conn, code)
@@ -93,10 +93,11 @@ defmodule RintoPMOWeb.Plugs.ActorToken do
   end
 
   @doc false
-  def current_generation, do: generation(Actors.configured_token())
+  defdelegate current_generation(), to: Actors, as: :actor_token_generation
 
-  defp generation(token) when is_binary(token), do: :crypto.hash(:sha256, token)
-  defp generation(_), do: nil
+  @doc false
+  def draft_book_caller(conn),
+    do: {:web, current_actor!(conn).id, conn.private[:actor_token_generation]}
 
   # Only the `Bearer` scheme. A bare token in the header, or one in the query
   # string, would end up in access logs and shell history of anyone who copied

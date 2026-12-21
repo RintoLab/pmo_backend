@@ -81,7 +81,7 @@ defmodule RintoPMOWeb.DraftBookContentPage do
          :id => item,
          :revision_id => revision.id,
          :version => revision.version,
-         :content_source => "legacy",
+         :content_source => revision.content_source,
          :inserted_at => revision.inserted_at,
          :fragments => fragments,
          :next_cursor => cursor_for(next, binding, revision.id)
@@ -137,17 +137,22 @@ defmodule RintoPMOWeb.DraftBookContentPage do
     do: Phoenix.Token.encrypt(Endpoint, @salt, {binding, revision, position})
 
   defp fragment(revision, {part, offset}) do
-    [{:title, revision.title}, {:body, revision.markdown}]
+    parts(revision)
     |> Enum.with_index()
     |> Enum.drop(part)
     |> collect(@page_bytes, offset, [])
   end
 
+  defp parts(%{content_source: :dedicated, blocks: blocks}),
+    do: Enum.map(blocks, &{&1.role, &1.content, &1.block_id})
+
+  defp parts(revision), do: [{:title, revision.title, nil}, {:body, revision.markdown, nil}]
+
   defp collect([], _budget, _offset, parts), do: {Enum.reverse(parts), nil}
 
-  defp collect([{{_, ""}, _} | rest], budget, 0, parts), do: collect(rest, budget, 0, parts)
+  defp collect([{{_, "", _}, _} | rest], budget, 0, parts), do: collect(rest, budget, 0, parts)
 
-  defp collect([{{role, text}, pos} | rest], budget, offset, parts) do
+  defp collect([{{role, text, block_id}, pos} | rest], budget, offset, parts) do
     limit = min(byte_size(text), offset + budget)
     stop = codepoint_boundary(text, limit)
 
@@ -163,6 +168,8 @@ defmodule RintoPMOWeb.DraftBookContentPage do
         end_byte: stop,
         text: binary_part(text, offset, bytes)
       }
+
+      chunk = if block_id, do: Map.put(chunk, :block_id, block_id), else: chunk
 
       if stop == byte_size(text),
         do: collect(rest, budget - bytes, 0, [chunk | parts]),

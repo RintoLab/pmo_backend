@@ -117,6 +117,11 @@ defmodule RintoPMOWeb.ErrorJSON do
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},
+    content_preview_required: {422, "Review the normalized content before saving."},
+    draft_book_discussion_unsupported:
+      {422, "This older draft does not support version-bound discussion."},
+    draft_book_discussion_closed: {409, "Reopen this discussion before replying."},
+    search_changed: {409, "The search results changed. Restart at the first page."},
     content_read_changed: {409, "Current content changed. Start again from its first page."},
     content_result_too_large: {422, "Read complete current content with page=content."},
     content_integrity_error: {500, "The requested content could not be read consistently."},
