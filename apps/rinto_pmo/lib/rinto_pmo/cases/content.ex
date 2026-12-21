@@ -170,7 +170,7 @@ defmodule RintoPMO.Cases.Content do
   defp valid_link?(_, _), do: true
 
   defp reference_allowed?(access, "attachment"),
-    do: Access.allows?(access, "tool:attachment-get_download_url")
+    do: Access.allows?(access, "tool:attachment_download_url")
 
   defp reference_allowed?(access, type)
        when type in ~w(document block proposal annotation requirement draft_book),

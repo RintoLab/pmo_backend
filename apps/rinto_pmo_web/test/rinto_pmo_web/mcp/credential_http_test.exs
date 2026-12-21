@@ -24,6 +24,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
+  alias RintoPMO.Cases.Case
 
   alias RintoPMO.Documents.{
     Categories,
@@ -33,6 +34,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     DocumentBlock,
     DocumentRevision,
     NativeDocuments,
+    RevisionEvent,
     WorkingCopy
   }
 
@@ -681,6 +683,267 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     assert %{status: 401} = web(base, :get, "/api/v1/cases/#{id}/deletion-impact", nil, token)
+  end
+
+  test "Case writers can bind their own attachments with the canonical download grant", %{
+    base: base
+  } do
+    configure_case_upload_fixture()
+    writer = insert(:multica_agent)
+
+    {_, template_writer} =
+      seed_grant(writer, [
+        "tool:case-register",
+        "tool:case-update",
+        "resource_template:rinto://case/{id}",
+        @download_grant
+      ])
+
+    {_, show_writer} =
+      seed_grant(writer, ["tool:case-show", "tool:case-update", @download_grant])
+
+    first = stage_case_attachment(writer)
+    expect_case_promotion(Key.from_record(first), 200)
+    block = "## Evidence\n\n#{case_attachment_link(first)}\n\n"
+    attrs = case_registration(block <> block)
+
+    assert %{"id" => id, "revision_id" => revision, "replayed" => false} =
+             value(call(base, template_writer, "case-register", attrs))
+
+    assert %Attachment{actor_id: writer_id} = Repo.get!(Attachment, first.id)
+    assert writer_id == writer.id
+    refute Repo.get(Upload, first.id)
+
+    uri = "rinto://case/#{id}?scope=content"
+
+    assert %{
+             "blocks" => [
+               %{"block_id" => left, "content" => ^block},
+               %{"block_id" => right, "content" => ^block}
+             ]
+           } =
+             resource_value(base, template_writer, uri, uri)
+
+    second = stage_case_attachment(writer)
+    expect_case_promotion(Key.from_record(second), 200)
+    revised = "## Evidence\n\n#{case_attachment_link(second)}\n\n"
+    edit = case_revision_input(id, revision, right, revised)
+
+    assert %{"id" => ^id, "revision_id" => updated, "changed" => true} =
+             value(call(base, template_writer, "case-update", edit))
+
+    assert %Attachment{actor_id: ^writer_id} = Repo.get!(Attachment, second.id)
+    refute Repo.get(Upload, second.id)
+
+    assert %{
+             "blocks" => [
+               %{"block_id" => ^left, "content" => ^block},
+               %{"block_id" => ^right, "content" => ^revised}
+             ]
+           } =
+             value(call(base, show_writer, "case-show", %{id: id, scope: "content"}))
+
+    assert %{"id" => ^id, "revision_id" => revised_again, "changed" => true} =
+             value(
+               call(
+                 base,
+                 show_writer,
+                 "case-update",
+                 case_revision_input(id, updated, right, revised <> "Clarified.")
+               )
+             )
+
+    refute revised_again == updated
+  end
+
+  test "Case write grants do not supply attachment authority or ownership", %{base: base} do
+    writer = insert(:multica_agent)
+    {_, limited} = seed_grant(writer, ~w(tool:case-register tool:case-show tool:case-update))
+    {_, authorized} = seed_grant(writer, ["tool:case-register", @download_grant])
+    attachment = insert(:attachment, extension: "pdf")
+    holder = insert(:multica_agent)
+    foreign_upload = stage_case_attachment(holder)
+    before = case_write_counts()
+
+    assert tool_error(
+             call(
+               base,
+               limited,
+               "case-register",
+               case_registration(case_attachment_link(attachment))
+             )
+           ) =~
+             "validation_error"
+
+    assert tool_error(
+             call(
+               base,
+               authorized,
+               "case-register",
+               case_registration(case_attachment_link(foreign_upload))
+             )
+           ) =~
+             "attachment_not_found"
+
+    assert case_write_counts() == before
+    assert Repo.get!(Upload, foreign_upload.id).actor_id == holder.id
+    refute Repo.get(Attachment, foreign_upload.id)
+
+    assert %{"id" => id, "revision_id" => revision} =
+             value(call(base, limited, "case-register", case_registration("Original")))
+
+    assert %{"blocks" => [%{"block_id" => block}]} =
+             value(call(base, limited, "case-show", %{id: id, scope: "content"}))
+
+    assert tool_error(
+             call(
+               base,
+               limited,
+               "case-update",
+               case_revision_input(id, revision, block, case_attachment_link(attachment))
+             )
+           ) =~
+             "validation_error"
+
+    assert %{"revision_id" => ^revision, "markdown" => "Original"} =
+             value(call(base, limited, "case-show", %{id: id}))
+
+    assert %{"error" => _} =
+             rpc_body(
+               call(base, limited, @download, %{uri: "rinto://attachment/#{attachment.id}.pdf"}).body
+             )
+  end
+
+  test "failed Case attachment promotion rolls back creation and correction", %{base: base} do
+    configure_case_upload_fixture()
+    writer = insert(:multica_agent)
+
+    {_, token} =
+      seed_grant(writer, [
+        "tool:case-register",
+        "tool:case-update",
+        "tool:case-show",
+        @download_grant
+      ])
+
+    upload = stage_case_attachment(writer)
+    attrs = case_registration(case_attachment_link(upload))
+    counts = case_write_counts()
+
+    expect_case_promotion(Key.from_record(upload), 500)
+    assert tool_error(call(base, token, "case-register", attrs)) =~ "storage_failed"
+    assert case_write_counts() == counts
+    assert Repo.get!(Upload, upload.id) == upload
+    refute Repo.get(Attachment, upload.id)
+
+    refute Repo.exists?(
+             from(r in "knowledge_requests",
+               where:
+                 r.operation == "case_document_register" and r.request_id == ^attrs.request_id
+             )
+           )
+
+    assert %{"id" => id, "revision_id" => revision} =
+             value(call(base, token, "case-register", case_registration("Original")))
+
+    assert %{"blocks" => [%{"block_id" => block}]} =
+             value(call(base, token, "case-show", %{id: id, scope: "content"}))
+
+    case_before = Repo.get!(Case, id)
+    counts = case_write_counts()
+    expect_case_promotion(Key.from_record(upload), 500)
+
+    assert tool_error(
+             call(
+               base,
+               token,
+               "case-update",
+               case_revision_input(id, revision, block, case_attachment_link(upload))
+             )
+           ) =~
+             "storage_failed"
+
+    assert case_write_counts() == counts
+    assert Repo.get!(Case, id) == case_before
+    assert Repo.get!(Upload, upload.id) == upload
+    refute Repo.get(Attachment, upload.id)
+
+    assert %{"revision_id" => ^revision, "markdown" => "Original"} =
+             value(call(base, token, "case-show", %{id: id}))
+  end
+
+  defp configure_case_upload_fixture do
+    Req.Test.set_req_test_to_shared()
+    Req.Test.verify_on_exit!()
+    previous = Application.fetch_env(:rinto_pmo, :attachment_direct_upload)
+    Application.put_env(:rinto_pmo, :attachment_direct_upload, DirectUploadFixture)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, adapter} -> Application.put_env(:rinto_pmo, :attachment_direct_upload, adapter)
+        :error -> Application.delete_env(:rinto_pmo, :attachment_direct_upload)
+      end
+    end)
+  end
+
+  defp stage_case_attachment(actor) do
+    Repo.insert!(%Upload{
+      actor_id: actor.id,
+      content_type: "application/pdf",
+      extension: "pdf",
+      bind_expires_at: DateTime.add(DateTime.utc_now(), 600)
+    })
+  end
+
+  defp expect_case_promotion(key, status) do
+    Req.Test.expect(Storage, fn conn ->
+      assert %{method: "HEAD", path_info: ["test-bucket", "attachment-uploads", ^key]} = conn
+      fixture_attachment_head(conn, "application/pdf")
+    end)
+
+    Req.Test.expect(Storage, fn conn ->
+      assert %{method: "PUT", path_info: ["test-bucket", "attachments", ^key]} = conn
+      assert get_req_header(conn, "x-fixture-identity") == ["fixture-etag"]
+      send_resp(conn, status, "")
+    end)
+
+    if status == 200 do
+      Req.Test.expect(Storage, fn conn ->
+        assert %{method: "HEAD", path_info: ["test-bucket", "attachments", ^key]} = conn
+
+        conn
+        |> put_resp_header("x-fixture-source", "fixture-etag")
+        |> fixture_attachment_head("application/octet-stream")
+      end)
+    end
+  end
+
+  defp fixture_attachment_head(conn, content_type) do
+    conn
+    |> put_resp_header("content-length", "3")
+    |> put_resp_header("content-type", content_type)
+    |> put_resp_header("etag", "fixture-etag")
+    |> send_resp(200, "")
+  end
+
+  defp case_attachment_link(attachment),
+    do: "[Attachment](rinto://attachment/#{Key.from_record(attachment)})"
+
+  defp case_registration(markdown),
+    do: %{request_id: UUIDv7.generate(), title: "Case", markdown: markdown}
+
+  defp case_revision_input(id, revision, block, content),
+    do: %{
+      id: id,
+      base_revision_id: revision,
+      block_ops: [%{op: "update", block_id: block, content: content}]
+    }
+
+  defp case_write_counts do
+    Enum.map(
+      [Case, Document, DocumentRevision, DocumentBlock, RevisionEvent],
+      &Repo.aggregate(&1, :count)
+    )
   end
 
   defp bind_long_label(id, n) do
