@@ -56,7 +56,7 @@ defmodule RintoPMO.Attachments.Dedicated do
          _repo,
          _target,
          actor,
-         %Attachment{is_dedicated: false, actor_id: actor} = row,
+         %Attachment{is_dedicated: false, provenance: :legacy_shared, actor_id: actor} = row,
          _,
          _
        ),
@@ -94,6 +94,7 @@ defmodule RintoPMO.Attachments.Dedicated do
     with {:ok, {attachment_id, extension}} <- Key.parse(id_or_key),
          true <- present?(repo, location, attachment_id),
          %Attachment{} = row <- repo.get(Attachment, attachment_id),
+         true <- row.is_dedicated or row.provenance == :legacy_shared,
          true <- is_nil(extension) or row.extension == extension do
       {:ok, row}
     else

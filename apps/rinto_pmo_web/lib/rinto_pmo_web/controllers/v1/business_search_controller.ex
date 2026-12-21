@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.V1.BusinessSearchController do
   alias RintoPMO.Reviews.{Authority, KeywordSearch}
   alias RintoPMOWeb.{Endpoint, Plugs.ActorToken}
 
-  @salt "business-search:rest:draft-book:v1"
+  @salt "business-search:rest:draft-book:v2"
   @keys ~w(q sources limit cursor)
 
   def index(conn, _params) do
@@ -12,7 +12,7 @@ defmodule RintoPMOWeb.V1.BusinessSearchController do
 
     with {:ok, _} <- Authority.read(caller),
          {:ok, q, limit, token} <- request(conn.query_string),
-         binding = {caller, q, limit, "draft_book_item"},
+         binding = {caller, :crypto.hash(:sha256, q), limit, "draft_book_item"},
          {:ok, previous} <- decode(token, binding) do
       result = KeywordSearch.page(q, limit, previous)
 

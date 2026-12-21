@@ -6,6 +6,7 @@ defmodule RintoPMO.DraftBookWriteConcurrencyTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.Actors
+  alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.{Document, DocumentRevision, RevisionEvent}
   alias RintoPMO.MCPCredentials
   alias RintoPMO.MCPCredentials.Credential
@@ -192,6 +193,97 @@ defmodule RintoPMO.DraftBookWriteConcurrencyTest do
     end)
   end
 
+  for {condition, expected} <- [disabled_actor: :unauthorized, archived_book: :review_archived] do
+    test "#{condition} committed first prevents the waiting writer from saving", c do
+      initial = with_db(fn -> create(c) end)
+      parent = self()
+
+      writer =
+        with_db(fn ->
+          {:ok, task} =
+            Repo.transact(fn ->
+              change_eligibility(c, unquote(condition))
+              holder = pg_pid()
+
+              task =
+                async(c, fn ->
+                  send(parent, {:eligibility_wait, pg_pid()})
+
+                  DraftBook.update(c.first, c.book.id, initial.id, %{
+                    base_version: 1,
+                    title: "Do not write"
+                  })
+                end)
+
+              assert_receive {:eligibility_wait, waiting}, 3_000
+              waits_for(waiting, holder)
+              {:ok, task}
+            end)
+
+          task
+        end)
+
+      assert {:error, unquote(expected)} = Task.await(writer, 5_000)
+
+      with_db(fn ->
+        assert Repo.get!(ReviewDocument, initial.id).version == 1
+        assert counts(initial) == {1, 1, 1}
+      end)
+    end
+  end
+
+  test "failure to record the physical event rolls back the advanced draft head", c do
+    initial = with_db(fn -> create(c) end)
+
+    with_db(fn ->
+      Repo.query!("""
+      ALTER TABLE document_revision_events ADD CONSTRAINT test_draft_book_event_refusal
+      CHECK (document_id <> '#{initial.document_id}'::uuid) NOT VALID
+      """)
+    end)
+
+    try do
+      assert_raise Ecto.ConstraintError, ~r/test_draft_book_event_refusal/, fn ->
+        with_db(fn ->
+          DraftBook.update(c.first, c.book.id, initial.id, %{base_version: 1, title: "No event"})
+        end)
+      end
+
+      assert_unchanged(initial)
+    after
+      with_db(fn ->
+        Repo.query!(
+          "ALTER TABLE document_revision_events DROP CONSTRAINT test_draft_book_event_refusal"
+        )
+      end)
+    end
+  end
+
+  test "a broken projection while building the receipt rolls back the completed append", c do
+    initial = with_db(fn -> create(c) end)
+    install_receipt_fault(initial.id)
+
+    try do
+      jobs = with_db(fn -> Repo.aggregate(Oban.Job, :count) end)
+
+      assert {:error, :content_integrity_error} =
+               with_db(fn ->
+                 DraftBook.update(c.first, c.book.id, initial.id, %{
+                   base_version: 1,
+                   title: "No receipt"
+                 })
+               end)
+
+      assert_unchanged(initial)
+      assert with_db(fn -> Repo.aggregate(Oban.Job, :count) end) == jobs
+    after
+      with_db(fn ->
+        Repo.query!("DROP TRIGGER test_draft_book_receipt_fault ON review_document_revisions")
+        Repo.query!("DROP FUNCTION test_draft_book_receipt_fault()")
+      end)
+    end
+  end
+
   test "failed position binding rolls back the appended physical version, event and index work",
        c do
     with_db(fn ->
@@ -223,6 +315,45 @@ defmodule RintoPMO.DraftBookWriteConcurrencyTest do
                  where: r.document_id == ^initial.document_id and r.is_latest
              ).id ==
                Repo.get!(BookRevision, initial.revision_id).document_revision_id
+    end)
+  end
+
+  defp change_eligibility(c, :disabled_actor) do
+    actor = Repo.get!(Actor, elem(c.first, 1))
+
+    actor
+    |> Ecto.Changeset.change(enabled: false, archived_at: DateTime.utc_now())
+    |> Repo.update!()
+  end
+
+  defp change_eligibility(c, :archived_book), do: Reviews.set_archived(c.book.id, true)
+
+  defp assert_unchanged(initial) do
+    with_db(fn ->
+      assert counts(initial) == {1, 1, 1}
+      assert Repo.get!(ReviewDocument, initial.id).version == 1
+
+      assert {:ok, %{title: "Initial", version: 1}} =
+               Reviews.current_revision(initial.review_id, initial.id)
+    end)
+  end
+
+  defp install_receipt_fault(item_id) do
+    with_db(fn ->
+      Repo.query!("""
+      CREATE FUNCTION test_draft_book_receipt_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.document_id = '#{item_id}'::uuid AND NEW.version > 1 THEN
+          DELETE FROM document_blocks WHERE revision_id = NEW.document_revision_id AND role = 'title';
+        END IF;
+        RETURN NEW;
+      END $$
+      """)
+
+      Repo.query!("""
+      CREATE TRIGGER test_draft_book_receipt_fault AFTER INSERT ON review_document_revisions
+      FOR EACH ROW EXECUTE FUNCTION test_draft_book_receipt_fault()
+      """)
     end)
   end
 

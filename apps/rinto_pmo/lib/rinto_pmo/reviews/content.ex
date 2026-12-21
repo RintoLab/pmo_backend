@@ -90,57 +90,84 @@ defmodule RintoPMO.Reviews.Content do
   def blocks(source, nil, actor_id), do: ContentBlocks.initialize(source, actor_id)
 
   def blocks(source, [%{role: :title} = title | old], actor_id) do
-    previous = Enum.group_by(old, & &1.content)
+    previous = old |> Enum.with_index() |> Enum.group_by(fn {block, _} -> block.content end)
     counts = Enum.frequencies(source.body)
 
-    # Preserve an exact match only when it is unambiguous on both sides. A
-    # lone edited block is also unambiguous; use its ID for the first split.
-    keep_first? = length(old) == 1 and Enum.all?(source.body, &(not Map.has_key?(previous, &1)))
+    exact =
+      source.body
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {text, next} ->
+        case {previous[text], counts[text]} do
+          {[{_block, before}], 1} -> [{before, next}]
+          _ -> []
+        end
+      end)
 
     old_at = List.to_tuple(old)
     new_at = List.to_tuple(source.body)
+    claimed = claimed_prefix(old, exact)
+
+    aligned =
+      [{-1, -1} | exact] ++ [{tuple_size(old_at), tuple_size(new_at)}]
+
+    gaps = Enum.chunk_every(aligned, 2, 1, :discard)
+    context = {old_at, new_at, claimed, previous, counts}
+
+    mapping =
+      Enum.reduce(gaps, Map.new(exact, fn {i, j} -> {j, i} end), &align_gap(&1, &2, context))
 
     body =
       source.body
       |> Enum.with_index()
       |> Enum.map(fn {text, index} ->
-        base =
-          case {previous[text], counts[text], index, keep_first?} do
-            {[block], 1, _, _} -> block
-            {nil, 1, 0, true} -> hd(old)
-            {nil, 1, _, _} -> adjacent_edit(old_at, new_at, previous, counts, index)
-            _ -> nil
-          end
-
-        if base,
-          do: entry(base, text, actor_id),
-          else: %{role: :body, block_id: UUIDv7.generate(), actor_id: actor_id, content: text}
+        case Map.fetch(mapping, index) do
+          {:ok, before} -> entry(elem(old_at, before), text, actor_id)
+          :error -> %{role: :body, block_id: UUIDv7.generate(), actor_id: actor_id, content: text}
+        end
       end)
 
     [entry(title, source.title, actor_id) | body]
   end
 
-  # A single changed slot between unchanged, unique neighbors has a stable
-  # identity even when its text changes. Do not use this rule across a move
-  # or when either text could also match another slot.
-  defp adjacent_edit(old, new, previous, counts, i) when tuple_size(old) == tuple_size(new) do
-    block = elem(old, i)
+  defp claimed_prefix(old, exact) do
+    claimed = MapSet.new(exact, &elem(&1, 0))
 
-    if length(previous[block.content]) == 1 and not Map.has_key?(counts, block.content) and
-         stable_neighbor?(old, new, previous, counts, i - 1) and
-         stable_neighbor?(old, new, previous, counts, i + 1),
-       do: block
+    sums =
+      old
+      |> Enum.with_index()
+      |> Enum.scan(0, fn {_block, i}, count ->
+        count + if(MapSet.member?(claimed, i), do: 1, else: 0)
+      end)
+
+    List.to_tuple([0 | sums])
   end
 
-  defp adjacent_edit(_old, _new, _previous, _counts, _i), do: nil
+  # Between unchanged neighbors, a single edited block can keep its identity.
+  # For a split/merge, carry the first identity only when the first source
+  # piece is demonstrably a prefix. Never reuse a block claimed by a move.
+  defp align_gap([{left_old, left_new}, {right_old, right_new}], mapping, context) do
+    {old, new, claimed, previous, counts} = context
+    i = left_old + 1
+    j = left_new + 1
+    lengths = {right_old - i, right_new - j}
 
-  defp stable_neighbor?(old, _new, _previous, _counts, i) when i < 0 or i == tuple_size(old),
-    do: true
+    if i < right_old and j < right_new and elem(claimed, i) == elem(claimed, right_old) do
+      before = elem(old, i).content
+      after_text = elem(new, j)
 
-  defp stable_neighbor?(old, new, previous, counts, i) do
-    text = elem(new, i)
-    elem(old, i).content == text and counts[text] == 1 and match?([_], previous[text])
+      if match?([_], previous[before]) and counts[after_text] == 1 and
+           aligned_first?(lengths, before, after_text),
+         do: Map.put(mapping, j, i),
+         else: mapping
+    else
+      mapping
+    end
   end
+
+  defp aligned_first?({1, 1}, _, _), do: true
+  defp aligned_first?({1, _}, before, after_text), do: String.starts_with?(before, after_text)
+  defp aligned_first?({_, 1}, before, after_text), do: String.starts_with?(after_text, before)
+  defp aligned_first?(_, _, _), do: false
 
   defp entry(block, content, actor_id) do
     %{

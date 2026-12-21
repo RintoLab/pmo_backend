@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.MCP.DraftBookAttachmentGatewayTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.{Attachments, MCPCredentials, Repo, Reviews}
-  alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
+  alias RintoPMO.Attachments.{Attachment, ChatImages, Key, Storage, Upload}
   alias RintoPMOWeb.MCP.Servers.All
 
   setup do
@@ -79,6 +79,53 @@ defmodule RintoPMOWeb.MCP.DraftBookAttachmentGatewayTest do
 
     assert :ok = MCPCredentials.revoke(c.human_actor, credential.id)
     assert response(fetch(token, path), 401)
+  end
+
+  test "a sent chat image cannot be rebound into a draft by its own uploader", c do
+    {:ok, upload} =
+      Attachments.prepare_chat_image_upload(c.current_actor.id, "sample.png", "image/png")
+
+    Req.Test.stub(Storage, fn conn ->
+      case conn.method do
+        "GET" -> Plug.Conn.send_resp(conn, 200, RintoPMO.ImageFixtures.png())
+        "PUT" -> Plug.Conn.send_resp(conn, 200, "")
+      end
+    end)
+
+    link = "![image](#{upload.uri})"
+    assert :ok = ChatImages.bind_for_send(c.current_actor.id, link)
+    id = Key.id(upload.res_key)
+    assert %{is_dedicated: false, provenance: :chat_image} = Repo.get!(Attachment, id)
+    # Provenance must outlive the staging record removed by upload cleanup.
+    Repo.delete!(Repo.get!(Upload, id))
+
+    {:ok, book} = Reviews.create_review(%{title: "Synthetic chat source"})
+    args = %{"draft_book_id" => book.id, "title" => "Draft"}
+
+    assert refusal!(call(All, "draft_book-document_create", Map.put(args, "markdown", link))) =~
+             "(validation_error)"
+
+    assert Reviews.list_documents(book.id) == []
+
+    assert {:ok, %{"id" => item}} = call(All, "draft_book-document_create", args)
+
+    assert {:ok, %{"revision_id" => revision}} =
+             call(All, "draft_book-show_document", %{
+               "draft_book_id" => book.id,
+               "document_id" => item
+             })
+
+    target = %{
+      "draft_book_id" => book.id,
+      "document_id" => item,
+      "revision_id" => revision,
+      "content" => link
+    }
+
+    assert refusal!(call(All, "draft_book-create_annotation", target)) =~ "(validation_error)"
+
+    assert {:ok, %{"annotations" => []}} =
+             call(All, "draft_book-list_annotations", Map.delete(target, "content"))
   end
 
   defp fetch(token, path),

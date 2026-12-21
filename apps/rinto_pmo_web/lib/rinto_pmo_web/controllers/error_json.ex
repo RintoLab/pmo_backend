@@ -219,6 +219,7 @@ defmodule RintoPMOWeb.ErrorJSON do
     ai_unavailable: {503, "The inference service could not complete the search."},
     storage_unavailable: {503, "Attachment storage could not prepare a direct upload."},
     attachment_unwritable: {500, "The attachment could not be stored."},
+    attachment_in_use: {409, "This attachment is still referenced and cannot be deleted."},
     attachment_undeletable:
       {503, "The attachment could not be deleted from storage. Retry when storage is available."},
     attachment_unreadable: {500, "The attachment bytes are missing or unreadable."}

@@ -6498,6 +6498,12 @@ paths:
           description: Attachment deleted
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The attachment is still referenced (attachment_in_use); no bytes were removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
         "503":
           description: Storage could not confirm deletion (attachment_undeletable).
           content:
@@ -8572,7 +8578,7 @@ components:
     DraftBookContentPage:
       type: "object"
       description: "A current draft-book page. Fragments are ordered and their half-open offsets count UTF-8 bytes within the given position. Position 0 is the title. Legacy content has no logical block identity; dedicated fragments include block_id. Do not use an unfinished page chain for edits, comparisons or posts."
-      required: ["id", "revision_id", "version", "content_source", "inserted_at", "fragments", "next_cursor"]
+      required: ["id", "revision_id", "version", "content_source", "creator_id", "inserted_at", "fragments", "next_cursor"]
       oneOf:
         - required: ["workset_id"]
         - required: ["review_id"]
@@ -8596,6 +8602,11 @@ components:
         content_source:
           type: "string"
           enum: ["legacy", "dedicated"]
+        creator_id:
+          type: "string"
+          format: "uuid"
+          nullable: true
+          description: "Authenticated creator of the exact revision, or null when not known for legacy content."
         inserted_at:
           type: "string"
           format: "date-time"
@@ -12441,6 +12452,7 @@ components:
       - chat_image_snapshot_unavailable
       - chat_image_binding_unavailable
       - attachment_unwritable
+      - attachment_in_use
       - attachment_undeletable
       - attachment_unreadable
       - invalid_mcp_token_request

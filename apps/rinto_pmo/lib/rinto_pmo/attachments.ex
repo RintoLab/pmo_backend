@@ -24,7 +24,7 @@ defmodule RintoPMO.Attachments do
     @callback delete_attachment(Attachment.t()) ::
                 {:ok, Attachment.t()}
                 | {:error, Ecto.Changeset.t()}
-                | {:error, :not_found}
+                | {:error, :not_found | :attachment_in_use}
                 | {:error, atom(), map()}
     @callback read_attachment(Attachment.t()) ::
                 {:ok, binary()} | {:error, :not_found} | {:error, atom(), map()}
@@ -76,9 +76,16 @@ defmodule RintoPMO.Attachments do
   def delete_attachment(%Attachment{is_dedicated: true}), do: {:error, :not_found}
 
   def delete_attachment(%Attachment{} = attachment) do
+    deletion =
+      attachment
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.foreign_key_constraint(:id,
+        name: :dedicated_attachment_references_attachment_id_fkey
+      )
+
     result =
       Repo.transaction(fn ->
-        with {:ok, deleted} <- Repo.delete(attachment),
+        with {:ok, deleted} <- Repo.delete(deletion, mode: :savepoint),
              :ok <- Storage.delete(Key.from_record(attachment)) do
           deleted
         else
@@ -87,6 +94,11 @@ defmodule RintoPMO.Attachments do
       end)
 
     case result do
+      {:error, %Ecto.Changeset{errors: [id: {_, details}]} = changeset} ->
+        if details[:constraint_name] == "dedicated_attachment_references_attachment_id_fkey",
+          do: {:error, :attachment_in_use},
+          else: {:error, changeset}
+
       {:error, {:unsupported_capability, capability}} ->
         {:error, :attachment_undeletable,
          %{"reason" => "unsupported_capability", "capability" => to_string(capability)}}

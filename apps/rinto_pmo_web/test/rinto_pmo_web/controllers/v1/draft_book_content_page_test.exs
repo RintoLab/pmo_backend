@@ -109,11 +109,13 @@ defmodule RintoPMOWeb.V1.DraftBookContentPageTest do
       :yamerl_constr.file(String.to_charlist(path), [:str_node_as_binary, map_node_format: :map])
 
     spec["components"]["schemas"]["DraftBookContentPage"]
-    |> update_in(["properties", "next_cursor"], fn nullable ->
-      nullable |> Map.delete("nullable") |> Map.put("type", ["string", "null"])
-    end)
+    |> update_in(["properties", "next_cursor"], &nullable_string/1)
+    |> update_in(["properties", "creator_id"], &nullable_string/1)
     |> JSV.build!()
   end
+
+  defp nullable_string(schema),
+    do: schema |> Map.delete("nullable") |> Map.put("type", ["string", "null"])
 
   defp reassemble(parts) do
     {_, text} =

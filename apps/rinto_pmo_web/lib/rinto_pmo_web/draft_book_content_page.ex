@@ -82,6 +82,7 @@ defmodule RintoPMOWeb.DraftBookContentPage do
          :revision_id => revision.id,
          :version => revision.version,
          :content_source => revision.content_source,
+         :creator_id => revision.creator_id,
          :inserted_at => revision.inserted_at,
          :fragments => fragments,
          :next_cursor => cursor_for(next, binding, revision.id)

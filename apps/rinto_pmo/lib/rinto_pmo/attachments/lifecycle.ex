@@ -289,6 +289,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
           extension: upload.extension,
           mime_type: upload.content_type,
           byte_size: size,
+          provenance: :general,
           is_dedicated: true
         })
 
@@ -323,7 +324,8 @@ defmodule RintoPMO.Attachments.Lifecycle do
         filename: upload.filename,
         extension: upload.extension,
         mime_type: upload.content_type,
-        byte_size: size
+        byte_size: size,
+        provenance: :general
       })
 
       repo.delete!(upload)

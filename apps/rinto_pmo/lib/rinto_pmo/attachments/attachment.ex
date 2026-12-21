@@ -39,6 +39,10 @@ defmodule RintoPMO.Attachments.Attachment do
     field :last_used_at, :utc_datetime_usec
     field :is_dedicated, :boolean, default: false
 
+    field :provenance, Ecto.Enum,
+      values: [:unverified, :legacy_shared, :general, :chat_image],
+      default: :unverified
+
     belongs_to :actor, Actor
 
     timestamps()

@@ -110,7 +110,12 @@ defmodule RintoPMO.Attachments.ChatImages do
       # Retain the application until cleanup: a live PUT grant can still
       # recreate its staging object. The Attachment row protects the final key.
       metadata
-      |> Map.merge(%{id: upload.id, actor_id: upload.actor_id, filename: upload.filename})
+      |> Map.merge(%{
+        id: upload.id,
+        actor_id: upload.actor_id,
+        filename: upload.filename,
+        provenance: :chat_image
+      })
       |> then(&struct!(Attachment, &1))
       |> repo.insert()
     end

@@ -1,9 +1,12 @@
 defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   use RintoPMOWeb.ConnCase, async: true
 
+  import Ecto.Query
+
   alias RintoPMO.Attachments.Storage
-  alias RintoPMO.Documents.{Document, RevisionEvent}
+  alias RintoPMO.Documents.{Document, DocumentBlock, RevisionEvent}
   alias RintoPMO.Repo
+  alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
   alias RintoPMO.Reviews.ReviewDocument
 
   test "a dedicated book item shares no public identity, retains exact anchors and reads each version",
@@ -76,7 +79,12 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              Enum.map(old["blocks"], & &1["block_id"])
 
     assert data(get(c.conn, version))["title"] == "Starter"
-    assert data(get(c.conn, path <> "?page=content"))["revision_id"] == updated["revision_id"]
+
+    assert %{"revision_id" => revision, "creator_id" => author} =
+             data(get(c.conn, path <> "?page=content"))
+
+    assert revision == updated["revision_id"] and author == c.current_actor.id
+    assert data(get(c.conn, version))["creator_id"] == author
 
     assert %{"error" => "not_found"} =
              c.conn
@@ -96,7 +104,15 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
   test "reference bytes are available only at the exact position that contains the attachment",
        c do
-    file = insert(:attachment, actor: c.current_actor)
+    file =
+      insert(:attachment,
+        actor: c.current_actor,
+        provenance: :legacy_shared,
+        width: nil,
+        height: nil,
+        checksum: nil
+      )
+
     base = book(c, "book")
     item = create(c, base, "No attachments in body", "Body")
     version = base <> "/#{item["id"]}/revisions/#{item["revision_id"]}"
@@ -112,7 +128,15 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     assert %{"error" => "not_found"} =
              c.conn |> get(version <> "/attachments/#{file.id}/content") |> json_response(404)
 
-    Req.Test.stub(Storage, fn conn -> Plug.Conn.send_resp(conn, 200, "synthetic bytes") end)
+    Req.Test.stub(Storage, fn conn ->
+      assert conn.method == "GET"
+      Plug.Conn.send_resp(conn, 200, "synthetic bytes")
+    end)
+
+    stub_with(RintoPMO.AttachmentsMock, RintoPMO.Attachments)
+
+    assert %{"error" => "attachment_in_use"} =
+             c.conn |> delete("/api/v1/attachments/#{file.id}") |> json_response(409)
 
     response =
       get(
@@ -173,6 +197,81 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     assert %{"error" => "validation_error"} =
              c.conn |> get("/api/v1/business-search?q=期限&sources=fact") |> json_response(422)
+  end
+
+  test "a maximum-length keyword survives its cursor round trip and still detects same-count changes",
+       c do
+    keyword = String.duplicate("ab", 2_048)
+    base = book(c, "Long keyword")
+    first = create(c, base, "First", keyword)
+    second = create(c, base, "Second", keyword <> "\n\nsuffix")
+
+    path =
+      "/api/v1/business-search?" <>
+        URI.encode_query(q: keyword, sources: "draft_book_item", limit: 1)
+
+    assert %{"items" => [%{"document_id" => first_id}], "total" => 2, "next_cursor" => cursor} =
+             data(get(c.conn, path))
+
+    assert first_id == first["id"]
+    assert is_binary(cursor) and byte_size(cursor) <= 2048
+    next = path <> "&" <> URI.encode_query(cursor: cursor)
+
+    assert %{"items" => [%{"document_id" => second_id}], "total" => 2, "next_cursor" => nil} =
+             data(get(c.conn, next))
+
+    assert second_id == second["id"]
+
+    assert %{"error" => "bad_request", "details" => %{"sources" => [_]}} =
+             c.conn
+             |> get("/api/v1/search?q=fixture&type=document&sources=draft_book_item")
+             |> json_response(400)
+
+    assert data(patch(c.conn, base <> "/#{first_id}", %{title: "Changed first", base_version: 1}))[
+             "version"
+           ] == 2
+
+    assert %{"error" => "search_changed"} = c.conn |> get(next) |> json_response(409)
+  end
+
+  test "a broken dedicated revision fails closed on reads, search and saves without fallback",
+       c do
+    base = book(c, "Broken mapping fixture")
+    item = create(c, base, "Searchable broken draft", "Body must not be returned")
+    path = base <> "/" <> item["id"]
+    snapshot = Repo.get!(BookRevision, item["revision_id"])
+
+    assert {1, _} =
+             Repo.delete_all(
+               from(b in DocumentBlock,
+                 where: b.revision_id == ^snapshot.document_revision_id and b.role == :title
+               )
+             )
+
+    for url <- [
+          path,
+          path <> "?page=content",
+          path <> "/revisions/" <> item["revision_id"],
+          "/api/v1/business-search?q=searchable&sources=draft_book_item"
+        ] do
+      assert %{"error" => "content_integrity_error"} =
+               error = c.conn |> get(url) |> json_response(500)
+
+      refute Map.has_key?(error, "data")
+    end
+
+    assert %{"error" => "content_integrity_error"} =
+             c.conn
+             |> patch(path, %{base_version: 1, title: "Do not overwrite"})
+             |> json_response(500)
+
+    stored = Repo.get!(ReviewDocument, item["id"])
+    assert stored.version == 1 and is_nil(stored.markdown) and is_nil(stored.title)
+
+    assert Repo.aggregate(
+             from(e in RevisionEvent, where: e.document_id == ^stored.document_id),
+             :count
+           ) == 1
   end
 
   defp book(c, title) do
