@@ -15,6 +15,7 @@ defmodule RintoPMO.Cases.Content do
 
   alias RintoPMO.Knowledge.Request
   alias RintoPMO.References
+  alias RintoPMO.References.Guard
 
   def register(%Access{actor: actor} = access, attrs) do
     with :ok <- Input.keys(attrs, ~w(request_id title markdown)),
@@ -30,7 +31,7 @@ defmodule RintoPMO.Cases.Content do
              Map.take(attrs, ~w(title markdown)),
              fn -> create(source, access) |> Input.transaction_result() end
            )
-           |> RintoPMO.References.Guard.unwrap_error() do
+           |> Guard.unwrap_error() do
       {:ok, Map.put(receipt, "replayed", outcome == :replayed)}
     end
   end
@@ -40,7 +41,7 @@ defmodule RintoPMO.Cases.Content do
       Repo.transact(fn ->
         do_update(access, id, base, attrs) |> Input.transaction_result()
       end)
-      |> RintoPMO.References.Guard.unwrap_error()
+      |> Guard.unwrap_error()
     end
   end
 
@@ -139,7 +140,7 @@ defmodule RintoPMO.Cases.Content do
       resolution_attachments: nil,
       reference_check: fn _repo, changed -> validate_references(access, changed) end
     )
-    |> RintoPMO.References.Guard.unwrap_error()
+    |> Guard.unwrap_error()
   end
 
   # The shared guard validates existence and binds uploads but does not grant

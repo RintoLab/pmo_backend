@@ -114,6 +114,26 @@ defmodule RintoPMO.Cases.DocumentBackedCaseTest do
     assert {:ok, %{impact_version: fresh, pending_delete: false}} =
              Deletion.impact(access, id, %{})
 
+    Repo.query!("""
+    CREATE FUNCTION pg_temp.fail_case_document_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'case rollback fixture';
+    END;
+    $$
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER fail_case_document_delete BEFORE DELETE ON documents
+    FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_case_document_delete()
+    """)
+
+    assert_raise Postgrex.Error, ~r/case rollback fixture/, fn ->
+      Deletion.delete(access, id, fresh)
+    end
+
+    assert Repo.aggregate(from(e in RevisionEvent, where: e.document_id == ^did), :count) == 3
+    assert {:ok, %{impact_version: ^fresh, revision_count: 3}} = Deletion.impact(access, id, %{})
+    Repo.query!("DROP TRIGGER fail_case_document_delete ON documents")
     assert {:ok, :deleted} = Deletion.delete(access, id, fresh)
     refute Repo.get(Document, did)
     refute Repo.exists?(from r in DocumentRevision, where: r.document_id == ^did)

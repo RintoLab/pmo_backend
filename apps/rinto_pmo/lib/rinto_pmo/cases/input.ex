@@ -69,23 +69,23 @@ defmodule RintoPMO.Cases.Input do
   defp operations(_), do: invalid(:block_ops, "must be an array")
 
   defp operation?(%{"op" => op} = attrs) do
-    required =
-      case op do
-        "update" -> ~w(op block_id content)
-        "delete" -> ~w(op block_id)
-        "insert_after" -> ~w(op client_ref content)
-        "move_after" -> ~w(op block_id)
-        _ -> nil
-      end
+    case fields(op) do
+      {required, extra} ->
+        Enum.all?(required, &Map.has_key?(attrs, &1)) and keys(attrs, required ++ extra) == :ok
 
-    allowed =
-      if op in ["insert_after", "move_after"],
-        do: (required || []) ++ ~w(after_block_id after_client_ref),
-        else: required
-
-    is_list(required) and Enum.all?(required, &Map.has_key?(attrs, &1)) and
-      keys(attrs, allowed) == :ok
+      nil ->
+        false
+    end
   end
 
   defp operation?(_), do: false
+
+  defp fields("update"), do: {~w(op block_id content), []}
+  defp fields("delete"), do: {~w(op block_id), []}
+
+  defp fields("insert_after"),
+    do: {~w(op client_ref content), ~w(after_block_id after_client_ref)}
+
+  defp fields("move_after"), do: {~w(op block_id), ~w(after_block_id after_client_ref)}
+  defp fields(_), do: nil
 end

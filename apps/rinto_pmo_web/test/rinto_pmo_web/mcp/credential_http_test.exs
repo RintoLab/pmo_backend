@@ -69,7 +69,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMOWeb.V1.AnnotationJSON
 
   @management "/api/v1/mcp-tokens"
-  @resource_types ~w(annotation block document draft_book fact habit proposal requirement skill)
+  @resource_types ~w(annotation block case document draft_book fact habit proposal requirement skill)
   @release_origin "https://pmo.example.test:8443"
   @knowledge_show_grants ~w(tool:fact-show tool:habit-show tool:skill-show)
   @modern "2026-07-28"
@@ -126,7 +126,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                           {"requirement-bind_multica_issue", "tool:bind_requirement_issue"}
                         ]
   @requirement_names Enum.map(@requirement_grants, &elem(&1, 0))
-  @all_published_names Enum.sort(@published_names ++ @draft_book_names ++ @requirement_names)
+  @case_names ~w(case-list case-search case-show case-list_revisions case-get_revision
+                 case-register case-update case-link_fact case-unlink_fact case-link_habit case-unlink_habit
+                 case-bind_label case-unbind_label case-void case-unvoid)
+  @all_published_names Enum.sort(
+                         @published_names ++
+                           @draft_book_names ++ @requirement_names ++ @case_names
+                       )
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
                         fact_retry_embedding fact_search fact_show fact_skill_read)
@@ -584,6 +590,99 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {:ok, %{revision_id: ^revision}} = Facts.show(%{id: id})
   end
 
+  test "document-backed Case editing and full one-layer reads use exact grants", %{base: base} do
+    actor = insert(:multica_agent)
+    audit = %{actor_id: actor.id, channel: "mcp"}
+    {fact_id, fact_revision} = skill_source(Facts, audit, "Case evidence target")
+    markdown = String.duplicate("判🙂\"\n", 9000) <> "末尾"
+
+    assert %{status: 201, body: %{"id" => id, "revision_id" => revision}} =
+             web(base, :post, "/api/v1/cases", %{
+               request_id: UUIDv7.generate(),
+               title: "Judgment",
+               markdown: markdown
+             })
+
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{id}/facts/#{fact_id}")
+
+    assert %{
+             status: 200,
+             body: %{
+               "selected_revision" => %{
+                 "revision_id" => ^fact_revision,
+                 "classification" => "current_confirmed"
+               },
+               "cases" => [%{"id" => ^id, "markdown" => ^markdown}]
+             }
+           } =
+             web(
+               base,
+               :get,
+               "/api/v1/knowledge-library?tab=fact&id=#{fact_id}&revision_id=#{fact_revision}"
+             )
+
+    assert %{status: 404} =
+             web(
+               base,
+               :get,
+               "/api/v1/knowledge-library?tab=fact&id=#{fact_id}&revision_id=#{revision}"
+             )
+
+    assert %{status: 422} =
+             web(
+               base,
+               :get,
+               "/api/v1/knowledge-library?tab=fact&id=#{fact_id}&revision_id=#{fact_revision}&revision_id=#{fact_revision}"
+             )
+
+    assert %{status: 200, body: %{"items" => [%{"id" => ^id}]}} =
+             web(base, :get, "/api/v1/cases/search?q=" <> URI.encode_www_form("末尾"))
+
+    {_, narrow} = seed_grant(actor, ["tool:fact-show"])
+    refute Map.has_key?(value(call(base, narrow, "fact-show", %{id: fact_id})), "cases")
+
+    {_, token} =
+      seed_grant(actor, [
+        "tool:fact-show",
+        "tool:case-update",
+        "resource_template:rinto://case/{id}"
+      ])
+
+    uri = "rinto://case/#{id}"
+
+    for opts <- [[version: @modern], resource_session(base, token)] do
+      edited_uri = uri <> "?scope=content"
+
+      assert %{"revision_id" => ^revision, "blocks" => blocks} =
+               resource_value(base, token, edited_uri, edited_uri, opts)
+
+      assert Enum.map_join(blocks, & &1["content"]) == markdown
+
+      data = resource_value(base, token, uri, uri, opts)
+      assert data["markdown"] == markdown
+      assert [%{"id" => ^fact_id, "revision_id" => ^fact_revision} = fact] = data["facts"]
+      refute Map.has_key?(fact, "cases")
+
+      result =
+        mcp(
+          base,
+          token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: fact_id}},
+          opts
+        )
+
+      assert %{"cases" => [%{"id" => ^id, "markdown" => ^markdown}]} = value(result)
+    end
+
+    for name <- ["case-show", "case-get_revision", "case-delete"] do
+      assert %{"error" => _} =
+               rpc_body(call(base, token, name, %{id: id, revision_id: revision}).body)
+    end
+
+    assert %{status: 401} = web(base, :get, "/api/v1/cases/#{id}/deletion-impact", nil, token)
+  end
+
   defp bind_long_label(id, n) do
     {:ok, label} = RintoPMO.PropertyFixture.label("boundary-#{n}", String.duplicate("x", 128))
     assert {:ok, _} = Labels.bind(:fact, id, {:id, label.id})
@@ -596,7 +695,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     )
   end
 
-  test "only Skill details, resources and exports bypass knowledge budgets", %{base: base} do
+  test "details, resources and Skill exports bypass list budgets", %{base: base} do
     agent = insert(:multica_agent)
     audit = %{actor_id: agent.id, channel: "mcp"}
     {fact, _} = skill_source(Facts, audit, "Fact")
@@ -632,7 +731,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       end
 
       for uri <- ["rinto://fact/#{fact}", "rinto://habit/#{habit}"] do
-        assert {_, "Knowledge resource exceeds the read limit"} = resource_error(base, token, uri)
+        assert %{"revision_id" => _} = resource_value(base, token, uri, uri)
       end
     end
 
@@ -4791,7 +4890,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     expected_grants =
       [{@prepare, @prepare_grant}, {@download, @download_grant}] ++
-        Enum.map(@draft_book_names, &{&1, "tool:#{&1}"}) ++
+        Enum.map(@draft_book_names ++ @case_names, &{&1, "tool:#{&1}"}) ++
         @requirement_grants ++
         Enum.map(@published_names -- [@download, @prepare], &{&1, "tool:#{&1}"})
 
@@ -5932,7 +6031,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 34
+      assert length(gen2.metadata.cells) == 38
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 

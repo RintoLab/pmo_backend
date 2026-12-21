@@ -14,13 +14,15 @@ defmodule RintoPMO.Cases.Writes do
          :ok <- allowed(Access.detail?(access, :case) and Access.detail?(access, type)),
          {:ok, id} <- Input.id(id, :id),
          {:ok, target} <- Input.id(target, :target_id) do
-      Repo.transact(fn ->
-        with {:ok, record} <- Content.lock_case(id),
-             {:ok, fact} <- KnowledgeTargets.lock(target, type),
-             :ok <- KnowledgeTargets.allow_change(access, fact, desired) do
-          set_edge(record, FactLink, :fact_id, target, desired)
-        end
-      end)
+      Repo.transact(fn -> knowledge_change(access, id, type, target, desired) end)
+    end
+  end
+
+  defp knowledge_change(access, id, type, target, desired) do
+    with {:ok, record} <- Content.lock_case(id),
+         {:ok, fact} <- KnowledgeTargets.lock(target, type),
+         :ok <- KnowledgeTargets.allow_change(access, fact, desired) do
+      set_edge(record, FactLink, :fact_id, target, desired)
     end
   end
 
@@ -30,11 +32,13 @@ defmodule RintoPMO.Cases.Writes do
     with :ok <- allowed(Access.allows?(access, key)),
          {:ok, id} <- Input.id(id, :id),
          {:ok, target} <- Input.id(target, :label_id) do
-      Repo.transact(fn ->
-        with {:ok, record} <- Content.lock_case(id), :ok <- lock_label(target, desired) do
-          set_edge(record, LabelLink, :label_id, target, desired)
-        end
-      end)
+      Repo.transact(fn -> label_change(id, target, desired) end)
+    end
+  end
+
+  defp label_change(id, target, desired) do
+    with {:ok, record} <- Content.lock_case(id), :ok <- lock_label(target, desired) do
+      set_edge(record, LabelLink, :label_id, target, desired)
     end
   end
 
@@ -44,15 +48,17 @@ defmodule RintoPMO.Cases.Writes do
     with :ok <- allowed(Access.allows?(access, key)),
          {:ok, id} <- Input.id(id, :id),
          {:ok, request_id} <- Input.id(request_id, :request_id) do
-      Repo.transact(fn ->
-        with {:ok, record} <- Content.lock_case(id),
-             {:ok, {outcome, result}} <-
-               Request.run_with_status(@mark_operation, id, request_id, %{desired: desired}, fn ->
-                 set_mark(record, desired)
-               end) do
-          {:ok, Map.put(result, "replayed", outcome == :replayed)}
-        end
-      end)
+      Repo.transact(fn -> mark_change(id, desired, request_id) end)
+    end
+  end
+
+  defp mark_change(id, desired, request_id) do
+    with {:ok, record} <- Content.lock_case(id),
+         {:ok, {outcome, result}} <-
+           Request.run_with_status(@mark_operation, id, request_id, %{desired: desired}, fn ->
+             set_mark(record, desired)
+           end) do
+      {:ok, Map.put(result, "replayed", outcome == :replayed)}
     end
   end
 
