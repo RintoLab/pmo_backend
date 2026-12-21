@@ -50,8 +50,10 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
       |> Reviews.get_review!()
       |> Map.take(~w(id title description status archived_at meta)a)
 
-    directory = Enum.map(Reviews.list_documents(id), &Map.take(&1, [:id, :title, :version]))
-    {:ok, Map.put(book, :documents, directory)}
+    with {:ok, documents} <- Reviews.directory(id) do
+      directory = Enum.map(documents, &Map.take(&1, [:id, :title, :version]))
+      {:ok, Map.put(book, :documents, directory)}
+    end
   end
 
   def read("document", id, _parent, _selectors, _context) do

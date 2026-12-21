@@ -105,6 +105,30 @@ defmodule RintoPMO.Documents.Markdown do
     end
   end
 
+  @doc false
+  def visible_text(markdown) do
+    with {:ok, document} <- MDEx.parse_document(markdown, @options) do
+      {:ok, document |> plain_nodes() |> IO.iodata_to_binary()}
+    end
+  end
+
+  defp plain_nodes(%Text{literal: text}), do: text
+  defp plain_nodes(%MDEx.Code{literal: text}), do: text
+  defp plain_nodes(%MDEx.CodeBlock{literal: text}), do: [text, "\n"]
+  defp plain_nodes(%MDEx.Image{}), do: []
+  defp plain_nodes(%MDEx.SoftBreak{}), do: "\n"
+  defp plain_nodes(%MDEx.LineBreak{}), do: "\n"
+
+  defp plain_nodes(%{nodes: nodes, __struct__: kind}) do
+    children = Enum.map(nodes, &plain_nodes/1)
+
+    if kind in [MDEx.Paragraph, MDEx.Heading, MDEx.Item, MDEx.TableRow],
+      do: [children, "\n"],
+      else: children
+  end
+
+  defp plain_nodes(_), do: []
+
   @doc "Cuts D2 Markdown at top-level headings using source offsets, never rendering the AST."
   def split_source(""), do: {:ok, []}
 

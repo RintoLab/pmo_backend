@@ -97,6 +97,11 @@ defmodule RintoPMOWeb.MCP.Reply do
     Result.new(text, is_error: true)
   end
 
+  @doc false
+  def structured_error(code, details \\ %{}) do
+    %{error(code, details) | structured_content: Map.merge(details, %{code: code})}
+  end
+
   defp refusal(code, details), do: error(code, details)
 
   defp more(count) when count > @max_details, do: ["  ... and #{count - @max_details} more"]

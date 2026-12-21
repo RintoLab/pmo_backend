@@ -165,14 +165,15 @@ defmodule RintoPMOWeb.V1.ReviewControllerTest do
 
     path = "/api/v1/reviews/#{review.id}/documents"
     assert conn |> post(path, %{title: " "}) |> json_response(422)
-    {:ok, doc} = Reviews.create_document(review.id, %{title: "Notes"})
+    {:ok, doc} = RintoPMO.LegacyDraftFixture.create(review.id, %{title: "Notes"})
 
     assert %{"details" => %{"base_version" => [_]}} =
              conn |> patch(path <> "/#{doc.id}", %{markdown: "No guard"}) |> json_response(422)
 
-    assert_error_sent 404, fn ->
-      get(conn, "/api/v1/reviews/#{UUIDv7.generate()}/documents/#{doc.id}")
-    end
+    assert %{"error" => "not_found"} =
+             conn
+             |> get("/api/v1/reviews/#{UUIDv7.generate()}/documents/#{doc.id}")
+             |> json_response(404)
 
     assert_error_sent 400, fn -> get(conn, "/api/v1/reviews/not-a-uuid") end
   end

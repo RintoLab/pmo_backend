@@ -1,8 +1,32 @@
 defmodule RintoPMOWeb.V1.AttachmentControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.AttachmentsMock
-  alias RintoPMO.ImageFixtures
+  alias RintoPMO.{Attachments, AttachmentsMock, ImageFixtures, References}
+  alias RintoPMO.Attachments.Key
+
+  test "ordinary metadata, preview, deletion and reference resolution do not expose dedicated rows",
+       %{conn: conn} do
+    stub_with(AttachmentsMock, Attachments)
+    stub_with(RintoPMO.References.ResolverMock, References.Resolver)
+    file = insert(:attachment, extension: "png", is_dedicated: true)
+    key = Key.from_record(file)
+    uri = "rinto://attachment/#{key}"
+
+    for verb <- [:get, :delete] do
+      assert_error_sent :not_found, fn ->
+        Phoenix.ConnTest.dispatch(conn, @endpoint, verb, "/api/v1/attachments/#{key}")
+      end
+    end
+
+    assert_error_sent :not_found, fn ->
+      get(conn, "/api/v1/attachments/#{file.id}/content")
+    end
+
+    assert %{"data" => [%{"state" => "broken"} = result]} =
+             conn |> post("/api/v1/references/resolve", %{"uris" => [uri]}) |> json_response(200)
+
+    refute JSON.encode!(result) =~ file.filename
+  end
 
   describe "GET /attachments/:id" do
     test "returns metadata without the bytes", %{conn: conn} do

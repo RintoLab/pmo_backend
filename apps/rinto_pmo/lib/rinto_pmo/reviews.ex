@@ -6,17 +6,17 @@ defmodule RintoPMO.Reviews do
   Reviews start open and can be marked completed or reopened. Completion does
   not prevent editing; archiving separately makes the collection read-only.
 
-  Notes have their own tables and never enter Documents, proposals, search indexing
-  jobs. A save immediately replaces the current content and records a snapshot
-  in the same transaction. The caller must name the version it read.
+  Reviews own note identities and immutable business versions. Dedicated
+  content is stored in a non-native document through the DraftBook boundary.
   """
   use RintoPMO, :context
 
+  require Logger
+
   alias Ecto.Changeset
+  alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.References.{Guard, Web}
-  alias RintoPMO.Reviews.DocumentRevision
-  alias RintoPMO.Reviews.Review
-  alias RintoPMO.Reviews.ReviewDocument
+  alias RintoPMO.Reviews.{Content, DocumentRevision, Review, ReviewDocument}
 
   def list_reviews(filters \\ %{}) do
     review_query()
@@ -61,34 +61,75 @@ defmodule RintoPMO.Reviews do
   def list_documents(review_id, q \\ "") do
     get_review!(review_id)
 
-    ReviewDocument
-    |> where([d], d.review_id == ^review_id)
+    from(d in ReviewDocument,
+      left_join: r in DocumentRevision,
+      on: r.document_id == d.id and r.version == d.version,
+      left_join: t in DocumentBlock,
+      on: t.revision_id == r.document_revision_id and t.role == :title and t.position == 0,
+      where: d.review_id == ^review_id,
+      order_by: [d.inserted_at, d.id],
+      select: %{
+        id: d.id,
+        review_id: d.review_id,
+        version: d.version,
+        inserted_at: d.inserted_at,
+        updated_at: d.updated_at,
+        title: coalesce(d.title, t.content),
+        content_source: d.content_source
+      }
+    )
     |> document_search(q)
-    |> order_by([d], asc: d.inserted_at, asc: d.id)
-    |> select([d], struct(d, [:id, :review_id, :title, :version, :inserted_at, :updated_at]))
     |> Repo.all()
+  end
+
+  @doc false
+  def directory(review_id, q \\ "") do
+    documents = list_documents(review_id, q)
+
+    case Enum.find(documents, &is_nil(&1.title)) do
+      nil ->
+        {:ok, documents}
+
+      item ->
+        Logger.warning("Draft book directory mapping is inconsistent: document_id=#{item.id}")
+        {:error, :content_integrity_error}
+    end
   end
 
   def get_document!(review_id, id),
     do: Repo.get_by!(ReviewDocument, id: id, review_id: review_id)
 
-  def create_document(review_id, attrs) do
-    attrs = Web.normalize_fields(attrs, [:markdown])
+  @doc false
+  def current_version(review_id, document_id) do
+    Repo.one(
+      from d in ReviewDocument,
+        where: d.review_id == ^review_id and d.id == ^document_id,
+        select: d.version
+    )
+  end
 
-    Repo.transact(fn repo ->
-      review = lock_review!(review_id)
+  @doc "Reads the current revision under the book and item selectors in one snapshot."
+  def current_revision(review_id, document_id) do
+    snapshot =
+      from(d in ReviewDocument,
+        left_join: r in DocumentRevision,
+        on: r.document_id == d.id and r.version == d.version,
+        where: d.review_id == ^review_id and d.id == ^document_id,
+        select: {d, r}
+      )
+      |> Repo.one()
 
-      with {:ok, document} <-
-             %ReviewDocument{review_id: review.id}
-             |> ReviewDocument.changeset(attrs)
-             |> repo.insert(),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:markdown])) do
-        snapshot!(document)
-        touch!(review)
-        {:ok, document}
-      end
-    end)
-    |> Guard.unwrap_error()
+    case snapshot do
+      {item, %DocumentRevision{} = revision} ->
+        Content.project(Repo, item, revision)
+
+      {item, nil} ->
+        Logger.warning("Draft book current revision is missing: document_id=#{item.id}")
+        {:error, :content_integrity_error}
+
+      nil ->
+        {:error, :not_found}
+    end
   end
 
   def update_document(review_id, id, attrs) do
@@ -99,10 +140,14 @@ defmodule RintoPMO.Reviews do
       document = get_document!(review.id, id)
       changeset = ReviewDocument.update_changeset(document, attrs)
 
-      with {:ok, _valid} <- Changeset.apply_action(changeset, :update),
+      with :legacy <- document.content_source,
+           {:ok, _valid} <- Changeset.apply_action(changeset, :update),
            :ok <- check_version(document, Changeset.get_field(changeset, :base_version)),
            :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:markdown], document)) do
         save_document(review, document, changeset)
+      else
+        :dedicated -> {:error, :content_integrity_error}
+        error -> error
       end
     end)
     |> Guard.unwrap_error()
@@ -180,7 +225,20 @@ defmodule RintoPMO.Reviews do
 
   defp document_search(query, q) do
     pattern = search_pattern(q)
-    where(query, [d], ilike(d.title, ^pattern) or ilike(d.markdown, ^pattern))
+
+    where(
+      query,
+      [d, r, t],
+      is_nil(coalesce(d.title, t.content)) or ilike(coalesce(d.title, t.content), ^pattern) or
+        ilike(d.markdown, ^pattern) or
+        ilike(
+          fragment(
+            "(SELECT string_agg(b.content, '' ORDER BY b.position) FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
+            r.document_revision_id
+          ),
+          ^pattern
+        )
+    )
   end
 
   defp search_pattern(q),
