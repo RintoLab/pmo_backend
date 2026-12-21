@@ -8,14 +8,13 @@ defmodule RintoPMO.SearchTest do
   alias RintoPMO.Documents
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.References
-  alias RintoPMO.Requirements
   alias RintoPMO.Search
   alias RintoPMO.Tasks
 
   setup :verify_on_exit!
 
   test "document, block and annotation search exclude requirement content unless scoped" do
-    {:ok, requirement} = Requirements.create_requirement(%{title: "Feature"})
+    {:ok, requirement} = RintoPMO.Factory.create_requirement_fixture(%{title: "Feature"})
     public = document_with("## Public\n\nShared knowledge")
 
     scoped =

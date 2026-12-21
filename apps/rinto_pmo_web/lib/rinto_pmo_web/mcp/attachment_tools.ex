@@ -32,31 +32,48 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
         title: "Get a temporary attachment download URL",
         description:
           "Exchanges a bound rinto://attachment/ URI for a read-only GET URL and its lifetime " <>
-            "in seconds. For a dedicated draft attachment, provide the exact target. " <>
+            "in seconds. For a dedicated draft or requirement attachment, provide the exact target. " <>
             "Its return URL requires the same MCP credential and is not a public signed URL.",
         input_schema:
           Schema.object(
             %{
               "uri" => Schema.string("The durable rinto://attachment/<res_key> URI."),
-              "target" =>
-                Schema.object(
-                  %{
-                    "source" => Schema.enum("Business source", ["draft_book_item"]),
-                    "draft_book_id" => Schema.uuid("Parent book"),
-                    "document_id" => Schema.uuid("Book item"),
-                    "revision_id" => Schema.uuid("Exact book revision"),
-                    "annotation_id" =>
-                      Schema.uuid("Root discussion, if this location is a discussion"),
-                    "reply_id" => Schema.uuid("Reply, if the attachment appears in a reply")
-                  },
-                  ~w(source draft_book_id document_id revision_id)
-                )
+              "target" => target_schema()
             },
             ["uri"]
           ),
         annotations: Tool.read_only()
       )
     ]
+  end
+
+  defp target_schema do
+    location = %{
+      "annotation_id" => Schema.uuid("Root discussion, if this location is a discussion"),
+      "reply_id" => Schema.uuid("Reply, if the attachment appears in a reply")
+    }
+
+    %{
+      "oneOf" => [
+        Schema.object(
+          Map.merge(location, %{
+            "source" => Schema.enum("Business source", ["draft_book_item"]),
+            "draft_book_id" => Schema.uuid("Parent book"),
+            "document_id" => Schema.uuid("Book item"),
+            "revision_id" => Schema.uuid("Exact book revision")
+          }),
+          ~w(source draft_book_id document_id revision_id)
+        ),
+        Schema.object(
+          Map.merge(location, %{
+            "source" => Schema.enum("Business source", ["requirement_body"]),
+            "id" => Schema.uuid("Requirement ID"),
+            "body_revision_id" => Schema.uuid("Exact requirement body version")
+          }),
+          ~w(source id body_revision_id)
+        )
+      ]
+    }
   end
 
   @doc false
@@ -110,7 +127,14 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
   end
 
   defp dedicated_url(ctx, target, key) do
-    where = {target["draft_book_id"], target["document_id"], target["revision_id"]}
+    where =
+      case target["source"] do
+        "requirement_body" ->
+          {:requirement, target["id"], target["body_revision_id"]}
+
+        "draft_book_item" ->
+          {target["draft_book_id"], target["document_id"], target["revision_id"]}
+      end
 
     with {:ok, response} <-
            DraftBookAttachment.grant(ctx, where, target["annotation_id"], target["reply_id"], key),

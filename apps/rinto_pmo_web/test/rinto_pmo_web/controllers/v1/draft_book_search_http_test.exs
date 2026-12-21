@@ -56,6 +56,38 @@ defmodule RintoPMOWeb.V1.DraftBookSearchHTTPTest do
     assert %{status: 414} = search(c, over_wire_limit)
   end
 
+  test "a longest encoded query and its real cursor work across both sources", c do
+    keyword = String.duplicate("甲", 1_364) <> "💡"
+    [_, _] = seed_matches(c, keyword)
+
+    assert {:ok, requirement} =
+             RintoPMO.Factory.create_requirement_fixture(%{
+               title: "Synthetic requirement",
+               description: keyword
+             })
+
+    sources = "draft_book_item,requirement_body"
+    base = "/api/v1/business-search?" <> URI.encode_query(q: keyword, sources: sources, limit: 2)
+
+    assert %{status: 200, body: %{"data" => %{"total" => 3, "next_cursor" => cursor}}} =
+             search(c, base)
+
+    next = base <> "&" <> URI.encode_query(cursor: cursor)
+    assert line_size(next) < 16_384
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "items" => [%{"source" => "requirement_body", "id" => id}],
+                 "next_cursor" => nil
+               }
+             }
+           } = search(c, next)
+
+    assert id == requirement.id
+  end
+
   defp seed_matches(c, keyword) do
     for suffix <- ["First", "Second"] do
       attrs = %{title: suffix, markdown: keyword <> "\n\n" <> suffix}

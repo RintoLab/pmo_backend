@@ -8,7 +8,7 @@ defmodule RintoPMOWeb.MCP.Resources do
   @mime "application/json"
   @templates [
     {"requirement", "Requirement",
-     "Current detail including tracking, direct labels and bound issue references.",
+     "Current detail including tracking, direct labels and bound issue references. Add ?page=content to the canonical URI to read the current body in pages without history access.",
      "/requirements/{id}"},
     {"draft_book", "Draft book", "Book details and Markdown document directory, without bodies.",
      "/draft-books/{id}"},
@@ -90,8 +90,26 @@ defmodule RintoPMOWeb.MCP.Resources do
       {:ok, payload} ->
         Content.new(payload, uri: ResourceAddress.uri(type, id, selectors), mime_type: @mime)
 
-      {:error, :not_found} ->
+      {:error, code} when code in [:not_found, :forbidden, :unauthorized] ->
         raise unavailable()
+
+      {:error, :content_read_changed} ->
+        raise Error,
+          code: :invalid_params,
+          message: "Current content changed",
+          details: %{code: "content_read_changed"}
+
+      {:error, :content_result_too_large, details} ->
+        raise Error,
+          code: :invalid_params,
+          message: "Read complete current content with page=content",
+          details: Map.put(details, :code, "content_result_too_large")
+
+      {:error, :bad_request} ->
+        raise Error, code: :invalid_params, message: "Invalid current content cursor"
+
+      {:error, :content_integrity_error} ->
+        raise Error, code: :internal_error, message: "Content could not be read consistently"
 
       {:error, :knowledge_result_too_large, _details} ->
         raise Error, code: :internal_error, message: "Knowledge resource exceeds the read limit"

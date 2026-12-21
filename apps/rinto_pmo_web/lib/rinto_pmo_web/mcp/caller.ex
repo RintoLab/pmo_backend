@@ -49,6 +49,13 @@ defmodule RintoPMOWeb.MCP.Caller do
     {:mcp, auth.actor_id, auth.credential_id, published}
   end
 
+  @doc false
+  def requirement_caller(%{auth: auth, server: server}) do
+    catalog = Capabilities.catalog(server)
+    published = MapSet.new(catalog.tools ++ catalog.resource_templates, & &1.key)
+    {:mcp, auth.actor_id, auth.credential_id, published}
+  end
+
   @doc "Loads the current actor named by the authenticated request."
   @spec actor(FastestMCP.Context.t()) :: Actors.Actor.t()
   def actor(%{auth: %{actor_id: actor_id}}), do: Actors.get_actor!(actor_id)

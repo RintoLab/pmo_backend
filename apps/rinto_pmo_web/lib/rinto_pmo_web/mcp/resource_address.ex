@@ -3,13 +3,19 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
 
   alias RintoPMO.References
   alias RintoPMO.References.Web
+  alias RintoPMOWeb.RequirementContentPage
 
   @knowledge ~w(fact habit skill)
   @full_view_types ~w(fact habit)
   @history "include_revisions=true"
   @full "view=full"
 
-  @type selectors :: %{optional(:include_revisions) => true, optional(:view) => String.t()}
+  @type selectors :: %{
+          optional(:include_revisions) => true,
+          optional(:view) => String.t(),
+          optional(:page) => String.t(),
+          optional(:cursor) => String.t()
+        }
   @type identity :: {String.t(), String.t(), String.t() | nil, selectors()}
 
   @spec parse(String.t()) :: {:ok, identity()} | :error
@@ -28,6 +34,20 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   end
 
   def parse(_), do: :error
+
+  defp canonical("requirement", key) do
+    case String.split(key, "?", parts: 3) do
+      [id] ->
+        identity("requirement", id, nil, %{})
+
+      [id, query] when query != "" ->
+        with {:ok, selectors} <- RequirementContentPage.selectors(query),
+             do: identity("requirement", id, nil, selectors)
+
+      _ ->
+        :error
+    end
+  end
 
   defp canonical(type, key) when type in @knowledge do
     case String.split(key, "?", parts: 3) do
@@ -101,9 +121,13 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
     base = "rinto://#{type}/#{id}"
 
     query =
-      for {key, term} <- [view: @full, include_revisions: @history],
-          Map.has_key?(selectors, key),
-          do: term
+      if type == "requirement" and Map.has_key?(selectors, :page) do
+        [URI.encode_query(Map.take(selectors, [:page, :cursor]))]
+      else
+        for {key, term} <- [view: @full, include_revisions: @history],
+            Map.has_key?(selectors, key),
+            do: term
+      end
 
     case query do
       [] -> base

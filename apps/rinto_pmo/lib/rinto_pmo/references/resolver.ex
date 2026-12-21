@@ -67,7 +67,7 @@ defmodule RintoPMO.References.Resolver do
   alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.References
   alias RintoPMO.References.Reference
-  alias RintoPMO.Requirements.Requirement
+  alias RintoPMO.Requirements.{Body, Requirement}
   alias RintoPMO.Reviews.Review
   alias RintoPMO.Tasks.Task
   alias RintoPMO.Text
@@ -92,6 +92,7 @@ defmodule RintoPMO.References.Resolver do
     @callback resolve([String.t()]) ::
                 {:ok, [RintoPMO.References.Resolver.resolved()]}
                 | {:error, :too_many_references, map()}
+                | {:error, :content_integrity_error}
   end
 
   @behaviour Behaviour
@@ -110,7 +111,13 @@ defmodule RintoPMO.References.Resolver do
     else
       parsed = Enum.map(uris, &{&1, References.parse(&1)})
       targets = targets(parsed)
-      {:ok, Enum.map(parsed, &render(&1, targets))}
+
+      case Enum.find(Map.get(targets, "requirement", %{}), fn {_, target} ->
+             is_nil(target.title)
+           end) do
+        nil -> {:ok, Enum.map(parsed, &render(&1, targets))}
+        {id, _} -> Body.broken(id)
+      end
     end
   end
 
@@ -382,6 +389,8 @@ defmodule RintoPMO.References.Resolver do
   defp load("requirement", ids) do
     Requirement
     |> where([requirement], requirement.id in ^ids)
+    |> Body.locate_current()
+    |> Body.project_current()
     |> Repo.all()
     |> Map.new(fn requirement ->
       {requirement.id,

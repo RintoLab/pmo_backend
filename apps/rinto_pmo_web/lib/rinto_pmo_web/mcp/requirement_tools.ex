@@ -10,8 +10,16 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   alias RintoPMO.References.Reference
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.{Requirement, Scheduling}
-  alias RintoPMO.Utils
-  alias RintoPMOWeb.MCP.{Caller, Reply, RequirementTrackingTools, Schema, Tool}
+
+  alias RintoPMOWeb.MCP.{
+    Caller,
+    Reply,
+    RequirementBodyTools,
+    RequirementTrackingTools,
+    Schema,
+    Tool
+  }
+
   alias RintoPMOWeb.V1.{RequirementFilter, RequirementJSON, RequirementScheduleParams}
 
   @statuses Enum.map(Requirement.statuses(), &Atom.to_string/1)
@@ -22,6 +30,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   def register(server) do
     server
     |> Tool.register(tools())
+    |> Tool.register(RequirementBodyTools.tools())
     |> RequirementTrackingTools.register()
   end
 
@@ -64,7 +73,17 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
               "id" => Schema.uuid("The requirement's id"),
               "title" => Schema.string("Replacement title"),
               "description" => Schema.string("Replacement description as Markdown"),
-              "priority" => Schema.integer("1 highest to 5", minimum: 1, maximum: 5)
+              "priority" => Schema.integer("1 highest to 5", minimum: 1, maximum: 5),
+              "base_body_revision_id" =>
+                Schema.uuid("Exact body version read before editing a dedicated requirement"),
+              "expected_legacy_body" =>
+                Schema.object(
+                  %{
+                    "title" => Schema.string("Original title"),
+                    "description" => Schema.string("Original description")
+                  },
+                  ["title", "description"]
+                )
             },
             ["id"]
           )
@@ -149,8 +168,9 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
   def requirement_list(args, _ctx) do
     Reply.run(fn ->
       with {:ok, filters} <- RequirementFilter.parse_mcp_list(list_params(args)),
-           {:ok, window} <- RequirementScheduleParams.list_window(args) do
-        {:ok, %{requirements: summary_rows(filters, window)}}
+           {:ok, window} <- RequirementScheduleParams.list_window(args),
+           {:ok, rows} <- summary_rows(filters, window) do
+        {:ok, %{requirements: rows}}
       end
     end)
   end
@@ -167,18 +187,21 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
 
   defp summary_rows(filters, window) do
     {filters, allocations} = schedule_filter(filters, window)
-    requirements = Requirements.search_requirements(filters)
 
-    %{data: rows} = RequirementJSON.index(%{requirements: requirements, allocations: allocations})
+    with {:ok, requirements} <- Requirements.checked_search(filters) do
+      %{data: rows} =
+        RequirementJSON.index(%{requirements: requirements, allocations: allocations})
 
-    Enum.map(rows, fn row ->
-      reference = %Reference{type: "requirement", key: row.id}
+      {:ok,
+       Enum.map(rows, fn row ->
+         reference = %Reference{type: "requirement", key: row.id}
 
-      row
-      |> Reply.as_json()
-      |> Map.take(@summary_fields)
-      |> Map.put("uri", References.to_uri(reference))
-    end)
+         row
+         |> Reply.as_json()
+         |> Map.take(@summary_fields)
+         |> Map.put("uri", References.to_uri(reference))
+       end)}
+    end
   end
 
   defp schedule_filter(filters, nil), do: {filters, nil}
@@ -195,49 +218,32 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
 
   @doc false
   def requirement_create(args, ctx) do
-    Reply.run(fn -> create(args, Caller.actor(ctx).id) end)
-  end
-
-  defp create(args, actor_id) do
-    with :ok <- RequirementFilter.validate_creation_parent(args["parent_id"]),
-         {:ok, requirement} <- create_requirement(args, actor_id) do
-      {:ok, detail(requirement.id)}
-    end
-  end
-
-  defp create_requirement(args, actor_id) do
-    attrs =
-      args
-      |> Map.take(["title", "description", "priority", "parent_id"])
-      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
-      |> Map.new()
-
-    Requirements.create_requirement(attrs, actor_id, :mcp)
+    Reply.run(fn ->
+      with :ok <- RequirementFilter.validate_creation_parent(args["parent_id"]),
+           {:ok, receipt} <- Requirements.create_requirement(Caller.requirement_caller(ctx), args),
+           do: {:ok, Reply.as_json(receipt)}
+    end)
   end
 
   @doc false
-  def requirement_update(%{"id" => id} = args, _ctx) do
-    attrs =
-      args
-      |> Map.take(["title", "description", "priority"])
-      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
-      |> Map.new()
-
-    if attrs == %{} do
+  def requirement_update(%{"id" => _} = args, _ctx) when map_size(args) == 1,
+    do:
       Reply.input_error(
         "nothing to update: pass title, description or priority to change a requirement"
       )
-    else
-      Reply.run(fn -> update(id, attrs) end)
-    end
-  end
 
-  defp update(id, attrs) do
-    requirement = Requirements.get_requirement!(id)
-
-    with {:ok, requirement} <- Requirements.update_requirement(requirement, attrs) do
-      {:ok, detail(requirement.id)}
-    end
+  def requirement_update(%{"id" => id} = args, ctx) do
+    Reply.run(fn ->
+      case Requirements.update_requirement(
+             Caller.requirement_caller(ctx),
+             id,
+             Map.delete(args, "id")
+           ) do
+        {:ok, receipt} -> {:ok, Reply.as_json(receipt)}
+        {:error, :stale_requirement_body} -> Reply.structured_error(:stale_requirement_body)
+        error -> error
+      end
+    end)
   end
 
   @doc false
@@ -246,22 +252,5 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
         _ctx
       ) do
     Reply.run(fn -> Requirements.bind_requirement_issue(requirement_id, issue_id, slug) end)
-  end
-
-  # Return the updated requirement detail as the controller renders it.
-  defp detail(id) do
-    requirement = Requirements.get_requirement!(id)
-    documents = Utils.module(:documents).list_documents(%{requirement_id: requirement.id})
-
-    %{"data" => requirement} =
-      Reply.as_json(
-        RequirementJSON.show(%{
-          requirement: requirement,
-          documents: documents,
-          multica_issues: Requirements.list_multica_issues(requirement)
-        })
-      )
-
-    requirement
   end
 end

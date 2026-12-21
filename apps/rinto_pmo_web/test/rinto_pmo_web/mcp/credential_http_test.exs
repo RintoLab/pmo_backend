@@ -127,9 +127,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                           {"requirement-bind_multica_issue", "tool:bind_requirement_issue"}
                         ]
   @requirement_names Enum.map(@requirement_grants, &elem(&1, 0))
+  @requirement_body_names ~w(requirement-list_revisions requirement-get_revision requirement-list_annotations requirement-create_annotation requirement-reply_annotation)
   @all_published_names Enum.sort(
                          @published_names ++
-                           @draft_book_names ++ @draft_book_version_names ++ @requirement_names
+                           @draft_book_names ++
+                           @draft_book_version_names ++
+                           @requirement_names ++ @requirement_body_names
                        )
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
@@ -1464,7 +1467,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.4"
+    assert catalog["mapping_version"] == "r8.5"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -3007,7 +3010,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_, full} =
       seed_grant(
         agent,
-        baseline_grants ++ additional ++ Enum.map(@draft_book_version_names, &"tool:#{&1}")
+        baseline_grants ++
+          additional ++
+          Enum.map(@draft_book_version_names ++ @requirement_body_names, &"tool:#{&1}")
       )
 
     assert names(mcp(base, baseline, "tools/list")) == @published_names
@@ -3153,7 +3158,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_, token} = seed_grant(insert(:multica_agent), Enum.map(@requirement_grants, &elem(&1, 1)))
     stub(RintoPMO.DocumentsMock, :list_documents, fn _ -> [] end)
 
-    assert %{"id" => root, "status" => "backlog"} =
+    assert %{"id" => root, "result" => "created"} =
              value(
                call(base, token, "requirement-create", %{
                  title: "Root"
@@ -3182,7 +3187,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{
              "id" => child,
-             "status_sequence" => 1,
+             "body_revision_id" => child_base,
+             "result" => "created",
              "parent_id" => ^root
            } =
              value(call(base, token, "requirement-create", %{title: "Leaf", parent_id: root}))
@@ -3197,13 +3203,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              )
 
     assert %{title: "Leaf", status: :backlog, status_sequence: 1} =
-             Repo.get!(Requirement, child)
+             Requirements.get_requirement!(child)
 
-    assert %{"status_sequence" => 1, "priority" => 1} =
+    assert %{"result" => "updated", "priority" => 1} =
              value(
                call(base, token, "requirement-update", %{
                  id: child,
                  description: "Scope",
+                 base_body_revision_id: child_base,
                  priority: 1
                })
              )
@@ -3528,7 +3535,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Enum.map(ids, snapshot) == before
 
     assert %{"id" => ^a} =
-             value(call(base, writer, "requirement-update", %{id: a, title: "Edited"}))
+             value(call(base, writer, "requirement-update", %{id: a, priority: 2}))
 
     assert Enum.map(ids, snapshot) == before
 
@@ -3660,7 +3667,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_id, first} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
     {_id, second} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
 
-    assert %{status: 201, body: %{"data" => %{"id" => id, "updated_at" => initial_updated_at}}} =
+    assert %{
+             status: 201,
+             body: %{
+               "data" => %{
+                 "id" => id,
+                 "updated_at" => initial_updated_at,
+                 "body_revision_id" => initial_body
+               }
+             }
+           } =
              web(base, :post, "/api/v1/requirements", %{
                title: "No task"
              })
@@ -3690,7 +3706,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              status: 200,
              body: %{"data" => %{"status_sequence" => 1, "tracking" => %{"estimate" => ^last}}}
            } =
-             web(base, :patch, path, %{title: "New title"})
+             web(base, :patch, path, %{title: "New title", base_body_revision_id: initial_body})
 
     assert %{status: 404} = web(base, :get, path <> "/estimate-history")
 
@@ -4809,7 +4825,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     expected_grants =
       [{@prepare, @prepare_grant}, {@download, @download_grant}] ++
-        Enum.map(@draft_book_names ++ @draft_book_version_names, &{&1, "tool:#{&1}"}) ++
+        Enum.map(
+          @draft_book_names ++ @draft_book_version_names ++ @requirement_body_names,
+          &{&1, "tool:#{&1}"}
+        ) ++
         @requirement_grants ++
         Enum.map(@published_names -- [@download, @prepare], &{&1, "tool:#{&1}"})
 
@@ -5550,6 +5569,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       requirement
       |> Map.take(~w(id parent_id title description priority status status_sequence archived_at)a)
       |> Map.merge(%{
+        content_source: :legacy,
+        body_revision_id: nil,
+        blocks: [],
         tracking: tracking,
         labels: [],
         multica_issues: [%{issue_id: issue, url: nil}]
@@ -5819,8 +5841,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.4"
-      assert length(catalog["cells"]) == 38
+      assert catalog["mapping_version"] == "r8.5"
+      assert length(catalog["cells"]) == 41
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -5945,7 +5967,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 38
+      assert length(gen1.metadata.cells) == 41
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -5953,7 +5975,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 37
+      assert length(gen2.metadata.cells) == 40
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -5993,7 +6015,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 38
+      assert length(gen3.metadata.cells) == 41
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

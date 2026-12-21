@@ -2328,7 +2328,7 @@ paths:
           $ref: "#/components/responses/NotFound"
   "/business-search":
     get:
-      summary: "Search authorized current business text (DraftBook items only)"
+      summary: "Search authorized current DraftBook items and requirement bodies"
       parameters:
         - name: q
           in: query
@@ -2341,7 +2341,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: ["draft_book_item"]
+            enum: ["draft_book_item", "requirement_body", "draft_book_item,requirement_body", "requirement_body,draft_book_item"]
         - name: limit
           in: query
           schema:
@@ -3494,11 +3494,13 @@ paths:
               $ref: "#/components/schemas/RequirementCreateInput"
       responses:
         "201":
-          description: Created requirement with document summaries
+          description: Created requirement with document summaries, or a minimal receipt when permission changed after commit.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RequirementResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/RequirementResponse"
+                  - $ref: "#/components/schemas/RequirementCommittedResponse"
         "400":
           description: Invalid creation parameters
           content:
@@ -3848,6 +3850,257 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/APIError"
+  /requirements/{id}/body/revisions:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Requirements]
+      operationId: listRequirementBodyRevisions
+      summary: List exact body versions of a single requirement
+      responses:
+        "200":
+          description: Version identities, timestamps and available parent links, without bodies.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/RequirementBodyRevisionSummary"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  /requirements/{id}/body/revisions/{rid}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Requirements]
+      operationId: getRequirementBodyRevision
+      summary: Read one immutable body version on the exact requirement
+      responses:
+        "200":
+          description: Exact requirement body and logical blocks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/RequirementBodyRevision"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  "/requirements/{id}/body/revisions/{rid}/annotations":
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Requirements]
+      summary: List exact-version discussions
+      responses:
+        "200":
+          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/RequirementBodyAnnotation"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+    post:
+      tags: [Requirements]
+      summary: Start an exact-version discussion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RequirementBodyAnnotationInput"}
+      responses:
+        "201":
+          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementBodyAnnotation"
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}":
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [Requirements]
+      summary: Read an exact-version discussion
+      responses:
+        "200":
+          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementBodyAnnotation"
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/replies":
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [Requirements]
+      summary: Reply on the exact version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RequirementBodyReplyInput"}
+      responses:
+        "201":
+          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementBodyReply"
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/confirm":
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [Requirements]
+      summary: End the exact-version discussion
+      responses:
+        "200":
+          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementBodyAnnotation"
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+    delete:
+      tags: [Requirements]
+      summary: Reopen the exact-version discussion
+      responses:
+        "200":
+          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/RequirementBodyAnnotation"
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
+  "/requirements/{id}/body/revisions/{rid}/attachments/{attachment_id}/content":
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: attachment_id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Requirements]
+      summary: Read a requirement body attachment at the exact authorized position
+      responses:
+        "200":
+          description: No-store binary content; no public signed URL.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/attachments/{attachment_id}/content":
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: attachment_id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Requirements]
+      summary: Read a requirement body attachment at the exact authorized position
+      responses:
+        "200":
+          description: No-store binary content; no public signed URL.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/replies/{reply_id}/attachments/{attachment_id}/content":
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: reply_id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: attachment_id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Requirements]
+      summary: Read a requirement body attachment at the exact authorized position
+      responses:
+        "200":
+          description: No-store binary content; no public signed URL.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /requirements/{id}/body/attachments/uploads:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      tags: [Requirements]
+      operationId: prepareRequirementBodyUpload
+      summary: Prepare an attachment upload for an authorized body edit or discussion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RequirementBodyUploadInput"}
+      responses:
+        "201":
+          description: Staged upload grant; only a successful save binds the object.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: {$ref: "#/components/schemas/DraftBookUploadGrant"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/ValidationError"}
   /requirements/{id}:
     parameters:
       - name: id
@@ -3865,13 +4118,23 @@ paths:
         and every directly associated unarchived document's summary. Document bodies,
         ancestors' documents and descendants' documents are not included. Read a
         document through GET /documents/{id}. Archived requirements remain readable.
+      parameters:
+        - {name: page, in: query, schema: {type: string, enum: [content]}}
+        - {name: cursor, in: query, schema: {type: string}, description: Opaque cursor from the same current-body entry.}
       responses:
         "200":
-          description: Requirement detail
+          description: Requirement detail or an ordered page of the current body when page=content.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RequirementResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/RequirementResponse"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: {$ref: "#/components/schemas/RequirementBodyContentPage"}
+        "409":
+          description: content_read_changed; discard the old chain and read the current first page.
         "400":
           description: Invalid requirement ID
           content:
@@ -3891,7 +4154,9 @@ paths:
         requirement, including done and cancelled. Archived requirements are read-only.
         Parent assignment is immutable. Status writes on this endpoint return 422;
         use POST /requirements/{id}/transitions instead. An actual metadata change
-        commits a requirement.updated webhook event; a no-op does not.
+        commits a requirement.updated webhook event; a no-op does not. Changing
+        title or description requires the corresponding body precondition. A
+        priority-only update requires neither and never creates a body version.
       requestBody:
         required: true
         content:
@@ -3900,11 +4165,15 @@ paths:
               $ref: "#/components/schemas/RequirementUpdateInput"
       responses:
         "200":
-          description: Updated requirement detail
+          description: Updated requirement detail, or a minimal receipt when permission changed after commit.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RequirementResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/RequirementResponse"
+                  - $ref: "#/components/schemas/RequirementCommittedResponse"
+        "409":
+          description: stale_requirement_body; no fields, including priority, were changed.
         "400":
           description: Invalid requirement ID
           content:
@@ -8669,33 +8938,49 @@ components:
       properties:
         applied_sources:
           type: array
-          items: {type: string, enum: [draft_book_item]}
+          items: {type: string, enum: [draft_book_item, requirement_body]}
         source_counts:
           type: object
           properties:
             draft_book_item: {type: integer, minimum: 0}
+            requirement_body: {type: integer, minimum: 0}
         total: {type: integer, minimum: 0}
         next_cursor: {type: string, nullable: true}
         items:
           type: array
           items:
-            type: object
-            required: [source, draft_book_id, document_id, revision_id, version, title, excerpt]
-            properties:
-              source: {type: string, enum: [draft_book_item]}
-              draft_book_id: {type: string, format: uuid}
-              document_id: {type: string, format: uuid}
-              revision_id: {type: string, format: uuid}
-              version: {type: integer, minimum: 1}
-              title: {type: string}
-              excerpt: {type: string}
-              anchor:
-                type: object
-                required: [block_id, start, end]
-                properties:
-                  block_id: {type: string, format: uuid}
-                  start: {type: integer, minimum: 0}
-                  end: {type: integer, minimum: 1}
+            oneOf:
+              - $ref: "#/components/schemas/DraftBookSearchHit"
+              - $ref: "#/components/schemas/RequirementSearchHit"
+    BusinessSearchAnchor:
+      type: object
+      required: [block_id, start, end]
+      properties:
+        block_id: {type: string, format: uuid}
+        start: {type: integer, minimum: 0}
+        end: {type: integer, minimum: 1}
+    DraftBookSearchHit:
+      type: object
+      required: [source, draft_book_id, document_id, revision_id, version, title, excerpt]
+      properties:
+        source: {type: string, enum: [draft_book_item]}
+        draft_book_id: {type: string, format: uuid}
+        document_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        title: {type: string}
+        excerpt: {type: string}
+        anchor: {$ref: "#/components/schemas/BusinessSearchAnchor"}
+    RequirementSearchHit:
+      type: object
+      required: [source, id, body_revision_id, title, excerpt]
+      properties:
+        source: {type: string, enum: [requirement_body]}
+        id: {type: string, format: uuid}
+        body_revision_id: {type: string, format: uuid}
+        title: {type: string}
+        excerpt: {type: string}
+        anchor: {$ref: "#/components/schemas/BusinessSearchAnchor"}
     DraftBookContentPage:
       type: "object"
       description: "A current draft-book page. Fragments are ordered and their half-open offsets count UTF-8 bytes within the given position. Position 0 is the title. Legacy content has no logical block identity; dedicated fragments include block_id. Do not use an unfinished page chain for edits, comparisons or posts."
@@ -9671,6 +9956,140 @@ components:
             reported_minutes: {type: integer, nullable: true, minimum: 0, maximum: 2147483647}
           additionalProperties: false
       additionalProperties: false
+    RequirementBodyBlock:
+      type: object
+      required: [role, block_id, position, content]
+      properties:
+        role: {type: string, enum: [title, body]}
+        block_id: {type: string, format: uuid}
+        position: {type: integer, minimum: 0}
+        content: {type: string}
+    RequirementBodyRevisionSummary:
+      type: object
+      required: [body_revision_id, parent_body_revision_id, creator_id, inserted_at, current]
+      properties:
+        body_revision_id: {type: string, format: uuid}
+        parent_body_revision_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The direct parent on the same requirement when both sides are independently readable; otherwise null.
+        creator_id: {type: string, format: uuid, nullable: true}
+        inserted_at: {type: string, format: date-time}
+        current: {type: boolean}
+    RequirementBodyRevision:
+      allOf:
+        - $ref: "#/components/schemas/RequirementBodyRevisionSummary"
+        - type: object
+          required: [id, content_source, title, description, blocks]
+          properties:
+            id: {type: string, format: uuid}
+            content_source: {type: string, enum: [dedicated]}
+            title: {type: string}
+            description: {type: string}
+            blocks:
+              type: array
+              items: {$ref: "#/components/schemas/RequirementBodyBlock"}
+    RequirementBodyContentPage:
+      type: object
+      required: [id, content_source, body_revision_id, creator_id, inserted_at, fragments, next_cursor]
+      properties:
+        id: {type: string, format: uuid}
+        body_revision_id: {type: string, format: uuid, nullable: true}
+        content_source: {type: string, enum: [legacy, dedicated]}
+        creator_id: {type: string, format: uuid, nullable: true}
+        inserted_at: {type: string, format: date-time, nullable: true}
+        fragments:
+          type: array
+          items:
+            type: object
+            required: [role, position, start_byte, end_byte, text]
+            properties:
+              role: {type: string, enum: [title, body]}
+              position: {type: integer, minimum: 0}
+              block_id: {type: string, format: uuid}
+              start_byte: {type: integer, minimum: 0}
+              end_byte: {type: integer, minimum: 1}
+              text: {type: string}
+        next_cursor: {type: string, nullable: true}
+    RequirementBodyReplyInput:
+      type: object
+      required: [content]
+      additionalProperties: false
+      properties:
+        content: {type: string}
+    RequirementBodyAnnotationInput:
+      type: object
+      required: [content]
+      additionalProperties: false
+      properties:
+        content: {type: string}
+        block_id: {type: string, format: uuid}
+        selection:
+          type: object
+          required: [start, end, quote]
+          additionalProperties: false
+          properties:
+            start: {type: integer, minimum: 0}
+            end: {type: integer, minimum: 1}
+            quote: {type: string}
+    RequirementBodyReply:
+      type: object
+      required: [reply_id, annotation_id, body_revision_id, actor_id, inserted_at, position, content]
+      properties:
+        reply_id: {type: string, format: uuid}
+        annotation_id: {type: string, format: uuid}
+        body_revision_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        inserted_at: {type: string, format: date-time}
+        position: {type: integer, minimum: 0}
+        content: {type: string}
+    RequirementBodyAnnotation:
+      type: object
+      required: [annotation_id, body_revision_id, actor_id, inserted_at, content, replies]
+      properties:
+        annotation_id: {type: string, format: uuid}
+        body_revision_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        inserted_at: {type: string, format: date-time}
+        content: {type: string}
+        block_id: {type: string, format: uuid, nullable: true}
+        selection: {type: object, nullable: true}
+        selected_text: {type: string, nullable: true}
+        confirmed_at: {type: string, format: date-time, nullable: true}
+        replies:
+          type: array
+          items: {$ref: "#/components/schemas/RequirementBodyReply"}
+    RequirementBodyUploadInput:
+      type: object
+      required: [content_type, target]
+      additionalProperties: false
+      properties:
+        content_type: {type: string}
+        filename: {type: string}
+        target:
+          oneOf:
+            - type: object
+              required: [base_body_revision_id]
+              additionalProperties: false
+              properties:
+                base_body_revision_id: {type: string, format: uuid}
+            - type: object
+              required: [body_revision_id]
+              additionalProperties: false
+              properties:
+                body_revision_id: {type: string, format: uuid}
+                annotation_id: {type: string, format: uuid}
+    RequirementCommittedResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [result]
+          additionalProperties: false
+          properties:
+            result: {type: string, enum: [committed]}
     Requirement:
       type: object
       required: [id, parent_id, child_count, priority, workload, title, description, status, status_sequence, tracking, stage, archived_at, planned_start_on, inserted_at, updated_at]
@@ -9685,11 +10104,17 @@ components:
         id:
           type: string
           format: uuid
+        content_source: {type: string, enum: [legacy, dedicated]}
+        body_revision_id: {type: string, format: uuid, nullable: true}
+        blocks:
+          type: array
+          items: {$ref: "#/components/schemas/RequirementBodyBlock"}
+        result: {type: string, enum: [created, updated, unchanged]}
         documents:
           type: array
           readOnly: true
           description: >-
-            Present in every detail/create/update response, omitted from lists.
+            Present in detail and non-cropped write responses, omitted from lists.
             All directly associated unarchived document summaries; no bodies or
             ancestor/descendant documents. Pinned documents first, then newest
             revision first, matching the document list. Multiple documents may
@@ -9772,7 +10197,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Requirement"
         - type: object
-          required: [documents, multica_issues]
+          required: [documents, multica_issues, content_source, body_revision_id, blocks]
     RequirementCreateInput:
       type: object
       required: [title]
@@ -9811,6 +10236,18 @@ components:
         description:
           type: string
           description: Set to an empty string to clear. Null is invalid.
+        base_body_revision_id:
+          type: string
+          format: uuid
+          description: Required for a dedicated title or description edit. Omit for a legacy edit or priority-only write.
+        expected_legacy_body:
+          type: object
+          required: [title, description]
+          additionalProperties: false
+          description: Original unmodified values required for an edit of a legacy body. Cannot be combined with base_body_revision_id.
+          properties:
+            title: {type: string}
+            description: {type: string}
       additionalProperties: false
     RequirementResponse:
       type: object

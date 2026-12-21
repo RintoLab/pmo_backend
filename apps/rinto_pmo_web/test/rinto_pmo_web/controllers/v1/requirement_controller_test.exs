@@ -207,9 +207,22 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert length(all["data"]) == 2
 
     path = ~p"/api/v1/requirements/#{child["id"]}"
-    updated = conn |> patch(path, %{title: "New title"}) |> json_response(200)
+
+    updated =
+      conn
+      |> patch(path, %{title: "New title", base_body_revision_id: child["body_revision_id"]})
+      |> json_response(200)
+
     assert updated["data"]["description"] == child["description"]
-    cleared = conn |> patch(path, %{description: ""}) |> json_response(200)
+
+    cleared =
+      conn
+      |> patch(path, %{
+        description: "",
+        base_body_revision_id: updated["data"]["body_revision_id"]
+      })
+      |> json_response(200)
+
     assert cleared["data"]["title"] == "New title"
     assert cleared["data"]["description"] == ""
     assert cleared["data"]["documents"] == []
@@ -218,20 +231,23 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "creation preserves parent and draft guards", %{
     conn: conn
   } do
-    {:ok, parent} = Requirements.create_requirement(%{title: "Parent"})
+    {:ok, parent} = RintoPMO.Factory.create_requirement_fixture(%{title: "Parent"})
 
     path = ~p"/api/v1/requirements/#{parent.id}"
     assert json_response(patch(conn, path, %{parent_id: nil}), 422)["details"]["parent_id"]
 
     move(conn, parent.id, 1, "done")
 
-    assert json_response(patch(conn, path, %{title: "Renamed"}), 200)["data"]["title"] ==
+    assert json_response(
+             patch(conn, path, %{title: "Renamed", base_body_revision_id: parent.body_revision_id}),
+             200
+           )["data"]["title"] ==
              "Renamed"
 
     response = post(conn, ~p"/api/v1/requirements", %{parent_id: parent.id, title: "No"})
     assert json_response(response, 422)["details"]["parent_id"]
 
-    {:ok, archived} = Requirements.create_requirement(%{title: "Archived"})
+    {:ok, archived} = RintoPMO.Factory.create_requirement_fixture(%{title: "Archived"})
     move(conn, archived.id, 1, "cancelled")
     {:ok, _} = Requirements.archive_requirement(archived)
     response = post(conn, ~p"/api/v1/requirements", %{parent_id: archived.id, title: "No"})
@@ -272,9 +288,12 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
          current_actor: actor
        } do
     stub_with(RintoPMO.DocumentsMock, Documents)
-    {:ok, root} = Requirements.create_requirement(%{title: "Root"})
-    {:ok, child} = Requirements.create_requirement(%{title: "Child", parent_id: root.id})
-    {:ok, sibling} = Requirements.create_requirement(%{title: "Sibling"})
+    {:ok, root} = RintoPMO.Factory.create_requirement_fixture(%{title: "Root"})
+
+    {:ok, child} =
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: root.id})
+
+    {:ok, sibling} = RintoPMO.Factory.create_requirement_fixture(%{title: "Sibling"})
 
     documents =
       for kind <- ~w(general rfc spec plan task spec) do
@@ -330,14 +349,18 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
 
     updated =
       patch(conn, ~p"/api/v1/requirements/#{id}", %{
-        description: "目标与验收背景"
+        description: "目标与验收背景",
+        base_body_revision_id: data["body_revision_id"]
       })
 
     assert json_response(updated, 200)["data"]["description"] == "目标与验收背景"
     assert json_response(updated, 200)["data"]["title"] == "第三方登录"
 
     cleared =
-      patch(conn, ~p"/api/v1/requirements/#{id}", %{description: ""})
+      patch(conn, ~p"/api/v1/requirements/#{id}", %{
+        description: "",
+        base_body_revision_id: json_response(updated, 200)["data"]["body_revision_id"]
+      })
 
     assert json_response(cleared, 200)["data"]["description"] == ""
   end
@@ -345,9 +368,9 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "lists only unarchived requirements", %{
     conn: conn
   } do
-    {:ok, first} = Requirements.create_requirement(%{title: "First"})
-    {:ok, second} = Requirements.create_requirement(%{title: "Second"})
-    {:ok, hidden} = Requirements.create_requirement(%{title: "Archived"})
+    {:ok, first} = RintoPMO.Factory.create_requirement_fixture(%{title: "First"})
+    {:ok, second} = RintoPMO.Factory.create_requirement_fixture(%{title: "Second"})
+    {:ok, hidden} = RintoPMO.Factory.create_requirement_fixture(%{title: "Archived"})
     move(conn, hidden.id, 1, "cancelled")
     {:ok, _archived} = Requirements.archive_requirement(hidden)
 
@@ -359,20 +382,20 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
        %{
          conn: conn
        } do
-    {:ok, first} = Requirements.create_requirement(%{title: "First project"})
+    {:ok, first} = RintoPMO.Factory.create_requirement_fixture(%{title: "First project"})
 
     {:ok, child} =
-      Requirements.create_requirement(%{title: "Child", parent_id: first.id})
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: first.id})
 
     {:ok, hidden_child} =
-      Requirements.create_requirement(%{title: "Archived child", parent_id: first.id})
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Archived child", parent_id: first.id})
 
     move(conn, hidden_child.id, 1, "cancelled")
     {:ok, _} = Requirements.archive_requirement(hidden_child)
-    {:ok, hidden} = Requirements.create_requirement(%{title: "Archived root"})
+    {:ok, hidden} = RintoPMO.Factory.create_requirement_fixture(%{title: "Archived root"})
     move(conn, hidden.id, 1, "cancelled")
     {:ok, _} = Requirements.archive_requirement(hidden)
-    {:ok, second} = Requirements.create_requirement(%{title: "Second project"})
+    {:ok, second} = RintoPMO.Factory.create_requirement_fixture(%{title: "Second project"})
 
     data = conn |> get(~p"/api/v1/requirements") |> json_response(200) |> Map.fetch!("data")
     assert Enum.map(data, & &1["id"]) == [second.id, first.id]
@@ -404,7 +427,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "legacy metadata writes cannot bypass the explicit state command", %{
     conn: conn
   } do
-    {:ok, child} = Requirements.create_requirement(%{title: "No bypass"})
+    {:ok, child} = RintoPMO.Factory.create_requirement_fixture(%{title: "No bypass"})
     path = ~p"/api/v1/requirements/#{child.id}"
 
     for status <- [
@@ -437,7 +460,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "todo is visible through existing reads and still open for children", %{
     conn: conn
   } do
-    {:ok, parent} = Requirements.create_requirement(%{title: "Parent"})
+    {:ok, parent} = RintoPMO.Factory.create_requirement_fixture(%{title: "Parent"})
     path = ~p"/api/v1/requirements/#{parent.id}"
 
     move(conn, parent.id, 1, "in_design")
@@ -463,7 +486,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "clients cannot change archive timestamps", %{
     conn: conn
   } do
-    {:ok, requirement} = Requirements.create_requirement(%{title: "Draft"})
+    {:ok, requirement} = RintoPMO.Factory.create_requirement_fixture(%{title: "Draft"})
 
     for attrs <- [%{archived_at: "2026-10-01T00:00:00Z"}] do
       created =
@@ -487,7 +510,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "archive is idempotent, retains the direct link and prevents stale edits", %{
     conn: conn
   } do
-    {:ok, requirement} = Requirements.create_requirement(%{title: "Keep history"})
+    {:ok, requirement} = RintoPMO.Factory.create_requirement_fixture(%{title: "Keep history"})
     path = ~p"/api/v1/requirements/#{requirement.id}"
     assert json_response(delete(conn, path), 422)["details"]["status"]
     move(conn, requirement.id, 1, "cancelled")
@@ -502,8 +525,8 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert shown["status"] == "cancelled"
     assert shown["archived_at"]
 
-    assert {:error, _changeset} =
-             Requirements.update_requirement(requirement, %{title: "Stale edit"})
+    assert {:error, :validation_error, %{status: [_]}} =
+             RintoPMO.Factory.update_requirement(requirement, %{title: "Stale edit"})
 
     assert json_response(patch(conn, path, %{title: "Invalid"}), 422)["details"]["status"]
   end
@@ -511,11 +534,11 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "description edits do not record a state transition", %{
     conn: conn
   } do
-    {:ok, requirement} = Requirements.create_requirement(%{title: "Original"})
+    {:ok, requirement} = RintoPMO.Factory.create_requirement_fixture(%{title: "Original"})
     move(conn, requirement.id, 1, "in_design")
 
     assert {:ok, changed} =
-             Requirements.update_requirement(requirement, %{description: "Clarified"})
+             RintoPMO.Factory.update_requirement(requirement, %{description: "Clarified"})
 
     assert changed.status == :in_design
     assert changed.status_sequence == 2
@@ -554,7 +577,13 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     assert length(json_response(get(conn, base, %{parent_id: "none"}), 200)["data"]) == 1
     assert json_response(get(conn, base <> "/" <> root["id"]), 200)["data"]["child_count"] == 1
 
-    assert json_response(patch(conn, base <> "/" <> root["id"], %{description: "Revised"}), 200)[
+    assert json_response(
+             patch(conn, base <> "/" <> root["id"], %{
+               description: "Revised",
+               base_body_revision_id: root["body_revision_id"]
+             }),
+             200
+           )[
              "data"
            ]["child_count"] == 1
   end
@@ -575,7 +604,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "PATCH edits metadata but not status on done and cancelled requirements until archived",
        %{conn: conn} do
     for status <- ~w(done cancelled) do
-      {:ok, requirement} = Requirements.create_requirement(%{title: "Before"})
+      {:ok, requirement} = RintoPMO.Factory.create_requirement_fixture(%{title: "Before"})
       path = ~p"/api/v1/requirements/#{requirement.id}"
       move(conn, requirement.id, 1, status)
 
@@ -589,7 +618,12 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
                }
              } =
                conn
-               |> patch(path, %{title: "After", description: "Edited", priority: 4})
+               |> patch(path, %{
+                 title: "After",
+                 description: "Edited",
+                 priority: 4,
+                 base_body_revision_id: requirement.body_revision_id
+               })
                |> json_response(200)
 
       assert patch(conn, path, %{status: "todo"})
@@ -609,8 +643,10 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   test "parent ownership cannot be changed or cleared through metadata updates", %{
     conn: conn
   } do
-    {:ok, root} = Requirements.create_requirement(%{title: "Root"})
-    {:ok, child} = Requirements.create_requirement(%{title: "Child", parent_id: root.id})
+    {:ok, root} = RintoPMO.Factory.create_requirement_fixture(%{title: "Root"})
+
+    {:ok, child} =
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: root.id})
 
     for {target, parent_id} <- [{root, root.id}, {root, child.id}, {child, nil}] do
       path = ~p"/api/v1/requirements/#{target.id}"
@@ -625,11 +661,13 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
   end
 
   test "archiving never hides an unarchived subtree", %{conn: conn} do
-    {:ok, root} = Requirements.create_requirement(%{title: "Root"})
-    {:ok, child} = Requirements.create_requirement(%{title: "Child", parent_id: root.id})
+    {:ok, root} = RintoPMO.Factory.create_requirement_fixture(%{title: "Root"})
+
+    {:ok, child} =
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: root.id})
 
     {:ok, grandchild} =
-      Requirements.create_requirement(%{title: "Grandchild", parent_id: child.id})
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Grandchild", parent_id: child.id})
 
     base = ~p"/api/v1/requirements"
 
@@ -656,7 +694,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
 
   test "an archived or closed parent cannot receive new children", %{conn: conn} do
     for status <- ~w(done cancelled) do
-      {:ok, parent} = Requirements.create_requirement(%{title: "Parent"})
+      {:ok, parent} = RintoPMO.Factory.create_requirement_fixture(%{title: "Parent"})
       move(conn, parent.id, 1, status)
       attrs = %{title: "Child", parent_id: parent.id}
 
@@ -667,22 +705,22 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
       assert conn |> post(~p"/api/v1/requirements", attrs) |> json_response(201)
     end
 
-    {:ok, parent} = Requirements.create_requirement(%{title: "Parent"})
+    {:ok, parent} = RintoPMO.Factory.create_requirement_fixture(%{title: "Parent"})
     move(conn, parent.id, 1, "cancelled")
     {:ok, _archived} = Requirements.archive_requirement(parent)
 
     assert {:error, changeset} =
-             Requirements.create_requirement(%{title: "Child", parent_id: parent.id})
+             RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: parent.id})
 
     assert changeset.errors[:parent_id]
   end
 
   test "an open parent can receive children" do
-    {:ok, parent} = Requirements.create_requirement(%{title: "Parent"})
+    {:ok, parent} = RintoPMO.Factory.create_requirement_fixture(%{title: "Parent"})
     parent |> Ecto.Changeset.change(status: :in_progress) |> Repo.update!()
 
     assert {:ok, _child} =
-             Requirements.create_requirement(%{title: "Child", parent_id: parent.id})
+             RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: parent.id})
   end
 
   defp move(conn, id, sequence, status) do

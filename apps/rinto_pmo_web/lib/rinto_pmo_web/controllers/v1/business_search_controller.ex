@@ -1,24 +1,32 @@
 defmodule RintoPMOWeb.V1.BusinessSearchController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Reviews.{Authority, KeywordSearch}
+  alias RintoPMO.BusinessKeywordSearch
+  alias RintoPMO.Reviews.Authority
   alias RintoPMOWeb.{Endpoint, Plugs.ActorToken}
 
-  @salt "business-search:rest:draft-book:v2"
+  @salt "business-search:rest:business:v1"
   @keys ~w(q sources limit cursor)
 
   def index(conn, _params) do
     caller = ActorToken.draft_book_caller(conn)
 
     with {:ok, _} <- Authority.read(caller),
-         {:ok, q, limit, token} <- request(conn.query_string),
-         binding = {caller, :crypto.hash(:sha256, q), limit, "draft_book_item"},
+         {:ok, q, sources, limit, token} <- request(conn.query_string),
+         binding = {caller, :crypto.hash(:sha256, q), limit, sources},
          {:ok, previous} <- decode(token, binding) do
-      result = KeywordSearch.page(q, limit, previous)
+      search(conn, caller, binding, q, sources, limit, previous)
+    end
+  end
 
-      with {:ok, _} <- Authority.read(caller),
-           {:ok, {page, continuation}} <- result,
-           true <- KeywordSearch.still_current?(page.items) or {:error, :search_changed} do
+  defp search(conn, caller, binding, q, sources, limit, previous) do
+    result = BusinessKeywordSearch.page(q, sources, limit, previous)
+
+    with {:ok, _} <- Authority.read(caller),
+         {:ok, {page, continuation, candidates}} <- result do
+      current = verify_current(q, sources, limit, previous, page, continuation, candidates)
+
+      with {:ok, _} <- Authority.read(caller), :ok <- current do
         json(conn, %{data: Map.put(page, :next_cursor, encode(binding, continuation))})
       end
     end
@@ -28,19 +36,38 @@ defmodule RintoPMOWeb.V1.BusinessSearchController do
     pairs = Enum.to_list(URI.query_decoder(raw))
     values = Map.new(pairs)
 
-    cond do
-      length(pairs) != map_size(values) or Enum.any?(Map.keys(values), &(&1 not in @keys)) ->
-        {:error, :bad_request}
+    if length(pairs) != map_size(values) or Enum.any?(Map.keys(values), &(&1 not in @keys)) do
+      {:error, :bad_request}
+    else
+      with {:ok, q} <- query(values["q"]),
+           {:ok, sources} <- sources(values["sources"]),
+           {:ok, limit} <- limit(Map.get(values, "limit", "20")),
+           do: {:ok, q, sources, limit, values["cursor"]}
+    end
+  rescue
+    ArgumentError -> {:error, :bad_request}
+  end
 
-      values["sources"] != "draft_book_item" ->
-        validation(:sources, "select the supported source draft_book_item")
-
-      true ->
-        with {:ok, q} <- query(values["q"]),
-             {:ok, limit} <- limit(Map.get(values, "limit", "20")),
-             do: {:ok, q, limit, values["cursor"]}
+  defp verify_current(q, sources, limit, previous, page, continuation, candidates) do
+    if BusinessKeywordSearch.same_candidates?(sources, candidates) do
+      :ok
+    else
+      case BusinessKeywordSearch.page(q, sources, limit, previous) do
+        {:ok, {^page, ^continuation, _}} -> :ok
+        {:error, :content_integrity_error} = error -> error
+        _ -> {:error, :search_changed}
+      end
     end
   end
+
+  defp sources(raw) when is_binary(raw) do
+    requested = String.split(raw, ",")
+    valid = BusinessKeywordSearch.sources() |> Enum.filter(&(&1 in requested))
+    if length(requested) == length(valid), do: {:ok, valid}, else: sources(nil)
+  end
+
+  defp sources(_),
+    do: validation(:sources, "select draft_book_item, requirement_body, or both once")
 
   defp query(raw) when is_binary(raw) do
     if String.valid?(raw) and :binary.match(raw, <<0>>) == :nomatch do

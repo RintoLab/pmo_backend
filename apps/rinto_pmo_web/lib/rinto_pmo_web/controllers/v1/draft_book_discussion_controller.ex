@@ -71,11 +71,11 @@ defmodule RintoPMOWeb.V1.DraftBookDiscussionController do
     case authorization do
       {:ok, authorization} ->
         auth = %{actor_id: authorization.actor.id, credential_id: authorization.credential_id}
-        caller = Caller.draft_book_caller(%{auth: auth, server: All.server([])})
+        ctx = %{auth: auth, server: All.server([])}
 
         with {:ok, where, root, reply, key} <-
                DraftBookAttachment.open(auth.credential_id, ticket),
-             {:ok, file, bytes} <- Discussion.download(caller, where, root, reply, key),
+             {:ok, file, bytes} <- download(ctx, where, root, reply, key),
              do: DraftBookAttachment.send_bytes(conn, file, bytes)
 
       {:error, :unavailable} ->
@@ -85,6 +85,19 @@ defmodule RintoPMOWeb.V1.DraftBookDiscussionController do
         {:error, :unauthorized}
     end
   end
+
+  defp download(ctx, {:requirement, id, rid}, root, reply, key),
+    do:
+      RintoPMO.Requirements.Discussion.download(
+        Caller.requirement_caller(ctx),
+        {id, rid},
+        root,
+        reply,
+        key
+      )
+
+  defp download(ctx, target, root, reply, key),
+    do: Discussion.download(Caller.draft_book_caller(ctx), target, root, reply, key)
 
   defp target(conn) do
     %{"id" => book, "document_id" => item, "revision_id" => version} = conn.path_params

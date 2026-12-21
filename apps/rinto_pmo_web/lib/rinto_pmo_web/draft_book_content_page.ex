@@ -137,8 +137,11 @@ defmodule RintoPMOWeb.DraftBookContentPage do
   defp cursor_for(position, binding, revision),
     do: Phoenix.Token.encrypt(Endpoint, @salt, {binding, revision, position})
 
-  defp fragment(revision, {part, offset}) do
-    parts(revision)
+  defp fragment(revision, position), do: fragment_parts(parts(revision), position)
+
+  @doc false
+  def fragment_parts(parts, {part, offset}) do
+    parts
     |> Enum.with_index()
     |> Enum.drop(part)
     |> collect(@page_bytes, offset, [])

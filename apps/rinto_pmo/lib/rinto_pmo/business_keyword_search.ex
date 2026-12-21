@@ -1,0 +1,273 @@
+defmodule RintoPMO.BusinessKeywordSearch do
+  @moduledoc false
+
+  import Ecto.Query
+
+  alias RintoPMO.Documents.{Document, DocumentBlock, DocumentRevision, Markdown}
+  alias RintoPMO.Repo
+  alias RintoPMO.Requirements.Requirement
+  alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
+  alias RintoPMO.Reviews.{Review, ReviewDocument}
+
+  @book "draft_book_item"
+  @requirement "requirement_body"
+  @sources [@book, @requirement]
+
+  def sources, do: @sources
+
+  # REST's installation-owner authority is verified at the entry and after
+  # scanning. Each branch filters its authorized business scope and picks at
+  # most one current version per business identity before the union streams.
+  # The single SQL statement gives both branches the same read snapshot.
+  def page(query, sources, limit, previous) do
+    state = %{
+      counts: Map.new(sources, &{&1, 0}),
+      prior: 0,
+      prefix: digest(),
+      delivered: digest(),
+      candidates: digest(),
+      items: [],
+      count: 0,
+      last: nil
+    }
+
+    needle = {query, String.downcase(query)}
+
+    Repo.transact(fn repo ->
+      sources
+      |> rows()
+      |> repo.stream(max_rows: 20)
+      |> Enum.reduce_while({:ok, state}, &scan(&1, &2, needle, previous, limit))
+      |> case do
+        {:ok, final} -> finish(final, sources, previous)
+        error -> error
+      end
+    end)
+  end
+
+  # Re-read the complete eligible version set on a fresh SQL snapshot. When
+  # immutable version identities are unchanged, the authorized counts, prefix
+  # and returned page are unchanged without parsing all Markdown a second time.
+  def same_candidates?(sources, expected) do
+    query =
+      from row in rows(sources),
+        select: {row.rank, row.parent_id, row.id, row.revision_id, row.title_block_id}
+
+    Repo.transact(fn repo ->
+      seal =
+        query
+        |> repo.stream(max_rows: 80)
+        |> Enum.reduce(digest(), &seal_item(&2, &1))
+        |> :crypto.hash_final()
+
+      {:ok, seal == expected}
+    end) == {:ok, true}
+  end
+
+  defp rows(sources) do
+    combined =
+      case sources do
+        [@book] -> draft_rows()
+        [@requirement] -> requirement_rows()
+        [@book, @requirement] -> union_all(draft_rows(), ^requirement_rows())
+      end
+
+    from row in subquery(combined), order_by: [row.rank, row.parent_id, row.id]
+  end
+
+  defp draft_rows do
+    from item in ReviewDocument,
+      join: b in Review,
+      on: b.id == item.review_id and is_nil(b.archived_at),
+      left_join: r in BookRevision,
+      on: r.document_id == item.id and r.version == item.version,
+      left_join: d in Document,
+      on: d.id == item.document_id and not d.is_native and d.content_format == :blocks_v2,
+      left_join: v in DocumentRevision,
+      on: v.id == r.document_revision_id and v.document_id == d.id,
+      left_join: t in DocumentBlock,
+      on: t.revision_id == v.id and t.role == :title and t.position == 0,
+      where: item.content_source == :dedicated,
+      select: %{
+        rank: fragment("0"),
+        parent_id: b.id,
+        id: item.id,
+        revision_id: r.id,
+        version: item.version,
+        title: t.content,
+        title_block_id: t.block_id,
+        markdown:
+          fragment(
+            "(SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
+            v.id
+          )
+      }
+  end
+
+  defp requirement_rows do
+    from item in Requirement,
+      left_join: d in Document,
+      on:
+        d.id == item.document_id and not d.is_native and d.content_format == :blocks_v2 and
+          is_nil(d.requirement_id),
+      left_join: v in DocumentRevision,
+      on: v.document_id == d.id and v.is_latest,
+      left_join: t in DocumentBlock,
+      on: t.revision_id == v.id and t.role == :title and t.position == 0,
+      where: item.content_source == :dedicated and is_nil(item.archived_at),
+      select: %{
+        rank: fragment("1"),
+        parent_id: type(^nil, UUIDv7),
+        id: item.id,
+        revision_id: v.id,
+        version: type(^nil, :integer),
+        title: t.content,
+        title_block_id: t.block_id,
+        markdown:
+          fragment(
+            "(SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
+            v.id
+          )
+      }
+  end
+
+  defp scan(row, {:ok, state}, needle, previous, limit) do
+    key = {row.rank, row.parent_id, row.id, row.revision_id, row.title_block_id}
+    state = %{state | candidates: seal_item(state.candidates, key)}
+
+    case match(row, needle) do
+      {:ok, nil} -> {:cont, {:ok, state}}
+      {:ok, item} -> {:cont, {:ok, accumulate(state, row, item, previous, limit)}}
+      error -> {:halt, error}
+    end
+  end
+
+  defp match(%{title: nil}, _), do: {:error, :content_integrity_error}
+
+  defp match(row, {query, folded}) do
+    case excerpt(row.title, folded) do
+      nil -> body_match(row, folded)
+      text -> {:ok, anchor(result(row, text), row, query)}
+    end
+  end
+
+  defp body_match(row, folded) do
+    case Markdown.visible_text(row.markdown) do
+      {:ok, visible} ->
+        case excerpt(visible, folded) do
+          nil -> {:ok, nil}
+          text -> {:ok, result(row, text)}
+        end
+
+      {:error, _} ->
+        {:error, :content_integrity_error}
+    end
+  end
+
+  defp anchor(item, row, query) do
+    case :binary.match(row.title, query) do
+      {start, size} ->
+        Map.put(item, :anchor, %{block_id: row.title_block_id, start: start, end: start + size})
+
+      :nomatch ->
+        item
+    end
+  end
+
+  defp result(%{rank: 0} = row, excerpt),
+    do: %{
+      source: @book,
+      draft_book_id: row.parent_id,
+      document_id: row.id,
+      revision_id: row.revision_id,
+      version: row.version,
+      title: row.title,
+      excerpt: excerpt
+    }
+
+  defp result(%{rank: 1} = row, excerpt),
+    do: %{
+      source: @requirement,
+      id: row.id,
+      body_revision_id: row.revision_id,
+      title: row.title,
+      excerpt: excerpt
+    }
+
+  defp excerpt(text, folded_query) do
+    folded = String.downcase(text)
+
+    case :binary.match(folded, folded_query) do
+      :nomatch ->
+        nil
+
+      {bytes, _} ->
+        prefix_length = folded |> binary_part(0, bytes) |> String.length()
+        text |> String.slice(max(prefix_length - 36, 0), 160) |> String.trim()
+    end
+  end
+
+  defp accumulate(state, row, item, previous, limit) do
+    key = {row.rank, row.parent_id || "", row.id}
+    state = update_in(state.counts[item.source], &(&1 + 1))
+
+    cond do
+      previous && key <= previous.last ->
+        %{
+          state
+          | prior: state.prior + 1,
+            prefix: seal_item(state.prefix, item),
+            delivered: seal_item(state.delivered, item)
+        }
+
+      state.count < limit ->
+        %{
+          state
+          | items: [item | state.items],
+            count: state.count + 1,
+            last: key,
+            delivered: seal_item(state.delivered, item)
+        }
+
+      true ->
+        state
+    end
+  end
+
+  defp finish(state, sources, previous) do
+    prefix = :crypto.hash_final(state.prefix)
+
+    if previous &&
+         (previous.counts != state.counts or previous.count != state.prior or
+            previous.seal != prefix) do
+      {:error, :search_changed}
+    else
+      count = state.prior + state.count
+      total = state.counts |> Map.values() |> Enum.sum()
+
+      next =
+        if state.last && total > count,
+          do: %{
+            last: state.last,
+            count: count,
+            counts: state.counts,
+            seal: :crypto.hash_final(state.delivered)
+          }
+
+      {:ok,
+       {%{
+          applied_sources: sources,
+          source_counts: state.counts,
+          total: total,
+          items: Enum.reverse(state.items)
+        }, next, :crypto.hash_final(state.candidates)}}
+    end
+  end
+
+  defp digest, do: :crypto.hash_init(:sha256)
+
+  defp seal_item(state, item) do
+    data = :erlang.term_to_binary(item, [:deterministic])
+    :crypto.hash_update(state, [<<byte_size(data)::size(64)>>, data])
+  end
+end

@@ -5,11 +5,13 @@ defmodule RintoPMO.Requirements do
   use RintoPMO, :context
 
   alias RintoPMO.{Documents, EventBus}
-  alias RintoPMO.Documents.Document
+  alias RintoPMO.Documents.{Document, DocumentRevision}
   alias RintoPMO.Knowledge.{Label, Labels}
   alias RintoPMO.References.{Guard, Web}
+  alias RintoPMO.Reviews.Authority
 
   alias RintoPMO.Requirements.{
+    Body,
     Estimates,
     Lifecycle,
     MulticaIssue,
@@ -36,13 +38,24 @@ defmodule RintoPMO.Requirements do
   def search_requirements(%{parent_id: parent_id, sort: sort} = filters) do
     parent_id
     |> list_scope()
+    |> Body.locate_current()
     |> filter_requirements(filters)
     |> sort_requirements(sort)
     |> paginate_requirements(filters)
     |> with_child_counts()
     |> with_stages()
+    |> Body.project_current()
     |> Repo.all()
     |> Workload.load()
+  end
+
+  def checked_search(filters) do
+    rows = search_requirements(filters)
+
+    case Enum.find(rows, &is_nil(&1.title)) do
+      nil -> {:ok, rows}
+      req -> Body.broken(req.id)
+    end
   end
 
   @doc "Lists catalogue K/V pairs bound to unarchived requirements in the requested list scope."
@@ -85,8 +98,25 @@ defmodule RintoPMO.Requirements do
     Requirement
     |> with_child_counts()
     |> with_stages()
+    |> Body.locate_current()
+    |> Body.project_current()
     |> Repo.get!(id)
     |> Workload.load()
+  end
+
+  def read_requirement(id) do
+    Repo.transact(fn ->
+      Lifecycle.lock_tree_for_read()
+      read_snapshot(id)
+    end)
+  end
+
+  defp read_snapshot(id) do
+    requirement =
+      Requirement |> with_child_counts() |> with_stages() |> Repo.get!(id) |> Workload.load()
+
+    with {:ok, body} <- Body.resolve(Repo, requirement, :current),
+         do: {:ok, Body.project_requirement(requirement, body)}
   end
 
   @doc "Returns direct outbound document references for the requirement's current reading view."
@@ -130,57 +160,211 @@ defmodule RintoPMO.Requirements do
     end
   end
 
-  @spec create_requirement(map()) ::
-          {:ok, Requirement.t()}
-          | {:error, Ecto.Changeset.t() | :admission_unavailable}
-          | {:error, atom(), map()}
-  def create_requirement(attrs),
-    do: create_requirement(attrs, nil, :internal)
+  @create "tool:requirement_create"
+  @update "tool:requirement_update"
+  @text_fields ~w(title description)
+  @preconditions ~w(base_body_revision_id expected_legacy_body)
 
-  def create_requirement(attrs, actor_id, channel) do
-    attrs = Web.normalize_fields(attrs, [:description])
-
-    Repo.transact(fn repo ->
+  def create_requirement(caller, attrs) do
+    Authority.write(caller, @create, fn repo, auth ->
       Lifecycle.lock_tree()
 
-      with {:ok, requirement} <-
+      with :ok <- fields(attrs, ~w(title description priority parent_id)),
+           {:ok, input} <-
              %Requirement{}
              |> Requirement.creation_changeset(attrs)
              |> put_parent(attrs)
-             |> repo.insert(),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description])),
-           {:ok, _} <- Lifecycle.record_creation(requirement, actor_id, channel),
-           :ok <- Estimates.clear_parent(requirement.parent_id),
-           :ok <- record_change("requirement.created", requirement) do
-        {:ok, requirement}
+             |> Ecto.Changeset.apply_action(:insert),
+           {:ok, d} <-
+             repo.insert(%Document{
+               is_native: false,
+               content_format: :blocks_v2,
+               status: nil,
+               kind: nil
+             }),
+           {:ok, req} <-
+             repo.insert(%{
+               input
+               | title: nil,
+                 description: nil,
+                 document_id: d.id,
+                 content_source: :dedicated
+             }),
+           {:ok, body} <- Body.append(repo, req, d, nil, input, auth),
+           {:ok, _} <- Lifecycle.record_creation(req, auth.actor_id, status_channel(caller)),
+           :ok <- Estimates.clear_parent(req.parent_id),
+           :ok <- record_change("requirement.created", req),
+           receipt = %{
+             id: req.id,
+             parent_id: req.parent_id,
+             body_revision_id: body.body_revision_id,
+             result: "created"
+           },
+           {:ok, value} <- response(caller, req.id, receipt) do
+        {:ok, {:changed, value, fn _auth -> true end}}
       end
     end)
     |> Guard.unwrap_error()
   end
 
-  @spec update_requirement(Requirement.t(), map()) ::
-          {:ok, Requirement.t()}
-          | {:error, Ecto.Changeset.t() | :admission_unavailable}
-          | {:error, atom(), map()}
-  def update_requirement(%Requirement{} = requirement, attrs) do
-    attrs = Web.normalize_fields(attrs, [:description])
-
-    Repo.transact(fn repo ->
+  def update_requirement(caller, id, attrs) do
+    Authority.write(caller, @update, fn repo, auth ->
       Lifecycle.lock_tree()
-      current = lock_requirement!(requirement)
+      current = lock_requirement!(%Requirement{id: id})
 
-      with {:ok, updated} <-
-             current
-             |> Requirement.changeset(attrs)
-             |> validate_editable(current)
-             |> repo.update(),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)),
-           :ok <- record_update(current, updated) do
-        {:ok, get_requirement!(updated.id)}
+      with :ok <- editable(current),
+           :ok <- fields(attrs, @text_fields ++ @preconditions ++ ["priority"]),
+           {:ok, updated, outcome, revision} <- apply_update(repo, auth, current, attrs),
+           receipt = update_receipt(updated, outcome, revision, attrs),
+           {:ok, value} <- response(caller, updated.id, receipt) do
+        needs_template =
+          current.content_source == :legacy and Enum.any?(@text_fields, &Map.has_key?(attrs, &1))
+
+        {:ok,
+         {outcome, value,
+          fn auth -> not needs_template or Authority.allowed?(auth, Body.current_grant()) end}}
       end
     end)
     |> Guard.unwrap_error()
   end
+
+  defp apply_update(repo, auth, current, attrs) do
+    if Enum.any?(@text_fields, &Map.has_key?(attrs, &1)) do
+      update_text(repo, auth, current, attrs)
+    else
+      case attrs do
+        %{"priority" => _} when map_size(attrs) == 1 -> update_priority(repo, current, attrs)
+        _ -> invalid(:priority, "provide the priority alone or a body edit with its precondition")
+      end
+    end
+  end
+
+  defp update_priority(repo, current, attrs) do
+    changes =
+      current
+      |> Ecto.Changeset.cast(attrs, [:priority], empty_values: [])
+      |> Ecto.Changeset.validate_required([:priority])
+      |> Ecto.Changeset.validate_inclusion(:priority, 1..5)
+
+    with {:ok, updated} <- repo.update(changes),
+         {:ok, outcome} <- record_update(current, updated),
+         do: {:ok, updated, outcome, nil}
+  end
+
+  defp update_text(repo, auth, %{content_source: :legacy} = current, attrs) do
+    with :ok <- Authority.need(auth, Body.current_grant()),
+         {:ok, _} <- Body.resolve(repo, current, :current),
+         :ok <- legacy_precondition(current, attrs),
+         attrs = Web.normalize_fields(attrs, [:description]),
+         {:ok, updated} <- repo.update(Requirement.changeset(current, attrs)),
+         :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)),
+         {:ok, outcome} <- record_update(current, updated) do
+      {:ok, updated, outcome, nil}
+    end
+  end
+
+  defp update_text(repo, auth, current, attrs) do
+    with {:ok, base} <- dedicated_precondition(attrs),
+         {:ok, d} <- Body.document(repo, current, :lock),
+         {:ok, old} <- Body.resolve(repo, current, :current),
+         :ok <- match_base(old.body_revision_id, base),
+         previous = Body.project_requirement(current, old),
+         {:ok, input} <-
+           Ecto.Changeset.apply_action(Requirement.changeset(previous, attrs), :update),
+         {:ok, revision} <-
+           append_if_changed(
+             repo,
+             current,
+             d,
+             old,
+             input,
+             auth,
+             Map.has_key?(attrs, "description")
+           ),
+         changes = Ecto.Changeset.change(current, priority: input.priority),
+         changes =
+           if(revision == old.body_revision_id,
+             do: changes,
+             else: Ecto.Changeset.force_change(changes, :updated_at, DateTime.utc_now())
+           ),
+         {:ok, updated} <- repo.update(changes),
+         projected = %{updated | title: input.title, description: input.description},
+         {:ok, outcome} <- record_update(previous, projected) do
+      {:ok, updated, outcome, revision}
+    end
+  end
+
+  defp append_if_changed(_repo, _req, _d, old, input, _auth, _supplied?)
+       when old.title == input.title and old.description == input.description,
+       do: {:ok, old.body_revision_id}
+
+  defp append_if_changed(repo, req, d, old, input, auth, supplied?) do
+    parent = %DocumentRevision{id: old.body_revision_id, document_id: d.id, blocks: old.blocks}
+
+    with {:ok, body} <- Body.append(repo, req, d, parent, input, auth, supplied?),
+         do: {:ok, body.body_revision_id}
+  end
+
+  defp legacy_precondition(
+         current,
+         %{"expected_legacy_body" => %{"title" => t, "description" => d} = values} = attrs
+       )
+       when is_binary(t) and is_binary(d) and map_size(values) == 2 and
+              not is_map_key(attrs, "base_body_revision_id"),
+       do: match_base({current.title, current.description}, {t, d})
+
+  defp legacy_precondition(_, _),
+    do: invalid(:expected_legacy_body, "provide both original values and no body revision")
+
+  defp dedicated_precondition(%{"base_body_revision_id" => base} = attrs)
+       when is_binary(base) and byte_size(base) == 36 and
+              not is_map_key(attrs, "expected_legacy_body") do
+    case Ecto.UUID.cast(base) do
+      {:ok, id} -> {:ok, id}
+      :error -> invalid_base()
+    end
+  end
+
+  defp dedicated_precondition(_), do: invalid_base()
+
+  defp invalid_base,
+    do: invalid(:base_body_revision_id, "provide the read body revision and no legacy values")
+
+  defp match_base(value, value), do: :ok
+  defp match_base(_, _), do: {:error, :stale_requirement_body}
+
+  defp response({:web, _, _}, id, receipt) do
+    with {:ok, snapshot} <- read_snapshot(id), do: {:ok, {snapshot, receipt}}
+  end
+
+  defp response({:mcp, _, _, _}, _id, receipt), do: {:ok, receipt}
+
+  defp status_channel({:web, _, _}), do: :rest
+  defp status_channel({:mcp, _, _, _}), do: :mcp
+
+  defp update_receipt(req, outcome, revision, attrs) do
+    result = if(outcome == :changed, do: "updated", else: "unchanged")
+    receipt = %{id: req.id, result: result}
+
+    receipt =
+      if Map.has_key?(attrs, "priority"),
+        do: Map.put(receipt, :priority, req.priority),
+        else: receipt
+
+    if revision, do: Map.put(receipt, :body_revision_id, revision), else: receipt
+  end
+
+  defp fields(attrs, allowed) do
+    case Map.keys(attrs) -- allowed do
+      [] -> :ok
+      fields -> {:error, {:validation_error, Map.new(fields, &{&1, ["is not editable"]})}}
+    end
+  end
+
+  defp editable(%{archived_at: nil}), do: :ok
+  defp editable(_), do: invalid(:status, "archived requirements cannot be edited")
+
+  defp invalid(field, message), do: {:error, {:validation_error, %{field => [message]}}}
 
   @spec archive_requirement(Requirement.t()) ::
           {:ok, Requirement.t()} | {:error, Ecto.Changeset.t() | :admission_unavailable}
@@ -214,8 +398,12 @@ defmodule RintoPMO.Requirements do
           do: Atom.to_string(field)
 
     case fields do
-      [] -> :ok
-      _ -> record_change("requirement.updated", updated, %{"changed_fields" => fields})
+      [] ->
+        {:ok, :unchanged}
+
+      _ ->
+        with :ok <- record_change("requirement.updated", updated, %{"changed_fields" => fields}),
+             do: {:ok, :changed}
     end
   end
 
@@ -290,7 +478,7 @@ defmodule RintoPMO.Requirements do
 
   defp filter_requirements(query, filters) do
     query
-    |> match_name(filters[:name])
+    |> Body.match_name(filters[:name])
     |> match_field(:priority, filters[:priority])
     |> match_status(filters[:status])
     |> match_ids(filters[:requirement_ids])
@@ -299,12 +487,6 @@ defmodule RintoPMO.Requirements do
 
   defp match_ids(query, nil), do: query
   defp match_ids(query, ids), do: where(query, [r], r.id in ^ids)
-
-  defp match_name(query, nil), do: query
-
-  defp match_name(query, name) do
-    where(query, [r], fragment("strpos(lower(?), lower(?)) > 0", r.title, ^name))
-  end
 
   defp match_status(query, values) when is_list(values),
     do: where(query, [r], r.status in ^values)
@@ -443,15 +625,5 @@ defmodule RintoPMO.Requirements do
     |> where([current], current.id == ^requirement.id)
     |> lock("FOR UPDATE")
     |> Repo.one!()
-  end
-
-  defp validate_editable(changeset, %Requirement{archived_at: nil}), do: changeset
-
-  defp validate_editable(changeset, %Requirement{}) do
-    Ecto.Changeset.add_error(
-      changeset,
-      :status,
-      "archived requirements cannot be edited"
-    )
   end
 end
