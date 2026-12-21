@@ -10761,7 +10761,7 @@ components:
         source_copy_version: {type: integer, minimum: 1}
         operation: {type: string, enum: [title, update, delete, insert, move]}
         reason: {type: string}
-        block_id: {type: string, format: uuid, nullable: true}
+        block_id: {type: string, format: uuid, nullable: true, description: 'The original body block ID; null for a title conflict.'}
         before: {type: string, nullable: true}
         after: {type: string, nullable: true}
         before_after_block_id: {type: string, format: uuid, nullable: true}
@@ -10878,7 +10878,7 @@ components:
           description: The normalized operation and block for merges; content_changed=false for a discard; title_changed and body_changed for an author save. History may include the authorized excerpt.
           properties:
             operation: {type: string, enum: [set_title, update_block, delete_block, move_block, insert_block]}
-            block_id: {type: string, format: uuid, nullable: true}
+            block_id: {type: string, format: uuid, nullable: true, description: 'For set_title, the actual title block ID in the resulting revision, not the null source block ID.'}
             after_block_id: {type: string, format: uuid, nullable: true}
             content_changed: {type: boolean}
             title_changed: {type: boolean}

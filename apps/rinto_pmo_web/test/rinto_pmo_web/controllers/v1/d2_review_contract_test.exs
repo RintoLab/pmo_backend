@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.V1.D2ReviewContractTest do
   }
 
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
-  alias RintoPMO.Documents.{ChangeSnapshot, NativeDocuments}
+  alias RintoPMO.Documents.{ChangeSnapshot, NativeDocuments, NativeProposals}
   alias RintoPMO.Embeddings.Worker
 
   setup do
@@ -83,6 +83,105 @@ defmodule RintoPMOWeb.V1.D2ReviewContractTest do
            } = updated
 
     assert id == own.p
+  end
+
+  test "title source has no body block ID, but the merge result identifies the published title",
+       c do
+    schema = schemas()
+    owner = c.current_actor
+    author = insert(:multica_agent)
+    doc = native(owner, "Original title", "Body unchanged")
+    {:ok, doc} = PendingResolutionFixture.lock(doc, owner, true)
+    [title | _] = doc.latest_revision.blocks
+    title_id = title.block_id
+
+    assert {:ok, %{working_copy: source}} =
+             PendingResolutionFixture.save(doc, author, %{"title" => "Author title"})
+
+    assert {:ok, _} = PendingResolutionFixture.save(doc, owner, %{"title" => "Published title"})
+    assert {:ok, %{proposals: proposals}} = NativeProposals.review(doc.id, owner)
+    [selected] = Enum.filter(proposals, &(&1["actor_id"] == owner.id))
+    {head, publication} = PendingResolutionFixture.publish_one(doc, owner, selected["id"])
+    [%{pending: [pending]} = blocker] = publication.remaining
+    id = pending["id"]
+    assert %{"operation" => "title", "block_id" => nil} = pending
+
+    ctx = %{doc: %{doc | latest_revision: head}, author: author, blocker: blocker}
+
+    input =
+      PendingResolutionFixture.command(ctx, "merge_publish", %{
+        "operation" => "set_title",
+        "title" => "Resolved title"
+      })
+
+    path = "/documents/#{doc.id}"
+    route = path <> "/pending/#{id}/resolve"
+
+    assert %{
+             "data" =>
+               %{
+                 "source" => %{"operation" => "title", "block_id" => nil},
+                 "effect" => %{
+                   "operation" => "set_title",
+                   "title" => "Resolved title"
+                 }
+               } = preview
+           } = post_json(route, input, 200)
+
+    assert_schema(preview, "PendingResolutionPreview", schema)
+
+    assert %{"data" => result} =
+             post_json(
+               route,
+               PendingResolutionFixture.confirm(input, %{preview_match: preview["preview_match"]}),
+               201
+             )
+
+    assert_schema(result, "PendingResolutionResult", schema)
+
+    assert %{
+             "current_revision_id" => new_id,
+             "resolution" => %{
+               "pending_id" => ^id,
+               "after_revision_id" => new_id,
+               "outcome" => "merged_published",
+               "source" => identity,
+               "result" => %{"operation" => "set_title", "block_id" => ^title_id}
+             }
+           } = result
+
+    assert identity["actor_id"] == author.id and identity["source_copy_id"] == source.id
+    refute Map.has_key?(identity, "block_id")
+    refute Map.has_key?(result["resolution"]["result"], "title")
+    refute Map.has_key?(result, "inserted_block_ids")
+    refute new_id == head.id
+
+    assert %{
+             "data" => [
+               %{
+                 "pending_id" => ^id,
+                 "after_revision_id" => ^new_id,
+                 "source" => %{"operation" => "title", "block_id" => nil},
+                 "result" => %{
+                   "operation" => "set_title",
+                   "block_id" => ^title_id,
+                   "title" => "Resolved title"
+                 }
+               } = history
+             ]
+           } = get_json(path <> "/pending-resolutions?pending_id=#{id}")
+
+    assert_schema(history, "PendingResolutionReceipt", schema)
+
+    assert %{
+             "data" => %{
+               "current_revision_id" => ^new_id,
+               "blocks" => [
+                 %{"role" => "title", "block_id" => ^title_id, "content" => "Resolved title"} | _
+               ],
+               "markdown" => "Body unchanged"
+             }
+           } = get_json(path <> "/content")
   end
 
   test "document and revision responses validate against OpenAPI for native and legacy requirements",
