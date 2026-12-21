@@ -94,15 +94,21 @@ defmodule RintoPMOWeb.V1.ScheduleControllerTest do
       assert week_of(body, week)["calendar_known"] == false
     end
 
-    test "a holiday takes a day out of the week's capacity", %{conn: conn, week: next_week} do
-      # Forecasts only include current and future weeks. Pick a future week that spans both years.
+    test "a holiday takes a day out of the week's capacity", %{conn: conn} do
+      # The forecast omits past weeks, so use the next future week that crosses New Year.
       week =
-        next_week
+        Calendar.current_week()
+        |> Calendar.next_week()
         |> Stream.iterate(&Calendar.next_week/1)
         |> Enum.find(fn monday -> monday.year != Date.add(monday, 6).year end)
 
-      {:ok, _} = Calendar.import_year(week.year, "test", [{week, :holiday, "假"}])
-      {:ok, _} = Calendar.import_year(Date.add(week, 6).year, "test", [])
+      years = 0..6 |> Enum.map(&Date.add(week, &1).year) |> Enum.uniq()
+      assert length(years) == 2
+
+      for year <- years do
+        days = if year == week.year, do: [{week, :holiday, "假"}], else: []
+        {:ok, _} = Calendar.import_year(year, "test", days)
+      end
 
       body =
         conn
