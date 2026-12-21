@@ -210,6 +210,47 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
         do: assert(response(get(c.conn, content_path(wrong, grant)), 404))
   end
 
+  test "Case cannot bind a Draft Book attachment or remove its exact reference", c do
+    stub_with(RintoPMO.AttachmentsMock, RintoPMO.Attachments)
+    grant = sign(c.conn, c.path, request(%{})) |> json_response(201) |> Map.fetch!("data")
+    id = assert_staged(grant, c.current_actor.id)
+    stub_stored_object(grant["res_key"])
+    item = draft(c.conn, c.path, attachment_link(grant))
+
+    registration = %{
+      request_id: UUIDv7.generate(),
+      title: "Independent case",
+      markdown: "Plain body"
+    }
+
+    assert %{"error" => "unresolvable_references"} =
+             c.conn
+             |> post("/api/v1/cases", %{registration | markdown: attachment_link(grant)})
+             |> json_response(422)
+
+    assert %{"id" => case_id, "revision_id" => revision} =
+             c.conn |> post("/api/v1/cases", registration) |> json_response(201)
+
+    case_path = "/api/v1/cases/" <> case_id
+
+    assert %{"blocks" => [%{"block_id" => block}]} =
+             c.conn |> get(case_path <> "?scope=content") |> json_response(200)
+
+    assert %{"error" => "unresolvable_references"} =
+             c.conn
+             |> patch(case_path, %{
+               base_revision_id: revision,
+               block_ops: [%{op: "update", block_id: block, content: attachment_link(grant)}]
+             })
+             |> json_response(422)
+
+    assert %{"impact_version" => impact, "revision_id" => ^revision, "revision_count" => 1} =
+             c.conn |> get(case_path <> "/deletion-impact") |> json_response(200)
+
+    assert c.conn |> delete(case_path <> "?expected_impact=" <> impact) |> response(204) == ""
+    assert_download(c.conn, exact_path(c.path, item), grant, id)
+  end
+
   defp request(target),
     do: %{"target" => target, "content_type" => "text/plain", "filename" => "test.txt"}
 

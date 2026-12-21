@@ -4,7 +4,8 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   import Ecto.Query
 
   alias RintoPMO.Attachments.Storage
-  alias RintoPMO.Documents.{Document, DocumentBlock, RevisionEvent}
+  alias RintoPMO.Cases.Case
+  alias RintoPMO.Documents.{ChunkIndexState, Document, DocumentBlock, RevisionEvent}
   alias RintoPMO.Repo
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
   alias RintoPMO.Reviews.ReviewDocument
@@ -80,6 +81,18 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     assert data(get(c.conn, version))["title"] == "Starter"
 
+    for business_revision <- [old["revision_id"], updated["revision_id"]] do
+      revision = Repo.get!(BookRevision, business_revision).document_revision_id
+      assert Repo.exists?(from(i in ChunkIndexState, where: i.revision_id == ^revision))
+
+      assert Repo.exists?(
+               from(j in Oban.Job,
+                 where: j.worker == "RintoPMO.Documents.ChunkIndexWorker",
+                 where: fragment("? ->> 'revision_id' = ?", j.args, ^revision)
+               )
+             )
+    end
+
     assert %{"revision_id" => revision, "creator_id" => author} =
              data(get(c.conn, path <> "?page=content"))
 
@@ -100,6 +113,56 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     assert %{"result" => "unchanged", "version" => 2} =
              data(patch(c.conn, path, %{base_version: 2, title: "Only title"}))
+  end
+
+  test "Case deletion fails closed when its backing document is also owned by a Draft Book", c do
+    base = book(c, "Draft Book owner")
+    item = create(c, base, "Private title", "Book text")
+    book_path = base <> "/" <> item["id"]
+    updated = data(patch(c.conn, book_path, %{base_version: 1, title: "New title"}))
+    backing_id = Repo.get!(ReviewDocument, item["id"]).document_id
+
+    assert %{"id" => id, "revision_id" => revision} =
+             c.conn
+             |> post("/api/v1/cases", %{
+               request_id: UUIDv7.generate(),
+               title: "Independent case",
+               markdown: "Case text"
+             })
+             |> json_response(201)
+
+    case_path = "/api/v1/cases/" <> id
+
+    %{"impact_version" => impact} =
+      c.conn |> get(case_path <> "/deletion-impact") |> json_response(200)
+
+    # Independent ownership FKs accept this deliberate inconsistent fixture.
+    record =
+      Repo.get!(Case, id) |> Ecto.Changeset.change(document_id: backing_id) |> Repo.update!()
+
+    for path <- [case_path, case_path <> "/deletion-impact"] do
+      assert %{"error" => "case_content_unavailable"} = c.conn |> get(path) |> json_response(503)
+    end
+
+    assert %{"error" => "case_content_unavailable"} =
+             c.conn
+             |> patch(case_path, %{base_revision_id: revision, title: "Changed"})
+             |> json_response(503)
+
+    assert %{"error" => "case_content_unavailable"} =
+             c.conn
+             |> delete(case_path <> "?expected_impact=" <> impact)
+             |> json_response(503)
+
+    assert Repo.get!(Case, record.id) == record
+
+    assert Repo.aggregate(from(e in RevisionEvent, where: e.document_id == ^backing_id), :count) ==
+             2
+
+    assert data(get(c.conn, book_path))["revision_id"] == updated["revision_id"]
+
+    assert data(get(c.conn, book_path <> "/revisions/" <> item["revision_id"]))["title"] ==
+             "Private title"
   end
 
   test "reference bytes are available only at the exact position that contains the attachment",

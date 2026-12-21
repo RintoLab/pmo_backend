@@ -16,6 +16,7 @@ defmodule RintoPMO.Cases.Content do
   alias RintoPMO.Knowledge.Request
   alias RintoPMO.References
   alias RintoPMO.References.Guard
+  alias RintoPMO.Reviews.ReviewDocument
 
   def register(%Access{actor: actor} = access, attrs) do
     with :ok <- Input.keys(attrs, ~w(request_id title markdown)),
@@ -73,7 +74,12 @@ defmodule RintoPMO.Cases.Content do
   end
 
   def dedicated_documents do
-    from d in Document, where: not d.is_native and d.content_format == :blocks_v2
+    book_documents =
+      from item in ReviewDocument, where: not is_nil(item.document_id), select: item.document_id
+
+    from d in Document,
+      where: not d.is_native and d.content_format == :blocks_v2,
+      where: d.id not in subquery(book_documents)
   end
 
   def ordered_blocks, do: from(b in DocumentBlock, order_by: b.position)
@@ -81,7 +87,7 @@ defmodule RintoPMO.Cases.Content do
   def head(document_id) do
     query =
       from r in DocumentRevision,
-        join: d in ^dedicated_documents(),
+        join: d in subquery(dedicated_documents()),
         on: d.id == r.document_id,
         where: r.document_id == ^document_id and r.is_latest,
         preload: [blocks: ^ordered_blocks()]

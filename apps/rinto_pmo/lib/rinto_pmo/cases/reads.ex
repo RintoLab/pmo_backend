@@ -177,7 +177,7 @@ defmodule RintoPMO.Cases.Reads do
   defp document_id(id) do
     case Repo.one(
            from c in Case,
-             join: d in ^Content.dedicated_documents(),
+             join: d in subquery(Content.dedicated_documents()),
              on: d.id == c.document_id,
              where: c.id == ^id,
              select: d.id
@@ -351,7 +351,7 @@ defmodule RintoPMO.Cases.Reads do
 
     revisions =
       from(r in DocumentRevision,
-        join: d in ^Content.dedicated_documents(),
+        join: d in subquery(Content.dedicated_documents()),
         on: d.id == r.document_id,
         where: r.is_latest and r.document_id in ^ids,
         preload: [blocks: ^Content.ordered_blocks()]

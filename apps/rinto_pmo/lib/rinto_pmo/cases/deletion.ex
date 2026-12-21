@@ -25,7 +25,8 @@ defmodule RintoPMO.Cases.Deletion do
     {"document_change_snapshots", :document_id},
     {"document_working_copies", :document_id},
     {"document_pending_resolutions", :document_id},
-    {"document_labels", :document_id}
+    {"document_labels", :document_id},
+    {"dedicated_attachment_references", :document_id}
   ]
 
   def impact(access, id, attrs) do
@@ -180,6 +181,11 @@ defmodule RintoPMO.Cases.Deletion do
       Repo.transact(fn -> delete_locked(id, expected) end)
     end
   rescue
+    error in Ecto.ConstraintError ->
+      if error.type == :foreign_key,
+        do: {:error, :case_content_unavailable},
+        else: reraise(error, __STACKTRACE__)
+
     error in Postgrex.Error ->
       if error.postgres &&
            error.postgres.code in [

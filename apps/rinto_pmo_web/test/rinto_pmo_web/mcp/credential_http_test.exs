@@ -6152,6 +6152,60 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       %{agent: insert(:multica_agent)}
     end
 
+    test "rejects writes from both previous r8.4 catalogs without widening existing grants", %{
+      base: base,
+      agent: agent
+    } do
+      isolate()
+      keys = ~w(tool:document-show tool:draft_book-get_revision)
+      {id, token} = seed_grant(agent, keys)
+      path = @management <> "/" <> id
+      original = Repo.get!(Credential, id)
+      {catalog, row} = snapshot(base, id)
+      assert catalog["mapping_version"] == "r8.5"
+      assert catalog["completion_enabled"]
+      assert row["capability_keys"] == keys
+      assert names(mcp(base, token, "tools/list")) == ["document-show", "draft_book-get_revision"]
+
+      # Published schemas from the Case and Draft Book parents, respectively,
+      # using the same isolated test policy as the current catalog.
+      previous_versions = [
+        "c61af8741c6efd16549d79d9bb55d17ff2b6462cf621506baec97df9125e2008",
+        "36fbc382666e4de84859af204aebe71d0a11fc22457e86b99a616134e242fc28"
+      ]
+
+      for version <- previous_versions do
+        stale = %{catalog | "catalog_version" => version}
+
+        assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+                 web(base, :post, @management, %{
+                   actor_id: agent.id,
+                   capability_keys: keys,
+                   catalog_version: version
+                 })
+
+        assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+                 web(base, :patch, path, edit(stale, row, keys ++ ["tool:case-show"]))
+
+        completion =
+          Grants.complete(
+            keys,
+            Enum.map(catalog["cells"], fn cell ->
+              %{capability_keys: cell["capability_keys"]}
+            end)
+          )
+
+        assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+                 web(base, :patch, path, edit(stale, row, completion, "complete"))
+      end
+
+      assert Repo.get!(Credential, id) == original
+      assert snapshot(base, id) == {catalog, row}
+      assert names(mcp(base, token, "tools/list")) == ["document-show", "draft_book-get_revision"]
+      assert %{status: 204} = web(base, :delete, path)
+      assert %{status: 401} = mcp(base, token, "tools/list")
+    end
+
     test "protects retired history and completes only the occupied cells of one credential", %{
       base: base,
       agent: agent
