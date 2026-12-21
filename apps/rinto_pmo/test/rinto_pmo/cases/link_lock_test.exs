@@ -71,21 +71,7 @@ defmodule RintoPMO.Cases.LinkLockTest do
 
     holder =
       Task.async(fn ->
-        Sandbox.unboxed_run(Repo, fn ->
-          Repo.transact(fn ->
-            Repo.update_all(from(f in Fact, where: f.id == ^fact_id),
-              set: [archived_at: now, pending_revision_id: nil]
-            )
-
-            send(parent, :archive_locked)
-
-            receive do
-              :commit -> {:ok, :archive}
-            after
-              5_000 -> {:error, :test_timeout}
-            end
-          end)
-        end)
+        Sandbox.unboxed_run(Repo, fn -> hold_archive(parent, fact_id, now) end)
       end)
 
     assert_receive :archive_locked, 2_000
@@ -109,6 +95,22 @@ defmodule RintoPMO.Cases.LinkLockTest do
 
     assert {:ok, :archive} = Task.await(holder)
     assert {:error, :case_knowledge_conflict} = Task.await(waiter)
+  end
+
+  defp hold_archive(parent, fact_id, now) do
+    Repo.transact(fn ->
+      Repo.update_all(from(f in Fact, where: f.id == ^fact_id),
+        set: [archived_at: now, pending_revision_id: nil]
+      )
+
+      send(parent, :archive_locked)
+
+      receive do
+        :commit -> {:ok, :archive}
+      after
+        5_000 -> {:error, :test_timeout}
+      end
+    end)
   end
 
   defp waits_for_lock?(pid, until) do

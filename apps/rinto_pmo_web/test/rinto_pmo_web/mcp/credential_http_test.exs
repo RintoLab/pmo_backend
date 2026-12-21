@@ -3088,7 +3088,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         [@prepare_grant, @download_grant, @prompt_grant, "prompt:prepare_skill"]
 
     {_, baseline} = seed_grant(agent, baseline_grants)
-    additional = Enum.map(@draft_book_grants ++ @requirement_grants, &elem(&1, 1))
+
+    additional =
+      Enum.map(@draft_book_grants ++ @requirement_grants, &elem(&1, 1)) ++
+        Enum.map(@case_names, &"tool:#{&1}")
+
     {_, full} = seed_grant(agent, baseline_grants ++ additional)
 
     assert names(mcp(base, baseline, "tools/list")) == @published_names
