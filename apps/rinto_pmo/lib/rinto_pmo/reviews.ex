@@ -12,6 +12,8 @@ defmodule RintoPMO.Reviews do
   """
   use RintoPMO, :context
 
+  require Logger
+
   alias Ecto.Changeset
   alias RintoPMO.References.{Guard, Web}
   alias RintoPMO.Reviews.DocumentRevision
@@ -71,6 +73,39 @@ defmodule RintoPMO.Reviews do
 
   def get_document!(review_id, id),
     do: Repo.get_by!(ReviewDocument, id: id, review_id: review_id)
+
+  @doc false
+  def current_version(review_id, document_id) do
+    Repo.one(
+      from d in ReviewDocument,
+        where: d.review_id == ^review_id and d.id == ^document_id,
+        select: d.version
+    )
+  end
+
+  @doc "Reads the current revision under the book and item selectors in one snapshot."
+  def current_revision(review_id, document_id) do
+    snapshot =
+      from(d in ReviewDocument,
+        left_join: r in DocumentRevision,
+        on: r.document_id == d.id and r.version == d.version,
+        where: d.review_id == ^review_id and d.id == ^document_id,
+        select: {d.id, r}
+      )
+      |> Repo.one()
+
+    case snapshot do
+      {_, %DocumentRevision{} = revision} ->
+        {:ok, revision}
+
+      {item, nil} ->
+        Logger.warning("Draft book current revision is missing: document_id=#{item}")
+        {:error, :content_integrity_error}
+
+      nil ->
+        {:error, :not_found}
+    end
+  end
 
   def create_document(review_id, attrs) do
     attrs = Web.normalize_fields(attrs, [:markdown])

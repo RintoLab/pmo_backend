@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   @moduledoc "The public draft book tools over the existing workset contexts."
 
   alias RintoPMO.{Reviews, WorksetPrototypes}
+  alias RintoPMOWeb.DraftBookContentPage
   alias RintoPMOWeb.MCP.{Reply, Schema, Tool}
   alias RintoPMOWeb.V1.{ReviewFilter, WorksetJSON}
 
@@ -92,8 +93,14 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
       tool(
         "show_document",
         &show_document/2,
-        "Read the current title, Markdown and version of a document in a draft book.",
-        Map.put(book, "document_id", document_id),
+        "Read the current title, Markdown and version of a draft book document. " <>
+          "Use page=content for bounded UTF-8 fragments; return next_cursor unchanged as cursor " <>
+          "to the same tool until it is null. A changed head requires a new first page.",
+        Map.merge(book, %{
+          "document_id" => document_id,
+          "page" => Schema.enum("Read current content fragments", ["content"]),
+          "cursor" => Schema.string("Continue a previously returned current-content page")
+        }),
         ~w(draft_book_id document_id),
         annotations: Tool.read_only()
       ),
@@ -173,12 +180,37 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   defp document_create(%{"draft_book_id" => id} = args, _ctx),
     do: reply(fn -> Reviews.create_document(id, args) end, &document_summary/1)
 
+  defp show_document(
+         %{"draft_book_id" => id, "document_id" => doc, "page" => "content"} = args,
+         ctx
+       ) do
+    Reply.run(fn ->
+      case DraftBookContentPage.mcp(ctx, id, doc, args["cursor"]) do
+        {:error, :content_read_changed} -> Reply.structured_error(:content_read_changed)
+        {:ok, data} -> {:ok, Reply.as_json(data)}
+        refusal -> refusal
+      end
+    end)
+  end
+
+  defp show_document(%{"cursor" => _}, _ctx),
+    do: Reply.error(:bad_request, %{page: ["must be content when a cursor is supplied"]})
+
   defp show_document(%{"draft_book_id" => id, "document_id" => doc}, _ctx) do
     Reply.run(fn ->
-      {book_id, document} =
-        id |> Reviews.get_document!(doc) |> WorksetJSON.document() |> Map.pop(:workset_id)
+      id
+      |> Reviews.get_document!(doc)
+      |> DraftBookContentPage.inline_mcp(fn document ->
+        {book_id, packet} = document |> WorksetJSON.document() |> Map.pop(:workset_id)
+        Map.put(packet, :draft_book_id, book_id)
+      end)
+      |> case do
+        {:ok, value} ->
+          Reply.as_json(value)
 
-      document |> Map.put(:draft_book_id, book_id) |> Reply.as_json()
+        {:error, :content_result_too_large, details} ->
+          Reply.structured_error(:content_result_too_large, details)
+      end
     end)
   end
 

@@ -117,6 +117,9 @@ defmodule RintoPMOWeb.ErrorJSON do
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},
+    content_read_changed: {409, "Current content changed. Start again from its first page."},
+    content_result_too_large: {422, "Read complete current content with page=content."},
+    content_integrity_error: {500, "The requested content could not be read consistently."},
     invalid_prototype_bundle:
       {422, "Send a nonempty files array with relative paths and base64 content."},
     unsupported_prototype_media_type: {415, "Upload prototype bundles as application/json."},

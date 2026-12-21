@@ -1661,9 +1661,21 @@ paths:
         - "Worksets"
       operationId: "showWorksetDocument"
       summary: "Read current workset Markdown and version"
+      parameters:
+        - name: "page"
+          in: "query"
+          description: "Use content to read a bounded page of the current version. Omit for the original unpaged response."
+          schema:
+            type: "string"
+            enum: ["content"]
+        - name: "cursor"
+          in: "query"
+          description: "Opaque continuation from this exact reader. Use only with page=content."
+          schema:
+            type: "string"
       responses:
         "200":
-          description: "Saved resource"
+          description: "Saved resource or explicit current-content page"
           content:
             "application/json":
               schema:
@@ -1672,7 +1684,21 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/WorksetDocument"
+                    oneOf:
+                      - "$ref": "#/components/schemas/WorksetDocument"
+                      - "$ref": "#/components/schemas/DraftBookContentPage"
+        "409":
+          description: "Current content changed. The response contains content_read_changed and no page fragments; restart with no cursor."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "500":
+          description: "Current content does not have a consistent revision snapshot."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -2166,9 +2192,21 @@ paths:
         - "Reviews"
       operationId: "showReviewDocument"
       summary: "Read current review Markdown and version"
+      parameters:
+        - name: "page"
+          in: "query"
+          description: "Use content to read a bounded page of the current version. Omit for the original unpaged response."
+          schema:
+            type: "string"
+            enum: ["content"]
+        - name: "cursor"
+          in: "query"
+          description: "Opaque continuation from this exact reader. Use only with page=content."
+          schema:
+            type: "string"
       responses:
         "200":
-          description: "Saved resource"
+          description: "Saved resource or explicit current-content page"
           content:
             "application/json":
               schema:
@@ -2177,7 +2215,21 @@ paths:
                   - "data"
                 properties:
                   data:
-                    "$ref": "#/components/schemas/ReviewDocument"
+                    oneOf:
+                      - "$ref": "#/components/schemas/ReviewDocument"
+                      - "$ref": "#/components/schemas/DraftBookContentPage"
+        "409":
+          description: "Current content changed. The response contains content_read_changed and no page fragments; restart with no cursor."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
+        "500":
+          description: "Current content does not have a consistent revision snapshot."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/APIError"
         "400":
           description: "Invalid identifiers or filters"
           content:
@@ -7865,6 +7917,61 @@ components:
         updated_at:
           type: "string"
           format: "date-time"
+    DraftBookContentPage:
+      type: "object"
+      description: "A current legacy draft-book page. Fragments are ordered and their half-open offsets count UTF-8 bytes within the given position. Position 0 is the title; position 1 is the old body, which has no logical block identity. Do not use an unfinished page chain for edits, comparisons or posts."
+      required: ["id", "revision_id", "version", "content_source", "inserted_at", "fragments", "next_cursor"]
+      oneOf:
+        - required: ["workset_id"]
+        - required: ["review_id"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+          description: "Document ID within the parent book."
+        workset_id:
+          type: "string"
+          format: "uuid"
+        review_id:
+          type: "string"
+          format: "uuid"
+        revision_id:
+          type: "string"
+          format: "uuid"
+        version:
+          type: "integer"
+          minimum: 1
+        content_source:
+          type: "string"
+          enum: ["legacy"]
+        inserted_at:
+          type: "string"
+          format: "date-time"
+          description: "Time when this business revision was saved."
+        fragments:
+          type: "array"
+          items:
+            type: "object"
+            required: ["role", "position", "start_byte", "end_byte", "text"]
+            properties:
+              role:
+                type: "string"
+                enum: ["title", "body"]
+              position:
+                type: "integer"
+                enum: [0, 1]
+              start_byte:
+                type: "integer"
+                minimum: 0
+              end_byte:
+                type: "integer"
+                minimum: 1
+              text:
+                type: "string"
+        next_cursor:
+          type: "string"
+          nullable: true
+          description: "Return unchanged to the same reader; null means all content was read."
     WorksetDocument:
       type: "object"
       required:

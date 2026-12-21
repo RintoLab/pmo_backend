@@ -57,8 +57,13 @@ defmodule RintoPMOWeb.Plugs.ActorToken do
 
   defp authenticate(conn, token) do
     case Actors.authenticate(token) do
-      {:ok, actor} -> assign(conn, :current_actor, actor)
-      {:error, code} -> refuse(conn, code)
+      {:ok, actor} ->
+        conn
+        |> assign(:current_actor, actor)
+        |> put_private(:actor_token_generation, generation(token))
+
+      {:error, code} ->
+        refuse(conn, code)
     end
   end
 
@@ -86,6 +91,12 @@ defmodule RintoPMOWeb.Plugs.ActorToken do
   def current_actor!(%Plug.Conn{}) do
     raise "the request has no current actor; #{inspect(__MODULE__)} is not in its pipeline"
   end
+
+  @doc false
+  def current_generation, do: generation(Actors.configured_token())
+
+  defp generation(token) when is_binary(token), do: :crypto.hash(:sha256, token)
+  defp generation(_), do: nil
 
   # Only the `Bearer` scheme. A bare token in the header, or one in the query
   # string, would end up in access logs and shell history of anyone who copied

@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.V1.WorksetController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Reviews
+  alias RintoPMOWeb.DraftBookContentPage
   alias RintoPMOWeb.V1.ReviewFilter
   alias RintoPMOWeb.V1.WorksetJSON
 
@@ -39,8 +40,13 @@ defmodule RintoPMOWeb.V1.WorksetController do
     end
   end
 
-  def document(conn, %{"id" => id, "document_id" => document_id}),
-    do: json(conn, %{data: WorksetJSON.document(Reviews.get_document!(id, document_id))})
+  def document(conn, %{"id" => id, "document_id" => document_id}) do
+    case DraftBookContentPage.rest(conn, :worksets, id, document_id) do
+      :inline -> json(conn, %{data: WorksetJSON.document(Reviews.get_document!(id, document_id))})
+      {:ok, page} -> json(conn, %{data: page})
+      error -> error
+    end
+  end
 
   def create_document(conn, %{"id" => id}) do
     with {:ok, document} <- Reviews.create_document(id, conn.body_params) do
@@ -54,17 +60,21 @@ defmodule RintoPMOWeb.V1.WorksetController do
     end
   end
 
-  def revisions(conn, %{"id" => id, "document_id" => document_id}),
-    do:
+  def revisions(conn, %{"id" => id, "document_id" => document_id}) do
+    with :ok <- DraftBookContentPage.reject_history_paging(conn) do
       json(conn, %{
         data: Enum.map(Reviews.list_revisions(id, document_id), &WorksetJSON.revision_summary/1)
       })
+    end
+  end
 
-  def revision(conn, %{"id" => id, "document_id" => document_id, "revision_id" => revision_id}),
-    do:
+  def revision(conn, %{"id" => id, "document_id" => document_id, "revision_id" => revision_id}) do
+    with :ok <- DraftBookContentPage.reject_history_paging(conn) do
       json(conn, %{
         data: WorksetJSON.revision(Reviews.get_revision!(id, document_id, revision_id))
       })
+    end
+  end
 
   defp render_review(conn, id),
     do:

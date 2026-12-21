@@ -99,6 +99,10 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     invalid_prototype_bundle:
       {422, "Send a nonempty files array with relative paths and base64 content.", %{}},
     unsupported_prototype_media_type: {415, "Upload prototype bundles as application/json.", %{}},
+    content_read_changed: {409, "Current content changed. Start again from its first page.", %{}},
+    content_result_too_large:
+      {422, "Read complete current content with page=content.", %{page: "content"}},
+    content_integrity_error: {500, "The requested content could not be read consistently.", %{}},
     prototype_too_large:
       {413, "The prototype file, bundle or workset exceeds its storage limit.", %{}},
     prototype_path_conflict:

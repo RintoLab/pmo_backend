@@ -47,6 +47,27 @@ defmodule RintoPMO.MCPCredentials do
   def authenticate(_token), do: {:error, :unauthorized}
 
   @doc false
+  def current_grant(credential_id, actor_id, capability) do
+    row =
+      from(c in Credential,
+        join: a in assoc(c, :actor),
+        as: :recipient,
+        where: c.id == ^credential_id and c.actor_id == ^actor_id and is_nil(c.revoked_at),
+        select: {c.grant_revision, c.capability_keys}
+      )
+      |> eligible_recipient()
+      |> Repo.one(@private_query)
+
+    case row do
+      nil ->
+        {:error, :unauthorized}
+
+      {revision, keys} ->
+        if capability in Grants.canonical(keys), do: {:ok, revision}, else: {:error, :forbidden}
+    end
+  end
+
+  @doc false
   def lock_document_update_grant(repo, credential_id, actor) do
     true = repo.in_transaction?()
 
