@@ -74,6 +74,63 @@ defmodule RintoPMOWeb.Router do
     delete "/:id", CaseController, :delete, log: false
   end
 
+  scope "/api/v1/worksets/:id/attachments", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+    post "/uploads", DraftBookUploadController, :create, log: false
+  end
+
+  scope "/api/v1/worksets/:id/documents/:document_id/revisions/:revision_id", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+    get "/annotations", DraftBookDiscussionController, :list
+    post "/annotations", DraftBookDiscussionController, :create
+    get "/annotations/:annotation_id", DraftBookDiscussionController, :show
+    post "/annotations/:annotation_id/replies", DraftBookDiscussionController, :reply
+    post "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :confirm
+    delete "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :reopen
+
+    get "/attachments/:attachment_id/content", DraftBookDiscussionController, :attachment,
+      log: false
+
+    get "/annotations/:annotation_id/attachments/:attachment_id/content",
+        DraftBookDiscussionController,
+        :attachment, log: false
+
+    get "/annotations/:annotation_id/replies/:reply_id/attachments/:attachment_id/content",
+        DraftBookDiscussionController,
+        :attachment, log: false
+  end
+
+  scope "/api/v1/reviews/:id/documents/:document_id/revisions/:revision_id", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+    get "/annotations", DraftBookDiscussionController, :list
+    post "/annotations", DraftBookDiscussionController, :create
+    get "/annotations/:annotation_id", DraftBookDiscussionController, :show
+    post "/annotations/:annotation_id/replies", DraftBookDiscussionController, :reply
+    post "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :confirm
+    delete "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :reopen
+
+    get "/attachments/:attachment_id/content", DraftBookDiscussionController, :attachment,
+      log: false
+
+    get "/annotations/:annotation_id/attachments/:attachment_id/content",
+        DraftBookDiscussionController,
+        :attachment, log: false
+
+    get "/annotations/:annotation_id/replies/:reply_id/attachments/:attachment_id/content",
+        DraftBookDiscussionController,
+        :attachment, log: false
+  end
+
+  scope "/mcp", RintoPMOWeb.V1 do
+    pipe_through :no_store
+    get "/attachment-download/:ticket", DraftBookDiscussionController, :mcp_attachment, log: false
+  end
+
+  scope "/api/v1", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+    get "/business-search", BusinessSearchController, :index
+  end
+
   scope "/api/v1", RintoPMOWeb.V1 do
     pipe_through :api
 

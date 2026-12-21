@@ -35,6 +35,14 @@ defmodule RintoPMOWeb.MCP.AttachmentToolsTest do
     assert signature =~ ~r/\A[0-9a-f]{64}\z/
   end
 
+  test "does not sign a dedicated attachment without a business location" do
+    %{id: id} = insert(:attachment, is_dedicated: true)
+
+    assert refusal!(
+             call(All, "attachment-get_download_url", %{"uri" => "rinto://attachment/#{id}"})
+           ) =~ "(not_found)"
+  end
+
   test "only accepts attachment reference URIs and refuses to sign for a missing row" do
     id = UUIDv7.generate()
 

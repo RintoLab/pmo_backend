@@ -17,5 +17,8 @@ defmodule RintoPMOWeb.V1.WorksetJSON do
     Map.put(summary, :workset_id, id)
   end
 
-  def document(document), do: Map.put(document_summary(document), :markdown, document.markdown)
+  def document(%{result: "committed"} = receipt), do: receipt
+
+  def document(document),
+    do: Map.merge(document_summary(document), ReviewJSON.content_data(document))
 end

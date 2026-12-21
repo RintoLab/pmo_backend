@@ -18,6 +18,8 @@ defmodule RintoPMOWeb.V1.SearchParams do
   @document_types ["document", "block", "annotation"]
 
   @spec parse(map()) :: {:ok, keyword()} | {:error, :bad_request, map()}
+  def parse(%{"sources" => _} = params), do: Scope.parse(params)
+
   def parse(%{"q" => query, "type" => type} = params)
       when is_binary(query) and is_binary(type) do
     opts = [

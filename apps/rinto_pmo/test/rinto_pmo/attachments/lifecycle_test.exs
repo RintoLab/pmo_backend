@@ -5,9 +5,9 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Attachments
-  alias RintoPMO.Attachments.{Attachment, CleanupWorker, Key, Storage, Upload}
+  alias RintoPMO.Attachments.{Attachment, CleanupWorker, Dedicated, Key, Storage, Upload}
   alias RintoPMO.Documents
-  alias RintoPMO.Documents.Document
+  alias RintoPMO.Documents.{Document, DocumentRevision}
   alias RintoPMO.Knowledge.Facts
   alias RintoPMO.Links
   alias RintoPMO.References
@@ -340,7 +340,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     attachment = insert(:attachment)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
     markdown = "[old file](rinto://attachment/#{attachment.id})"
-    {:ok, draft} = Reviews.create_document(review.id, %{title: "first", markdown: markdown})
+
+    {:ok, draft} =
+      RintoPMO.LegacyDraftFixture.create(review.id, %{title: "first", markdown: markdown})
+
     Repo.delete!(attachment)
 
     assert {:ok, _draft} =
@@ -350,7 +353,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
              })
 
     assert {:error, :unresolvable_references, _details} =
-             Reviews.create_document(review.id, %{title: "new draft", markdown: markdown})
+             RintoPMO.LegacyDraftFixture.create(review.id, %{
+               title: "new draft",
+               markdown: markdown
+             })
   end
 
   test "draft book snapshot and rejected stale save follow the same binding boundary", %{
@@ -360,7 +366,10 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     upload = application(actor)
     stage(objects, upload)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
-    {:ok, draft} = Reviews.create_document(review.id, %{title: "first", markdown: "draft"})
+
+    {:ok, draft} =
+      RintoPMO.LegacyDraftFixture.create(review.id, %{title: "first", markdown: "draft"})
+
     markdown = "[file](#{upload.uri})"
 
     assert {:error, :stale_review_document} =
@@ -493,6 +502,99 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert {:ok, _, 300} =
              Sandbox.unboxed_run(Repo, fn -> Attachments.download_url(upload.uri) end)
   end
+
+  test "a draft binding cannot reuse a general upload that an ordinary writer just bound", %{
+    objects: objects
+  } do
+    supervisor = start_supervised!(Task.Supervisor)
+    {actor, upload, version} = Sandbox.unboxed_run(Repo, &seed_competing_binding/0)
+
+    on_exit(fn ->
+      Sandbox.unboxed_run(Repo, fn -> cleanup_competing_binding(actor, upload, version) end)
+    end)
+
+    stage(objects, upload)
+    caller = self()
+    text = "[file](#{upload.uri})"
+
+    contender =
+      Sandbox.unboxed_run(Repo, fn ->
+        {:ok, task} =
+          Repo.transact(fn repo ->
+            assert :ok = Attachments.bind_references(repo, [text])
+
+            task =
+              Task.Supervisor.async_nolink(supervisor, fn ->
+                bind_competing(caller, actor, version, text)
+              end)
+
+            assert_receive {:dedicated_waiting, backend}, 3_000
+            assert_waiting(backend, System.monotonic_time(:millisecond) + 3_000)
+            {:ok, task}
+          end)
+
+        task
+      end)
+
+    assert {:error, {:validation_error, %{attachments: [_]}}} = Task.await(contender, 5_000)
+
+    Sandbox.unboxed_run(Repo, fn ->
+      assert %{is_dedicated: false, provenance: :general} =
+               Repo.get!(Attachment, Key.id(upload.res_key))
+
+      assert {:error, :not_found} = Dedicated.locate(Repo, location(version), upload.res_key)
+    end)
+  end
+
+  defp seed_competing_binding do
+    actor = insert(:actor)
+    upload = application(actor)
+
+    d =
+      Repo.insert!(%Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    version = Repo.insert!(%DocumentRevision{document_id: d.id, creator_id: actor.id})
+    {actor, upload, version}
+  end
+
+  defp cleanup_competing_binding(actor, upload, version) do
+    Repo.delete_all(
+      from x in "dedicated_attachment_references",
+        where: x.document_id == type(^version.document_id, UUIDv7)
+    )
+
+    Repo.delete_all(from a in Attachment, where: a.id == ^Key.id(upload.res_key))
+    Repo.delete_all(from u in Upload, where: u.id == ^Key.id(upload.res_key))
+    Repo.delete!(Repo.get!(Document, version.document_id))
+    Repo.delete!(actor)
+  end
+
+  defp bind_competing(caller, actor, version, text) do
+    Sandbox.unboxed_run(Repo, fn ->
+      %{rows: [[backend]]} = SQL.query!(Repo, "SELECT pg_backend_pid()")
+      send(caller, {:dedicated_waiting, backend})
+
+      Repo.transact(&bind_slot(&1, location(version), text, actor.id))
+    end)
+  end
+
+  defp bind_slot(repo, location, text, actor_id) do
+    with :ok <- Dedicated.bind(repo, location, [text], actor_id, fn _ -> true end),
+         do: {:ok, :bound}
+  end
+
+  defp location(version),
+    do: %{
+      document_id: version.document_id,
+      revision_id: version.id,
+      annotation_id: nil,
+      reply_id: nil
+    }
 
   defp assert_waiting(backend, deadline) do
     case SQL.query!(Repo, "SELECT pg_blocking_pids($1)", [backend]).rows do

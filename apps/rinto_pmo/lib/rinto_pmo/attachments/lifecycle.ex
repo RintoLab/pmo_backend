@@ -106,7 +106,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
   defp sign(key) do
     {:ok, {id, extension}} = Key.parse(key)
 
-    case Repo.get(Attachment, id) do
+    case Repo.get(Attachment.ordinary(), id) do
       %Attachment{extension: ^extension} = attachment -> Attachments.download_url(attachment)
       _missing_or_different_suffix -> {:error, :not_found}
     end
@@ -156,7 +156,10 @@ defmodule RintoPMO.Attachments.Lifecycle do
       |> Map.new(&{Key.from_record(&1), &1})
 
     bound =
-      repo.all(from a in Attachment, where: a.id in ^ids, select: map(a, [:id, :extension]))
+      Attachment.ordinary()
+      |> where([a], a.id in ^ids)
+      |> select([a], map(a, [:id, :extension]))
+      |> repo.all()
       |> MapSet.new(&Key.from_record/1)
 
     Enum.reduce_while(keys, {:ok, []}, fn key, {:ok, rows} ->
@@ -194,7 +197,11 @@ defmodule RintoPMO.Attachments.Lifecycle do
         id = Key.id(key)
 
         repo.one(
-          from(a in Attachment, where: a.id == ^id, select: a.id, lock: "FOR SHARE NOWAIT")
+          from(a in Attachment.ordinary(),
+            where: a.id == ^id,
+            select: a.id,
+            lock: "FOR SHARE NOWAIT"
+          )
         )
     end)
 
@@ -255,7 +262,7 @@ defmodule RintoPMO.Attachments.Lifecycle do
     # Read AFTER acquiring the locks. A competing bind may have removed its
     # pending row while we were waiting; its committed permanent row is visible now.
     bound =
-      Attachment
+      Attachment.ordinary()
       |> where([attachment], attachment.id in ^ids)
       |> select([attachment], map(attachment, [:id, :extension]))
       |> repo.all()
@@ -266,6 +273,35 @@ defmodule RintoPMO.Attachments.Lifecycle do
       missing -> refusal(missing, :attachment_not_found)
     end
   end
+
+  @doc false
+  def promote_dedicated(repo, %Upload{purpose: :general, actor_id: actor_id} = upload, actor_id) do
+    true = repo.in_transaction?()
+
+    with :ok <- check_deadline(upload),
+         {:ok, size} <- promote(upload, true),
+         :ok <- check_deadline(upload) do
+      row =
+        repo.insert!(%Attachment{
+          id: upload.id,
+          actor_id: upload.actor_id,
+          filename: upload.filename,
+          extension: upload.extension,
+          mime_type: upload.content_type,
+          byte_size: size,
+          provenance: :general,
+          is_dedicated: true
+        })
+
+      repo.delete!(upload)
+      {:ok, row}
+    end
+  end
+
+  def promote_dedicated(_, _, _), do: {:error, :attachment_not_found}
+
+  @doc false
+  def reference_keys(texts), do: collect(texts, &attachment_keys/1)
 
   defp bind_uploads(repo, uploads, protected? \\ false) do
     uploads
@@ -288,7 +324,8 @@ defmodule RintoPMO.Attachments.Lifecycle do
         filename: upload.filename,
         extension: upload.extension,
         mime_type: upload.content_type,
-        byte_size: size
+        byte_size: size,
+        provenance: :general
       })
 
       repo.delete!(upload)

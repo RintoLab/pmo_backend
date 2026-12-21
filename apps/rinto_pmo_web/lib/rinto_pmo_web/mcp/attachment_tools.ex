@@ -1,7 +1,8 @@
 defmodule RintoPMOWeb.MCP.AttachmentTools do
   @moduledoc "Prepare direct uploads and exchange durable attachment references for temporary downloads."
 
-  alias RintoPMO.Attachments
+  alias RintoPMO.{Attachments, References}
+  alias RintoPMOWeb.DraftBookAttachment
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
   @doc false
@@ -31,10 +32,26 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
         title: "Get a temporary attachment download URL",
         description:
           "Exchanges a bound rinto://attachment/ URI for a read-only GET URL and its lifetime " <>
-            "in seconds. Anyone holding the resulting URL can use it until expiry; keep it private.",
+            "in seconds. For a dedicated draft attachment, provide the exact target. " <>
+            "Its return URL requires the same MCP credential and is not a public signed URL.",
         input_schema:
           Schema.object(
-            %{"uri" => Schema.string("The durable rinto://attachment/<res_key> URI.")},
+            %{
+              "uri" => Schema.string("The durable rinto://attachment/<res_key> URI."),
+              "target" =>
+                Schema.object(
+                  %{
+                    "source" => Schema.enum("Business source", ["draft_book_item"]),
+                    "draft_book_id" => Schema.uuid("Parent book"),
+                    "document_id" => Schema.uuid("Book item"),
+                    "revision_id" => Schema.uuid("Exact book revision"),
+                    "annotation_id" =>
+                      Schema.uuid("Root discussion, if this location is a discussion"),
+                    "reply_id" => Schema.uuid("Reply, if the attachment appears in a reply")
+                  },
+                  ~w(source draft_book_id document_id revision_id)
+                )
+            },
             ["uri"]
           ),
         annotations: Tool.read_only()
@@ -73,11 +90,30 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
   end
 
   @doc false
+  def get_download_url(%{"uri" => uri, "target" => target}, ctx) do
+    Reply.run(fn ->
+      with {:ok, %References.Reference{type: "attachment", key: key}} <- References.parse(uri),
+           true <- is_nil(target["reply_id"]) or is_binary(target["annotation_id"]) do
+        dedicated_url(ctx, target, key)
+      else
+        _ -> {:error, :bad_request}
+      end
+    end)
+  end
+
   def get_download_url(%{"uri" => uri}, _ctx) do
     Reply.run(fn ->
       with {:ok, url, expires_in} <- Attachments.download_url(uri) do
         {:ok, %{url: url, expires_in: expires_in}}
       end
     end)
+  end
+
+  defp dedicated_url(ctx, target, key) do
+    where = {target["draft_book_id"], target["document_id"], target["revision_id"]}
+
+    with {:ok, response} <-
+           DraftBookAttachment.grant(ctx, where, target["annotation_id"], target["reply_id"], key),
+         do: {:ok, Reply.as_json(response)}
   end
 end

@@ -22,6 +22,8 @@ defmodule RintoPMO.Attachments.Attachment do
 
   use RintoPMO, :schema
 
+  import Ecto.Query
+
   alias RintoPMO.Actors.Actor
 
   @type t :: %__MODULE__{}
@@ -35,11 +37,19 @@ defmodule RintoPMO.Attachments.Attachment do
     field :height, :integer
     field :checksum, :string
     field :last_used_at, :utc_datetime_usec
+    field :is_dedicated, :boolean, default: false
+
+    field :provenance, Ecto.Enum,
+      values: [:unverified, :legacy_shared, :general, :chat_image],
+      default: :unverified
 
     belongs_to :actor, Actor
 
     timestamps()
   end
+
+  @doc false
+  def ordinary, do: from(a in __MODULE__, where: not a.is_dedicated)
 
   @doc false
   def changeset(%__MODULE__{} = attachment \\ %__MODULE__{}, attrs) do

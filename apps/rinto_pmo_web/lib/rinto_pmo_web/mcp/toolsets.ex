@@ -17,6 +17,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     requirement-list requirement-bind_multica_issue
     draft_book-list draft_book-create draft_book-update draft_book-archive draft_book-restore
     draft_book-document_create draft_book-document_update draft_book-show_document
+    draft_book-list_revisions draft_book-get_revision draft_book-list_annotations
     draft_book-prototype_create draft_book-prototype_append_files
     document-list document-show document-list_backlinks document-list_annotations document-get_annotation document-get_content
     document-bind_label document-unbind_label
@@ -33,7 +34,10 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     case-bind_label case-unbind_label case-void case-unvoid
   )
 
+  @discussion_write ~w(draft_book-create_annotation draft_book-reply_annotation)
+
   @architect @common ++
+               @discussion_write ++
                ~w(
                  document-create document-classify document-list_proposals document-get_proposal
                  document-create_annotation document-reply_annotation document-update_content document-pin_proposal
@@ -41,6 +45,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
                )
 
   @pm @common ++
+        @discussion_write ++
         ~w(
           document-create document-classify document-list_proposals document-get_proposal
           document-create_annotation document-reply_annotation document-update_content document-pin_proposal
@@ -50,6 +55,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
         )
 
   @dev @common ++
+         @discussion_write ++
          ~w(
            document-create_annotation document-reply_annotation
            requirement-update
