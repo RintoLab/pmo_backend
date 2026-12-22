@@ -92,10 +92,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                      @download,
                      @prepare
                      | @document_label_tools ++
-                         ~w(fact-list fact-show fact-list_candidates fact-register
+                         ~w(fact-list fact-show fact-list_annotations fact-create_annotation fact-reply_annotation fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
                            fact-unbind_label
-                           habit-list habit-show habit-list_candidates habit-register
+                           habit-list habit-show habit-list_annotations habit-create_annotation habit-reply_annotation habit-register
                            habit-propose_correction habit-confirm habit-reject habit-bind_label
                            habit-unbind_label label-list property-list property-write
                            document-list document-show document-create document-classify
@@ -1467,7 +1467,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.5"
+    assert catalog["mapping_version"] == "r8.6"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -5841,8 +5841,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.5"
-      assert length(catalog["cells"]) == 41
+      assert catalog["mapping_version"] == "r8.6"
+      assert length(catalog["cells"]) == 45
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -5930,6 +5930,39 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                )
     end
 
+    test "retired candidate keys cannot be discovered, dispatched, or added to grants",
+         %{base: base, agent: agent} do
+      isolate()
+      retired = ~w(tool:fact-list_candidates tool:habit-list_candidates)
+      current = "tool:fact-list"
+
+      for active <- [[], [current]] do
+        {id, token} = seed_grant(agent, retired ++ active)
+        {catalog, row} = snapshot(base, id)
+        assert row["status"] == "active"
+        assert row["capability_keys"] == active
+        assert row["retired_capability_keys"] == retired
+        assert row["unknown_capability_keys"] == []
+
+        assert names(mcp(base, token, "tools/list")) ==
+                 Enum.map(active, &String.replace_prefix(&1, "tool:", ""))
+
+        unavailable = rejection(call(base, token, "unregistered_tool"))
+
+        for "tool:" <> name <- retired do
+          assert rejection(call(base, token, name, %{})) == unavailable
+        end
+
+        assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+                 web(
+                   base,
+                   :patch,
+                   @management <> "/" <> id,
+                   edit(catalog, row, retired ++ active)
+                 )
+      end
+    end
+
     test "handles retired-only reference-resolve credentials and suspend/restore generation transitions",
          %{base: base, agent: agent} do
       isolate()
@@ -5967,7 +6000,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 41
+      assert length(gen1.metadata.cells) == 45
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -5975,7 +6008,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 40
+      assert length(gen2.metadata.cells) == 44
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -6015,7 +6048,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 41
+      assert length(gen3.metadata.cells) == 45
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

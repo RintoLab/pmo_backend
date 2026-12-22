@@ -12,7 +12,6 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
       {:show,
        "Read the current effective revision or every revision, with direct labels at the top level.",
        true},
-      {:list_candidates, "List reviewable candidates or explicitly rejected revisions.", true},
       {:register, "Register a #{type} with its first pending revision, not a confirmed #{type}.",
        false},
       {:propose_correction,
@@ -93,16 +92,6 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
     )
   end
 
-  defp schema(:list_candidates, type) do
-    Schema.object(%{
-      "status" =>
-        Schema.enum(
-          "Defaults to pending (only the current review target per #{type}).",
-          ~w(pending rejected)
-        )
-    })
-  end
-
   defp schema(:propose_correction, type) do
     %{"properties" => properties, "required" => required} = schema(:register, type)
 
@@ -169,9 +158,7 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
 
   defp execute(context, :show, input, _audit), do: context.mcp_show(input)
 
-  defp execute(context, operation, input, _audit)
-       when operation in [:list, :list_candidates],
-       do: apply(context, operation, [input])
+  defp execute(context, :list, input, _audit), do: context.list(input)
 
   defp execute(context, :register, input, audit), do: context.register(input, audit)
 

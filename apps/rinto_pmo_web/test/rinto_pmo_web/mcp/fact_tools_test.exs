@@ -9,7 +9,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
   alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
-  @read ~w(fact-list fact-show fact-list_candidates)
+  @read ~w(fact-list fact-show)
   @write ~w(fact-register fact-propose_correction fact-confirm fact-reject fact-bind_label fact-unbind_label)
 
   setup %{current_actor: human} do
@@ -45,7 +45,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
                "proposed_by" => proposer,
                "reviewable" => true
              }
-           ] = value(token, "fact-list_candidates")
+           ] = candidates()
 
     assert proposer == agent.id
 
@@ -82,7 +82,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
                "evidence" => "Additional evidence"
              }
            ] =
-             value(token, "fact-list_candidates")
+             candidates()
 
     assert ^full = value(token, "fact-show", %{id: id, view: "full"})
 
@@ -102,10 +102,10 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
              decision(id, r2, "already_processed")
 
     assert [^r2] = changes(id, "rejected")
-    assert [] = value(token, "fact-list_candidates")
+    assert [] = candidates()
 
     assert [%{"revision_id" => ^r2, "status" => "rejected"}] =
-             value(token, "fact-list_candidates", %{status: "rejected"})
+             candidates(%{status: "rejected"})
 
     assert [%{"revision_id" => ^r1}] = value(token, "fact-list")
   end
@@ -151,13 +151,13 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
                "applies_to" => nil,
                "current_revision_id" => nil
              }
-           ] = value(token, "fact-list_candidates")
+           ] = candidates()
 
-    assert [%{"revision_id" => ^r1}] = value(token, "fact-list_candidates", %{status: "rejected"})
+    assert [%{"revision_id" => ^r1}] = candidates(%{status: "rejected"})
     assert [^r2] = changes(id, "corrected")
 
     r3 = propose(token, id, nil, "replace", %{subject: "Another", statement: "New statement"})
-    assert [%{"revision_id" => ^r3}] = value(token, "fact-list_candidates")
+    assert [%{"revision_id" => ^r3}] = candidates()
     assert value(token, "fact-confirm", review(id, r3, nil)) == decision(id, r3, "confirmed")
     assert Repo.get!(Fact, id).current_revision_id == r3
 
@@ -199,12 +199,12 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert [] = changes(id, "rejected")
     assert ^b = propose(token, id, a, "b", %{statement: "B"})
-    assert [%{"revision_id" => ^pending}] = value(token, "fact-list_candidates")
+    assert [%{"revision_id" => ^pending}] = candidates()
     assert %{"status" => "rejected"} = value(token, "fact-reject", target(id, pending))
-    assert [] = value(token, "fact-list_candidates")
+    assert [] = candidates()
 
     assert [%{"revision_id" => ^pending}] =
-             value(token, "fact-list_candidates", %{status: "rejected"})
+             candidates(%{status: "rejected"})
 
     c = propose(other, id, a, "c", %{statement: "C", evidence: nil, applies_to: nil})
     assert value(token, "fact-confirm", review(id, c, a)) == decision(id, c, "confirmed")
@@ -252,8 +252,17 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     for revision <- history, do: refute(Map.has_key?(revision, "evidence"))
     assert_invalid(token, "fact-list", %{include_revisions: true})
-    assert_invalid(token, "fact-list_candidates", %{view: "full"})
-    assert_invalid(token, "fact-list_candidates", %{status: "confirmed"})
+
+    for args <- [%{}, %{view: "full"}, %{status: "confirmed"}] do
+      assert %{
+               "error" => %{
+                 "code" => -32_602,
+                 "data" => %{"fastestmcp" => %{"code" => "not_found"}}
+               }
+             } =
+               call(token, "fact-list_candidates", args)
+    end
+
     assert_invalid(token, "fact-show", %{id: id, view: "management"})
   end
 
@@ -339,7 +348,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert {:ok, %{"habit_id" => habit, "pending_revision_id" => first}} =
              Habits.register(%{statement: "A preference", request_id: "register"}, audit)
 
-    assert value(token, "fact-list_candidates") == []
+    assert candidates() == []
     assert refusal(token, "fact-confirm", review(habit, first, nil)) =~ "404 (not_found)"
     assert refusal(token, "fact-reject", target(habit, first)) =~ "404 (not_found)"
     assert {:ok, _} = Habits.confirm(review(habit, first, nil), audit)
@@ -452,6 +461,11 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
         select: fragment("?->>'revision_id'", r.payload)
       )
     )
+  end
+
+  defp candidates(filters \\ %{}) do
+    assert {:ok, rows} = Facts.list_candidates(filters)
+    rows |> JSON.encode!() |> JSON.decode!()
   end
 
   defp tools(token) do

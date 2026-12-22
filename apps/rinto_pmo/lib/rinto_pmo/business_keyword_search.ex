@@ -139,12 +139,20 @@ defmodule RintoPMO.BusinessKeywordSearch do
       }
   end
 
-  # The legacy projection uses the approved business revision, never a pending
-  # pointer or the most recently submitted Habit sequence.
+  # Use the approved business revision, never a pending pointer, the physical
+  # document head, or the most recently submitted Habit sequence.
   defp knowledge_rows(type, rank) do
     from f in Fact.of_type(type),
       join: r in FactRevision,
       on: r.fact_id == f.id and r.id == f.current_revision_id and r.status == :confirmed,
+      left_join: d in Document,
+      on:
+        d.id == f.document_id and d.id == r.content_document_id and not d.is_native and
+          d.content_format == :blocks_v2,
+      left_join: v in DocumentRevision,
+      on: v.document_id == d.id and v.id == r.document_revision_id,
+      left_join: t in DocumentBlock,
+      on: t.revision_id == v.id and t.role == :title and t.position == 0,
       where: is_nil(f.archived_at),
       select: %{
         rank: type(^rank, :integer),
@@ -152,11 +160,23 @@ defmodule RintoPMO.BusinessKeywordSearch do
         id: f.id,
         revision_id: r.id,
         version: r.habit_content_seq,
-        title: r.subject,
-        title_block_id: type(^nil, UUIDv7),
+        title:
+          fragment(
+            "CASE WHEN ? = 'legacy' THEN ? ELSE ? END",
+            f.content_source,
+            r.subject,
+            t.content
+          ),
+        title_block_id: t.block_id,
         applies_to: r.applies_to,
         evidence: r.evidence,
-        markdown: r.statement
+        markdown:
+          fragment(
+            "CASE WHEN ? = 'legacy' THEN ? ELSE (SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body') END",
+            f.content_source,
+            r.statement,
+            v.id
+          )
       }
   end
 

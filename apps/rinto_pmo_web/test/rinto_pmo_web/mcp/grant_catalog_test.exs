@@ -4,16 +4,17 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
   alias RintoPMOWeb.MCP.Capabilities
 
   @unmapped "tool:unclassified"
-  @history ~w(tool:document-list_label_candidates tool:document-list_labels tool:reference-resolve)
+  @history ~w(tool:document-list_label_candidates tool:document-list_labels tool:reference-resolve
+             tool:fact-list_candidates tool:habit-list_candidates)
 
   test "each exact published key belongs to one cell and no unclassified key expands" do
     entries = Capabilities.catalog() |> Map.values() |> List.flatten()
     catalog = Grants.catalog([%{key: @unmapped, name: "unclassified", kind: "tool"} | entries])
     cells = catalog.metadata.cells
     assert catalog.valid
-    assert catalog.metadata.mapping_version == "r8.5"
-    assert length(cells) == 41
-    assert length(entries) == 89
+    assert catalog.metadata.mapping_version == "r8.6"
+    assert length(cells) == 45
+    assert length(entries) == 93
 
     assert %{
              resource: "draft_book_history",
@@ -49,8 +50,8 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 18,
-             "write" => 11,
+             "read" => 20,
+             "write" => 13,
              "bind" => 5,
              "special" => 7
            }
@@ -67,7 +68,7 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
 
     assert key_counts == %{
              "read" => 43,
-             "write" => 23,
+             "write" => 27,
              "bind" => 9,
              "special" => 14
            }
@@ -129,7 +130,9 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
           first,
           %{first | kind: "other"},
           %{first | key: "tool:document-list_labels"},
-          %{first | key: "tool:reference-resolve"}
+          %{first | key: "tool:reference-resolve"},
+          %{first | key: "tool:fact-list_candidates"},
+          %{first | key: "tool:habit-list_candidates"}
         ] do
       invalid = Grants.catalog([bad | entries])
       refute invalid.valid

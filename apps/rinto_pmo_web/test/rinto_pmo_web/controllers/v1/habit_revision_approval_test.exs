@@ -97,18 +97,29 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     refute Map.has_key?(selected, "statement")
 
     assert %{
-             "detail" => %{
+             "detail" =>
+               %{"revision_id" => ^first, "reference" => "Record-level writing guide"} = effective
+           } =
+             conn |> get("/api/v1/knowledge-library?tab=habit&id=#{id}") |> json_response(200)
+
+    refute Map.has_key?(effective, "pending_revision_id")
+    refute Map.has_key?(effective, "revisions")
+
+    assert %{
+             "data" => %{
                "current_revision_id" => ^first,
                "pending_revision_id" => ^candidate,
-               "reference" => "Record-level writing guide",
                "revisions" => [latest | _] = revisions
              }
-           } = conn |> get("/api/v1/knowledge-library?tab=habit&id=#{id}") |> json_response(200)
+           } =
+             conn |> get("/api/v1/habits/#{id}/revisions") |> json_response(200)
 
     assert latest["revision_id"] == candidate
-    assert latest["body"] == selected["body"]
-    assert latest["evidence"] == selected["evidence"]
     refute Enum.any?(revisions, &Map.has_key?(&1, "reference"))
+
+    assert %{"data" => snapshot} = conn |> get(target) |> json_response(200)
+    assert snapshot["statement"] == selected["body"]
+    assert snapshot["evidence"] == selected["evidence"]
 
     for {path, action, body} <- [
           {old, "confirm", %{expected_current_revision_id: first}},

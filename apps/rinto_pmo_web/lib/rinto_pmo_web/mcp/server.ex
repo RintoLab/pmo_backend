@@ -13,6 +13,7 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.DraftBookTools
   alias RintoPMOWeb.MCP.HabitPrompts
+  alias RintoPMOWeb.MCP.KnowledgeDiscussionTools
   alias RintoPMOWeb.MCP.KnowledgeTools
   alias RintoPMOWeb.MCP.Planning
   alias RintoPMOWeb.MCP.PropertyTools
@@ -27,10 +28,12 @@ defmodule RintoPMOWeb.MCP.Server do
   # stay private until an approved release explicitly adds their identities here.
   @published ~w(
     tool:attachment-prepare_upload tool:attachment-get_download_url
-    tool:fact-list tool:fact-show tool:fact-list_candidates
+    tool:fact-list tool:fact-show
+    tool:fact-list_annotations tool:fact-create_annotation tool:fact-reply_annotation
     tool:fact-register tool:fact-propose_correction tool:fact-confirm tool:fact-reject
     tool:fact-bind_label tool:fact-unbind_label
-    tool:habit-list tool:habit-show tool:habit-list_candidates
+    tool:habit-list tool:habit-show
+    tool:habit-list_annotations tool:habit-create_annotation tool:habit-reply_annotation
     tool:habit-register tool:habit-propose_correction tool:habit-confirm tool:habit-reject
     tool:habit-bind_label tool:habit-unbind_label
     tool:label-list tool:property-list tool:property-write
@@ -103,6 +106,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> KnowledgeTools.register()
     |> PropertyTools.register()
     |> RevisionTools.register()
+    |> KnowledgeDiscussionTools.register()
     |> SkillTools.register()
   end
 end

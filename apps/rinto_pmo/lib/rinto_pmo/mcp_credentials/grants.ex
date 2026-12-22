@@ -4,8 +4,9 @@ defmodule RintoPMO.MCPCredentials.Grants do
   the occupied cells of one locked credential, against the live catalog.
   """
 
-  @mapping_version "r8.5"
-  @retired ~w(tool:document-list_labels tool:document-list_label_candidates tool:reference-resolve)
+  @mapping_version "r8.6"
+  @retired ~w(tool:document-list_labels tool:document-list_label_candidates tool:reference-resolve
+              tool:fact-list_candidates tool:habit-list_candidates)
   @legacy Map.new(
             ~w(list create update archive restore document_create document_update),
             &{"tool:workset_" <> &1, "tool:draft_book-" <> &1}
@@ -21,6 +22,7 @@ defmodule RintoPMO.MCPCredentials.Grants do
     {"document_category", "bind", ~w(tool:document-set_category)},
     {"document_history", "read", ~w(tool:document-list_revisions)},
     {"document_search", "read", ~w(tool:document-search)},
+    {"business_search", "read", ~w(tool:business-search)},
     {"annotation", "read",
      ~w(tool:document-list_annotations tool:document-get_annotation resource_template:rinto://annotation/{id})},
     {"annotation", "write", ~w(tool:document-create_annotation tool:document-reply_annotation)},
@@ -43,13 +45,15 @@ defmodule RintoPMO.MCPCredentials.Grants do
     {"draft_book_annotation", "read", ~w(tool:draft_book-list_annotations)},
     {"draft_book_annotation", "write",
      ~w(tool:draft_book-create_annotation tool:draft_book-reply_annotation)},
-    {"fact", "read",
-     ~w(tool:fact-list tool:fact-show tool:fact-list_candidates resource_template:rinto://fact/{id})},
+    {"fact", "read", ~w(tool:fact-list tool:fact-show resource_template:rinto://fact/{id})},
+    {"fact_annotation", "read", ~w(tool:fact-list_annotations)},
+    {"fact_annotation", "write", ~w(tool:fact-create_annotation tool:fact-reply_annotation)},
     {"fact", "write", ~w(tool:fact-register tool:fact-propose_correction)},
     {"fact", "bind", ~w(tool:fact-bind_label tool:fact-unbind_label)},
     {"fact", "special", ~w(tool:fact-confirm tool:fact-reject)},
-    {"habit", "read",
-     ~w(tool:habit-list tool:habit-show tool:habit-list_candidates resource_template:rinto://habit/{id})},
+    {"habit", "read", ~w(tool:habit-list tool:habit-show resource_template:rinto://habit/{id})},
+    {"habit_annotation", "read", ~w(tool:habit-list_annotations)},
+    {"habit_annotation", "write", ~w(tool:habit-create_annotation tool:habit-reply_annotation)},
     {"habit", "write", ~w(tool:habit-register tool:habit-propose_correction)},
     {"habit", "bind", ~w(tool:habit-bind_label tool:habit-unbind_label)},
     {"habit", "special", ~w(tool:habit-confirm tool:habit-reject)},

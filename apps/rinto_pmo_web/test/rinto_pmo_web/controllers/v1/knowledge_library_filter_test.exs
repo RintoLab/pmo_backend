@@ -14,6 +14,8 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     {b_only, _} = register(context, tab, "B only", audit)
     {both, both_revision} = register(context, tab, "A and B", audit)
     {unlabeled, _} = register(context, tab, "Unlabeled", audit)
+    {active_a, active_a_revision} = register(context, tab, "A only active", audit)
+    {active_b, active_b_revision} = register(context, tab, "B only active", audit)
 
     {:ok, %{id: a}} = RintoPMO.PropertyFixture.label("topic", "A")
     assert {:ok, %{id: ^a}} = Labels.bind(tab, a_only, {:id, a}, audit)
@@ -21,8 +23,15 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     assert {:ok, %{id: ^b}} = Labels.bind(tab, b_only, {:id, b}, audit)
     assert {:ok, _} = Labels.bind(tab, both, {:id, a}, audit)
     assert {:ok, _} = Labels.bind(tab, both, {:id, b}, audit)
+    assert {:ok, _} = Labels.bind(tab, active_a, {:id, a}, audit)
+    assert {:ok, _} = Labels.bind(tab, active_b, {:id, b}, audit)
 
-    for {id, revision} <- [{a_only, a_revision}, {both, both_revision}] do
+    for {id, revision} <- [
+          {a_only, a_revision},
+          {both, both_revision},
+          {active_a, active_a_revision},
+          {active_b, active_b_revision}
+        ] do
       assert {:ok, _} =
                context.confirm(
                  %{id: id, revision_id: revision, expected_current_revision_id: nil},
@@ -32,21 +41,31 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
 
     assert {:ok, _} = context.archive(%{ids: [a_only, unlabeled]}, audit)
 
-    %{a_only: a_only, b_only: b_only, both: both, unlabeled: unlabeled, a: a, b: b}
+    %{
+      a_only: a_only,
+      b_only: b_only,
+      both: both,
+      unlabeled: unlabeled,
+      active_a: active_a,
+      active_b: active_b,
+      a: a,
+      b: b
+    }
   end
 
-  test "omitted filters include all confirmation and archive states", data do
-    %{tab: tab, a_only: a_only, b_only: b_only, both: both, unlabeled: unlabeled} = data
-
-    assert ids(tab) == Enum.sort([a_only, b_only, both, unlabeled])
-    assert ids(tab, confirmed: true) == Enum.sort([a_only, both])
-    assert ids(tab, confirmed: false) == Enum.sort([b_only, unlabeled])
-    assert ids(tab, archived: true) == Enum.sort([a_only, unlabeled])
-    assert ids(tab, archived: false) == Enum.sort([b_only, both])
+  test "effective excludes archived and pending independently; management lists live pending",
+       data do
+    %{tab: tab, active_a: a, active_b: b, b_only: pending, both: both} = data
+    effective = Enum.sort([a, b, both])
+    assert ids(tab) == effective
+    assert ids(tab, confirmed: true) == effective
+    assert ids(tab, confirmed: false) == []
+    assert ids(tab, archived: false) == effective
+    assert ids(tab, projection: "management") == [pending]
   end
 
   test "ANY returns each record at most once; ALL requires every distinct label", data do
-    %{tab: tab, a_only: a_only, b_only: b_only, both: both, a: a, b: b} = data
+    %{tab: tab, active_a: a_only, active_b: b_only, both: both, a: a, b: b} = data
     selected = "#{a},#{b}"
     unknown = UUIDv7.generate()
 
@@ -58,15 +77,16 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     assert ids(tab, label_ids: "#{a},#{unknown}", label_match: "any") == Enum.sort([a_only, both])
   end
 
-  test "label predicates intersect explicit status filters and removing labels keeps those filters",
-       %{tab: tab, a_only: a_only, both: both, unlabeled: unlabeled, a: a, b: b} do
-    assert ids(tab, label_ids: "#{a},#{b}", confirmed: true, archived: true) == [a_only]
-    assert ids(tab, label_ids: "#{a},#{b}", label_match: "all", archived: true) == []
-    assert ids(tab, label_ids: a, confirmed: false, archived: true) == []
-    assert ids(tab, label_match: "all", confirmed: false, archived: true) == [unlabeled]
-    assert ids(tab, confirmed: false, archived: true) == [unlabeled]
-    assert ids(tab, label_id: a) == Enum.sort([a_only, both])
-    assert ids(tab, label_id: a, confirmed: true, archived: false) == [both]
+  test "label predicates intersect the selected projection and removing labels keeps that scope",
+       %{tab: tab, active_a: active_a, both: both, b_only: pending, a: a, b: b} do
+    assert ids(tab, label_ids: "#{a},#{b}", label_match: "all") == [both]
+    assert ids(tab, label_ids: a, confirmed: false) == []
+    assert ids(tab, projection: "management", label_ids: a) == []
+    assert ids(tab, projection: "management", label_ids: b) == [pending]
+    assert ids(tab, projection: "management", label_ids: "#{a},#{b}", label_match: "all") == []
+    assert ids(tab, projection: "management", label_match: "all") == [pending]
+    assert ids(tab, label_id: a) == Enum.sort([active_a, both])
+    assert ids(tab, label_id: a, confirmed: true, archived: false) == Enum.sort([active_a, both])
   end
 
   test "malformed label filters and simultaneous legacy and plural IDs are rejected", %{
@@ -88,7 +108,7 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     end
   end
 
-  test "plural filters are restricted to lists", %{tab: tab, a_only: id, a: a} do
+  test "plural filters are restricted to lists", %{tab: tab, active_a: id, a: a} do
     assert %{"detail" => %{"id" => ^id}} = tab |> library(id: id) |> json_response(200)
 
     assert %{"error" => "validation_error"} =

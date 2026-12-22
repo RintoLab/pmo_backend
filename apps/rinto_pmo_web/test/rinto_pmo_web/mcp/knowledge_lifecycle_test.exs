@@ -5,7 +5,18 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Fact, FactIndex, Facts, HabitManagement, Habits, Skill, Skills}
+
+  alias RintoPMO.Knowledge.{
+    Change,
+    Fact,
+    FactIndex,
+    Facts,
+    HabitManagement,
+    Habits,
+    Skill,
+    Skills
+  }
+
   alias RintoPMO.Repo
   alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCPHelpers
@@ -56,6 +67,9 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
              |> json_response(200)
 
     assert Enum.map(changes, &{&1["action"], &1["operator_id"]}) ==
+             [{"confirmed", other.id}, {"edited", other.id}]
+
+    assert Enum.map(Change.list(:habit, id), &{&1.action, &1.operator_id}) ==
              [{"confirmed", other.id}, {"edited", other.id}, {"created", owner}]
 
     assert ["confirmed", "created", "edited"] ==

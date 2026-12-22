@@ -5,10 +5,12 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
   alias RintoPMO.Attachments.Storage
   alias RintoPMO.Documents.{Document, DocumentBlock, RevisionEvent}
-  alias RintoPMO.Knowledge.{Facts, Habits}
+  alias RintoPMO.Knowledge.{Facts, Habits, Manuscripts}
   alias RintoPMO.Repo
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
   alias RintoPMO.Reviews.ReviewDocument
+  alias RintoPMOWeb.MCP.BusinessSearchTool
+  alias RintoPMOWeb.MCPHelpers
 
   test "a dedicated book item shares no public identity, retains exact anchors and reads each version",
        c do
@@ -200,7 +202,8 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              c.conn |> get("/api/v1/business-search?q=期限&sources=skill") |> json_response(422)
   end
 
-  test "four sources select confirmed legacy knowledge before counting and paging", c do
+  test "four sources select confirmed legacy and dedicated knowledge before counting and paging",
+       c do
     base = book(c, "Synthetic")
     draft = create(c, base, "期限", "期限 also matches body")
 
@@ -221,7 +224,22 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
         audit
       )
 
-    {habit, h} = seed_knowledge(Habits, "habit_id", "", "期限", audit)
+    grants = ~w(tool:habit-register)
+    assert {:ok, credential, _} = MCPHelpers.issue(c.current_actor, audit.actor_id, grants)
+    caller = {:mcp, audit.actor_id, credential.id, MapSet.new(grants)}
+
+    assert {:ok, %{"id" => habit, "revision_id" => h}} =
+             Manuscripts.register(caller, :habit, %{
+               title: "期限",
+               markdown: "Dedicated body",
+               request_id: "dedicated"
+             })
+
+    assert {:ok, _} =
+             Habits.confirm(
+               %{id: habit, revision_id: h, expected_current_revision_id: nil},
+               audit
+             )
 
     assert {:ok, %{"pending_revision_id" => _}} =
              Facts.register(
@@ -258,7 +276,15 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     last = search_next(c, query, third)
 
-    assert [%{"source" => "habit", "id" => ^habit, "revision_id" => ^h, "content_seq" => 1}] =
+    assert [
+             %{
+               "source" => "habit",
+               "id" => ^habit,
+               "revision_id" => ^h,
+               "content_seq" => 1,
+               "anchor" => %{"block_id" => _, "start" => 0, "end" => 6}
+             }
+           ] =
              last["items"]
 
     assert last["next_cursor"] == nil
@@ -277,6 +303,56 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              c.conn |> get(search_next_url(query, third)) |> json_response(409)
 
     assert %{"total" => 4} = data(get(c.conn, query))
+  end
+
+  test "unpublished MCP search logic intersects source grants before exact counts", c do
+    agent = insert(:multica_agent)
+    audit = %{actor_id: agent.id, channel: "mcp"}
+
+    args = %{
+      "q" => "期限",
+      "sources" => ~w(draft_book_item requirement_body fact habit),
+      "limit" => 1
+    }
+
+    key = "tool:business-search"
+    allowed = ~w(tool:fact-list resource_template:rinto://fact/{id})
+    _ = seed_knowledge(Facts, "fact_id", "期限", "first", audit)
+    _ = seed_knowledge(Habits, "habit_id", "期限", "hidden", audit)
+
+    assert {:ok, %{"fact_id" => hidden}} =
+             Facts.register(%{subject: "期限", statement: "candidate", request_id: "hidden"}, audit)
+
+    refute is_nil(hidden)
+    assert {:ok, only_search, _} = MCPHelpers.issue(c.current_actor, agent.id, [key])
+
+    assert {:error, :forbidden} =
+             BusinessSearchTool.search(
+               {:mcp, agent.id, only_search.id, MapSet.new([key | allowed])},
+               args
+             )
+
+    assert {:ok, grant, _} = MCPHelpers.issue(c.current_actor, agent.id, [key | allowed])
+
+    assert {:error, :forbidden} =
+             BusinessSearchTool.search({:mcp, agent.id, grant.id, MapSet.new(allowed)}, args)
+
+    caller = {:mcp, agent.id, grant.id, MapSet.new([key | allowed])}
+
+    assert {:ok,
+            %{
+              applied_sources: ["fact"],
+              source_counts: %{"fact" => 1},
+              total: 1,
+              items: [%{source: "fact"}],
+              next_cursor: nil
+            }} = BusinessSearchTool.search(caller, args)
+
+    assert {:error, :forbidden} =
+             BusinessSearchTool.search(caller, %{args | "sources" => ["habit"]})
+
+    assert {:error, :bad_request} =
+             BusinessSearchTool.search(caller, %{args | "sources" => ["fact", "fact"]})
   end
 
   defp seed_knowledge(context, id_key, title, body, audit) do

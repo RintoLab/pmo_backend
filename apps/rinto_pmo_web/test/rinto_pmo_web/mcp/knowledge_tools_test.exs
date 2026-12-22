@@ -5,8 +5,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
   alias RintoPMO.PropertyFixture
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
-  @read ~w(habit-list habit-show habit-list_candidates skill-list skill-show skill-export fact-list fact-show fact-list_candidates label-list property-list)
-  @write ~w(habit-register habit-confirm habit-reject habit-propose_correction skill-create fact-register fact-propose_correction fact-confirm fact-reject habit-bind_label habit-unbind_label skill-bind_label skill-unbind_label fact-bind_label fact-unbind_label property-write)
+  @read ~w(habit-list habit-show habit-list_annotations skill-list skill-show skill-export fact-list fact-show fact-list_annotations label-list property-list)
+  @write ~w(habit-create_annotation habit-reply_annotation fact-create_annotation fact-reply_annotation habit-register habit-confirm habit-reject habit-propose_correction skill-create fact-register fact-propose_correction fact-confirm fact-reject habit-bind_label habit-unbind_label skill-bind_label skill-unbind_label fact-bind_label fact-unbind_label property-write)
 
   test "the combined registry advertises strict schemas and separate approval tools" do
     tools = All.server([]).tools |> Map.new(&{&1.name, &1})

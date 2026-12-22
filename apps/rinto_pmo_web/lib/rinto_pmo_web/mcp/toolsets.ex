@@ -26,14 +26,15 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     link-convert
     label-list property-list property-write
     skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label
-    fact-list fact-show fact-list_candidates fact-register fact-propose_correction
+    fact-list fact-show fact-list_annotations fact-register fact-propose_correction
     fact-confirm fact-reject fact-bind_label fact-unbind_label
-    habit-list habit-show habit-list_candidates habit-register habit-propose_correction
+    habit-list habit-show habit-list_annotations habit-register habit-propose_correction
     habit-confirm habit-reject habit-bind_label habit-unbind_label
   )
 
   @discussion_write ~w(draft_book-create_annotation draft_book-reply_annotation
-    requirement-create_annotation requirement-reply_annotation)
+    requirement-create_annotation requirement-reply_annotation
+    fact-create_annotation fact-reply_annotation habit-create_annotation habit-reply_annotation)
 
   @architect @common ++
                @discussion_write ++

@@ -4,6 +4,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
 
   alias RintoPMO.Knowledge.{
     Change,
+    Content,
     Fact,
     FactEmbedding,
     FactExploration,
@@ -138,6 +139,12 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
       )
     end
   end
+
+  defp propose_current(%{content_source: :dedicated}, _, _),
+    do:
+      {:error,
+       {:validation_error,
+        %{markdown: ["use the complete manuscript and both revision pointers"]}}}
 
   defp propose_current(fact, input, audit) do
     with :ok <- active(fact),
@@ -278,10 +285,12 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   end
 
   defp review_decision(fact, revision, expected, status, audit) do
-    if revision.status == status and expected == revision.base_revision_id do
-      {:ok, review_result(fact, revision, true)}
-    else
-      decide(fact, revision, expected, status, audit)
+    with {:ok, _} <- Content.resolve(Repo, fact, revision) do
+      if revision.status == status and expected == revision.base_revision_id do
+        {:ok, review_result(fact, revision, true)}
+      else
+        decide(fact, revision, expected, status, audit)
+      end
     end
   end
 
@@ -300,6 +309,12 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   # The sequence checks the latest submission; it does not select the base.
   # The existing hidden tool can still edit a live first draft in place as a
   # new candidate. A rejected first draft is never a source of inherited fields.
+  defp body_edit_snapshot(%{content_source: :dedicated}, _, _),
+    do:
+      {:error,
+       {:validation_error,
+        %{markdown: ["use the complete manuscript and both revision pointers"]}}}
+
   defp body_edit_snapshot(
          %{current_revision_id: nil, pending_revision_id: id},
          %{id: id, status: :pending} = draft,
@@ -477,6 +492,11 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
       error -> error
     end
   end
+
+  defp complete_exploration(%{content_source: :dedicated}, _, _, _),
+    do:
+      {:error,
+       {:validation_error, %{markdown: ["exploration cannot write evidence-only revisions"]}}}
 
   defp complete_exploration(fact, revision, attrs, audit) do
     with :ok <- exploration_target(fact, revision) do

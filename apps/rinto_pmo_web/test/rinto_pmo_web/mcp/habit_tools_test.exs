@@ -1,12 +1,12 @@
 defmodule RintoPMOWeb.MCP.HabitToolsTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.Knowledge.{Change, Fact}
+  alias RintoPMO.Knowledge.{Change, Fact, Facts, Habits}
   alias RintoPMO.Repo
   alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
-  @suffixes ~w(list show list_candidates register propose_correction confirm reject bind_label unbind_label)
+  @suffixes ~w(list show register propose_correction confirm reject bind_label unbind_label)
   @habit_names Enum.map(@suffixes, &"habit-#{&1}")
   @fact_names Enum.map(@suffixes, &"fact-#{&1}")
 
@@ -28,7 +28,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert_not_found(token, "habit-show", %{id: id})
 
     assert [%{"habit_id" => ^id, "revision_id" => ^first, "reviewable" => true}] =
-             value(token, "habit-list_candidates")
+             candidates("habit")
 
     assert %{
              "current_revision_id" => nil,
@@ -48,7 +48,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert effective["labels"] == []
     listed = Map.delete(effective, "labels")
     assert [^listed] = value(token, "habit-list")
-    assert [] = value(token, "habit-list_candidates")
+    assert [] = candidates("habit")
 
     assert %{"revision_id" => correction} =
              value(token, "habit-propose_correction", %{
@@ -65,7 +65,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
                "content_seq" => 2
              }
            ] =
-             value(token, "habit-list_candidates")
+             candidates("habit")
 
     assert [^listed] = value(token, "habit-list")
 
@@ -74,10 +74,10 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
 
     assert %{current_revision_id: ^first, pending_revision_id: nil} = Repo.get!(Fact, id)
 
-    assert [] = value(token, "habit-list_candidates")
+    assert [] = candidates("habit")
 
     assert [%{"revision_id" => ^correction, "status" => "rejected", "reviewable" => false}] =
-             value(token, "habit-list_candidates", %{status: "rejected"})
+             candidates("habit", %{status: "rejected"})
 
     assert [^listed] = value(token, "habit-list")
     assert ^effective = value(token, "habit-show", %{id: id})
@@ -106,7 +106,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert %{"revision_id" => second} = value(token, "habit-propose_correction", correction)
 
     assert [%{"revision_id" => ^second, "subject" => "", "statement" => "New statement"}] =
-             value(token, "habit-list_candidates")
+             candidates("habit")
 
     assert %{"result" => %{"isError" => true, "content" => [%{"text" => conflict}]}} =
              call(token, "habit-confirm", review(id, first, nil))
@@ -192,6 +192,16 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     token = issue(context, @fact_names ++ @habit_names)
     assert tools(token) == Enum.sort(@fact_names ++ @habit_names)
 
+    for kind <- ["fact", "habit"] do
+      assert %{
+               "error" => %{
+                 "code" => -32_602,
+                 "data" => %{"fastestmcp" => %{"code" => "not_found"}}
+               }
+             } =
+               call(token, "#{kind}-list_candidates", %{})
+    end
+
     assert {:ok, label} = RintoPMO.PropertyFixture.label("topic", "typed")
     input = %{subject: "Subject", statement: "Statement", request_id: "same-key"}
 
@@ -208,7 +218,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
           {"fact", "fact_id", fact, fr, habit, hr}
         ] do
       # The other type may still be pending or already confirmed; either way its ID cannot be used.
-      assert [%{^key => ^id, "revision_id" => ^rev}] = value(token, "#{prefix}-list_candidates")
+      assert [%{^key => ^id, "revision_id" => ^rev}] = candidates(prefix)
       assert_not_found(token, "#{prefix}-show", %{id: other_id, include_revisions: true})
       assert_not_found(token, "#{prefix}-confirm", review(other_id, other_rev, nil))
       assert_not_found(token, "#{prefix}-reject", target(other_id, other_rev))
@@ -258,6 +268,12 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
   defp issue(%{owner: owner, agent: agent}, names) do
     assert {:ok, _, token} = MCPHelpers.issue(owner, agent.id, Enum.map(names, &"tool:#{&1}"))
     token
+  end
+
+  defp candidates(kind, filters \\ %{}) do
+    context = if kind == "habit", do: Habits, else: Facts
+    assert {:ok, rows} = context.list_candidates(filters)
+    rows |> JSON.encode!() |> JSON.decode!()
   end
 
   defp tools(token) do

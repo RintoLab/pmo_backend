@@ -51,8 +51,9 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
     end
   end
 
-  test "revocation waits when the card has reached the typed record lock" do
+  test "revocation waits for the decision and commits before response authorization" do
     card = fixture(:revision)
+    parent = self()
 
     {:ok, {callback, revoke}} =
       db(fn ->
@@ -60,7 +61,9 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
           assert Repo.one!(from f in Fact, where: f.id == ^card.id, lock: "FOR UPDATE")
 
           {callback, card_backend} =
-            contender(fn -> KnowledgeApproval.handle(card.bot, card.input) end)
+            contender(fn ->
+              with_commit_barrier(parent, fn -> KnowledgeApproval.handle(card.bot, card.input) end)
+            end)
 
           assert_waiting(card_backend, backend_pid())
           {revoke, revoke_backend} = contender(fn -> Onboarding.revoke_binding(card.bot, 1) end)
@@ -69,11 +72,12 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
         end)
       end)
 
-    assert %{type: "success", content: message} = Task.await(callback)
-    # Either the original success or the detail-free confirmation can be sent:
-    # the DB decides the order; the later read can run on either side of revoke.
-    assert message in ["已审批通过此修订。", "操作已提交；当前无法查看详情。"]
+    assert_receive {:decision_committed, pid}, 5_000
+    assert pid == callback.pid
     assert {:ok, %{state: "needs_binding"}} = Task.await(revoke)
+    send(pid, :resume_card_response)
+
+    assert %{type: "success", content: "操作已提交；当前无法查看详情。"} = Task.await(callback)
 
     db(fn ->
       assert %{current_revision_id: revision, pending_revision_id: nil} = Repo.get!(Fact, card.id)
@@ -215,6 +219,31 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
 
   defp decision_receipts(id),
     do: from(r in receipts(id), where: r.type == "habit.revision_decided")
+
+  defp with_commit_barrier(parent, callback) do
+    key = {__MODULE__, self()}
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+    :ok = :telemetry.attach(key, event, &__MODULE__.pause_after_commit/4, {self(), parent})
+
+    try do
+      callback.()
+    after
+      :telemetry.detach(key)
+    end
+  end
+
+  def pause_after_commit(_, _, %{query: "commit", result: {:ok, _}}, {pid, parent})
+      when pid == self() do
+    send(parent, {:decision_committed, pid})
+
+    receive do
+      :resume_card_response -> :ok
+    after
+      10_000 -> raise "Timed out waiting to reauthorize the committed card"
+    end
+  end
+
+  def pause_after_commit(_, _, _, _), do: :ok
 
   defp contender(fun) do
     parent = self()

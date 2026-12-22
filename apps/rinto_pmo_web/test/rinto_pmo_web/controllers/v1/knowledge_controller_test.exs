@@ -34,19 +34,22 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     creator = agent.id
 
-    assert %{
-             "detail" => %{
-               "actor_id" => ^creator,
-               "body" => "Attach acceptance evidence to PRs.",
-               "reference" => "SCENE-42",
-               "registered_via" => %{"channel" => "mcp", "source" => "RINTO-27"},
-               "archived_via" => %{"channel" => "mcp"},
-               "archived" => true,
-               "confirmed" => false
-             }
-           } = get(shared(), library("habit", id: id)) |> json_response(200)
+    assert {:ok, row} = HabitManagement.show(id)
 
-    assert %{"records" => [%{"id" => ^id}]} =
+    assert %{
+             "actor_id" => ^creator,
+             "body" => "Attach acceptance evidence to PRs.",
+             "reference" => "SCENE-42",
+             "registered_via" => %{"channel" => "mcp", "source" => "RINTO-27"},
+             "archived_via" => %{"channel" => "mcp"},
+             "archived" => true,
+             "confirmed" => false
+           } = stringify(row)
+
+    assert %{"error" => "not_found"} =
+             get(shared(), library("habit", id: id)) |> json_response(404)
+
+    assert %{"records" => []} =
              get(shared(), library("habit", archived: true, confirmed: false))
              |> json_response(200)
   end
@@ -188,8 +191,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     archive_habits(agent, [second])
     assert %{"markdown" => "first", "count" => 1} = skill()
 
-    assert %{"detail" => %{"archived" => true, "body" => "second\nwith \"quotes\""}} =
-             get(shared(), library("habit", id: second)) |> json_response(200)
+    assert {:ok, %{archived: true, body: "second\nwith \"quotes\""}} =
+             HabitManagement.show(second)
+
+    assert %{"error" => "not_found"} =
+             get(shared(), library("habit", id: second)) |> json_response(404)
 
     confirm_habit(second)
     assert %{"markdown" => "first"} = skill()
@@ -256,8 +262,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"detail" => %{"approved" => true, "sources" => [%{"habit_id" => ^habit}]}} =
              get(shared(), library("skill", id: skill)) |> json_response(200)
 
-    assert %{"detail" => %{"skills" => [%{"id" => ^skill}], "reference" => "source"}} =
-             get(shared(), library("habit", id: habit)) |> json_response(200)
+    assert {:ok, %{skills: [%{id: ^skill}], reference: "source"}} = HabitManagement.show(habit)
+
+    assert %{"error" => "not_found"} =
+             get(shared(), library("habit", id: habit)) |> json_response(404)
   end
 
   test "fact library filters only by direct labels and validates selectors", %{
@@ -275,16 +283,21 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     mcp_result("habit-bind_label", %{id: habit, label_id: habit_label})
     mcp_result("fact-bind_label", %{id: bound, label_id: label})
 
-    {unbound_view, bound_view} = {fact(unbound), fact(bound)}
-    expected = Enum.sort_by([unbound_view, bound_view], & &1["id"])
-    assert %{"records" => ^expected} = get(shared(), library("fact")) |> json_response(200)
+    assert %{"records" => []} = get(shared(), library("fact")) |> json_response(200)
 
-    assert %{"records" => [^bound_view]} =
-             get(shared(), library("fact", label_id: label)) |> json_response(200)
+    projection = [projection: "management"]
+
+    assert %{"records" => records} =
+             get(shared(), library("fact", projection)) |> json_response(200)
+
+    assert Enum.map(records, & &1["id"]) == Enum.sort([unbound, bound])
+
+    assert %{"records" => [%{"id" => ^bound}]} =
+             get(shared(), library("fact", projection ++ [label_id: label])) |> json_response(200)
 
     for id <- [habit_label, UUIDv7.generate()] do
       assert %{"records" => []} =
-               get(shared(), library("fact", label_id: id)) |> json_response(200)
+               get(shared(), library("fact", projection ++ [label_id: id])) |> json_response(200)
     end
 
     assert %{"error" => "unauthorized"} = get(build_conn(), library("fact")) |> json_response(401)
@@ -304,9 +317,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     mcp_result("fact-bind_label", %{id: id, label_id: label})
     assert [%{"id" => ^id}] = archive_facts(agent, [id])
 
-    archived = fact(id)
+    assert {:ok, [%{id: ^label}]} = Labels.list_for(:fact, id)
 
-    assert %{"records" => [^archived]} =
+    assert %{"records" => []} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
 
     assert mcp_result("label-list", %{}) ==
@@ -328,7 +341,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     expected = stringify(rows)
     assert get(shared(), "/api/v1/labels?k=topic") |> json_response(200) == expected
 
-    assert %{"records" => [^archived], "labels" => ^expected} =
+    assert %{"records" => [], "labels" => ^expected} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
   end
 
@@ -660,7 +673,13 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   end
 
   defp fact_confirmation(id), do: "/api/v1/facts/#{id}/confirm"
-  defp fact(id), do: (get(shared(), library("fact", id: id)) |> json_response(200))["detail"]
+
+  defp fact(id) do
+    # Inspect stored audit and index state independently of the public
+    # effective projection, which must no longer include candidate history.
+    assert {:ok, value} = Facts.management_show(%{id: id})
+    stringify(value)
+  end
 
   defp register_fact(request_id, statement \\ "A") do
     %{"fact_id" => fact, "pending_revision_id" => revision} =

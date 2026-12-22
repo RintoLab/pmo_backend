@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.FactReads do
   @moduledoc false
   use RintoPMO, :context
 
-  alias RintoPMO.Knowledge.{Fact, FactIndex, FactRevision, Input, Label, Labels}
+  alias RintoPMO.Knowledge.{Change, Content, Fact, FactIndex, FactRevision, Input, Label, Labels}
 
   @view {:default, {:enum, ~w(essential full)}, "essential"}
   @include_history {:default, :boolean, false}
@@ -17,7 +17,14 @@ defmodule RintoPMO.Knowledge.FactReads do
     :reviewed_by,
     :snapshot_backfilled
   ]
-  @history_fields [:id, :status, :habit_content_seq] ++ @fields ++ @review
+  @history_fields [
+                    :id,
+                    :fact_id,
+                    :status,
+                    :habit_content_seq,
+                    :content_document_id,
+                    :document_revision_id
+                  ] ++ @fields ++ @review
   @budget 65_536
 
   def list(type, attrs) do
@@ -31,8 +38,9 @@ defmodule RintoPMO.Knowledge.FactReads do
 
     with {:ok, input} <- Input.parse(attrs, specs),
          {:ok, labels} <- label_filter(input),
-         {:ok, rows} <- list_rows(type, input, labels) do
-      budget(project(type, rows, input.view))
+         {:ok, rows} <- list_rows(type, input, labels),
+         {:ok, values} <- project(type, rows, input.view) do
+      budget(values)
     end
   end
 
@@ -55,8 +63,7 @@ defmodule RintoPMO.Knowledge.FactReads do
         {:error, :not_found}
 
       [row] ->
-        [result] = project(type, [row], view)
-        {:ok, result}
+        with {:ok, [result]} <- project(type, [row], view), do: {:ok, result}
     end
   end
 
@@ -73,16 +80,15 @@ defmodule RintoPMO.Knowledge.FactReads do
   defp history_view([], _view), do: {:error, :not_found}
 
   defp history_view([{fact, _} | _] = rows, view) do
-    history =
-      Enum.map(rows, fn {_, revision} ->
-        Map.merge(revision_view(fact, revision, view), revision_state(fact, revision))
-      end)
+    with {:ok, history} <- Change.map_all(rows, &history_revision(&1, view)),
+         {:ok, header} <- history_header(fact, rows, view) do
+      {:ok, header |> Map.merge(revision_pointers(fact)) |> Map.put(:revisions, history)}
+    end
+  end
 
-    fact
-    |> history_header(rows, view)
-    |> Map.merge(revision_pointers(fact))
-    |> Map.put(:revisions, history)
-    |> then(&{:ok, &1})
+  defp history_revision({fact, revision}, view) do
+    with {:ok, data} <- revision_projection(fact, revision, view),
+         do: {:ok, Map.merge(data, revision_state(fact, revision))}
   end
 
   defp history_header(fact, rows, view) do
@@ -93,11 +99,10 @@ defmodule RintoPMO.Knowledge.FactReads do
 
     case current do
       nil ->
-        record_view(fact, view)
+        {:ok, record_view(fact, view)}
 
       row ->
-        [result] = project(fact.type, [row], view)
-        result
+        with {:ok, [result]} <- project(fact.type, [row], view), do: {:ok, result}
     end
   end
 
@@ -127,8 +132,20 @@ defmodule RintoPMO.Knowledge.FactReads do
     with {:ok, %{id: id, revision_id: rid}} <- Input.parse(attrs, id: :id, revision_id: :id) do
       case Repo.one(where(revisions(type), [f, r], f.id == ^id and r.id == ^rid)) do
         nil -> {:error, :not_found}
-        {fact, revision} -> {:ok, candidate(fact, revision)}
+        {fact, revision} -> approval_snapshot(fact, revision)
       end
+    end
+  end
+
+  defp approval_snapshot(%Fact{content_source: :legacy} = fact, revision),
+    do: {:ok, candidate(fact, revision)}
+
+  defp approval_snapshot(fact, revision) do
+    with {:ok, source} <- Content.resolve(Repo, fact, revision) do
+      # The existing card renderer refers to statement/subject. The content is
+      # from this exact mapped business revision, not from a stored old field.
+      view = candidate(fact, %{revision | subject: source.title, statement: source.markdown})
+      {:ok, Map.put(view, :content_source, :dedicated)}
     end
   end
 
@@ -218,14 +235,15 @@ defmodule RintoPMO.Knowledge.FactReads do
     do: type |> FactIndex.current() |> FactIndex.filter_labels(type, labels)
 
   defp project(_type, rows, "essential"),
-    do: Enum.map(rows, fn {f, r} -> revision_view(f, r, "essential") end)
+    do: Change.map_all(rows, fn {f, r} -> revision_projection(f, r, "essential") end)
 
   defp project(type, rows, "full") do
     ids = Enum.map(rows, fn {f, _r} -> f.id end)
     labels = labels_for(type, ids)
 
-    Enum.map(rows, fn {fact, revision} ->
-      full_record(revision_view(fact, revision, "full"), fact, labels)
+    Change.map_all(rows, fn {fact, revision} ->
+      with {:ok, value} <- revision_projection(fact, revision, "full"),
+           do: {:ok, full_record(value, fact, labels)}
     end)
   end
 
@@ -249,6 +267,22 @@ defmodule RintoPMO.Knowledge.FactReads do
     )
     |> Repo.all()
     |> Enum.group_by(&elem(&1, 0), fn {_, label} -> Label.view(label) end)
+  end
+
+  defp revision_projection(%{content_source: :legacy} = fact, revision, view),
+    do: {:ok, revision_view(fact, revision, view)}
+
+  defp revision_projection(fact, revision, view) do
+    with {:ok, snapshot} <- Content.resolve(Repo, fact, revision) do
+      metadata = revision_view(fact, revision, view) |> Map.drop(@fields ++ [:evidence])
+
+      {:ok,
+       Map.merge(metadata, %{
+         title: snapshot.title,
+         markdown: snapshot.markdown,
+         content_source: :dedicated
+       })}
+    end
   end
 
   defp revision_view(fact, revision, "full") do
