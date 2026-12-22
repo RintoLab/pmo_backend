@@ -279,7 +279,7 @@ defmodule RintoPMO.Requirements do
              old,
              input,
              auth,
-             Map.has_key?(attrs, "description")
+             Enum.filter(@text_fields, &Map.has_key?(attrs, &1))
            ),
          changes = Ecto.Changeset.change(current, priority: input.priority),
          changes =

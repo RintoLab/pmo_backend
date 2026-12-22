@@ -1,9 +1,12 @@
 defmodule RintoPMOWeb.V1.RequirementBodyTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
+  import Ecto.Query
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.{Actors, Repo, Reviews}
+  alias RintoPMO.Documents.{Document, DocumentRevision, RevisionEvent}
+  alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Reviews.DraftBook
   alias RintoPMOWeb.MCP.FixtureServer
@@ -248,6 +251,108 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
 
     refute r2 == r3
     assert Enum.sort(Map.keys(receipt)) == ~w(body_revision_id id result)
+  end
+
+  test "partial MCP writes reject invalid inherited references without returning their details",
+       c do
+    doc = insert(:document)
+    published = insert(:document_revision, document: doc)
+    block = insert(:document_block, revision: published)
+    uri = "rinto://block/#{block.block_id}"
+
+    body =
+      create_body(%{title: "Keep private description", description: "[See reference](#{uri})"})
+
+    insert_revision_after(published, document: doc)
+    at_start = persistence_counts()
+
+    result =
+      mcp_wire(input(c, ["tool:requirement_update"]), "requirement-update", %{
+        id: body["id"],
+        base_body_revision_id: body["body_revision_id"],
+        title: "Proposed title",
+        priority: 1
+      })
+
+    assert %{"isError" => true, "content" => [%{"text" => message}]} = result
+    assert message =~ "422 (unresolvable_references)"
+    refute JSON.encode!(result["content"]) =~ uri
+    refute JSON.encode!(result["content"]) =~ block.block_id
+    refute JSON.encode!(Map.get(result, "structuredContent")) =~ uri
+    refute JSON.encode!(Map.get(result, "structuredContent")) =~ block.block_id
+
+    assert persistence_counts() == at_start
+    assert current_body_view(body["id"]) == body_view(body)
+  end
+
+  test "invalid dedicated titles are field validation failures with no side effects", c do
+    body = create_body(%{title: "Original title", description: "Still here"})
+    at_start = persistence_counts()
+    invalid = %{title: "First line\nSecond line", priority: 1}
+    edit = Map.put(invalid, :base_body_revision_id, body["body_revision_id"])
+
+    assert %{"error" => "validation_error", "details" => %{"title" => [_]}} =
+             web() |> post("/api/v1/requirements", invalid) |> json_response(422)
+
+    assert %{"error" => "validation_error", "details" => %{"title" => [_]}} =
+             web() |> patch(path(body["id"]), edit) |> json_response(422)
+
+    assert %{"isError" => true, "content" => [%{"text" => create_error}]} =
+             mcp_wire(input(c, ["tool:requirement_create"]), "requirement-create", invalid)
+
+    assert %{"isError" => true, "content" => [%{"text" => update_error}]} =
+             mcp_wire(
+               input(c, ["tool:requirement_update"]),
+               "requirement-update",
+               Map.put(edit, :id, body["id"])
+             )
+
+    for error <- [create_error, update_error] do
+      assert error =~ "422 (validation_error)"
+      assert error =~ "title: must be single-line"
+    end
+
+    assert persistence_counts() == at_start
+    assert current_body_view(body["id"]) == body_view(body)
+  end
+
+  defp current_body_view(id),
+    do: web() |> get(path(id)) |> json_response(200) |> Map.fetch!("data") |> body_view()
+
+  defp body_view(data),
+    do: Map.take(data, ~w(title description body_revision_id priority status_sequence updated_at))
+
+  defp persistence_counts do
+    Enum.map(
+      [Requirement, Document, DocumentRevision, RevisionEvent, Receipt, Oban.Job],
+      fn schema ->
+        Repo.aggregate(from(row in schema), :count)
+      end
+    )
+  end
+
+  defp mcp_wire(%{"authorization" => auth}, name, args) do
+    version = "2026-07-28"
+
+    params = %{
+      name: name,
+      arguments: args,
+      _meta: %{
+        "io.modelcontextprotocol/protocolVersion" => version,
+        "io.modelcontextprotocol/clientCapabilities" => %{}
+      }
+    }
+
+    build_conn()
+    |> put_req_header("authorization", auth)
+    |> put_req_header("accept", "application/json, text/event-stream")
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("mcp-protocol-version", version)
+    |> put_req_header("mcp-method", "tools/call")
+    |> put_req_header("mcp-name", name)
+    |> post("/mcp", JSON.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/call", params: params}))
+    |> json_response(200)
+    |> Map.fetch!("result")
   end
 
   defp web, do: authenticate(build_conn())

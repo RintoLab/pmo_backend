@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyRaceTest do
   import RintoPMO.Factory, only: [insert: 1, insert: 2, create_requirement_fixture: 1]
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias RintoPMO.{Actors, Repo, Requirements}
+  alias RintoPMO.{Actors, MCPCredentials, Repo, Requirements}
   alias RintoPMO.Documents.{Document, DocumentRevision, RevisionEvent}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.MCPCredentials.Credential
@@ -156,6 +156,156 @@ defmodule RintoPMOWeb.V1.RequirementBodyRaceTest do
                from(e in Receipt, where: fragment("?->>'requirement_id'", e.payload) == ^req.id)
              )
     end)
+  end
+
+  test "a committed requirement edit returns only committed after its original MCP credential is revoked" do
+    fixture = dedicated_fixture()
+    {task, ref, pid} = committed_writer(fixture)
+
+    db(fn ->
+      snapshot = Requirements.get_requirement!(fixture.req.id)
+      assert snapshot.title == "Committed R2"
+      refute snapshot.body_revision_id == fixture.req.body_revision_id
+      assert :ok = MCPCredentials.revoke(fixture.owner, fixture.credential.id)
+    end)
+
+    send(pid, {ref, :resume})
+    assert {:ok, %{"result" => "committed"}} == Task.await(task, 5_000)
+    db(fn -> assert counts(fixture.req) == {2, 1} end)
+  end
+
+  test "another writer commits R3 after R2 commits but before its MCP response" do
+    fixture = dedicated_fixture()
+    {task, ref, pid} = committed_writer(fixture)
+    caller = {:web, fixture.owner.id, Actors.actor_token_generation()}
+
+    {r2, r3} =
+      db(fn ->
+        snapshot = Requirements.get_requirement!(fixture.req.id)
+        assert snapshot.title == "Committed R2"
+        r2 = snapshot.body_revision_id
+
+        assert {:ok, {current, %{result: "updated"}}} =
+                 Requirements.update_requirement(caller, fixture.req.id, %{
+                   "description" => "Later R3 description",
+                   "base_body_revision_id" => r2
+                 })
+
+        {r2, current.body_revision_id}
+      end)
+
+    refute r2 == r3
+    send(pid, {ref, :resume})
+
+    assert {:ok, %{"id" => fixture.req.id, "result" => "updated", "body_revision_id" => r2}} ==
+             Task.await(task, 5_000)
+
+    db(fn -> assert counts(fixture.req) == {3, 2} end)
+  end
+
+  defp dedicated_fixture do
+    fixture =
+      db(fn ->
+        owner = insert(:human_profile)
+        agent = insert(:multica_agent)
+
+        {:ok, req} =
+          create_requirement_fixture(%{title: "Initial", description: "R1 description"})
+
+        {:ok, credential, token} = MCPHelpers.issue(owner, agent.id, [@update, @template])
+        %{owner: owner, agent: agent, req: req, credential: credential, token: token}
+      end)
+
+    on_exit(fn ->
+      db(fn ->
+        Repo.delete_all(from(c in Credential, where: c.actor_id == ^fixture.agent.id))
+        cleanup(fixture.owner, fixture.req)
+        Repo.delete!(fixture.agent)
+      end)
+    end)
+
+    fixture
+  end
+
+  defp committed_writer(fixture) do
+    supervisor = start_supervised!(Task.Supervisor)
+    parent = self()
+    ref = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        Repo.config()[:telemetry_prefix] ++ [:query],
+        &__MODULE__.commit_barrier/4,
+        {parent, ref}
+      )
+
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    writer =
+      Task.Supervisor.async_nolink(supervisor, fn ->
+        db(fn ->
+          MCPHelpers.call(
+            All,
+            "requirement-update",
+            %{
+              "id" => fixture.req.id,
+              "title" => "Committed R2",
+              "base_body_revision_id" => fixture.req.body_revision_id
+            },
+            %{"authorization" => "Bearer " <> fixture.token}
+          )
+        end)
+      end)
+
+    assert_receive {^ref, :committed, pid}, 5_000
+    :ok = :telemetry.detach(ref)
+    {writer, ref, pid}
+  end
+
+  # FastestMCP runs the tool in a worker. Arm the worker that actually
+  # inserted the revision, not the process waiting for its tool response.
+  def commit_barrier(
+        _event,
+        _measurements,
+        %{query: "INSERT INTO \"document_revisions\"" <> _},
+        {_parent, ref}
+      ) do
+    Process.put(ref, true)
+  end
+
+  def commit_barrier(_event, _measurements, %{query: "commit"}, {parent, ref}) do
+    if Process.delete(ref) do
+      send(parent, {ref, :committed, self()})
+
+      receive do
+        {^ref, :resume} -> :ok
+      after
+        5_000 -> raise "test did not release requirement commit barrier"
+      end
+    end
+  end
+
+  def commit_barrier(_, _, _, _), do: :ok
+
+  defp counts(req) do
+    versions =
+      Repo.aggregate(
+        from(v in DocumentRevision, where: v.document_id == ^req.document_id),
+        :count
+      )
+
+    updates =
+      Repo.aggregate(
+        from(e in Receipt,
+          where:
+            e.type == "requirement.updated" and
+              fragment("?->>'requirement_id'", e.payload) == ^req.id
+        ),
+        :count
+      )
+
+    {versions, updates}
   end
 
   defp cleanup(owner, req) do

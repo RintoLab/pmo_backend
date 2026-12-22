@@ -139,9 +139,9 @@ defmodule RintoPMO.Requirements.Body do
 
   def directory(_repo, req), do: broken(req.id)
 
-  def append(repo, req, doc, parent, input, auth, supplied_description? \\ true) do
-    with :ok <- canonical_description(input.description, supplied_description?),
-         {:ok, source} <- ContentBlocks.source(input.title, input.description),
+  def append(repo, req, doc, parent, input, auth, supplied_fields \\ ~w(title description)) do
+    with {:ok, source} <- ContentBlocks.source(input.title, input.description),
+         :ok <- canonical_description(input.description, "description" in supplied_fields),
          blocks = Content.blocks(source, parent && parent.blocks, auth.actor_id),
          event = if(parent, do: :direct, else: :create),
          {:ok, v} <-
@@ -152,12 +152,32 @@ defmodule RintoPMO.Requirements.Body do
       {:error, {:stale_document, _}} ->
         broken(req.id)
 
-      {:error, :validation_error, %{markdown: errors}} ->
-        {:error, {:validation_error, %{description: errors}}}
+      {:error, :validation_error, details} ->
+        {:error, {:validation_error, description_errors(details)}}
+
+      {:error, code, details} when is_atom(code) and is_map(details) ->
+        {:error, {code, details}}
+
+      {:error, {:unresolvable_references, _}} = error ->
+        reference_error(error, supplied_fields)
 
       error ->
         error
     end
+  end
+
+  defp description_errors(%{markdown: errors} = details),
+    do: details |> Map.delete(:markdown) |> Map.put(:description, errors)
+
+  defp description_errors(details), do: details
+
+  # The validator sees the full assembled revision. For a partial command,
+  # its diagnostics can contain links from stored content. Do not expose
+  # those details through a body write, even if it supplied a valid base ID.
+  defp reference_error(error, fields) do
+    if "title" in fields and "description" in fields,
+      do: error,
+      else: {:error, {:unresolvable_references, %{}}}
   end
 
   # Never turn server-side text preserved by a title-only command into a
