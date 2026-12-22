@@ -79,7 +79,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
 
       assert_mixed_report(result, item, hook, t3.id, [{t1, d1}, {t2, d2}])
 
-      reject(context, conn, item)
+      replay_rejection(context, conn, item)
       assert %{success: 0} = drain()
       assert_next_pending(context, item, t1, [d1, d2], type)
     end
@@ -798,6 +798,15 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
 
   defp reject(Facts, conn, item) do
     assert %{"status" => "rejected"} =
+             conn
+             |> post("/api/v1/facts/#{item.id}/reject", Map.take(item, [:revision_id]))
+             |> json_response(200)
+  end
+
+  defp replay_rejection(Habits, conn, item), do: reject(Habits, conn, item)
+
+  defp replay_rejection(Facts, conn, item) do
+    assert %{"status" => "already_processed"} =
              conn
              |> post("/api/v1/facts/#{item.id}/reject", Map.take(item, [:revision_id]))
              |> json_response(200)

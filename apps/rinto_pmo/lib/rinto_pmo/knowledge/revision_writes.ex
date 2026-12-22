@@ -249,14 +249,23 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   defp approval(payload, nil), do: payload
   defp approval(payload, seq), do: Map.put(payload, "expected_content_seq", seq)
 
-  def confirm(type, attrs, audit) do
+  def confirm(type, attrs, audit), do: original_review(type, :confirm, attrs, audit)
+  def reject(type, attrs, audit), do: original_review(type, :reject, attrs, audit)
+
+  defp original_review(type, action, attrs, audit) do
+    with {:ok, result} <- decide_revision(type, action, attrs, audit),
+         do: {:ok, Map.delete(result, :replayed)}
+  end
+
+  @doc false
+  def decide_revision(type, :confirm, attrs, audit) do
     with {:ok, attrs} <-
            Input.parse(attrs, @review_target ++ [expected_current_revision_id: {:nullable, :id}]) do
       review(type, attrs, :confirmed, audit)
     end
   end
 
-  def reject(type, attrs, audit) do
+  def decide_revision(type, :reject, attrs, audit) do
     with {:ok, attrs} <- Input.parse(attrs, @review_target),
          do: review(type, attrs, :rejected, audit)
   end
@@ -308,7 +317,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
       with {:ok, fact, latest} <- lock_habit_sequence(id, seq),
            {:ok, result} <-
              review_decision(fact, latest, latest.base_revision_id, :confirmed, audit) do
-        {:ok, Map.put(result, :archived, not is_nil(fact.archived_at))}
+        {:ok, result |> Map.delete(:replayed) |> Map.put(:archived, not is_nil(fact.archived_at))}
       end
     end)
   end
@@ -372,6 +381,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
       current_revision_id: fact.current_revision_id,
       pending_revision_id: fact.pending_revision_id,
       status: status,
+      replayed: replay,
       reviewed_at: revision.reviewed_at,
       reviewed_by: revision.reviewed_by
     }

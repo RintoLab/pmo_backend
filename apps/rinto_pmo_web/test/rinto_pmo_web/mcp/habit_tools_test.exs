@@ -1,6 +1,8 @@
 defmodule RintoPMOWeb.MCP.HabitToolsTest do
   use RintoPMOWeb.ConnCase, async: true
 
+  alias RintoPMO.Knowledge.{Change, Fact}
+  alias RintoPMO.Repo
   alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
@@ -33,8 +35,8 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
              "revisions" => [%{"revision_id" => ^first, "status" => "pending"}]
            } = value(token, "habit-show", %{id: id, include_revisions: true})
 
-    assert %{"status" => "confirmed", "habit_id" => ^id, "current_revision_id" => ^first} =
-             value(token, "habit-confirm", review(id, first, nil))
+    assert value(token, "habit-confirm", review(id, first, nil)) ==
+             %{"status" => "confirmed", "habit_id" => id, "revision_id" => first}
 
     assert %{
              "habit_id" => ^id,
@@ -67,12 +69,10 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
 
     assert [^listed] = value(token, "habit-list")
 
-    assert %{
-             "status" => "rejected",
-             "revision_id" => ^correction,
-             "current_revision_id" => ^first
-           } =
-             value(token, "habit-reject", target(id, correction))
+    assert value(token, "habit-reject", target(id, correction)) ==
+             %{"status" => "rejected", "habit_id" => id, "revision_id" => correction}
+
+    assert %{current_revision_id: ^first, pending_revision_id: nil} = Repo.get!(Fact, id)
 
     assert [] = value(token, "habit-list_candidates")
 
@@ -112,11 +112,53 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
              call(token, "habit-confirm", review(id, first, nil))
 
     assert conflict =~ "409 (habit_revision_conflict)"
-    assert conflict =~ "current_revision_id: null"
-    assert conflict =~ "pending_revision_id: #{second}"
+    refute conflict =~ "current_revision_id"
+    refute conflict =~ "pending_revision_id"
+    refute conflict =~ second
+    assert %{current_revision_id: nil, pending_revision_id: ^second} = Repo.get!(Fact, id)
 
-    assert %{"current_revision_id" => ^second} =
-             value(token, "habit-confirm", review(id, second, nil))
+    assert value(token, "habit-confirm", review(id, second, nil)) ==
+             %{"status" => "confirmed", "habit_id" => id, "revision_id" => second}
+
+    assert Repo.get!(Fact, id).current_revision_id == second
+  end
+
+  test "decision-only Habit credentials cannot see replacement pointers or sequences", context do
+    token = issue(context, @habit_names)
+    confirmer = issue(context, ["habit-confirm"])
+    rejecter = issue(context, ["habit-reject"])
+
+    assert %{"habit_id" => id, "pending_revision_id" => first} =
+             value(token, "habit-register", %{statement: "First", request_id: "no-read"})
+
+    assert value(confirmer, "habit-confirm", review(id, first, nil)) ==
+             %{"habit_id" => id, "revision_id" => first, "status" => "confirmed"}
+
+    assert %{"revision_id" => later} =
+             value(token, "habit-propose_correction", %{
+               id: id,
+               base_revision_id: first,
+               request_id: "later",
+               statement: "Later"
+             })
+
+    assert value(confirmer, "habit-confirm", review(id, first, nil)) ==
+             %{"habit_id" => id, "revision_id" => first, "status" => "already_processed"}
+
+    assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]} = result} =
+             call(rejecter, "habit-reject", target(id, first))
+
+    assert text =~ "409 (habit_revision_conflict)"
+    encoded = Jason.encode!(result)
+
+    for secret <- [later, "content_seq", "pending_revision_id", "current_revision_id"] do
+      refute encoded =~ secret
+    end
+
+    assert %{current_revision_id: ^first, pending_revision_id: ^later} = Repo.get!(Fact, id)
+
+    assert [%{action: "corrected"}, %{action: "confirmed"}, %{action: "created"}] =
+             Change.list(:habit, id)
   end
 
   test "a Fact-only credential neither discovers nor dispatches any Habit operation", context do
@@ -173,8 +215,10 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
       assert_not_found(token, "#{prefix}-confirm", review(id, other_rev, nil))
       assert_not_found(token, "#{prefix}-reject", target(id, other_rev))
 
-      assert %{"current_revision_id" => ^rev} =
-               value(token, "#{prefix}-confirm", review(id, rev, nil))
+      assert value(token, "#{prefix}-confirm", review(id, rev, nil)) ==
+               %{"status" => "confirmed", "#{prefix}_id" => id, "revision_id" => rev}
+
+      assert Repo.get!(Fact, id).current_revision_id == rev
     end
 
     for {prefix, key, id, other_id, other_rev} <- [

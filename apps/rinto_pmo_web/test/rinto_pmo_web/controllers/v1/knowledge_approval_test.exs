@@ -389,7 +389,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert %{"type" => "success", "content" => "此修订已拒绝。"} =
              click(port, message(delivery), reject_b)
 
-    assert %{"type" => "success"} = click(port, message(delivery), reject_b)
+    assert %{"type" => "info", "content" => "此操作已处理，无需重复操作。"} =
+             click(port, message(delivery), reject_b)
+
     assert %{current_revision_id: ^base, pending_revision_id: nil} = Repo.get!(Fact, id)
     assert [%{action: "rejected", version: %{"revision_id" => ^b}} | _] = Change.list(:fact, id)
     assert Repo.aggregate(Receipt, :count) == 5
@@ -691,7 +693,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
       if type == :habit do
         assert %{"type" => "success"} = click(socket, new, reject)
-        assert %{"type" => "success"} = click(socket, new, reject)
+
+        assert %{"type" => "info", "content" => "此操作已处理，无需重复操作。"} =
+                 click(socket, new, reject)
       else
         assert {:ok, %{status: "rejected"}} =
                  domain.reject(%{id: id, revision_id: rejected}, audit)

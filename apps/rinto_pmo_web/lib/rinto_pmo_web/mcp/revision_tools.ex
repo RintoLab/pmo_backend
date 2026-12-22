@@ -1,7 +1,7 @@
 defmodule RintoPMOWeb.MCP.RevisionTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{Facts, Habits, Input}
+  alias RintoPMO.Knowledge.{Approval, Facts, Habits, Input}
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
@@ -42,7 +42,7 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
         Tool.new(
           "#{type}-#{operation}",
           fn args, ctx ->
-            call(context, operation, args, ctx, read_only?)
+            call(type, context, operation, args, ctx, read_only?)
           end,
           description: description,
           input_schema: schema(operation, type),
@@ -145,12 +145,17 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
         ~w(essential full)
       )
 
-  defp call(context, operation, args, ctx, read_only?) do
+  defp call(type, context, operation, args, ctx, read_only?) do
     input = Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
-    audit = %{actor_id: Caller.actor(ctx).id, channel: "mcp"}
+    audit = %{actor_id: ctx.auth.actor_id, channel: "mcp"}
 
     Reply.run(fn ->
-      result = execute(context, operation, input, audit)
+      result =
+        if operation in [:confirm, :reject] do
+          Approval.submit(Caller.requirement_caller(ctx), type, operation, input, audit)
+        else
+          execute(context, operation, input, audit)
+        end
 
       if read_only? do
         KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
@@ -168,8 +173,7 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
        when operation in [:list, :list_candidates],
        do: apply(context, operation, [input])
 
-  defp execute(context, operation, input, audit) when operation in [:register, :confirm, :reject],
-    do: apply(context, operation, [input, audit])
+  defp execute(context, :register, input, audit), do: context.register(input, audit)
 
   defp execute(context, :propose_correction, input, audit), do: context.propose(input, audit)
 

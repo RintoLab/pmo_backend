@@ -49,11 +49,9 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert proposer == agent.id
 
-    assert %{"status" => "confirmed", "current_revision_id" => ^r1, "reviewed_by" => reviewer} =
-             value(confirmer, "fact-confirm", confirmed)
-
-    assert reviewer == agent.id
-    assert %{"status" => "already_confirmed"} = value(confirmer, "fact-confirm", confirmed)
+    assert value(confirmer, "fact-confirm", confirmed) == decision(id, r1, "confirmed")
+    assert Repo.get!(FactRevision, r1).reviewed_by == agent.id
+    assert value(confirmer, "fact-confirm", confirmed) == decision(id, r1, "already_processed")
     assert [^r1] = changes(id, "confirmed")
     assert refusal(rejecter, "fact-reject", rejected) =~ "409 (fact_revision_conflict)"
 
@@ -88,10 +86,21 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert ^full = value(token, "fact-show", %{id: id, view: "full"})
 
-    reject = value(rejecter, "fact-reject", target(id, r2))
-    assert %{"status" => "rejected", "current_revision_id" => ^r1} = reject
-    assert reject["reviewed_by"] == owner.id
-    assert ^reject = value(rejecter, "fact-reject", target(id, r2))
+    assert value(confirmer, "fact-confirm", confirmed) == decision(id, r1, "already_processed")
+    conflict = refusal(rejecter, "fact-reject", rejected)
+    assert conflict =~ "409 (fact_revision_conflict)"
+    refute conflict =~ r2
+    refute conflict =~ "pending_revision_id"
+    assert [^r1] = changes(id, "confirmed")
+    assert %{current_revision_id: ^r1, pending_revision_id: ^r2} = Repo.get!(Fact, id)
+
+    assert value(rejecter, "fact-reject", target(id, r2)) == decision(id, r2, "rejected")
+    assert Repo.get!(FactRevision, r2).reviewed_by == owner.id
+    assert Repo.get!(Fact, id).current_revision_id == r1
+
+    assert value(rejecter, "fact-reject", target(id, r2)) ==
+             decision(id, r2, "already_processed")
+
     assert [^r2] = changes(id, "rejected")
     assert [] = value(token, "fact-list_candidates")
 
@@ -149,7 +158,8 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     r3 = propose(token, id, nil, "replace", %{subject: "Another", statement: "New statement"})
     assert [%{"revision_id" => ^r3}] = value(token, "fact-list_candidates")
-    assert %{"current_revision_id" => ^r3} = value(token, "fact-confirm", review(id, r3, nil))
+    assert value(token, "fact-confirm", review(id, r3, nil)) == decision(id, r3, "confirmed")
+    assert Repo.get!(Fact, id).current_revision_id == r3
 
     assert refusal(token, "fact-propose_correction", %{payload | request_id: "after-confirm"}) =~
              "current_revision_id: #{r3}"
@@ -173,16 +183,18 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     other = issue(owner, insert(:multica_agent), ["fact-propose_correction"])
     {id, a} = register(token, %{evidence: "Evidence"})
     first = review(id, a, nil)
-    assert %{"current_revision_id" => ^a} = value(token, "fact-confirm", first)
+    assert value(token, "fact-confirm", first) == decision(id, a, "confirmed")
+    assert Repo.get!(Fact, id).current_revision_id == a
     b = propose(token, id, a, "b", %{statement: "B"})
     pending = propose(other, id, a, "a-prime", %{statement: "A′", evidence: nil})
 
     for {tool, args} <- [{"fact-confirm", review(id, b, a)}, {"fact-reject", target(id, b)}] do
       conflict = refusal(token, tool, args)
       assert conflict =~ "409 (fact_revision_conflict)"
-      assert conflict =~ "classification: superseded"
-      assert conflict =~ "current_revision_id: #{a}"
-      assert conflict =~ "pending_revision_id: #{pending}"
+      refute conflict =~ "current_revision_id"
+      refute conflict =~ "pending_revision_id"
+      refute conflict =~ pending
+      assert %{current_revision_id: ^a, pending_revision_id: ^pending} = Repo.get!(Fact, id)
     end
 
     assert [] = changes(id, "rejected")
@@ -195,12 +207,13 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
              value(token, "fact-list_candidates", %{status: "rejected"})
 
     c = propose(other, id, a, "c", %{statement: "C", evidence: nil, applies_to: nil})
-    assert %{"current_revision_id" => ^c} = value(token, "fact-confirm", review(id, c, a))
+    assert value(token, "fact-confirm", review(id, c, a)) == decision(id, c, "confirmed")
+    assert value(token, "fact-confirm", first) == decision(id, a, "already_processed")
 
-    assert %{"current_revision_id" => ^c, "status" => "already_confirmed"} =
-             value(token, "fact-confirm", first)
-
-    assert refusal(token, "fact-confirm", review(id, b, a)) =~ "current_revision_id: #{c}"
+    conflict = refusal(token, "fact-confirm", review(id, b, a))
+    assert conflict =~ "409 (fact_revision_conflict)"
+    refute conflict =~ c
+    assert %{current_revision_id: ^c, pending_revision_id: nil} = Repo.get!(Fact, id)
 
     d = propose(token, id, c, "d", %{statement: "D pending"})
 
@@ -253,8 +266,10 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     {b, br} = register(token, %{statement: "One", request_id: "second"})
     {_pending, _pr} = register(token, %{statement: "Unconfirmed", request_id: "third"})
 
-    assert %{"current_revision_id" => ^ar} = value(token, "fact-confirm", review(a, ar, nil))
-    assert %{"current_revision_id" => ^br} = value(token, "fact-confirm", review(b, br, nil))
+    assert value(token, "fact-confirm", review(a, ar, nil)) == decision(a, ar, "confirmed")
+    assert value(token, "fact-confirm", review(b, br, nil)) == decision(b, br, "confirmed")
+    assert Repo.get!(Fact, a).current_revision_id == ar
+    assert Repo.get!(Fact, b).current_revision_id == br
 
     for {id, label_id} <- [{a, one.id}, {a, one.id}, {a, two.id}, {b, one.id}] do
       assert %{"id" => ^label_id} = value(token, "fact-bind_label", %{id: id, label_id: label_id})
@@ -316,8 +331,10 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     audit = %{actor_id: agent.id, channel: "mcp"}
     {fact, revision} = register(token, %{})
 
-    assert %{"current_revision_id" => ^revision} =
-             value(token, "fact-confirm", review(fact, revision, nil))
+    assert value(token, "fact-confirm", review(fact, revision, nil)) ==
+             decision(fact, revision, "confirmed")
+
+    assert Repo.get!(Fact, fact).current_revision_id == revision
 
     assert {:ok, %{"habit_id" => habit, "pending_revision_id" => first}} =
              Habits.register(%{statement: "A preference", request_id: "register"}, audit)
@@ -376,11 +393,15 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   test "rejects an over-budget encoded result rather than truncating it", %{token: token} do
     {id, rev} = register(token, %{evidence: String.duplicate("\"", 22_000)})
-    assert %{"current_revision_id" => ^rev} = value(token, "fact-confirm", review(id, rev, nil))
+    assert value(token, "fact-confirm", review(id, rev, nil)) == decision(id, rev, "confirmed")
+    assert Repo.get!(Fact, id).current_revision_id == rev
     assert {:ok, _} = Facts.list(%{view: "full"})
     assert refusal(token, "fact-list", %{view: "full"}) =~ "knowledge_result_too_large"
     assert [%{"revision_id" => ^rev}] = value(token, "fact-list")
   end
+
+  defp decision(id, revision, status),
+    do: %{"fact_id" => id, "revision_id" => revision, "status" => status}
 
   defp issue(owner, recipient, names) do
     assert {:ok, _, token} =

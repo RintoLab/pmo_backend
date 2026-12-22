@@ -803,11 +803,11 @@ paths:
       responses:
         "200":
           description: "Confirmed or already confirmed; replay preserves attribution and time."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitConfirmation"}}}
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeHabitConfirmation'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Stale version, a version no longer awaiting review, or an archived habit."
+          description: "Stale version, no longer awaiting review, or archived. Stale content sequence returns knowledge_content_conflict with no current sequence."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /habits/{id}/revisions/{revision_id}/approval:
@@ -840,12 +840,12 @@ paths:
         content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionConfirmInput"}}}
       responses:
         "200":
-          description: "Decision applied or replayed without changing its original attribution."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionConfirmation"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeHabitRevisionDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Archived habit, or revision conflict with live current_revision_id, pending_revision_id, revision_id and classification."
+          description: "Archived habit or revision conflict; does not include later pointers or sequence."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /habits/{id}/revisions/{revision_id}/reject:
@@ -859,12 +859,12 @@ paths:
         - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
       responses:
         "200":
-          description: "Decision applied or replayed without changing its original attribution."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionDecision"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeHabitRevisionDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Archived habit, or revision conflict with live current_revision_id, pending_revision_id, revision_id and classification."
+          description: "Archived habit or revision conflict; does not include later pointers or sequence."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /habits/{id}/exploration-requests:
@@ -924,12 +924,12 @@ paths:
         content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeLibraryFactConfirmationInput"}}}
       responses:
         "200":
-          description: "Confirmed or already confirmed; replay preserves attribution and time."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactConfirmation"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeFactDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Wrong base, revision no longer reviewable, or fact archived. Revision conflicts include live current_revision_id and pending_revision_id, revision_id and classification."
+          description: "Wrong base, revision no longer reviewable, or fact archived. No later pointers are returned."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /facts/{id}/revisions/{revision_id}/approval:
@@ -967,8 +967,8 @@ paths:
               additionalProperties: false
       responses:
         "200":
-          description: "Rejected; repeating the same decision preserves attribution and time."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactDecision"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeFactDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
@@ -8406,8 +8406,12 @@ components:
         - $ref: '#/components/schemas/KnowledgeRevisionPointers'
         - type: object
           properties:
+            type: {type: string, enum: [habit]}
+            id: {type: string, format: uuid}
             habit_id: {type: string, format: uuid}
             revision_id: {type: string, format: uuid}
+            can_confirm: {type: boolean}
+            can_reject: {type: boolean}
             base_revision_id: {type: string, format: uuid, nullable: true}
             content_seq: {type: integer, minimum: 1}
             body: {type: string}
@@ -8424,7 +8428,7 @@ components:
             reviewed_by: {type: string, format: uuid, nullable: true}
             archived_at: {type: string, format: date-time, nullable: true}
             snapshot_backfilled: {type: boolean}
-          required: [habit_id, revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, status, classification, reviewable, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
+          required: [type, id, habit_id, revision_id, can_confirm, can_reject, base_revision_id, content_seq, body, subject, applies_to, evidence, status, classification, reviewable, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
     KnowledgeHabitRevisionConfirmInput:
       type: object
       properties:
@@ -8432,25 +8436,19 @@ components:
       required: [expected_current_revision_id]
       additionalProperties: false
     KnowledgeHabitRevisionDecision:
-      allOf:
-        - $ref: '#/components/schemas/KnowledgeRevisionPointers'
-        - type: object
-          properties:
-            habit_id: {type: string, format: uuid}
-            revision_id: {type: string, format: uuid}
-            content_seq: {type: integer, minimum: 1}
-            reviewed_at: {type: string, format: date-time}
-            reviewed_by: {type: string, format: uuid, nullable: true}
-            status: {type: string, enum: [confirmed, already_confirmed, rejected]}
-          required: [habit_id, revision_id, content_seq, reviewed_at, reviewed_by, status]
-    KnowledgeHabitRevisionConfirmation:
-      allOf:
-        - $ref: '#/components/schemas/KnowledgeHabitRevisionDecision'
-        - type: object
-          properties:
-            confirmed_at: {type: string, format: date-time}
-            confirmed_by: {type: string, format: uuid, nullable: true}
-          required: [confirmed_at, confirmed_by]
+      type: object
+      properties:
+        habit_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        status: {type: string, enum: [confirmed, rejected, already_processed]}
+      required: [habit_id, revision_id, status]
+      additionalProperties: false
+    KnowledgeApprovalCommitted:
+      type: object
+      properties:
+        result: {type: string, enum: [committed]}
+      required: [result]
+      additionalProperties: false
     KnowledgeResourceExplorationInput:
       type: object
       properties:
@@ -8566,27 +8564,22 @@ components:
         pending_revision_id: {type: string, format: uuid, nullable: true}
       required: [fact_id, revision_id, current_revision_id, pending_revision_id]
     KnowledgeFactDecision:
-      allOf:
-        - {$ref: '#/components/schemas/KnowledgeFactVersion'}
-        - type: object
-          properties:
-            reviewed_at: {type: string, format: date-time}
-            reviewed_by: {type: string, format: uuid, nullable: true}
-            status: {type: string, enum: [confirmed, already_confirmed, rejected]}
-          required: [reviewed_at, reviewed_by, status]
-    KnowledgeFactConfirmation:
-      allOf:
-        - {$ref: '#/components/schemas/KnowledgeFactDecision'}
-        - type: object
-          properties:
-            confirmed_at: {type: string, format: date-time}
-            confirmed_by: {type: string, format: uuid, nullable: true}
-          required: [confirmed_at, confirmed_by]
+      type: object
+      properties:
+        fact_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        status: {type: string, enum: [confirmed, rejected, already_processed]}
+      required: [fact_id, revision_id, status]
+      additionalProperties: false
     KnowledgeFactApproval:
       allOf:
         - {$ref: '#/components/schemas/KnowledgeFactVersion'}
         - type: object
           properties:
+            type: {type: string, enum: [fact]}
+            id: {type: string, format: uuid}
+            can_confirm: {type: boolean}
+            can_reject: {type: boolean}
             base_revision_id: {type: string, format: uuid, nullable: true}
             status: {type: string, enum: [pending, confirmed, rejected]}
             classification: {type: string, enum: [current_pending, current_confirmed, historical_confirmed, superseded, rejected]}
@@ -8602,7 +8595,7 @@ components:
             reviewed_by: {type: string, format: uuid, nullable: true}
             archived_at: {type: string, format: date-time, nullable: true}
             snapshot_backfilled: {type: boolean}
-          required: [base_revision_id, status, classification, reviewable, subject, applies_to, statement, evidence, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
+          required: [type, id, can_confirm, can_reject, base_revision_id, status, classification, reviewable, subject, applies_to, statement, evidence, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
     KnowledgeFactIndex:
       type: "object"
       properties:

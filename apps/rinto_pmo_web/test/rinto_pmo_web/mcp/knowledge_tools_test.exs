@@ -54,7 +54,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     assert {:ok, %{"habit_id" => habit, "pending_revision_id" => revision}} =
              call(server, "habit-register", %{"statement" => "rule", "request_id" => "labels"})
 
-    assert {:ok, %{current_revision_id: ^revision, status: "confirmed"}} =
+    assert {:ok, %{habit_id: ^habit, revision_id: ^revision, status: "confirmed"}} =
              call(server, "habit-confirm", %{
                "id" => habit,
                "revision_id" => revision,
@@ -78,7 +78,9 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     bind = %{"id" => habit, "label_id" => id}
     assert {:ok, ^label} = call(server, "habit-bind_label", bind)
     assert {:ok, ^label} = call(server, "habit-bind_label", bind)
-    assert {:ok, [%{habit_id: ^habit}]} = call(server, "habit-list", %{"label_ids" => [id]})
+
+    assert {:ok, [%{habit_id: ^habit, revision_id: ^revision}]} =
+             call(server, "habit-list", %{"label_ids" => [id]})
 
     assert {:ok, %{unbound: true}} = call(server, "habit-unbind_label", bind)
     assert {:ok, %{unbound: false}} = call(server, "habit-unbind_label", bind)

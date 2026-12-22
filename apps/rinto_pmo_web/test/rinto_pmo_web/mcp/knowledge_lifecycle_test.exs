@@ -244,8 +244,10 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
              post(authenticate(build_conn()), "/api/v1/facts/#{id}/confirm", approve)
              |> json_response(200)
 
-    assert {:ok, %{status: "already_confirmed"}} =
-             call(All, "fact-confirm", Map.put(approve, "id", id))
+    assert call(All, "fact-confirm", Map.put(approve, "id", id)) ==
+             {:ok, %{status: "already_processed", fact_id: id, revision_id: revision}}
+
+    assert Repo.get!(Fact, id).current_revision_id == revision
 
     assert refusal!(call(All, "fact-confirm", Map.put(approve, "id", other))) =~ "not_found"
 

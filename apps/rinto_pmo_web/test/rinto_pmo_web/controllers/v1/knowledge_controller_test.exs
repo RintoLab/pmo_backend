@@ -82,8 +82,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert %{"status" => "already_confirmed", "confirmed_by" => ^human_id} = confirm_habit(habit)
 
-    assert %{"status" => "already_confirmed", "confirmed_by" => ^human_id} =
-             confirm_fact(fact, revision, nil)
+    assert confirm_fact(fact, revision, nil) ==
+             %{"fact_id" => fact, "revision_id" => revision, "status" => "already_processed"}
+
+    assert Repo.get!(FactRevision, revision).reviewed_by == human_id
 
     assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
   end
@@ -128,15 +130,17 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"status" => "rejected"} =
              post(shared(), reject, %{revision_id: rev}) |> json_response(200)
 
-    assert %{"classification" => "rejected", "reviewable" => false} =
+    assert %{"classification" => "rejected", "reviewable" => false, "pending_revision_id" => nil} =
              get(shared(), approval) |> json_response(200)
 
-    assert %{"error" => "fact_revision_conflict", "details" => %{"pending_revision_id" => nil}} =
+    assert %{"error" => "fact_revision_conflict", "details" => details} =
              post(shared(), fact_confirmation(id), %{
                revision_id: rev,
                expected_current_revision_id: nil
              })
              |> json_response(409)
+
+    assert details == %{}
   end
 
   test "the cutover removes generic REST and former project-scoped fact routes" do
@@ -382,7 +386,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert %{
              "error" => "fact_revision_conflict",
-             "details" => %{"current_revision_id" => ^a, "pending_revision_id" => ^c}
+             "details" => details
            } =
              post(shared(), fact_confirmation(id), %{
                revision_id: b,
@@ -390,8 +394,24 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              })
              |> json_response(409)
 
-    assert %{"current_revision_id" => ^c, "confirmed_at" => at} = confirm_fact(id, c, a)
-    assert %{"confirmed_at" => ^at} = confirm_fact(id, c, a)
+    assert details == %{}
+
+    assert %{"current_revision_id" => ^a, "pending_revision_id" => ^c} =
+             get(shared(), "/api/v1/facts/#{id}/revisions/#{c}/approval") |> json_response(200)
+
+    assert confirm_fact(id, c, a) == %{
+             "fact_id" => id,
+             "revision_id" => c,
+             "status" => "confirmed"
+           }
+
+    reviewed_at = Repo.get!(FactRevision, c).reviewed_at
+    assert reviewed_at
+
+    assert confirm_fact(id, c, a) ==
+             %{"fact_id" => id, "revision_id" => c, "status" => "already_processed"}
+
+    assert Repo.get!(FactRevision, c).reviewed_at == reviewed_at
 
     assert %{
              "pending" => [],

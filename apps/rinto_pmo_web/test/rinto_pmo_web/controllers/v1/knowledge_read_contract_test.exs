@@ -71,10 +71,25 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
              }
            } = library("tab=habit&id=#{id}")
 
-    assert %{"error" => "knowledge_content_conflict"} =
+    assert %{"error" => "knowledge_content_conflict", "details" => details} =
              authenticate(build_conn())
              |> post("/api/v1/habits/#{id}/confirm", %{expected_content_seq: 1})
              |> json_response(409)
+
+    assert details == %{}
+
+    replay =
+      authenticate(build_conn())
+      |> post("/api/v1/habits/#{id}/revisions/#{approved}/confirm", %{
+        expected_current_revision_id: nil
+      })
+      |> json_response(200)
+
+    assert replay == %{
+             "habit_id" => id,
+             "revision_id" => approved,
+             "status" => "already_processed"
+           }
   end
 
   test "Habit REST includes never-approved entries and chooses pending before the rejected fallback",

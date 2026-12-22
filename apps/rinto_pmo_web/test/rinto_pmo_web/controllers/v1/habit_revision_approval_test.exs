@@ -117,20 +117,20 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
         ] do
       assert %{
                "error" => "habit_revision_conflict",
-               "details" => %{
-                 "current_revision_id" => ^first,
-                 "pending_revision_id" => ^candidate,
-                 "revision_id" => attempted,
-                 "classification" => classification
-               }
+               "details" => details
              } = decide(conn, path, action, body, 409)
 
-      assert path == "/api/v1/habits/#{id}/revisions/#{attempted}"
-      assert classification == if(path == old, do: "superseded", else: "current_pending")
+      assert details == %{}
+
+      assert %{"current_revision_id" => ^first, "pending_revision_id" => ^candidate} =
+               read(conn, target)
     end
 
     assert decide(conn, target, "reject", %{}, 200) ==
-             decide(conn, target, "reject", %{}, 200)
+             %{"habit_id" => id, "revision_id" => candidate, "status" => "rejected"}
+
+    assert decide(conn, target, "reject", %{}, 200) ==
+             %{"habit_id" => id, "revision_id" => candidate, "status" => "already_processed"}
 
     assert %{
              "classification" => "rejected",
@@ -142,18 +142,12 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     next =
       propose(id, first, %{statement: "Start with the change users will notice."}, "new", audit)
 
-    assert %{
-             "current_revision_id" => ^next,
-             "pending_revision_id" => nil,
-             "status" => "confirmed"
-           } =
-             decide(
-               conn,
-               "/api/v1/habits/#{id}/revisions/#{next}",
-               "confirm",
-               %{expected_current_revision_id: first},
-               200
-             )
+    next_path = "/api/v1/habits/#{id}/revisions/#{next}"
+
+    assert decide(conn, next_path, "confirm", %{expected_current_revision_id: first}, 200) ==
+             %{"habit_id" => id, "revision_id" => next, "status" => "confirmed"}
+
+    assert %{"current_revision_id" => ^next, "pending_revision_id" => nil} = read(conn, next_path)
 
     assert %{"classification" => "historical_confirmed", "reviewable" => false} =
              read(conn, initial)
@@ -196,8 +190,8 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     assert %{"status" => "already_confirmed", "archived" => true} =
              decide(conn, "/api/v1/habits/#{id}", "confirm", %{expected_content_seq: 1}, 200)
 
-    assert %{"status" => "already_confirmed"} =
-             decide(conn, target, "confirm", %{expected_current_revision_id: nil}, 200)
+    assert decide(conn, target, "confirm", %{expected_current_revision_id: nil}, 200) ==
+             %{"habit_id" => id, "revision_id" => first, "status" => "already_processed"}
 
     assert %{"error" => "habit_archived"} = decide(conn, target, "reject", %{}, 409)
 
