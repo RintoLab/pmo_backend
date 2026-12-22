@@ -5,6 +5,7 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
   alias RintoPMO.Attachments.Storage
   alias RintoPMO.Documents.{Document, DocumentBlock, RevisionEvent}
+  alias RintoPMO.Knowledge.{Facts, Habits}
   alias RintoPMO.Repo
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
   alias RintoPMO.Reviews.ReviewDocument
@@ -196,8 +197,109 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              data(get(c.conn, "/api/v1/business-search?q=20%25&sources=draft_book_item"))
 
     assert %{"error" => "validation_error"} =
-             c.conn |> get("/api/v1/business-search?q=期限&sources=fact") |> json_response(422)
+             c.conn |> get("/api/v1/business-search?q=期限&sources=skill") |> json_response(422)
   end
+
+  test "four sources select confirmed legacy knowledge before counting and paging", c do
+    base = book(c, "Synthetic")
+    draft = create(c, base, "期限", "期限 also matches body")
+
+    assert {:ok, requirement} =
+             RintoPMO.Factory.create_requirement_fixture(%{
+               title: "Requirement",
+               description: "期限"
+             })
+
+    audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
+
+    {fact, a} =
+      seed_knowledge(
+        Facts,
+        "fact_id",
+        "期限",
+        "[evidence](https://example.test/hidden-destination)",
+        audit
+      )
+
+    {habit, h} = seed_knowledge(Habits, "habit_id", "", "期限", audit)
+
+    assert {:ok, %{"pending_revision_id" => _}} =
+             Facts.register(
+               %{subject: "期限", statement: "Only pending", request_id: "unapproved"},
+               audit
+             )
+
+    query = business_url("期限", "draft_book_item,requirement_body,fact,habit", 1)
+    first = data(get(c.conn, query))
+    assert first["total"] == 4
+
+    assert first["source_counts"] == %{
+             "draft_book_item" => 1,
+             "requirement_body" => 1,
+             "fact" => 1,
+             "habit" => 1
+           }
+
+    assert [%{"source" => "draft_book_item", "document_id" => draft_id}] = first["items"]
+    assert draft_id == draft["id"]
+
+    second = search_next(c, query, first)
+    assert [%{"source" => "requirement_body", "id" => requirement_id}] = second["items"]
+    assert requirement_id == requirement.id
+    third = search_next(c, query, second)
+    assert [%{"source" => "fact", "id" => ^fact, "revision_id" => ^a} = hit] = third["items"]
+    refute Map.has_key?(hit, "anchor")
+
+    assert {:ok, %{"revision_id" => b}} =
+             Facts.propose(
+               %{id: fact, base_revision_id: a, statement: "延期", request_id: "new"},
+               audit
+             )
+
+    last = search_next(c, query, third)
+
+    assert [%{"source" => "habit", "id" => ^habit, "revision_id" => ^h, "content_seq" => 1}] =
+             last["items"]
+
+    assert last["next_cursor"] == nil
+    assert %{"total" => 2} = data(get(c.conn, business_url("期限", "requirement_body,fact", 1)))
+    assert %{"total" => 0} = data(get(c.conn, business_url("延期", "fact", 1)))
+    assert %{"total" => 0} = data(get(c.conn, business_url("hidden-destination", "fact", 1)))
+
+    assert {:ok, _} =
+             Facts.confirm(%{id: fact, revision_id: b, expected_current_revision_id: a}, audit)
+
+    assert %{"total" => 1, "items" => [%{"revision_id" => ^b}]} =
+             data(get(c.conn, business_url("延期", "fact", 1)))
+
+    # The title still matches. The seen Fact version, not the count, changes.
+    assert %{"error" => "search_changed"} =
+             c.conn |> get(search_next_url(query, third)) |> json_response(409)
+
+    assert %{"total" => 4} = data(get(c.conn, query))
+  end
+
+  defp seed_knowledge(context, id_key, title, body, audit) do
+    attrs = %{statement: body, request_id: "seed-#{id_key}"}
+    attrs = if title == "", do: attrs, else: Map.put(attrs, :subject, title)
+    assert {:ok, %{^id_key => id, "pending_revision_id" => rev}} = context.register(attrs, audit)
+
+    assert {:ok, _} =
+             context.confirm(
+               %{id: id, revision_id: rev, expected_current_revision_id: nil},
+               audit
+             )
+
+    {id, rev}
+  end
+
+  defp business_url(term, sources, limit),
+    do: "/api/v1/business-search?" <> URI.encode_query(q: term, sources: sources, limit: limit)
+
+  defp search_next(c, query, page), do: data(get(c.conn, search_next_url(query, page)))
+
+  defp search_next_url(query, %{"next_cursor" => cursor}) when is_binary(cursor),
+    do: query <> "&" <> URI.encode_query(cursor: cursor)
 
   test "a maximum-length keyword survives its cursor round trip and still detects same-count changes",
        c do

@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.V1.DraftBookSearchHTTPTest do
   use RintoPMO.DataCase, async: false
 
   alias RintoPMO.{Actors, Reviews}
+  alias RintoPMO.Knowledge.{Facts, Habits}
   alias RintoPMO.Reviews.DraftBook
   alias RintoPMOWeb.Endpoint
 
@@ -86,6 +87,54 @@ defmodule RintoPMOWeb.V1.DraftBookSearchHTTPTest do
            } = search(c, next)
 
     assert id == requirement.id
+  end
+
+  test "4096 encoded bytes plus a real cursor fit when all four sources are selected", c do
+    keyword = String.duplicate("甲", 1_364) <> "💡"
+    [_, _] = seed_matches(c, keyword)
+
+    assert {:ok, _} =
+             RintoPMO.Factory.create_requirement_fixture(%{
+               title: "Requirement",
+               description: keyword
+             })
+
+    audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
+
+    for {context, type} <- [{Facts, "fact"}, {Habits, "habit"}] do
+      key = type <> "_id"
+
+      assert {:ok, %{^key => id, "pending_revision_id" => revision}} =
+               context.register(%{subject: type, statement: keyword, request_id: "wire"}, audit)
+
+      assert {:ok, _} =
+               context.confirm(
+                 %{id: id, revision_id: revision, expected_current_revision_id: nil},
+                 audit
+               )
+    end
+
+    sources = "draft_book_item,requirement_body,fact,habit"
+    base = "/api/v1/business-search?" <> URI.encode_query(q: keyword, sources: sources, limit: 3)
+    assert line_size(base) > 12_288
+
+    assert %{status: 200, body: %{"data" => %{"total" => 5, "next_cursor" => cursor}}} =
+             search(c, base)
+
+    assert is_binary(cursor) and byte_size(cursor) <= 2_048
+    next = base <> "&" <> URI.encode_query(cursor: cursor)
+    assert line_size(next) < 16_384
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "total" => 5,
+                 "items" => [%{"source" => "fact"}, %{"source" => "habit"}],
+                 "next_cursor" => nil
+               }
+             }
+           } = search(c, next)
   end
 
   defp seed_matches(c, keyword) do

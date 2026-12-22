@@ -2328,7 +2328,7 @@ paths:
           $ref: "#/components/responses/NotFound"
   "/business-search":
     get:
-      summary: "Search authorized current DraftBook items and requirement bodies"
+      summary: "Search authorized current DraftBook items, requirement bodies, Facts and Habits"
       parameters:
         - name: q
           in: query
@@ -2341,7 +2341,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: ["draft_book_item", "requirement_body", "draft_book_item,requirement_body", "requirement_body,draft_book_item"]
+            description: "Comma-separated nonempty subset of draft_book_item, requirement_body, fact, habit, without duplicates."
         - name: limit
           in: query
           schema:
@@ -8931,12 +8931,15 @@ components:
       properties:
         applied_sources:
           type: array
-          items: {type: string, enum: [draft_book_item, requirement_body]}
+          items: {type: string, enum: [draft_book_item, requirement_body, fact, habit]}
         source_counts:
           type: object
+          additionalProperties: false
           properties:
             draft_book_item: {type: integer, minimum: 0}
             requirement_body: {type: integer, minimum: 0}
+            fact: {type: integer, minimum: 0}
+            habit: {type: integer, minimum: 0}
         total: {type: integer, minimum: 0}
         next_cursor: {type: string, nullable: true}
         items:
@@ -8945,6 +8948,27 @@ components:
             oneOf:
               - $ref: "#/components/schemas/DraftBookSearchHit"
               - $ref: "#/components/schemas/RequirementSearchHit"
+              - $ref: "#/components/schemas/FactSearchHit"
+              - $ref: "#/components/schemas/HabitSearchHit"
+    FactSearchHit:
+      type: object
+      required: [source, id, revision_id, title, excerpt]
+      properties:
+        source: {type: string, enum: [fact]}
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        title: {type: string}
+        excerpt: {type: string}
+    HabitSearchHit:
+      type: object
+      required: [source, id, revision_id, content_seq, title, excerpt]
+      properties:
+        source: {type: string, enum: [habit]}
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        content_seq: {type: integer, minimum: 1}
+        title: {type: string}
+        excerpt: {type: string}
     BusinessSearchAnchor:
       type: object
       required: [block_id, start, end]

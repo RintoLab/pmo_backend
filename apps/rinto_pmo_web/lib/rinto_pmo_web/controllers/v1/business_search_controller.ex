@@ -67,7 +67,11 @@ defmodule RintoPMOWeb.V1.BusinessSearchController do
   end
 
   defp sources(_),
-    do: validation(:sources, "select draft_book_item, requirement_body, or both once")
+    do:
+      validation(
+        :sources,
+        "select each of draft_book_item, requirement_body, fact, habit at most once"
+      )
 
   defp query(raw) when is_binary(raw) do
     if String.valid?(raw) and :binary.match(raw, <<0>>) == :nomatch do
