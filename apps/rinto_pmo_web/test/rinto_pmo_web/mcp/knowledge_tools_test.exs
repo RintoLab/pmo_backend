@@ -52,7 +52,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeToolsTest do
     server = All
 
     assert {:ok, %{"habit_id" => habit, "pending_revision_id" => revision}} =
-             call(server, "habit-register", %{"statement" => "rule", "request_id" => "labels"})
+             call(server, "habit-register", %{
+               "title" => "",
+               "markdown" => "rule",
+               "request_id" => "labels"
+             })
 
     assert {:ok, %{habit_id: ^habit, revision_id: ^revision, status: "confirmed"}} =
              call(server, "habit-confirm", %{

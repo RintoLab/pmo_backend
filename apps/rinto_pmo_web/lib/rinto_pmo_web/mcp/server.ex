@@ -8,6 +8,7 @@ defmodule RintoPMOWeb.MCP.Server do
   """
 
   alias RintoPMOWeb.MCP.AttachmentTools
+  alias RintoPMOWeb.MCP.BusinessSearchTool
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
@@ -107,6 +108,7 @@ defmodule RintoPMOWeb.MCP.Server do
     |> PropertyTools.register()
     |> RevisionTools.register()
     |> KnowledgeDiscussionTools.register()
+    |> BusinessSearchTool.register()
     |> SkillTools.register()
   end
 end

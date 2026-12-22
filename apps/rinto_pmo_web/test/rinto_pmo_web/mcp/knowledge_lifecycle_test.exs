@@ -17,6 +17,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     Skills
   }
 
+  alias RintoPMO.LegacyKnowledgeFixture
+
   alias RintoPMO.Repo
   alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCPHelpers
@@ -31,7 +33,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     input = %{id: id, body: "H2", expected_content_seq: 1}
 
     assert {:ok, %{actor_id: ^owner, content_seq: 2, confirmed: false}} =
-             HabitManagement.update(input, audit)
+             LegacyKnowledgeFixture.update(HabitManagement, input, audit)
 
     assert {:error, {:knowledge_content_conflict, 2}} = HabitManagement.confirm(seq(id, 1), audit)
 
@@ -81,7 +83,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     audit = %{actor_id: actor.id, channel: "mcp"}
 
     assert {:ok, %{"habit_id" => id, "pending_revision_id" => a}} =
-             Habits.register(
+             LegacyKnowledgeFixture.register(
+               Habits,
                %{
                  subject: "A title",
                  statement: "A",
@@ -96,7 +99,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
              Habits.confirm(%{id: id, revision_id: a, expected_current_revision_id: nil}, audit)
 
     assert {:ok, %{"revision_id" => b}} =
-             Habits.propose(
+             LegacyKnowledgeFixture.propose(
+               Habits,
                %{
                  id: id,
                  base_revision_id: a,
@@ -112,12 +116,20 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, _} = Habits.reject(%{id: id, revision_id: b}, audit)
 
     assert {:error, {:knowledge_content_conflict, 2}} =
-             HabitManagement.update(Map.put(seq(id, 1), :body, "B"), audit)
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
+               Map.put(seq(id, 1), :body, "B"),
+               audit
+             )
 
     assert {:ok, []} = Habits.list_candidates()
 
     assert {:ok, %{id: ^id, body: "B", content_seq: 3, confirmed: false}} =
-             HabitManagement.update(Map.put(seq(id, 2), :body, "B"), audit)
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
+               Map.put(seq(id, 2), :body, "B"),
+               audit
+             )
 
     assert {:ok,
             [
@@ -140,7 +152,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     audit = %{actor_id: actor.id, channel: "mcp"}
 
     assert {:ok, %{"habit_id" => id, "pending_revision_id" => rejected}} =
-             Habits.register(
+             LegacyKnowledgeFixture.register(
+               Habits,
                %{
                  subject: "Old title",
                  statement: "Same body",
@@ -154,7 +167,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, _} = Habits.reject(%{id: id, revision_id: rejected}, audit)
 
     assert {:ok, %{id: ^id, body: "Same body", content_seq: 2, confirmed: false}} =
-             HabitManagement.update(Map.put(seq(id, 1), :body, "Same body"), audit)
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
+               Map.put(seq(id, 1), :body, "Same body"),
+               audit
+             )
 
     assert {:ok,
             [
@@ -170,7 +187,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
              Habits.list_candidates()
 
     assert {:error, {:knowledge_content_conflict, 2}} =
-             HabitManagement.update(Map.put(seq(id, 1), :body, "Stale"), audit)
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
+               Map.put(seq(id, 1), :body, "Stale"),
+               audit
+             )
 
     assert {:error, :not_found} = Habits.show(%{id: id})
   end
@@ -188,7 +209,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, %{status: "confirmed"}} = Skills.confirm(seq(s, 1), audit)
 
     assert {:ok, %{content_seq: 2, archived: false}} =
-             HabitManagement.update(Map.put(seq(h, 1), :body, "Check A and B"), audit)
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
+               Map.put(seq(h, 1), :body, "Check A and B"),
+               audit
+             )
 
     refute Enum.any?(receipts(s), &(&1.type == "skill.source_review_needed"))
 
@@ -217,7 +242,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
              HabitManagement.archive(%{ids: [h], skill_id: s}, audit)
 
     assert {:error, :habit_archived} =
-             HabitManagement.update(Map.put(seq(h, 2), :body, "Cannot edit"), audit)
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
+               Map.put(seq(h, 2), :body, "Cannot edit"),
+               audit
+             )
 
     updated =
       Map.merge(seq(s, 1), %{attrs | body: "Check A, B and C", sources: [source(h, 2)]})
@@ -266,13 +295,17 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert refusal!(call(All, "fact-confirm", Map.put(approve, "id", other))) =~ "not_found"
 
     assert {:ok, %{"revision_id" => next}} =
-             call(All, "fact-propose_correction", %{
-               "id" => id,
-               "base_revision_id" => revision,
-               "statement" => "pending correction",
-               "evidence" => "private correction evidence",
-               "request_id" => "new"
-             })
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{
+                 id: id,
+                 base_revision_id: revision,
+                 statement: "pending correction",
+                 evidence: "private correction evidence",
+                 request_id: "new"
+               },
+               audit(agent)
+             )
 
     assert {:ok, [%{id: ^archived}]} = Facts.archive(%{ids: [archived]}, audit(agent))
     assert {:ok, [%{id: ^id}]} = Facts.management_list(filter(label, true, false))
@@ -311,7 +344,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     [bound, _other] =
       for request <- ["bound", "other"] do
         {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
-          register(All, request, request, "evidence")
+          register_legacy(request, request, "evidence")
 
         assert {:ok, %{status: "confirmed"}} =
                  call(All, "fact-confirm", %{
@@ -338,9 +371,14 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     {:ok, _, token} = MCPHelpers.issue(human, human.id, ["tool:habit-register"])
 
     assert refusal!(
-             call(All, "habit-register", %{"statement" => "rule", "request_id" => "human"}, %{
-               "authorization" => "Bearer #{token}"
-             })
+             call(
+               All,
+               "habit-register",
+               %{"title" => "", "markdown" => "rule", "request_id" => "human"},
+               %{
+                 "authorization" => "Bearer #{token}"
+               }
+             )
            ) =~ "knowledge_agent_required"
 
     refute Repo.exists?(Fact.of_type(:habit))
@@ -350,7 +388,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
   defp register_habit(actor, request, body) do
     assert {:ok, %{"habit_id" => id}} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                %{body: body, request_id: request, reference: nil, source: nil},
                audit(actor)
              )
@@ -359,18 +398,22 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
   end
 
   defp register_fact(request, statement, evidence) do
-    assert {:ok, %{"fact_id" => id}} = register(All, request, statement, evidence)
-    assert {:ok, %{"fact_id" => ^id}} = register(All, request, statement, evidence)
+    assert {:ok, %{"fact_id" => id}} = register_legacy(request, statement, evidence)
+    assert {:ok, %{"fact_id" => ^id}} = register_legacy(request, statement, evidence)
     id
   end
 
-  defp register(server, request, statement, evidence) do
-    call(server, "fact-register", %{
-      "subject" => "System behavior",
-      "statement" => statement,
-      "evidence" => evidence,
-      "request_id" => request
-    })
+  defp register_legacy(request, statement, evidence) do
+    LegacyKnowledgeFixture.register(
+      Facts,
+      %{
+        subject: "System behavior",
+        statement: statement,
+        evidence: evidence,
+        request_id: request
+      },
+      legacy_audit()
+    )
   end
 
   defp receipts(id) do

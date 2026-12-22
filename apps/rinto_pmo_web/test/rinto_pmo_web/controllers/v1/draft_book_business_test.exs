@@ -6,10 +6,11 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   alias RintoPMO.Attachments.Storage
   alias RintoPMO.Documents.{Document, DocumentBlock, RevisionEvent}
   alias RintoPMO.Knowledge.{Facts, Habits, Manuscripts}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
   alias RintoPMO.Reviews.ReviewDocument
-  alias RintoPMOWeb.MCP.BusinessSearchTool
+  alias RintoPMOWeb.MCP.{BusinessSearchTool, FixtureServer, Servers}
   alias RintoPMOWeb.MCPHelpers
 
   test "a dedicated book item shares no public identity, retains exact anchors and reads each version",
@@ -242,7 +243,8 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              )
 
     assert {:ok, %{"pending_revision_id" => _}} =
-             Facts.register(
+             LegacyKnowledgeFixture.register(
+               Facts,
                %{subject: "期限", statement: "Only pending", request_id: "unapproved"},
                audit
              )
@@ -269,7 +271,8 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     refute Map.has_key?(hit, "anchor")
 
     assert {:ok, %{"revision_id" => b}} =
-             Facts.propose(
+             LegacyKnowledgeFixture.propose(
+               Facts,
                %{id: fact, base_revision_id: a, statement: "延期", request_id: "new"},
                audit
              )
@@ -303,6 +306,39 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              c.conn |> get(search_next_url(query, third)) |> json_response(409)
 
     assert %{"total" => 4} = data(get(c.conn, query))
+    assert_mcp_four_source_pages(c, audit.actor_id)
+  end
+
+  defp assert_mcp_four_source_pages(c, actor_id) do
+    keys = ~w(tool:business-search tool:draft_book-list resource_template:rinto://draft_book/{id}
+              tool:draft_book-show_document tool:requirement_list resource_template:rinto://requirement/{id}
+              tool:fact-list tool:fact-show tool:habit-list resource_template:rinto://habit/{id})
+    {:ok, _, token} = MCPHelpers.issue(c.current_actor, actor_id, keys)
+    auth = %{"authorization" => "Bearer " <> token}
+    sources = ~w(draft_book_item requirement_body fact habit)
+    args = %{"q" => "期限", "sources" => sources, "limit" => 1}
+
+    assert {:error, %FastestMCP.Error{code: :not_found}} =
+             MCPHelpers.call(Servers.All, "business-search", args, auth)
+
+    seen =
+      Enum.reduce(sources, nil, fn source, cursor ->
+        args = if cursor, do: Map.put(args, "cursor", cursor), else: args
+
+        assert {:ok,
+                %{
+                  total: 4,
+                  applied_sources: ^sources,
+                  items: [%{source: ^source}],
+                  next_cursor: next
+                }} =
+                 MCPHelpers.call(FixtureServer, "business-search", args, auth)
+
+        if source != "habit", do: assert(is_binary(next))
+        next
+      end)
+
+    assert seen == nil
   end
 
   test "unpublished MCP search logic intersects source grants before exact counts", c do
@@ -321,7 +357,11 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     _ = seed_knowledge(Habits, "habit_id", "期限", "hidden", audit)
 
     assert {:ok, %{"fact_id" => hidden}} =
-             Facts.register(%{subject: "期限", statement: "candidate", request_id: "hidden"}, audit)
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "期限", statement: "candidate", request_id: "hidden"},
+               audit
+             )
 
     refute is_nil(hidden)
     assert {:ok, only_search, _} = MCPHelpers.issue(c.current_actor, agent.id, [key])
@@ -358,7 +398,9 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   defp seed_knowledge(context, id_key, title, body, audit) do
     attrs = %{statement: body, request_id: "seed-#{id_key}"}
     attrs = if title == "", do: attrs, else: Map.put(attrs, :subject, title)
-    assert {:ok, %{^id_key => id, "pending_revision_id" => rev}} = context.register(attrs, audit)
+
+    assert {:ok, %{^id_key => id, "pending_revision_id" => rev}} =
+             LegacyKnowledgeFixture.register(context, attrs, audit)
 
     assert {:ok, _} =
              context.confirm(

@@ -7,6 +7,7 @@ defmodule RintoPMOWeb.MCPHelpers do
   """
 
   alias FastestMCP.Tools.Result
+  alias RintoPMO.MCPCredentials
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMOWeb.MCP.{Capabilities, FixtureServer}
 
@@ -69,6 +70,13 @@ defmodule RintoPMOWeb.MCPHelpers do
       "authorization" => "Bearer #{token}",
       "headers" => headers
     }
+  end
+
+  @doc false
+  def legacy_audit do
+    %{"authorization" => "Bearer " <> token} = caller()
+    {:ok, %{actor: actor}} = MCPCredentials.authenticate(token)
+    %{actor_id: actor.id, channel: "mcp"}
   end
 
   @doc "Calls a tool on one server in process."

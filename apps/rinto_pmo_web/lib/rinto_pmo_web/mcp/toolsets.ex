@@ -23,7 +23,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     document-list document-show document-list_backlinks document-list_annotations document-get_annotation document-get_content
     document-bind_label document-unbind_label
     document-list_categories document-list_revisions document-search document-set_category
-    link-convert
+    link-convert business-search
     label-list property-list property-write
     skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label
     fact-list fact-show fact-list_annotations fact-register fact-propose_correction

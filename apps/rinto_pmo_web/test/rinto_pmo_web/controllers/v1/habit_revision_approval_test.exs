@@ -2,13 +2,15 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
     author = insert(:multica_agent)
     audit = %{actor_id: author.id, channel: "mcp"}
 
     assert {:ok, %{"habit_id" => id}} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                %{
                  body: "Write the user-facing change first.",
                  reference: "Record-level writing guide",
@@ -172,7 +174,11 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
          first: first
        } do
     assert {:ok, %{"fact_id" => fact, "pending_revision_id" => fact_revision}} =
-             Facts.register(%{subject: "Fact", statement: "Statement", request_id: "fact"}, audit)
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "Fact", statement: "Statement", request_id: "fact"},
+               audit
+             )
 
     target = "/api/v1/habits/#{id}/revisions/#{first}"
 
@@ -207,7 +213,11 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     assert %{"error" => "habit_archived"} = decide(conn, target, "reject", %{}, 409)
 
     assert {:ok, %{"habit_id" => new_id, "pending_revision_id" => pending}} =
-             Habits.register(%{statement: "Never confirmed", request_id: "other"}, audit)
+             LegacyKnowledgeFixture.register(
+               Habits,
+               %{statement: "Never confirmed", request_id: "other"},
+               audit
+             )
 
     assert {:ok, _} = Habits.archive(%{ids: [new_id]}, audit)
     archived = "/api/v1/habits/#{new_id}/revisions/#{pending}"
@@ -225,7 +235,8 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
 
   defp propose(id, base, content, key, audit) do
     assert {:ok, %{"revision_id" => revision}} =
-             Habits.propose(
+             LegacyKnowledgeFixture.propose(
+               Habits,
                Map.merge(%{id: id, base_revision_id: base, request_id: key}, content),
                audit
              )

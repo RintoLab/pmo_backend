@@ -3,9 +3,10 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   import Ecto.Query
 
-  alias RintoPMO.{AIMock, Repo}
+  alias RintoPMO.{AIMock, MCPCredentials, Repo}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Labels}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
@@ -28,7 +29,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert tools(rejecter) == ["fact-reject"]
     assert tools(token) == Enum.sort(@read ++ @write)
 
-    {id, r1} = register(token, %{evidence: "First evidence"})
+    {id, r1} = register_legacy(token, %{evidence: "First evidence"})
     confirmed = review(id, r1, nil)
     rejected = target(id, r1)
     assert_hidden(confirmer, "fact-reject", rejected)
@@ -73,7 +74,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert full["reviewed_by"] == agent.id
     assert [^full] = value(token, "fact-list", %{view: "full"})
 
-    r2 = propose(token, id, r1, "evidence-only", %{evidence: "Additional evidence"})
+    r2 = propose_legacy(token, id, r1, "evidence-only", %{evidence: "Additional evidence"})
 
     assert [
              %{
@@ -110,35 +111,46 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert [%{"revision_id" => ^r1}] = value(token, "fact-list")
   end
 
-  test "N1 keeps explicit null distinct from omission and requires a fresh complete snapshot", %{
-    token: token
-  } do
-    {id, r1} = register(token, %{evidence: "Do not inherit"})
+  test "N1 keeps explicit null distinct from omission and requires a fresh complete manuscript",
+       %{token: token} do
+    assert %{"id" => id, "revision_id" => r1, "result" => "submitted"} =
+             value(token, "fact-register", %{
+               title: "Old title",
+               markdown: "Do not inherit",
+               request_id: "first"
+             })
 
-    payload =
-      correction(id, nil, "pre-rejection", %{subject: "New subject", statement: "New statement"})
+    payload = %{
+      id: id,
+      base_revision_id: nil,
+      expected_pending_revision_id: r1,
+      request_id: "pre-rejection",
+      title: "",
+      markdown: "New statement"
+    }
 
     conflict = refusal(token, "fact-propose_correction", payload)
     assert conflict =~ "409 (fact_revision_conflict)"
-    assert conflict =~ "current_revision_id: null"
-    assert conflict =~ "pending_revision_id: #{r1}"
+    refute conflict =~ "current_revision_id"
+    refute conflict =~ r1
 
     assert %{"revision_id" => ^r1} = value(token, "fact-reject", target(id, r1))
-    assert_invalid(token, "fact-propose_correction", Map.delete(payload, :base_revision_id))
+    payload = %{payload | expected_pending_revision_id: nil, request_id: "resubmit"}
 
-    assert_invalid(
-      token,
-      "fact-propose_correction",
-      correction(id, nil, "incomplete", %{evidence: "Only evidence"})
-    )
+    for required <- [:base_revision_id, :expected_pending_revision_id, :title, :markdown] do
+      assert_invalid(token, "fact-propose_correction", Map.delete(payload, required))
+    end
 
-    assert_invalid(token, "fact-propose_correction", %{payload | subject: "  "})
+    assert_invalid(token, "fact-propose_correction", Map.put(payload, :evidence, "Old fields"))
+    assert_invalid(token, "fact-propose_correction", %{payload | markdown: "  "})
 
-    payload = %{payload | request_id: "resubmit"}
-    assert %{"revision_id" => r2} = result = value(token, "fact-propose_correction", payload)
-    assert ^result = value(token, "fact-propose_correction", payload)
+    assert %{"revision_id" => r2, "result" => "submitted"} =
+             value(token, "fact-propose_correction", payload)
 
-    assert refusal(token, "fact-propose_correction", %{payload | subject: "Changed"}) =~
+    assert %{"revision_id" => ^r2, "result" => "replayed"} =
+             value(token, "fact-propose_correction", payload)
+
+    assert refusal(token, "fact-propose_correction", %{payload | title: "Changed"}) =~
              "409 (request_id_conflict)"
 
     assert Repo.aggregate(Fact, :count) == 1
@@ -156,22 +168,39 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert [%{"revision_id" => ^r1}] = candidates(%{status: "rejected"})
     assert [^r2] = changes(id, "corrected")
 
-    r3 = propose(token, id, nil, "replace", %{subject: "Another", statement: "New statement"})
+    assert %{"revision_id" => ^r2} = value(token, "fact-reject", target(id, r2))
+
+    assert %{"revision_id" => r3} =
+             value(token, "fact-propose_correction", %{
+               payload
+               | title: "Another",
+                 request_id: "resubmit-again"
+             })
+
     assert [%{"revision_id" => ^r3}] = candidates()
     assert value(token, "fact-confirm", review(id, r3, nil)) == decision(id, r3, "confirmed")
     assert Repo.get!(Fact, id).current_revision_id == r3
 
-    assert refusal(token, "fact-propose_correction", %{payload | request_id: "after-confirm"}) =~
-             "current_revision_id: #{r3}"
+    conflict = refusal(token, "fact-propose_correction", %{payload | request_id: "after-confirm"})
+    assert conflict =~ "409 (fact_revision_conflict)"
+    refute conflict =~ r3
 
-    assert %{"status" => "unchanged", "revision_id" => ^r3} =
-             value(
-               token,
-               "fact-propose_correction",
-               correction(id, r3, "no-op", %{statement: "New statement"})
-             )
+    assert %{"result" => "unchanged", "revision_id" => ^r3} =
+             value(token, "fact-propose_correction", %{
+               payload
+               | base_revision_id: r3,
+                 title: "Another",
+                 request_id: "no-op"
+             })
 
-    r4 = propose(token, id, r3, "correction", %{evidence: "New evidence"})
+    assert %{"revision_id" => r4} =
+             value(token, "fact-propose_correction", %{
+               payload
+               | base_revision_id: r3,
+                 markdown: "New complete manuscript",
+                 request_id: "correction"
+             })
+
     assert Enum.sort(changes(id, "corrected")) == Enum.sort([r2, r3, r4])
   end
 
@@ -181,12 +210,12 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
          owner: owner
        } do
     other = issue(owner, insert(:multica_agent), ["fact-propose_correction"])
-    {id, a} = register(token, %{evidence: "Evidence"})
+    {id, a} = register_legacy(token, %{evidence: "Evidence"})
     first = review(id, a, nil)
     assert value(token, "fact-confirm", first) == decision(id, a, "confirmed")
     assert Repo.get!(Fact, id).current_revision_id == a
-    b = propose(token, id, a, "b", %{statement: "B"})
-    pending = propose(other, id, a, "a-prime", %{statement: "A′", evidence: nil})
+    b = propose_legacy(token, id, a, "b", %{statement: "B"})
+    pending = propose_legacy(other, id, a, "a-prime", %{statement: "A′", evidence: nil})
 
     for {tool, args} <- [{"fact-confirm", review(id, b, a)}, {"fact-reject", target(id, b)}] do
       conflict = refusal(token, tool, args)
@@ -198,7 +227,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     end
 
     assert [] = changes(id, "rejected")
-    assert ^b = propose(token, id, a, "b", %{statement: "B"})
+    assert ^b = propose_legacy(token, id, a, "b", %{statement: "B"})
     assert [%{"revision_id" => ^pending}] = candidates()
     assert %{"status" => "rejected"} = value(token, "fact-reject", target(id, pending))
     assert [] = candidates()
@@ -206,7 +235,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert [%{"revision_id" => ^pending}] =
              candidates(%{status: "rejected"})
 
-    c = propose(other, id, a, "c", %{statement: "C", evidence: nil, applies_to: nil})
+    c = propose_legacy(other, id, a, "c", %{statement: "C", evidence: nil, applies_to: nil})
     assert value(token, "fact-confirm", review(id, c, a)) == decision(id, c, "confirmed")
     assert value(token, "fact-confirm", first) == decision(id, a, "already_processed")
 
@@ -215,7 +244,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     refute conflict =~ c
     assert %{current_revision_id: ^c, pending_revision_id: nil} = Repo.get!(Fact, id)
 
-    d = propose(token, id, c, "d", %{statement: "D pending"})
+    d = propose_legacy(token, id, c, "d", %{statement: "D pending"})
 
     assert %{
              "revision_id" => ^c,
@@ -271,9 +300,9 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
   } do
     {:ok, one} = RintoPMO.PropertyFixture.label("scope", "one")
     {:ok, two} = RintoPMO.PropertyFixture.label("scope", "two")
-    {a, ar} = register(token, %{statement: "Both"})
-    {b, br} = register(token, %{statement: "One", request_id: "second"})
-    {_pending, _pr} = register(token, %{statement: "Unconfirmed", request_id: "third"})
+    {a, ar} = register_legacy(token, %{statement: "Both"})
+    {b, br} = register_legacy(token, %{statement: "One", request_id: "second"})
+    {_pending, _pr} = register_legacy(token, %{statement: "Unconfirmed", request_id: "third"})
 
     assert value(token, "fact-confirm", review(a, ar, nil)) == decision(a, ar, "confirmed")
     assert value(token, "fact-confirm", review(b, br, nil)) == decision(b, br, "confirmed")
@@ -338,7 +367,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   test "valid Fact grants do not read or mutate a known Habit ID", %{token: token, agent: agent} do
     audit = %{actor_id: agent.id, channel: "mcp"}
-    {fact, revision} = register(token, %{})
+    {fact, revision} = register_legacy(token, %{})
 
     assert value(token, "fact-confirm", review(fact, revision, nil)) ==
              decision(fact, revision, "confirmed")
@@ -346,7 +375,11 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert Repo.get!(Fact, fact).current_revision_id == revision
 
     assert {:ok, %{"habit_id" => habit, "pending_revision_id" => first}} =
-             Habits.register(%{statement: "A preference", request_id: "register"}, audit)
+             LegacyKnowledgeFixture.register(
+               Habits,
+               %{statement: "A preference", request_id: "register"},
+               audit
+             )
 
     assert candidates() == []
     assert refusal(token, "fact-confirm", review(habit, first, nil)) =~ "404 (not_found)"
@@ -371,7 +404,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
   test "show-only grants can explicitly see a rejected fact without exposing it through effective reads",
        %{token: token, owner: owner, agent: agent} do
-    {id, revision} = register(token, %{statement: "Only rejected"})
+    {id, revision} = register_legacy(token, %{statement: "Only rejected"})
     assert %{"status" => "rejected"} = value(token, "fact-reject", target(id, revision))
 
     reader = issue(owner, agent, ["fact-show"])
@@ -382,7 +415,6 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert %{
              "fact_id" => ^id,
-             "current_revision_id" => nil,
              "revisions" => [
                %{
                  "revision_id" => ^revision,
@@ -393,6 +425,11 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
            } = result = value(reader, "fact-show", %{id: id, include_revisions: true})
 
     refute Map.has_key?(result, "statement")
+    refute Map.has_key?(result, "current_revision_id")
+    refute Map.has_key?(result, "pending_revision_id")
+
+    assert %{"current_revision_id" => nil, "pending_revision_id" => nil} =
+             value(reader, "fact-show", %{id: id, include_revisions: true, page: "history"})
 
     assert_hidden(issue(owner, agent, ["fact-list"]), "fact-show", %{
       id: id,
@@ -401,7 +438,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
   end
 
   test "rejects an over-budget encoded result rather than truncating it", %{token: token} do
-    {id, rev} = register(token, %{evidence: String.duplicate("\"", 22_000)})
+    {id, rev} = register_legacy(token, %{evidence: String.duplicate("\"", 22_000)})
     assert value(token, "fact-confirm", review(id, rev, nil)) == decision(id, rev, "confirmed")
     assert Repo.get!(Fact, id).current_revision_id == rev
     assert {:ok, _} = Facts.list(%{view: "full"})
@@ -419,7 +456,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     token
   end
 
-  defp register(token, overrides) do
+  defp register_legacy(token, overrides) do
     args =
       Map.merge(
         %{
@@ -431,24 +468,31 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
         overrides
       )
 
-    assert %{"fact_id" => id, "pending_revision_id" => rev} = value(token, "fact-register", args)
+    audit = legacy_audit(token)
 
-    assert %{"fact_id" => ^id, "pending_revision_id" => ^rev} =
-             value(token, "fact-register", args)
+    assert {:ok, %{"fact_id" => id, "pending_revision_id" => rev}} =
+             LegacyKnowledgeFixture.register(Facts, args, audit)
+
+    assert {:ok, %{"fact_id" => ^id, "pending_revision_id" => ^rev}} =
+             LegacyKnowledgeFixture.register(Facts, args, audit)
 
     assert [^rev] = changes(id, "created")
     {id, rev}
   end
 
-  defp propose(token, id, base, key, fields) do
-    assert %{"revision_id" => rev} =
-             value(token, "fact-propose_correction", correction(id, base, key, fields))
+  defp propose_legacy(token, id, base, key, fields) do
+    input = Map.merge(fields, %{id: id, base_revision_id: base, request_id: key})
+
+    assert {:ok, %{"revision_id" => rev}} =
+             LegacyKnowledgeFixture.propose(Facts, input, legacy_audit(token))
 
     rev
   end
 
-  defp correction(id, base, key, fields),
-    do: Map.merge(fields, %{id: id, base_revision_id: base, request_id: key})
+  defp legacy_audit(token) do
+    assert {:ok, %{actor: actor}} = MCPCredentials.authenticate(token)
+    %{actor_id: actor.id, channel: "mcp"}
+  end
 
   defp target(id, rev), do: %{id: id, revision_id: rev}
   defp review(id, rev, base), do: Map.put(target(id, rev), :expected_current_revision_id, base)

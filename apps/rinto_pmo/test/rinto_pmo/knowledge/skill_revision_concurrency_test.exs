@@ -190,7 +190,10 @@ defmodule RintoPMO.Knowledge.SkillRevisionConcurrencyTest do
              db(fn -> SkillRevisions.show(%{id: id}) end)
   end
 
-  defp source_fixture(audit) do
+  defp source_fixture(audit),
+    do: RintoPMO.LegacyKnowledgeFixture.import_snapshot(fn -> seed_source(audit) end)
+
+  defp seed_source(audit) do
     now = DateTime.utc_now()
 
     fact =

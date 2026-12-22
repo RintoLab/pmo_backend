@@ -30,8 +30,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     Skills
   }
 
+  alias RintoPMO.LegacyKnowledgeFixture
+
   alias RintoPMO.Notify.Bot
-  alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @secret "test-only-bot-secret"
 
@@ -171,10 +172,11 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              Facts.confirm(%{id: id, revision_id: a, expected_current_revision_id: nil}, audit)
 
     proposal = %{id: id, base_revision_id: a, statement: "First correction", request_id: "b"}
-    assert {:ok, %{"revision_id" => b}} = Facts.propose(proposal, audit)
+    assert {:ok, %{"revision_id" => b}} = LegacyKnowledgeFixture.propose(Facts, proposal, audit)
 
     assert {:ok, %{"revision_id" => latest}} =
-             Facts.propose(
+             LegacyKnowledgeFixture.propose(
+               Facts,
                %{proposal | statement: "Newer correction", request_id: "latest"},
                audit
              )
@@ -348,7 +350,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       request_id: "a"
     }
 
-    assert {:ok, %{"revision_id" => a}} = Facts.propose(proposal, audit)
+    assert {:ok, %{"revision_id" => a}} = LegacyKnowledgeFixture.propose(Facts, proposal, audit)
     drain()
     assert_receive {:card, old_delivery, old}
     assert notice_targets(old) == %{"fact" => id, "review" => a}
@@ -366,7 +368,11 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     [confirm_a, reject_a, explore_a] = fact_buttons(old)
 
     assert {:ok, %{"revision_id" => b}} =
-             Facts.propose(%{proposal | statement: "Correction B", request_id: "b"}, audit)
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{proposal | statement: "Correction B", request_id: "b"},
+               audit
+             )
 
     drain()
     assert_receive {:card, delivery, newest}
@@ -417,7 +423,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              Facts.confirm(%{id: id, revision_id: base, expected_current_revision_id: nil}, audit)
 
     assert {:ok, %{"revision_id" => revision}} =
-             Facts.propose(
+             LegacyKnowledgeFixture.propose(
+               Facts,
                %{
                  id: id,
                  base_revision_id: base,
@@ -683,7 +690,10 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       statement = "Rejected #{type} B"
       attrs = %{id: id, base_revision_id: base, request_id: "B", statement: statement}
       attrs = if type == :habit, do: Map.put(attrs, :applies_to, "仅支持团队"), else: attrs
-      assert {:ok, %{"revision_id" => rejected}} = domain.propose(attrs, audit)
+
+      assert {:ok, %{"revision_id" => rejected}} =
+               LegacyKnowledgeFixture.propose(domain, attrs, audit)
+
       drain()
       assert_receive {:card, delivery, pending}
       new = message(delivery)
@@ -791,7 +801,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     audit = %{actor_id: owner.id, channel: "http_api"}
 
     assert {:ok, %{content_seq: 2}} =
-             HabitManagement.update(
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
                %{
                  id: h,
                  body: "Replacement B",
@@ -954,7 +965,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert_receive {:card, old, old_card}
 
     assert {:ok, %{content_seq: 2}} =
-             HabitManagement.update(
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
                %{id: id, body: "new", expected_content_seq: 1},
                mcp_audit(context.current_actor)
              )
@@ -982,7 +994,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert {:error, :abort} =
              Repo.transact(fn ->
                assert {:ok, %{"habit_id" => _}} =
-                        Habits.register(
+                        LegacyKnowledgeFixture.register(
+                          Habits,
                           %{
                             statement: "uncommitted",
                             request_id: "habit"
@@ -1104,7 +1117,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     refute Map.has_key?(payload, "fact_id")
 
     assert {:error, :not_found} =
-             Facts.complete_exploration(
+             LegacyKnowledgeFixture.complete_exploration(
+               Facts,
                %{exploration_request_id: request, evidence: "x"},
                %{channel: "adapter"}
              )
@@ -1141,7 +1155,8 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     audit = %{actor_id: actor.id, channel: "http"}
 
     assert {:ok, %{"revision_id" => b}} =
-             context.propose(
+             LegacyKnowledgeFixture.propose(
+               context,
                %{id: id, base_revision_id: a, statement: "Version B", request_id: "b"},
                audit
              )
@@ -1194,13 +1209,14 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   defp register_revision(type, domain, statement, audit) do
     input = %{statement: statement, request_id: statement}
     input = if type == :fact, do: Map.put(input, :subject, "Topic"), else: input
-    assert {:ok, result} = domain.register(input, audit)
+    assert {:ok, result} = LegacyKnowledgeFixture.register(domain, input, audit)
     {result["#{type}_id"], result["pending_revision_id"]}
   end
 
   defp register(:habit, actor) do
     assert {:ok, %{"habit_id" => id}} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                %{body: "sensitive body", request_id: "habit", reference: nil, source: nil},
                mcp_audit(actor)
              )
@@ -1231,12 +1247,16 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
 
   defp register_fact(statement, evidence) do
     assert {:ok, %{"fact_id" => id}} =
-             call(All, "fact-register", %{
-               "subject" => "Annotation",
-               "statement" => statement,
-               "evidence" => evidence,
-               "request_id" => "fact"
-             })
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{
+                 subject: "Annotation",
+                 statement: statement,
+                 evidence: evidence,
+                 request_id: "fact"
+               },
+               legacy_audit()
+             )
 
     id
   end

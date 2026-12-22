@@ -22,6 +22,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   }
 
   alias RintoPMO.Knowledge.{Change, Facts, Habits, Labels}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Notify.Bot
 
   setup do
@@ -133,7 +134,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
         request_id: "b"
       }
 
-      assert {:ok, %{"revision_id" => revision}} = context.propose(proposal, audit())
+      assert {:ok, %{"revision_id" => revision}} =
+               LegacyKnowledgeFixture.propose(context, proposal, audit())
+
       b = %{a | revision_id: revision}
       assert_occurrence(proposed, "corrected", b)
       drain()
@@ -200,7 +203,8 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       decision = receipt("#{type}.revision_decided")
 
       assert {:ok, %{"revision_id" => newer}} =
-               context.propose(
+               LegacyKnowledgeFixture.propose(
+                 context,
                  %{
                    id: reviewed.id,
                    base_revision_id: reviewed.revision_id,
@@ -782,7 +786,10 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     input = %{subject: "Approval", statement: "Version A", request_id: Ecto.UUID.generate()}
 
     assert {:ok, %{"pending_revision_id" => revision} = result} =
-             module.register(input, %{actor_id: creator.id, channel: "mcp"})
+             LegacyKnowledgeFixture.register(module, input, %{
+               actor_id: creator.id,
+               channel: "mcp"
+             })
 
     %{id: result["fact_id"] || result["habit_id"], revision_id: revision}
   end
@@ -821,7 +828,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       request_id: "b"
     }
 
-    assert {:ok, %{"revision_id" => b}} = context.propose(proposal, audit())
+    assert {:ok, %{"revision_id" => b}} =
+             LegacyKnowledgeFixture.propose(context, proposal, audit())
+
     route([target.id], ["#{type}.revision_proposed"])
     drain()
     assert_receive {:post, "T1", b_delivery, card}

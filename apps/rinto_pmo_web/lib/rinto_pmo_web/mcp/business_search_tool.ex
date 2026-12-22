@@ -23,9 +23,11 @@ defmodule RintoPMOWeb.MCP.BusinessSearchTool do
     "habit" => [~w(tool:habit-list), ~w(tool:habit-show resource_template:rinto://habit/{id})]
   }
 
-  # Deliberately not registered or published before four-source QA. This
-  # definition does not by itself make the key issuable, visible, or callable.
-  def tool do
+  # Registered only in the internal definition. Server.build filters it out
+  # of the public registry and credential catalog pending four-source QA.
+  def register(server), do: Tool.register(server, [tool()])
+
+  defp tool do
     Tool.new("business-search", &call/2,
       description:
         "Search current authorized business bodies by literal keyword; each source needs its own read grants.",

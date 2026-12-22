@@ -102,7 +102,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
 
   defp register(key) do
     assert {:ok, %{"habit_id" => id}} =
-             call(All, "habit-register", %{"statement" => key, "request_id" => key})
+             call(All, "habit-register", %{"title" => "", "markdown" => key, "request_id" => key})
 
     id
   end

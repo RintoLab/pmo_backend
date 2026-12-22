@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
   alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Labels, Skills}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -25,7 +26,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"habit_id" => ^id} = register_habit(agent, input)
 
     assert {:error, :request_id_conflict} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                Map.put_new(%{input | body: "Other words"}, :reference, nil),
                audit(agent)
              )
@@ -99,7 +101,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     audit = %{actor_id: agent.id, channel: "mcp"}
 
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => rev}} =
-             Facts.register(%{subject: "Topic", statement: "A", request_id: "v2-http"}, audit)
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "Topic", statement: "A", request_id: "v2-http"},
+               audit
+             )
 
     approval = "/api/v1/facts/#{id}/revisions/#{rev}/approval"
     reject = "/api/v1/facts/#{id}/reject"
@@ -379,15 +385,18 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     b = correction(id, a, "B")
     assert ^b = correction(id, a, "B")
 
-    assert refusal!(
-             call(All, "fact-propose_correction", %{
-               "id" => id,
-               "base_revision_id" => a,
-               "statement" => "other",
-               "evidence" => "proof",
-               "request_id" => "B"
-             })
-           ) =~ "request_id_conflict"
+    assert {:error, :request_id_conflict} =
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{
+                 id: id,
+                 base_revision_id: a,
+                 statement: "other",
+                 evidence: "proof",
+                 request_id: "B"
+               },
+               legacy_audit()
+             )
 
     c = correction(id, a, "C")
 
@@ -627,7 +636,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   defp register_habit(agent, input) do
     assert {:ok, habit} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                Map.merge(%{reference: nil, source: nil}, input),
                audit(agent)
              )
@@ -682,26 +692,37 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   end
 
   defp register_fact(request_id, statement \\ "A") do
-    %{"fact_id" => fact, "pending_revision_id" => revision} =
-      mcp_result("fact-register", %{
-        subject: "Merge approver",
-        applies_to: "release 0.8.5",
-        statement: statement,
-        evidence: "Initial evidence",
-        request_id: request_id
-      })
+    assert {:ok, %{"fact_id" => fact, "pending_revision_id" => revision}} =
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{
+                 subject: "Merge approver",
+                 applies_to: "release 0.8.5",
+                 statement: statement,
+                 evidence: "Initial evidence",
+                 request_id: request_id
+               },
+               legacy_audit()
+             )
 
     {fact, revision}
   end
 
   defp correction(id, base, statement) do
-    mcp_result("fact-propose_correction", %{
-      id: id,
-      base_revision_id: base,
-      statement: statement,
-      evidence: "Proof for #{statement}",
-      request_id: statement
-    })["revision_id"]
+    assert {:ok, %{"revision_id" => revision}} =
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{
+                 id: id,
+                 base_revision_id: base,
+                 statement: statement,
+                 evidence: "Proof for #{statement}",
+                 request_id: statement
+               },
+               legacy_audit()
+             )
+
+    revision
   end
 
   defp confirm_fact(id, revision, expected) do

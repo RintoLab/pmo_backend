@@ -50,6 +50,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Skills
   }
 
+  alias RintoPMO.LegacyKnowledgeFixture
+
   alias RintoPMO.MCPCredentials.{Credential, Grants}
   alias RintoPMO.References.{Resolver, Web}
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
@@ -258,7 +260,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert length(retired) == 119
 
     internal = Server.definition(All, []).tools
-    assert Enum.sort(Enum.map(internal, & &1.name)) == @all_published_names
+
+    assert Enum.sort(Enum.map(internal, & &1.name)) ==
+             Enum.sort(["business-search" | @all_published_names])
+
+    assert {:error, :invalid_capability_keys} = Capabilities.validate(["tool:business-search"])
 
     assert %{status: 200, body: %{"tools" => tools}} = web(base, :get, @management <> "/catalog")
     assert Enum.sort(Enum.map(tools, & &1["name"])) == @all_published_names
@@ -721,7 +727,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert other_revision != r1
 
     assert {:ok, %{"revision_id" => newer}} =
-             Facts.propose(
+             LegacyKnowledgeFixture.propose(
+               Facts,
                %{
                  id: fact,
                  base_revision_id: fr,
@@ -935,7 +942,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     key = if context == Facts, do: "fact_id", else: "habit_id"
 
     assert {:ok, %{^key => id, "pending_revision_id" => revision}} =
-             context.register(
+             LegacyKnowledgeFixture.register(
+               context,
                %{subject: "Source fixture", statement: statement, request_id: UUIDv7.generate()},
                audit
              )
@@ -2530,7 +2538,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     for {type, context, field} <- [{"fact", Facts, "fact_id"}, {"habit", Habits, "habit_id"}] do
       assert {:ok, %{^field => id, "pending_revision_id" => pending}} =
-               context.register(
+               LegacyKnowledgeFixture.register(
+                 context,
                  %{
                    subject: "Pending only",
                    statement: "Not current",
@@ -2551,8 +2560,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           value(call(base, tools, type <> "-show", Map.put(args, :include_revisions, true)))
 
         assert %{
-                 "current_revision_id" => nil,
-                 "pending_revision_id" => ^pending,
                  "revisions" => [
                    %{
                      "revision_id" => ^pending,
@@ -2565,6 +2572,20 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
         refute Map.has_key?(expected, "revision_id")
         refute Map.has_key?(expected, "statement")
+        refute Map.has_key?(expected, "current_revision_id")
+        refute Map.has_key?(expected, "pending_revision_id")
+
+        history = %{id: id, page: "history", include_revisions: true}
+
+        assert %{
+                 "current_revision_id" => nil,
+                 "pending_revision_id" => ^pending,
+                 "revisions" => [%{"revision_id" => ^pending}]
+               } =
+                 directory =
+                 value(call(base, tools, type <> "-show", history))
+
+        refute Map.has_key?(hd(directory["revisions"]), "statement")
 
         [canonical | _] = inputs = knowledge_uris(type, id, true, full?)
 
@@ -2604,7 +2625,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       key = type <> "_id"
 
       assert {:ok, %{^key => id, "pending_revision_id" => original}} =
-               domain.register(
+               LegacyKnowledgeFixture.register(
+                 domain,
                  %{
                    subject: "Fixture",
                    statement: "Original",
@@ -2621,7 +2643,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                )
 
       assert {:ok, %{"revision_id" => current}} =
-               domain.propose(
+               LegacyKnowledgeFixture.propose(
+                 domain,
                  %{
                    id: id,
                    base_revision_id: original,
@@ -5663,7 +5686,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   defp pending_resource_revision(context, audit, id, base, statement) do
     assert {:ok, %{"revision_id" => pending}} =
-             context.propose(
+             LegacyKnowledgeFixture.propose(
+               context,
                %{
                  id: id,
                  base_revision_id: base,

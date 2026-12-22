@@ -7,6 +7,7 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
   alias RintoPMO.Documents.{Chunk, ChunkIndexState, Document, DocumentRevision}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Manuscripts, RevisionWrites}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
   alias RintoPMOWeb.MCPHelpers
 
@@ -287,6 +288,65 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
              c.conn |> get(path <> "?content_seq=3") |> json_response(404)
   end
 
+  test "database cutover fences old binaries but still allows decisions on their original candidates",
+       c do
+    audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
+
+    assert {:ok, %{"fact_id" => id, "pending_revision_id" => old}} =
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "Old", statement: "Frozen", request_id: "pre-cutover"},
+               audit
+             )
+
+    insert_old =
+      "INSERT INTO facts (id, type, actor_id, registered_at, registered_via) VALUES (gen_random_uuid(), 'fact', $1, now(), '{}')"
+
+    assert {:error, %Postgrex.Error{postgres: %{constraint: "facts_new_content_is_dedicated"}}} =
+             Repo.query(insert_old, [Ecto.UUID.dump!(audit.actor_id)], mode: :savepoint)
+
+    insert_revision =
+      "INSERT INTO fact_revisions (id, fact_id, subject, statement, proposed_at, proposed_via) VALUES (gen_random_uuid(), $1, 'old', 'write', now(), '{}')"
+
+    assert {:error,
+            %Postgrex.Error{postgres: %{constraint: "fact_revisions_new_content_is_dedicated"}}} =
+             Repo.query(insert_revision, [Ecto.UUID.dump!(id)], mode: :savepoint)
+
+    assert {:ok, %{"exploration_request_id" => request}} =
+             Facts.request_exploration(
+               %{
+                 id: id,
+                 revision_id: old,
+                 request_id: "original-exploration",
+                 question: "Check source"
+               },
+               audit
+             )
+
+    assert %{"status" => "confirmed"} = confirm(c, id, old, nil)
+    events = Repo.aggregate(Receipt, :count)
+
+    assert {:error, :legacy_content_not_connected} =
+             Facts.complete_exploration(
+               %{exploration_request_id: request, evidence: "Old adapter format"},
+               audit
+             )
+
+    assert Repo.aggregate(Receipt, :count) == events
+    path = "/api/v1/facts/#{id}/revisions"
+
+    assert %{"error" => "legacy_content_not_connected"} =
+             c.conn
+             |> post(path, proposal(old, nil, "closed", "No fallback"))
+             |> json_response(422)
+
+    assert %{"data" => %{"statement" => "Frozen", "revision_id" => ^old}} =
+             c.conn |> get(path <> "/#{old}") |> json_response(200)
+
+    assert %{current_revision_id: ^old, pending_revision_id: nil} = Repo.get!(Fact, id)
+    assert Repo.aggregate(FactRevision, :count) == 1
+  end
+
   test "mixed semantic recall waits for the selected dedicated version and reranks one union",
        c do
     {:ok, %{"id" => id, "revision_id" => selected}} =
@@ -300,7 +360,8 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
     audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
 
     assert {:ok, %{"fact_id" => legacy, "pending_revision_id" => earlier}} =
-             Facts.register(
+             LegacyKnowledgeFixture.register(
+               Facts,
                %{subject: "Legacy", statement: "Approved", request_id: "legacy"},
                audit
              )

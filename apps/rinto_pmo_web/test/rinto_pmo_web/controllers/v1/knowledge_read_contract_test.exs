@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Knowledge.{Facts, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
     %{audit: %{actor_id: insert(:multica_agent).id, channel: "mcp"}}
@@ -114,7 +115,8 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
   test "a rejected Fact is absent from effective views but remains visible in explicit history",
        %{audit: audit} do
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
-             Facts.register(
+             LegacyKnowledgeFixture.register(
+               Facts,
                %{subject: "Only rejected", statement: "B", request_id: "fact"},
                audit
              )
@@ -143,14 +145,19 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
 
   defp habit(statement, audit) do
     assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision}} =
-             Habits.register(%{statement: statement, request_id: statement}, audit)
+             LegacyKnowledgeFixture.register(
+               Habits,
+               %{statement: statement, request_id: statement},
+               audit
+             )
 
     {id, revision}
   end
 
   defp propose_habit(id, base, statement, audit) do
     assert {:ok, %{"revision_id" => revision}} =
-             Habits.propose(
+             LegacyKnowledgeFixture.propose(
+               Habits,
                %{id: id, base_revision_id: base, statement: statement, request_id: statement},
                audit
              )

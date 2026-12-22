@@ -3,13 +3,18 @@ defmodule RintoPMO.Knowledge.HabitExplorationTest do
 
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.Habits
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
     author = insert(:multica_agent)
     audit = %{actor_id: author.id, channel: "mcp"}
 
     assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision}} =
-             Habits.register(%{statement: "Prefer written handoffs", request_id: "create"}, audit)
+             LegacyKnowledgeFixture.register(
+               Habits,
+               %{statement: "Prefer written handoffs", request_id: "create"},
+               audit
+             )
 
     %{
       request: %{id: id, revision_id: revision, question: "Which teams?", request_id: "ask"},

@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.V1.DraftBookSearchHTTPTest do
 
   alias RintoPMO.{Actors, Reviews}
   alias RintoPMO.Knowledge.{Facts, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Reviews.DraftBook
   alias RintoPMOWeb.Endpoint
 
@@ -105,7 +106,11 @@ defmodule RintoPMOWeb.V1.DraftBookSearchHTTPTest do
       key = type <> "_id"
 
       assert {:ok, %{^key => id, "pending_revision_id" => revision}} =
-               context.register(%{subject: type, statement: keyword, request_id: "wire"}, audit)
+               LegacyKnowledgeFixture.register(
+                 context,
+                 %{subject: type, statement: keyword, request_id: "wire"},
+                 audit
+               )
 
       assert {:ok, _} =
                context.confirm(

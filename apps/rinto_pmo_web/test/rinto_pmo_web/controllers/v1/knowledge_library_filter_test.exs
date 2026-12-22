@@ -7,6 +7,7 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     ]
 
   alias RintoPMO.Knowledge.Labels
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup %{tab: tab, context: context} do
     audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
@@ -120,7 +121,7 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryFilterTest do
     attrs = %{subject: statement, statement: statement, request_id: statement}
 
     assert {:ok, %{^id_key => id, "pending_revision_id" => revision}} =
-             context.register(attrs, audit)
+             LegacyKnowledgeFixture.register(context, attrs, audit)
 
     {id, revision}
   end

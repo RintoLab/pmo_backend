@@ -19,6 +19,7 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
   }
 
   alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Notify.{Bot, Onboarding}
   alias RintoPMO.Repo
 
@@ -98,10 +99,14 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
         agent = insert(:multica_agent)
 
         assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision}} =
-                 Habits.register(%{statement: "Synthetic candidate", request_id: key}, %{
-                   actor_id: agent.id,
-                   channel: "mcp"
-                 })
+                 LegacyKnowledgeFixture.register(
+                   Habits,
+                   %{statement: "Synthetic candidate", request_id: key},
+                   %{
+                     actor_id: agent.id,
+                     channel: "mcp"
+                   }
+                 )
 
         event = Repo.one!(from r in receipts(id), where: r.type == "habit.revision_proposed")
 
