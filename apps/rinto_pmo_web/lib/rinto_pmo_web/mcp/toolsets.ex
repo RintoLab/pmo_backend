@@ -15,6 +15,7 @@ defmodule RintoPMOWeb.MCP.Toolsets do
   @common ~w(
     attachment-prepare_upload attachment-get_download_url
     requirement-list requirement-bind_multica_issue
+    requirement-list_revisions requirement-get_revision requirement-list_annotations
     draft_book-list draft_book-create draft_book-update draft_book-archive draft_book-restore
     draft_book-document_create draft_book-document_update draft_book-show_document
     draft_book-list_revisions draft_book-get_revision draft_book-list_annotations
@@ -31,7 +32,8 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     habit-confirm habit-reject habit-bind_label habit-unbind_label
   )
 
-  @discussion_write ~w(draft_book-create_annotation draft_book-reply_annotation)
+  @discussion_write ~w(draft_book-create_annotation draft_book-reply_annotation
+    requirement-create_annotation requirement-reply_annotation)
 
   @architect @common ++
                @discussion_write ++

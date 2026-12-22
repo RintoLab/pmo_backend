@@ -3,13 +3,14 @@ defmodule RintoPMOWeb.DraftBookAttachment do
 
   import Plug.Conn
   alias RintoPMO.{Attachments, Reviews.Discussion}
+  alias RintoPMO.Requirements.Discussion, as: RequirementDiscussion
   alias RintoPMOWeb.{Endpoint, MCP.Caller}
 
   @salt "draft-book-attachment-download:v1"
   @ttl 300
 
   def grant(ctx, target, root, reply, key) do
-    with {:ok, _row} <- Discussion.locate(Caller.draft_book_caller(ctx), target, root, reply, key) do
+    with {:ok, _row} <- locate(ctx, target, root, reply, key) do
       ticket =
         Phoenix.Token.encrypt(Endpoint, @salt, {ctx.auth.credential_id, target, root, reply, key})
 
@@ -21,6 +22,12 @@ defmodule RintoPMOWeb.DraftBookAttachment do
        }}
     end
   end
+
+  defp locate(ctx, {:requirement, id, rid}, root, reply, key),
+    do: RequirementDiscussion.locate(Caller.requirement_caller(ctx), {id, rid}, root, reply, key)
+
+  defp locate(ctx, target, root, reply, key),
+    do: Discussion.locate(Caller.draft_book_caller(ctx), target, root, reply, key)
 
   def open(credential, ticket) when byte_size(ticket) <= 2_048 do
     case Phoenix.Token.decrypt(Endpoint, @salt, ticket, max_age: @ttl) do

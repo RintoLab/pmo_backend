@@ -4,7 +4,7 @@ defmodule RintoPMO.MCPCredentials.Grants do
   the occupied cells of one locked credential, against the live catalog.
   """
 
-  @mapping_version "r8.4"
+  @mapping_version "r8.5"
   @retired ~w(tool:document-list_labels tool:document-list_label_candidates tool:reference-resolve)
   @legacy Map.new(
             ~w(list create update archive restore document_create document_update),
@@ -26,6 +26,11 @@ defmodule RintoPMO.MCPCredentials.Grants do
     {"annotation", "write", ~w(tool:document-create_annotation tool:document-reply_annotation)},
     {"requirement", "read", ~w(tool:requirement_list resource_template:rinto://requirement/{id})},
     {"requirement", "write", ~w(tool:requirement_create tool:requirement_update)},
+    {"requirement_history", "read",
+     ~w(tool:requirement-list_revisions tool:requirement-get_revision)},
+    {"requirement_annotation", "read", ~w(tool:requirement-list_annotations)},
+    {"requirement_annotation", "write",
+     ~w(tool:requirement-create_annotation tool:requirement-reply_annotation)},
     {"requirement", "special",
      ~w(tool:requirement_transition tool:requirement_set_estimate tool:requirement-schedule tool:bind_requirement_issue)},
     {"draft_book", "read",

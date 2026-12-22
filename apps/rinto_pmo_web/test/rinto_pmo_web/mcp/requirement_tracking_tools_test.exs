@@ -67,7 +67,7 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
   test "MCP writers and REST share only the last complete estimate", ctx do
     rest = authenticate(build_conn())
 
-    assert %{"data" => %{"id" => id}} =
+    assert %{"data" => %{"id" => id, "body_revision_id" => rev}} =
              rest
              |> post(~p"/api/v1/requirements", %{title: "No tasks"})
              |> json_response(201)
@@ -130,7 +130,9 @@ defmodule RintoPMOWeb.MCP.RequirementTrackingToolsTest do
              rest |> get(path) |> json_response(200)
 
     assert %{"data" => %{"tracking" => %{"estimate" => ^expected}}} =
-             rest |> patch(path, %{title: "After edit"}) |> json_response(200)
+             rest
+             |> patch(path, %{title: "After edit", base_body_revision_id: rev})
+             |> json_response(200)
 
     assert %{"error" => "invalid_requirement_estimate"} =
              rest

@@ -29,6 +29,12 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
     result =
       requirement
       |> data(tracking)
+      |> Map.merge(%{
+        content_source: requirement.content_source,
+        body_revision_id: requirement.body_revision_id,
+        blocks: requirement.body_blocks || []
+      })
+      |> with_result(assigns[:result])
       |> Map.put(:documents, Enum.map(documents, &DocumentJSON.summary/1))
       |> Map.put(:multica_issues, issue_references(issues))
 
@@ -36,6 +42,9 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
       data: if(assigns[:include_schedule], do: schedule_intent(result, requirement), else: result)
     }
   end
+
+  defp with_result(row, nil), do: row
+  defp with_result(row, result), do: Map.put(row, :result, result)
 
   @doc false
   def issue_references(issues) do

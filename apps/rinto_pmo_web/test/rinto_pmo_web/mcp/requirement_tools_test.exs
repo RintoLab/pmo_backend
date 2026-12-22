@@ -3,7 +3,6 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
   import RintoPMOWeb.MCPHelpers
 
-  alias RintoPMO.DocumentsMock
   alias RintoPMO.Requirements
   alias RintoPMO.Requirements.Lifecycle
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -151,7 +150,9 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
     end
 
     test "rejects new bindings after requirement archival but permits retries", ctx do
-      {:ok, requirement} = Requirements.create_requirement(%{title: "Binding history"})
+      {:ok, requirement} =
+        RintoPMO.Factory.create_requirement_fixture(%{title: "Binding history"})
+
       issue_id = Ecto.UUID.generate()
       args = bind_args(requirement.id, issue_id)
       assert {:ok, binding} = call(@server, @bind_tool, args)
@@ -214,8 +215,6 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
 
   describe "requirement-create" do
     test "creates a root requirement" do
-      expect(DocumentsMock, :list_documents, fn _filter -> [] end)
-
       assert {:ok, shown} =
                call(@server, "requirement-create", %{
                  "title" => "Export",
@@ -223,10 +222,18 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
                  "description" => "Ship the export."
                })
 
-      assert shown["title"] == "Export"
-      assert shown["priority"] == 2
-      assert shown["status"] == "backlog"
-      assert shown["status_sequence"] == 1
+      assert %{
+               "id" => id,
+               "body_revision_id" => revision,
+               "parent_id" => nil,
+               "result" => "created"
+             } = shown
+
+      assert Enum.sort(Map.keys(shown)) == ~w(body_revision_id id parent_id result)
+      assert is_binary(revision)
+
+      assert %{title: "Export", priority: 2, status: :backlog, status_sequence: 1} =
+               Requirements.get_requirement!(id)
     end
   end
 
@@ -234,18 +241,14 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
     test "changes the fields it was given and leaves the rest" do
       requirement = insert(:requirement, title: "Old", priority: 3)
 
-      expect(DocumentsMock, :list_documents, fn _filter -> [] end)
-
       assert {:ok, shown} =
                call(@server, "requirement-update", %{
                  "id" => requirement.id,
-                 "title" => "New"
+                 "title" => "New",
+                 "expected_legacy_body" => %{"title" => "Old", "description" => ""}
                })
 
-      assert shown["title"] == "New"
-      assert shown["priority"] == 3
-      assert shown["status"] == "backlog"
-      assert shown["status_sequence"] == 1
+      assert shown == %{"id" => requirement.id, "result" => "updated"}
 
       assert {:error, %FastestMCP.Error{code: :invalid_params}} =
                call(@server, "requirement-update", %{

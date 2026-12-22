@@ -232,27 +232,41 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     expected = t.expected
     stub(DocumentsMock, :list_documents, &Documents.list_documents/1)
 
-    assert %{"data" => %{"id" => parent, "description" => ^expected}} =
+    assert %{"error" => "content_preview_required", "details" => %{"markdown" => ^expected}} =
              t.web
-             |> post("/api/v1/requirements", %{
-               title: "Parent",
-               description: t.stable_body
-             })
+             |> post("/api/v1/requirements", %{title: "Parent", description: t.stable_body})
+             |> json_response(422)
+
+    assert %{
+             "data" => %{
+               "id" => parent,
+               "body_revision_id" => parent_base,
+               "description" => ^expected
+             }
+           } =
+             t.web
+             |> post("/api/v1/requirements", %{title: "Parent", description: expected})
              |> json_response(201)
 
-    assert {:ok, %{"id" => child, "description" => ^expected}} =
-             call(All, "requirement-create", %{
-               "parent_id" => parent,
-               "title" => "Child",
-               "description" => t.current_body
-             })
+    args = %{"parent_id" => parent, "title" => "Child", "description" => t.current_body}
+    assert refusal!(call(All, "requirement-create", args)) =~ "content_preview_required"
 
-    assert {:ok, %{"description" => ^expected}} =
-             call(All, "requirement-update", %{"id" => parent, "description" => t.current_body})
+    assert {:ok, %{"id" => child, "body_revision_id" => child_base}} =
+             call(All, "requirement-create", %{args | "description" => expected})
+
+    assert {:ok, %{"result" => "unchanged", "body_revision_id" => ^parent_base}} =
+             call(All, "requirement-update", %{
+               "id" => parent,
+               "description" => expected,
+               "base_body_revision_id" => parent_base
+             })
 
     assert %{"data" => %{"description" => ^expected}} =
              t.web
-             |> patch("/api/v1/requirements/#{child}", %{description: t.stable_body})
+             |> patch("/api/v1/requirements/#{child}", %{
+               description: expected,
+               base_body_revision_id: child_base
+             })
              |> json_response(200)
 
     for id <- [parent, child] do

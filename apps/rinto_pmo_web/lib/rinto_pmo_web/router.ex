@@ -254,6 +254,30 @@ defmodule RintoPMOWeb.Router do
     get "/requirements/:id/tracking", RequirementTrackingController, :summary
     put "/requirements/:id/estimate", RequirementTrackingController, :replace_estimate
 
+    post "/requirements/:id/body/attachments/uploads", RequirementBodyUploadController, :create,
+      log: false
+
+    get "/requirements/:id/body/revisions", RequirementController, :revisions
+    get "/requirements/:id/body/revisions/:rid", RequirementController, :revision
+
+    scope "/requirements/:id/body/revisions/:rid" do
+      get "/annotations", RequirementBodyDiscussionController, :index
+      post "/annotations", RequirementBodyDiscussionController, :create
+      get "/annotations/:aid", RequirementBodyDiscussionController, :show
+      post "/annotations/:aid/replies", RequirementBodyDiscussionController, :reply
+      post "/annotations/:aid/confirm", RequirementBodyDiscussionController, :confirm
+      delete "/annotations/:aid/confirm", RequirementBodyDiscussionController, :reopen
+      get "/attachments/:attachment_id/content", RequirementBodyDiscussionController, :attachment
+
+      get "/annotations/:aid/attachments/:attachment_id/content",
+          RequirementBodyDiscussionController,
+          :attachment
+
+      get "/annotations/:aid/replies/:reply_id/attachments/:attachment_id/content",
+          RequirementBodyDiscussionController,
+          :attachment
+    end
+
     get "/requirements/:id", RequirementController, :show
     patch "/requirements/:id", RequirementController, :update
 

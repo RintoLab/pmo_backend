@@ -235,8 +235,10 @@ defmodule RintoPMO.RequirementLifecycleTest do
 
   test "shape is checked before idempotent replay and receipts never resettle time", ctx do
     r = requirement(ctx, %{title: "Replay"})
-    assert {:error, changeset} = Requirements.update_requirement(r, %{"status" => "in_progress"})
-    assert errors_on(changeset).status
+
+    assert {:error, :validation_error, %{"status" => [_]}} =
+             RintoPMO.Factory.update_requirement(r, %{"status" => "in_progress"})
+
     retime(hd(Lifecycle.entries(r.id)), 0)
     step(ctx.owner, r, :in_design, 0)
 
@@ -324,7 +326,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
     end
 
     assert {:ok, _} =
-             Requirements.update_requirement(r, %{title: "Renamed", description: "Edited"})
+             RintoPMO.Factory.update_requirement(r, %{title: "Renamed", description: "Edited"})
 
     assert {:ok, %{estimate: ^estimate}} = Tracking.summary(r.id)
     assert [%{sequence: 1}] = Lifecycle.entries(r.id)
@@ -403,7 +405,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
     assert Lifecycle.entries(a.id) == child_entries
 
     assert {:error, changeset} =
-             Requirements.create_requirement(%{title: "Blocked", parent_id: b.id})
+             RintoPMO.Factory.create_requirement_fixture(%{title: "Blocked", parent_id: b.id})
 
     assert errors_on(changeset).parent_id
     assert {:error, _} = Requirements.archive_requirement(p)
@@ -417,7 +419,10 @@ defmodule RintoPMO.RequirementLifecycleTest do
     step(ctx.reviewer, p, :todo, 10)
 
     assert {:ok, _} =
-             Requirements.create_requirement(%{title: "Child after reopen", parent_id: b.id})
+             RintoPMO.Factory.create_requirement_fixture(%{
+               title: "Child after reopen",
+               parent_id: b.id
+             })
   end
 
   test "terminal unarchived metadata stays editable; archive locks edits and transitions", ctx do
@@ -426,14 +431,16 @@ defmodule RintoPMO.RequirementLifecycleTest do
       step(ctx.owner, r, status, 0)
 
       assert {:ok, %{title: "After", description: "Updated", priority: 4}} =
-               Requirements.update_requirement(r, %{
+               RintoPMO.Factory.update_requirement(r, %{
                  title: "After",
                  description: "Updated",
                  priority: 4
                })
 
       assert {:ok, _} = Requirements.archive_requirement(r)
-      assert {:error, _} = Requirements.update_requirement(r, %{title: "Read only"})
+
+      assert {:error, :validation_error, %{status: [_]}} =
+               RintoPMO.Factory.update_requirement(r, %{title: "Read only"})
 
       assert {:error, :requirement_read_only} =
                Lifecycle.transition(r.id, ctx.owner, :rest, fresh(r, :backlog))
@@ -485,7 +492,7 @@ defmodule RintoPMO.RequirementLifecycleTest do
   end
 
   defp requirement(ctx, attrs) do
-    {:ok, r} = Requirements.create_requirement(attrs, ctx.owner.id, :rest)
+    {:ok, r} = RintoPMO.Factory.create_requirement_fixture(attrs, ctx.owner.id, :rest)
     r
   end
 

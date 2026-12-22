@@ -8,7 +8,6 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
   alias RintoPMO.Calendar
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Repo
-  alias RintoPMO.Requirements
   alias RintoPMO.Requirements.{Estimates, Lifecycle, Scheduling, StatusEntry}
 
   test "independent transactions dragging a parent and its leaf commit one addition total" do
@@ -214,15 +213,10 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
       db(fn ->
         actor = insert(:human_profile)
 
-        {:ok, root} =
-          Requirements.create_requirement(%{title: "Closing"}, actor.id, :rest)
-
-        {:ok, leaf} =
-          Requirements.create_requirement(
-            %{title: "Racing", parent_id: root.id},
-            actor.id,
-            :rest
-          )
+        root = RintoPMO.Factory.insert(:requirement, title: "Closing")
+        leaf = RintoPMO.Factory.insert(:requirement, title: "Racing", parent_id: root.id)
+        assert {:ok, _} = Lifecycle.record_creation(root, actor.id, :rest)
+        assert {:ok, _} = Lifecycle.record_creation(leaf, actor.id, :rest)
 
         assert {:ok, _} =
                  Estimates.replace(leaf.id, %{

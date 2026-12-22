@@ -21,6 +21,10 @@ defmodule RintoPMO.Requirements.Requirement do
     field :title, :string
     field :description, :string, default: ""
     field :priority, :integer, default: 3
+    field :content_source, Ecto.Enum, values: [:legacy, :dedicated]
+    field :document_id, UUIDv7
+    field :body_revision_id, UUIDv7, virtual: true
+    field :body_blocks, {:array, :map}, virtual: true
 
     field :status, Ecto.Enum, values: @statuses, default: :backlog
     field :status_sequence, :integer, default: 1

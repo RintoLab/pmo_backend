@@ -15,24 +15,29 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   }
 
   alias RintoPMO.Knowledge.{Facts, Habits, Labels, SkillRevisions}
-  alias RintoPMO.{Repo, Requirements, Reviews}
-  alias RintoPMO.Requirements.{Requirement, Tracking}
-  alias RintoPMOWeb.KnowledgeAPI
+  alias RintoPMO.{MCPCredentials, Repo, Requirements, Reviews}
+  alias RintoPMO.Requirements.{Body, Tracking}
+  alias RintoPMOWeb.{KnowledgeAPI, RequirementContentPage}
   alias RintoPMOWeb.V1.{AnnotationJSON, DocumentContentJSON, RequirementJSON}
 
   @knowledge %{"fact" => Facts, "habit" => Habits}
 
   # These projections are reached only through an authorized resource template.
-  def read("requirement", id, _parent, _selectors, _context) do
-    requirement = Repo.get!(Requirement, id)
+  def read("requirement", id, _parent, %{page: "content"} = selectors, context),
+    do: RequirementContentPage.mcp(context, id, selectors[:cursor])
 
-    with {:ok, tracking} <- Tracking.summary(id),
-         {:ok, labels} <- Requirements.list_labels(id) do
+  def read("requirement", id, _parent, _selectors, %{auth: auth}) do
+    with {:ok, requirement} <- Requirements.read_requirement(id),
+         {:ok, tracking} <- Tracking.summary(id),
+         {:ok, labels} <- Requirements.list_labels(id),
+         {:ok, _} <-
+           MCPCredentials.current_grant(auth.credential_id, auth.actor_id, Body.current_grant()) do
       detail =
         requirement
         |> Map.take(
-          ~w(id parent_id title description priority status status_sequence archived_at)a
+          ~w(id parent_id title description priority status status_sequence archived_at content_source body_revision_id)a
         )
+        |> Map.put(:blocks, requirement.body_blocks)
         |> Map.put(:tracking, tracking)
         |> Map.put(:labels, labels)
         |> Map.put(
@@ -40,7 +45,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
           RequirementJSON.issue_references(Requirements.list_multica_issues(requirement))
         )
 
-      {:ok, detail}
+      RequirementContentPage.inline_mcp(detail)
     end
   end
 

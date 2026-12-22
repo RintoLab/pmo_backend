@@ -88,7 +88,7 @@ defmodule RintoPMO.TaskRequirementsTest do
     other = insert(:task, requirement: requirement)
     assert {:ok, _edge} = Tasks.add_dependency(other, task.id)
 
-    assert {:ok, _requirement} = Requirements.update_requirement(requirement, %{priority: 1})
+    assert {:ok, _requirement} = RintoPMO.Factory.update_requirement(requirement, %{priority: 1})
     assert Tasks.get_task!(task.id).priority == 1
     assert length(Tasks.list_tasks(%{priority: 1})) == 2
     assert Tasks.list_tasks(%{priority: 4}) == []
@@ -128,7 +128,7 @@ defmodule RintoPMO.TaskRequirementsTest do
     assert [plan] = Schedule.pack(week, week)
     assert Enum.map(plan.allocations, & &1.task.id) == [first.id, second.id]
     requirement = Requirements.get_requirement!(second.requirement_id)
-    assert {:ok, _} = Requirements.update_requirement(requirement, %{priority: 1})
+    assert {:ok, _} = RintoPMO.Factory.update_requirement(requirement, %{priority: 1})
     assert [plan] = Schedule.pack(week, week)
     assert Enum.map(plan.allocations, & &1.task.id) == [second.id, first.id]
   end
@@ -137,7 +137,7 @@ defmodule RintoPMO.TaskRequirementsTest do
     task = insert(:task)
 
     assert {:ok, child} =
-             Requirements.create_requirement(%{
+             RintoPMO.Factory.create_requirement_fixture(%{
                title: "Child",
                parent_id: task.requirement_id
              })
@@ -147,21 +147,24 @@ defmodule RintoPMO.TaskRequirementsTest do
   end
 
   test "open requirements can change priority and edit their title" do
-    assert {:ok, draft} = Requirements.create_requirement(%{title: "Default"})
+    assert {:ok, draft} = RintoPMO.Factory.create_requirement_fixture(%{title: "Default"})
     assert draft.priority == 3
 
     for status <- [:todo, :in_progress] do
       requirement = insert(:requirement, status: status)
-      assert {:ok, updated} = Requirements.update_requirement(requirement, %{priority: 1})
+      assert {:ok, updated} = RintoPMO.Factory.update_requirement(requirement, %{priority: 1})
       assert updated.priority == 1
-      assert {:ok, changed} = Requirements.update_requirement(requirement, %{title: "Changed"})
+
+      assert {:ok, changed} =
+               RintoPMO.Factory.update_requirement(requirement, %{title: "Changed"})
+
       assert changed.title == "Changed"
       assert changed.status_sequence == requirement.status_sequence
       assert changed.status == status
 
       for priority <- [nil, 0, 6] do
         assert {:error, chset} =
-                 Requirements.update_requirement(requirement, %{priority: priority})
+                 RintoPMO.Factory.update_requirement(requirement, %{priority: priority})
 
         assert errors_on(chset).priority
       end

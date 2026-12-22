@@ -93,6 +93,10 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     document_read_only: {409, "This document cannot be edited in its current state.", %{}},
     human_publication_required:
       {403, "Only the installation owner can publish formal changes.", %{}},
+    stale_requirement_body:
+      {409, "The requirement body changed. Read the current body before editing."},
+    legacy_content_not_connected: {422, "This older content has no dedicated body history."},
+    requirement_discussion_closed: {409, "Reopen this discussion before replying."},
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again.", %{}},
     review_archived: {409, "The workset is archived. Restore it before making changes.", %{}},

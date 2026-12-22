@@ -386,7 +386,7 @@ defmodule RintoPMOWeb.V1.RequirementSchedulingControllerTest do
 
   defp create_requirement(ctx, attrs \\ %{}) do
     assert {:ok, r} =
-             Requirements.create_requirement(
+             RintoPMO.Factory.create_requirement_fixture(
                Map.put_new(attrs, :title, "Scheduled requirement"),
                ctx.current_actor.id,
                :rest
