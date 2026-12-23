@@ -4,11 +4,12 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
   import Ecto.Query
   alias RintoPMO.{AIMock, Attachments, AttachmentsMock}
   alias RintoPMO.Attachments.Storage
-  alias RintoPMO.Documents.{Chunk, ChunkIndexState, Document, DocumentRevision}
+  alias RintoPMO.Documents.{Chunk, ChunkIndexState, Document, DocumentRevision, RevisionEvent}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Manuscripts, RevisionWrites}
   alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
+  alias RintoPMOWeb.MCP.FixtureServer
   alias RintoPMOWeb.MCPHelpers
 
   setup context do
@@ -147,6 +148,60 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
 
     assert %{current_revision_id: ^a, pending_revision_id: ^version_c} = Repo.get!(Fact, id)
     assert Repo.aggregate(FactRevision, :count) == 3
+  end
+
+  for type <- [:fact, :habit] do
+    test "#{type} proposal retries share a key across REST and MCP", c do
+      type = unquote(type)
+      {:ok, %{"id" => id, "revision_id" => a}} = register(c, type, "A", "Approved", "first")
+
+      assert {:ok, _} =
+               RevisionWrites.confirm(
+                 type,
+                 %{id: id, revision_id: a, expected_current_revision_id: nil},
+                 %{channel: "http_api", actor_id: c.current_actor.id}
+               )
+
+      variant = String.upcase(id)
+      path = "/api/v1/#{type}s/#{id}/revisions"
+      variant_path = "/api/v1/#{type}s/#{variant}/revisions"
+      original = proposal(a, nil, "one-correction", "Pending")
+
+      assert %{"data" => %{"revision_id" => b} = submitted} =
+               c.conn |> post(path, original) |> json_response(201)
+
+      tables = [FactRevision, DocumentRevision, RevisionEvent, Receipt]
+      counts = Enum.map(tables, &Repo.aggregate(&1, :count))
+      replay = Map.put(submitted, "result", "replayed")
+
+      assert %{"data" => ^replay} = c.conn |> post(variant_path, original) |> json_response(200)
+
+      changed = %{original | markdown: "Another draft", expected_pending_revision_id: b}
+
+      assert %{"error" => "request_id_conflict", "details" => %{}} =
+               c.conn |> post(variant_path, changed) |> json_response(409)
+
+      tool = "#{type}-propose_correction"
+      keys = ["tool:" <> tool, "tool:#{type}-show"]
+
+      input =
+        Map.new(Map.put(original, :id, variant), fn {key, value} -> {to_string(key), value} end)
+
+      assert {:ok, _, same} = MCPHelpers.issue(c.current_actor, c.current_actor.id, keys)
+
+      assert {:ok, ^replay} =
+               MCPHelpers.call(FixtureServer, tool, input, %{"authorization" => "Bearer " <> same})
+
+      assert {:ok, _, other} = MCPHelpers.issue(c.current_actor, insert(:multica_agent).id, keys)
+
+      refused =
+        MCPHelpers.call(FixtureServer, tool, input, %{"authorization" => "Bearer " <> other})
+
+      assert MCPHelpers.refusal!(refused) =~ "request_id_conflict"
+
+      assert %{current_revision_id: ^a, pending_revision_id: ^b} = Repo.get!(Fact, id)
+      assert Enum.map(tables, &Repo.aggregate(&1, :count)) == counts
+    end
   end
 
   test "source bindings reject cross-object and legacy revisions on dedicated records", c do

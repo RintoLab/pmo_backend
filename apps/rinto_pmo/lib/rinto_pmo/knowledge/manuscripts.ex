@@ -61,7 +61,7 @@ defmodule RintoPMO.Knowledge.Manuscripts do
 
       request(
         "#{type}_propose_correction",
-        "library/" <> id,
+        {:library_record, record.id},
         input.request_id,
         auth,
         fingerprint,
@@ -138,7 +138,8 @@ defmodule RintoPMO.Knowledge.Manuscripts do
            write
          ) do
       {:ok, {:replayed, receipt}} ->
-        {:ok, {:unchanged, Map.put(receipt, "result", "replayed"), visible?}}
+        replay = receipt |> Map.take(~w(id fact_id habit_id revision_id content_seq))
+        {:ok, {:unchanged, Map.put(replay, "result", "replayed"), visible?}}
 
       {:ok, {:created, %{"result" => "unchanged"} = receipt}} ->
         {:ok, {:unchanged, receipt, visible?}}

@@ -21,8 +21,13 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert %{"habit_id" => id, "pending_revision_id" => first} =
              value(token, "habit-register", input)
 
-    assert %{"habit_id" => ^id, "pending_revision_id" => ^first} =
-             value(token, "habit-register", input)
+    assert value(token, "habit-register", input) == %{
+             "habit_id" => id,
+             "id" => id,
+             "revision_id" => first,
+             "content_seq" => 1,
+             "result" => "replayed"
+           }
 
     assert [] = value(token, "habit-list")
     assert_not_found(token, "habit-show", %{id: id})
