@@ -6,6 +6,12 @@
 
 凭据管理保留查看、撤销和空授权签发；签发目录只提供已发布能力对应的授权键。未被显式保留的历史键不可签发；既有凭据及存储授权原样保留，历史范围不会自动迁移到新键。
 
+## RINTO-35 知识版本与四源搜索（r8.6）
+
+当前 Fact/Habit 整稿、确版分页和退役规则见 [专属稿件切换](knowledge-cutover.md)；旧章节中的部分字段写与候选列表不再适用。`fact-list_candidates`、`habit-list_candidates` 已退役，无别名，不会因保留历史授权恢复；两类独立讨论的读写分别使用各自 `fact_annotation` / `habit_annotation` 单元。
+
+`business-search` 使用独立的 `tool:business-search`（`business_search/read`），不随原凭据或其他单元补全。接收非空唯一 `sources` 数组，`q` 去首尾空白后 1–4096 UTF-8 B，`limit` 默认为 20、允许 1–50。同源逐项求交：书稿需书模板、列表与正文工具；需求需模板和列表；每类知识均需本类列表及至少一种本类全文工具或模板。交集为空返回 forbidden，不给空结果或计数；`source_counts` 只记实际授权来源。`next_cursor` 仅用于同凭据、同参数的 MCP 续页，不接受 REST 游标；`search_changed` 时丢弃整链，从第一页重读。完整结构见 OpenAPI `BusinessSearchPage`。
+
 ## RINTO-24 D2 文档目录（r8.3）
 
 签发目录新增四项独立授权；现存凭据不自动获得任何新项：

@@ -10,7 +10,7 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   alias RintoPMO.Repo
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
   alias RintoPMO.Reviews.ReviewDocument
-  alias RintoPMOWeb.MCP.{BusinessSearchTool, FixtureServer, Servers}
+  alias RintoPMOWeb.MCP.{BusinessSearchTool, Servers}
   alias RintoPMOWeb.MCPHelpers
 
   test "a dedicated book item shares no public identity, retains exact anchors and reads each version",
@@ -318,9 +318,6 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     sources = ~w(draft_book_item requirement_body fact habit)
     args = %{"q" => "期限", "sources" => sources, "limit" => 1}
 
-    assert {:error, %FastestMCP.Error{code: :not_found}} =
-             MCPHelpers.call(Servers.All, "business-search", args, auth)
-
     seen =
       Enum.reduce(sources, nil, fn source, cursor ->
         args = if cursor, do: Map.put(args, "cursor", cursor), else: args
@@ -332,7 +329,7 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
                   items: [%{source: ^source}],
                   next_cursor: next
                 }} =
-                 MCPHelpers.call(FixtureServer, "business-search", args, auth)
+                 MCPHelpers.call(Servers.All, "business-search", args, auth)
 
         if source != "habit", do: assert(is_binary(next))
         next
@@ -341,7 +338,7 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     assert seen == nil
   end
 
-  test "unpublished MCP search logic intersects source grants before exact counts", c do
+  test "MCP search intersects source grants before exact counts", c do
     agent = insert(:multica_agent)
     audit = %{actor_id: agent.id, channel: "mcp"}
 
@@ -393,6 +390,67 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     assert {:error, :bad_request} =
              BusinessSearchTool.search(caller, %{args | "sources" => ["fact", "fact"]})
+  end
+
+  test "published MCP continuation tracks the authorized prefix, not pending candidates", c do
+    audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
+    {first, a} = seed_knowledge(Facts, "fact_id", "期限", "Original", audit)
+
+    assert {:ok, %{"fact_id" => second, "pending_revision_id" => next}} =
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "期限", statement: "Second", request_id: "mcp-second"},
+               audit
+             )
+
+    assert {:ok, _} =
+             Facts.confirm(
+               %{id: second, revision_id: next, expected_current_revision_id: nil},
+               audit
+             )
+
+    keys = ~w(tool:business-search tool:fact-list tool:fact-show)
+    {:ok, _, token} = MCPHelpers.issue(c.current_actor, audit.actor_id, keys)
+    auth = %{"authorization" => "Bearer " <> token}
+    rpc = fn args -> MCPHelpers.call(Servers.All, "business-search", args, auth) end
+    args = %{"q" => "期限", "sources" => ["fact"], "limit" => 1}
+
+    assert {:ok, %{total: 2, items: [%{id: ^first, revision_id: ^a}], next_cursor: cursor}} =
+             rpc.(args)
+
+    continuation = Map.put(args, "cursor", cursor)
+
+    assert {:ok, %{"revision_id" => b}} =
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{
+                 id: first,
+                 base_revision_id: a,
+                 statement: "Replacement with the same title",
+                 request_id: "mcp-pending"
+               },
+               audit
+             )
+
+    assert {:ok, %{total: 2, items: [%{id: ^second, revision_id: ^next}], next_cursor: nil}} =
+             rpc.(continuation)
+
+    url = business_url("期限", "fact", 1)
+    rest = data(get(c.conn, url))
+
+    assert MCPHelpers.refusal!(rpc.(Map.put(args, "cursor", rest["next_cursor"]))) =~
+             "bad_request"
+
+    assert %{"error" => "bad_request"} =
+             c.conn |> get(search_next_url(url, %{"next_cursor" => cursor})) |> json_response(400)
+
+    assert {:ok, _} =
+             Facts.confirm(%{id: first, revision_id: b, expected_current_revision_id: a}, audit)
+
+    broken = rpc.(continuation)
+    assert MCPHelpers.refusal!(broken) =~ "search_changed"
+    assert {:ok, %FastestMCP.Tools.Result{structured_content: nil}} = broken
+    assert {:ok, %{total: 2, items: [%{id: ^first, revision_id: ^b}]}} = rpc.(args)
   end
 
   defp seed_knowledge(context, id_key, title, body, audit) do

@@ -23,8 +23,6 @@ defmodule RintoPMOWeb.MCP.BusinessSearchTool do
     "habit" => [~w(tool:habit-list), ~w(tool:habit-show resource_template:rinto://habit/{id})]
   }
 
-  # Registered only in the internal definition. Server.build filters it out
-  # of the public registry and credential catalog pending four-source QA.
   def register(server), do: Tool.register(server, [tool()])
 
   defp tool do
@@ -35,19 +33,29 @@ defmodule RintoPMOWeb.MCP.BusinessSearchTool do
       input_schema:
         Schema.object(
           %{
-            "q" => Schema.string("1–4096 UTF-8 bytes after trimming"),
-            "sources" =>
-              Schema.array(
-                "Distinct business sources",
-                Schema.enum("Business source", BusinessKeywordSearch.sources()),
-                min_items: 1
-              ),
-            "limit" => Schema.integer("Page size (default 20)", minimum: 1, maximum: 50),
-            "cursor" => Schema.string("Continuation from this tool and the same filters")
+            "q" =>
+              Schema.string("Literal case-insensitive keyword; 1–4096 UTF-8 bytes after trimming"),
+            "sources" => source_schema(),
+            "limit" =>
+              Schema.integer("Page size", minimum: 1, maximum: 50)
+              |> Map.put("default", 20),
+            "cursor" =>
+              Schema.string("Continuation from this tool for the same credential and filters")
+              |> Map.merge(%{"minLength" => 1, "maxLength" => 2048})
           },
           ~w(q sources)
         )
     )
+  end
+
+  defp source_schema do
+    sources = BusinessKeywordSearch.sources()
+
+    Schema.array("Distinct business sources", Schema.enum("Business source", sources),
+      min_items: 1,
+      max_items: length(sources)
+    )
+    |> Map.put("uniqueItems", true)
   end
 
   defp call(args, ctx) do
@@ -124,6 +132,7 @@ defmodule RintoPMOWeb.MCP.BusinessSearchTool do
          {:ok, ordered} <- ordered_sources(sources) do
       {:ok, %{q: q, sources: ordered, limit: limit, cursor: cursor}}
     else
+      {:error, :validation_error, _} = error -> error
       _ -> {:error, :bad_request}
     end
   end
@@ -135,6 +144,10 @@ defmodule RintoPMOWeb.MCP.BusinessSearchTool do
          trimmed = String.trim(q),
          true <- byte_size(trimmed) in 1..4096 do
       {:ok, trimmed}
+    else
+      _ ->
+        {:error, :validation_error,
+         %{q: ["must contain 1–4096 UTF-8 bytes after trimming and no NUL"]}}
     end
   end
 

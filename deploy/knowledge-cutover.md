@@ -6,4 +6,4 @@ Fact/Habit 的新登记和提修使用专属 Document。MCP 登记必传 `title`
 
 `fact-show` / `habit-show` 和原同类资源模板可用 `include_revisions=true&page=history` 分页读取目录和双指针；`include_revisions=true&view=full&revision_id=<id>&page=content` 续确版正文。每页都需要同一入口的独立读权，书签不转授权；换指针丢弃整链。旧格式使用不带 `page` 的确版选择器读取原字段，不伪造内容块。
 
-`business-search` 只有内部定义，不在公开 MCP 发现、签发或调用名单。只有四源权限、分页、实际入口逐跳及放量证据齐备并按发布流程确认后，才新增公开能力；浏览器或配对环境准备就绪不等于搜索获准放量。
+`business-search` 已纳入公开 MCP 注册表及 `r8.6` 的 `business_search/read`，原凭据不会自动增加权限。该键单独只允许发现工具；调用仍按独立的来源读权求交，空交集直接拒绝。REST 与 MCP 的游标不可互用。在本次合成环境验收之外，不以本机阈值代替实际外层 TLS/代理验证：发布前核真实入口的 4,096 B 首/续页均可到达应用，词长校验仍为 422，越请求线仍可返回非 JSON 414。

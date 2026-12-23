@@ -2767,6 +2767,17 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
   "/business-search":
+    x-mcp-tool:
+      name: business-search
+      capability_key: tool:business-search
+      credential_cell: {resource: business_search, operation: read, mapping_version: r8.6}
+      input_schema: {$ref: "#/components/schemas/BusinessSearchMCPInput"}
+      structured_result: {$ref: "#/components/schemas/BusinessSearchPage"}
+      description: >-
+        Published on the combined MCP server. The search key alone grants no source read.
+        The server intersects requested sources with independently authorized current snapshots.
+        An empty intersection is forbidden without counts or items. The REST and MCP cursors
+        are not interchangeable.
     get:
       summary: "Search authorized current DraftBook items, requirement bodies, Facts and Habits"
       parameters:
@@ -2812,6 +2823,8 @@ paths:
                 $ref: "#/components/schemas/APIError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "414":
+          description: "Transport request-line limit exceeded. May be returned by ingress without a JSON body."
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
@@ -9472,6 +9485,20 @@ components:
         inserted_at: {type: string, format: date-time}
         position: {type: integer, minimum: 0}
         content: {type: string}
+    BusinessSearchMCPInput:
+      type: object
+      additionalProperties: false
+      required: [q, sources]
+      properties:
+        q: {type: string, description: "Literal case-insensitive keyword; 1–4096 UTF-8 bytes after trimming."}
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          items: {type: string, enum: [draft_book_item, requirement_body, fact, habit]}
+        limit: {type: integer, minimum: 1, maximum: 50, default: 20}
+        cursor: {type: string, minLength: 1, maxLength: 2048}
     BusinessSearchPage:
       type: object
       required: [applied_sources, source_counts, total, items, next_cursor]
@@ -9506,6 +9533,7 @@ components:
         revision_id: {type: string, format: uuid}
         title: {type: string}
         excerpt: {type: string}
+        anchor: {$ref: "#/components/schemas/BusinessSearchAnchor"}
     HabitSearchHit:
       type: object
       required: [source, id, revision_id, content_seq, title, excerpt]
@@ -9516,6 +9544,7 @@ components:
         content_seq: {type: integer, minimum: 1}
         title: {type: string}
         excerpt: {type: string}
+        anchor: {$ref: "#/components/schemas/BusinessSearchAnchor"}
     BusinessSearchAnchor:
       type: object
       required: [block_id, start, end]

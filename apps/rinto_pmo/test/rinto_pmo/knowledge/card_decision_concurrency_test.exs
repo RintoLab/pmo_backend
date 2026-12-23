@@ -18,9 +18,9 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
     Targets
   }
 
-  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Habits}
+  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits}
   alias RintoPMO.LegacyKnowledgeFixture
-  alias RintoPMO.Notify.{Bot, Onboarding}
+  alias RintoPMO.Notify.{Bot, Onboarding, Retirement}
   alias RintoPMO.Repo
 
   for mode <- [:legacy, :revision] do
@@ -90,25 +90,92 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
     end)
   end
 
+  for condition <- [:disabled_target, :old_binding, :retired_bot] do
+    @condition condition
+    test "#{condition} commits before the original Habit callback locks its route" do
+      card = fixture(:revision)
+
+      {:ok, callback} =
+        db(fn ->
+          Repo.transact(fn ->
+            change_route(card, @condition)
+            {callback, pid} = contender(fn -> KnowledgeApproval.handle(card.bot, card.input) end)
+            assert_waiting(pid, backend_pid())
+            {:ok, callback}
+          end)
+        end)
+
+      assert %{type: "error"} = Task.await(callback)
+
+      db(fn ->
+        revision = card.revision
+
+        assert %{current_revision_id: nil, pending_revision_id: ^revision} =
+                 Repo.get!(Fact, card.id)
+
+        assert %{reviewed_at: nil, status: :pending} = Repo.get!(FactRevision, revision)
+        assert [%{action: "created"}] = Change.list(:habit, card.id)
+        refute Repo.exists?(decision_receipts(card.id))
+      end)
+    end
+  end
+
+  test "three-button Fact retains its original successful delivery even with a stale target" do
+    card = fixture(:fact)
+
+    db(fn ->
+      change_route(card, :old_binding)
+      change_route(card, :disabled_target)
+      refute Repo.exists?(from c in ApprovalCard, where: c.delivery_id == ^card.delivery)
+
+      assert %{type: "error"} =
+               KnowledgeApproval.handle(card.bot, %{card.input | "message_id" => "wrong"})
+
+      refute Repo.exists?(decision_receipts(card.id))
+      assert %{type: "success"} = KnowledgeApproval.handle(card.bot, card.input)
+      revision = card.revision
+
+      assert %{current_revision_id: ^revision, pending_revision_id: nil} =
+               Repo.get!(Fact, card.id)
+
+      assert [%{action: "confirmed"}, %{action: "created"}] = Change.list(:fact, card.id)
+      assert Repo.aggregate(decision_receipts(card.id), :count) == 1
+    end)
+  end
+
+  defp change_route(card, :retired_bot) do
+    assert {:ok, :deleted} = Retirement.delete(card.bot)
+  end
+
+  defp change_route(card, condition) do
+    fields =
+      case condition do
+        :disabled_target -> [enabled: false]
+        :old_binding -> [binding_version: 2, current: false]
+      end
+
+    assert {1, _} = Repo.update_all(from(t in Target, where: t.id == ^card.target), set: fields)
+  end
+
   defp fixture(mode) do
     card =
       db(fn ->
         key = Ecto.UUID.generate()
         now = DateTime.utc_now()
-        owner = if mode == :revision, do: insert(:human_profile)
+        owner = if mode != :legacy, do: insert(:human_profile)
         agent = insert(:multica_agent)
+        {type, context} = if mode == :fact, do: {:fact, Facts}, else: {:habit, Habits}
+        id_key = "#{type}_id"
 
-        assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision}} =
+        assert {:ok, %{^id_key => id, "pending_revision_id" => revision}} =
                  LegacyKnowledgeFixture.register(
-                   Habits,
-                   %{statement: "Synthetic candidate", request_id: key},
-                   %{
-                     actor_id: agent.id,
-                     channel: "mcp"
-                   }
+                   context,
+                   %{subject: "Synthetic", statement: "Synthetic candidate", request_id: key},
+                   %{actor_id: agent.id, channel: "mcp"}
                  )
 
-        event = Repo.one!(from r in receipts(id), where: r.type == "habit.revision_proposed")
+        event_type = "#{type}.revision_proposed"
+        event = Repo.one!(from r in receipts(id), where: r.type == ^event_type)
 
         bot =
           Repo.insert!(%Bot{
@@ -149,6 +216,9 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
 
         value =
           case mode do
+            :fact ->
+              %{"kind" => "fact_card_action", "action" => "confirm"}
+
             :legacy ->
               assert {:ok, :habit_confirm, params} = KnowledgeCard.action(event)
               %{"kind" => "knowledge_confirm", "operation" => "habit_confirm", "params" => params}
@@ -223,7 +293,10 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
     do: from(r in Receipt, where: fragment("?->>'resource_id' = ?", r.payload, ^id))
 
   defp decision_receipts(id),
-    do: from(r in receipts(id), where: r.type == "habit.revision_decided")
+    do:
+      from(r in receipts(id),
+        where: r.type in ["habit.revision_decided", "fact.revision_decided"]
+      )
 
   defp with_commit_barrier(parent, callback) do
     key = {__MODULE__, self()}
