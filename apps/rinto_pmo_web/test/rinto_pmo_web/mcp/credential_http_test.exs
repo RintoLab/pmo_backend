@@ -4,6 +4,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
+  alias FastestMCP.Registry, as: MCPRegistry
+  alias FastestMCP.ServerRuntime
   alias FastestMCP.Transport.Serializer
 
   alias RintoPMO.{
@@ -686,6 +688,115 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     assert %{status: 401} = web(base, :get, "/api/v1/cases/#{id}/deletion-impact", nil, token)
+  end
+
+  test "legacy SSE POST delivers the 2,170,026 B single paragraph across Case, Habit, and Fact tools under configured replay limits",
+       %{base: base} do
+    max_stream_bytes = 16 * 1024 * 1024
+    max_total_bytes = 256 * 1024 * 1024
+
+    assert {:ok, runtime} = ServerRuntime.fetch(All)
+    assert runtime.config.sse_replay_max_stream_bytes == max_stream_bytes
+    assert runtime.config.sse_replay_max_total_bytes == max_total_bytes
+    assert runtime.runtime_quota.limits.sse_replay_bytes == max_total_bytes
+
+    actor = insert(:multica_agent)
+    audit = %{actor_id: actor.id, channel: "mcp"}
+    {fact_id, fact_revision} = skill_source(Facts, audit, "Short linked fact")
+    {habit_id, habit_revision} = skill_source(Habits, audit, "Short linked habit")
+
+    unit = "字🙂\""
+    size = 2_170_026
+    available = size - byte_size("终")
+
+    markdown =
+      String.duplicate(unit, div(available, byte_size(unit))) <>
+        String.duplicate("Z", rem(available, byte_size(unit))) <> "终"
+
+    assert byte_size(markdown) == size
+    refute String.contains?(markdown, "\n")
+
+    assert %{status: 201, body: %{"id" => case_id, "revision_id" => case_revision}} =
+             web(base, :post, "/api/v1/cases", %{
+               request_id: UUIDv7.generate(),
+               title: "Large SSE Replay Case",
+               markdown: markdown
+             })
+
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/facts/#{fact_id}")
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/habits/#{habit_id}")
+
+    {_, token} = seed_grant(actor, ~w(tool:case-show tool:habit-show tool:fact-show))
+    opts = legacy_session(base, token) ++ [extra_headers: [{"accept-encoding", "identity"}]]
+    session = Keyword.fetch!(opts, :session)
+
+    try do
+      assert {:ok, session_pid} = MCPRegistry.lookup_session(All, session)
+      %{replay: replay} = :sys.get_state(session_pid)
+      assert replay.max_stream_bytes == max_stream_bytes
+      assert replay.max_total_bytes == max_total_bytes
+
+      for {tool, id, verify} <- [
+            {"case-show", case_id,
+             fn data ->
+               assert data["revision_id"] == case_revision
+               assert data["markdown"] == markdown
+               assert String.ends_with?(data["markdown"], "终")
+               assert [%{"id" => ^fact_id, "revision_id" => ^fact_revision}] = data["facts"]
+               assert [%{"id" => ^habit_id, "revision_id" => ^habit_revision}] = data["habits"]
+             end},
+            {"habit-show", habit_id,
+             fn data ->
+               assert data["revision_id"] == habit_revision
+
+               assert [
+                        %{
+                          "id" => ^case_id,
+                          "revision_id" => ^case_revision,
+                          "markdown" => ^markdown
+                        }
+                      ] = data["cases"]
+             end},
+            {"fact-show", fact_id,
+             fn data ->
+               assert data["revision_id"] == fact_revision
+
+               assert [
+                        %{
+                          "id" => ^case_id,
+                          "revision_id" => ^case_revision,
+                          "markdown" => ^markdown
+                        }
+                      ] = data["cases"]
+             end}
+          ] do
+        response =
+          mcp(base, token, "tools/call", %{"name" => tool, "arguments" => %{id: id}}, opts)
+
+        assert %{status: 200, headers: %{"content-type" => ["text/event-stream"]}, body: body} =
+                 response
+
+        assert is_binary(body)
+        assert byte_size(body) > 4 * 1024 * 1024
+        assert %{"result" => %{"content" => [%{"text" => text}]} = result} = rpc_body(body)
+        refute result["isError"]
+        decoded = JSON.decode!(text)
+        assert result["structuredContent"] == decoded
+        verify.(decoded)
+      end
+
+      %{replay: after_replay} = :sys.get_state(session_pid)
+      assert after_replay.total_bytes > 12 * 1024 * 1024
+    after
+      Req.delete(base <> "/mcp",
+        headers: [
+          {"authorization", "Bearer #{token}"},
+          {"mcp-protocol-version", @legacy},
+          {"mcp-session-id", session}
+        ],
+        retry: false
+      )
+    end
   end
 
   test "Case writers can bind their own attachments with the canonical download grant", %{
