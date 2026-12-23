@@ -2,6 +2,7 @@ defmodule RintoPMO.Knowledge.FactReads do
   @moduledoc false
   use RintoPMO, :context
 
+  alias RintoPMO.Documents.Markdown
   alias RintoPMO.Knowledge.{Change, Content, Fact, FactIndex, FactRevision, Input, Label, Labels}
 
   @view {:default, {:enum, ~w(essential full)}, "essential"}
@@ -26,8 +27,9 @@ defmodule RintoPMO.Knowledge.FactReads do
                     :document_revision_id
                   ] ++ @fields ++ @review
   @budget 65_536
+  @summary_codepoints 160
 
-  def list(type, attrs) do
+  def list(type, attrs, authorize \\ fn -> :ok end) do
     specs = [
       view: @view,
       q: {:default, {:nonblank, 4_096}, nil},
@@ -38,7 +40,7 @@ defmodule RintoPMO.Knowledge.FactReads do
 
     with {:ok, input} <- Input.parse(attrs, specs),
          {:ok, labels} <- label_filter(input),
-         {:ok, rows} <- list_rows(type, input, labels),
+         {:ok, rows} <- list_rows(type, input, labels, authorize),
          {:ok, values} <- project(type, rows, input.view) do
       budget(values)
     end
@@ -193,14 +195,14 @@ defmodule RintoPMO.Knowledge.FactReads do
   defp label_filter(%{label_ids: nil}), do: Input.invalid(:label_match, "requires label_ids")
   defp label_filter(%{label_ids: ids, label_match: mode}), do: {:ok, {mode || "all", ids}}
 
-  defp list_rows(type, %{q: nil, limit: cap}, labels) do
+  defp list_rows(type, %{q: nil, limit: cap}, labels, _authorize) do
     query = current(type, labels) |> order_by([_r, f], f.id)
     query = if cap, do: limit(query, ^cap), else: query
     {:ok, Repo.all(query)}
   end
 
-  defp list_rows(type, %{q: q, limit: cap}, labels) do
-    with {:ok, hits} <- FactIndex.search_visible(visible(type, labels), q, cap || 10) do
+  defp list_rows(type, %{q: q, limit: cap}, labels, authorize) do
+    with {:ok, hits} <- FactIndex.search_visible(visible(type, labels), q, cap || 10, authorize) do
       ranked_rows(type, hits, labels)
     end
     |> index_error(type)
@@ -273,17 +275,31 @@ defmodule RintoPMO.Knowledge.FactReads do
     do: {:ok, revision_view(fact, revision, view)}
 
   defp revision_projection(fact, revision, view) do
-    with {:ok, snapshot} <- Content.resolve(Repo, fact, revision) do
+    with {:ok, snapshot} <- Content.resolve(Repo, fact, revision),
+         {:ok, body} <- dedicated_text(snapshot.markdown, view) do
       metadata = revision_view(fact, revision, view) |> Map.drop(@fields ++ [:evidence])
 
       {:ok,
-       Map.merge(metadata, %{
-         title: snapshot.title,
-         markdown: snapshot.markdown,
-         content_source: :dedicated
-       })}
+       Map.merge(metadata, Map.merge(body, %{title: snapshot.title, content_source: :dedicated}))}
     end
   end
+
+  defp dedicated_text(markdown, "full"), do: {:ok, %{markdown: markdown}}
+
+  defp dedicated_text(markdown, "essential") do
+    case Markdown.visible_text(markdown) do
+      {:ok, text} -> {:ok, %{summary: text |> String.trim() |> prefix(@summary_codepoints, [])}}
+      {:error, _} -> {:error, :content_integrity_error}
+    end
+  end
+
+  # A grapheme can contain unbounded combining marks. Count codepoints so
+  # even a maximum-sized source cannot exceed the per-item response budget.
+  defp prefix(_text, 0, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+  defp prefix("", _, acc), do: prefix("", 0, acc)
+
+  defp prefix(<<codepoint::utf8, rest::binary>>, remaining, acc),
+    do: prefix(rest, remaining - 1, [<<codepoint::utf8>> | acc])
 
   defp revision_view(fact, revision, "full") do
     revision_view(fact, revision, "essential")

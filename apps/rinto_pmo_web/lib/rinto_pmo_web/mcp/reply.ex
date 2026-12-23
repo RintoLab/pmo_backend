@@ -27,6 +27,10 @@ defmodule RintoPMOWeb.MCP.Reply do
   # Binding grants do not grant read access to catalogue metadata.
   def label_write({:ok, %{id: _} = label}), do: {:ok, Map.take(label, [:id, :name, :value])}
   def label_write({:ok, %{unbound: _}} = result), do: result
+
+  def label_write({:ok, %{result: "committed"} = receipt}),
+    do: {:ok, Map.take(receipt, [:result])}
+
   def label_write({:error, code, _details}), do: label_write({:error, code})
 
   def label_write({:error, code}),

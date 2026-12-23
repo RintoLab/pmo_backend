@@ -87,7 +87,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
     if Repo.exists?(visible) do
       with :ok <- complete_index(legacy(visible)),
            {:ok, vector} <- query_vector(query) do
-        rank_current(visible, query, vector, limit, 1)
+        rank_current(visible, query, vector, limit, 1, &allow_read/0)
       end
     else
       {:ok, []}
@@ -95,16 +95,18 @@ defmodule RintoPMO.Knowledge.FactIndex do
   end
 
   # Unlike the retired search interface, v2 reads never create fact vectors.
-  def search_visible(visible, query, limit) do
+  def search_visible(visible, query, limit, authorize \\ &allow_read/0) do
     if Repo.exists?(visible) do
       with :ok <- index_ready(legacy(visible)),
            {:ok, vector} <- query_vector(query) do
-        rank_current(visible, query, vector, limit, 1)
+        rank_current(visible, query, vector, limit, 1, authorize)
       end
     else
       {:ok, []}
     end
   end
+
+  defp allow_read, do: :ok
 
   defp index_ready(visible) do
     case Repo.one(
@@ -335,9 +337,11 @@ defmodule RintoPMO.Knowledge.FactIndex do
     :error
   end
 
-  defp rank_current(visible, query, vector, limit, retries) do
+  defp rank_current(visible, query, vector, limit, retries, authorize) do
     with {:ok, candidates} <- mixed_snapshot(visible, vector),
+         :ok <- authorize.(),
          {:ok, ranked} <- SemanticRead.rerank(query, candidates),
+         :ok <- authorize.(),
          {:ok, latest} <- mixed_snapshot(visible, vector) do
       cond do
         latest == candidates ->
@@ -348,13 +352,14 @@ defmodule RintoPMO.Knowledge.FactIndex do
            |> Enum.map(&search_result/1)}
 
         retries > 0 ->
-          rank_current(visible, query, vector, limit, retries - 1)
+          rank_current(visible, query, vector, limit, retries - 1, authorize)
 
         true ->
           updating()
       end
     else
-      {:error, reason} = error when reason in [:fact_index_updating, :content_integrity_error] ->
+      {:error, reason} = error
+      when reason in [:fact_index_updating, :content_integrity_error, :forbidden, :unauthorized] ->
         error
 
       {:error, :ai_unavailable, _details} = error ->
@@ -492,19 +497,15 @@ defmodule RintoPMO.Knowledge.FactIndex do
       )
 
     case rows do
-      [{nil, nil, nil}] ->
-        {:ok, []}
-
-      [{nil, nil, _} | _] ->
-        {:ok, Enum.map(rows, &elem(&1, 2))}
-
-      [{_, nil, nil}] ->
-        updating()
-
-      [{_, retry_at, nil}] ->
-        if DateTime.after?(retry_at, DateTime.utc_now()),
+      [{pending, retry_at, _}] when not is_nil(pending) ->
+        if retry_at && DateTime.after?(retry_at, DateTime.utc_now()),
           do: unavailable(:fact_embedding),
           else: updating()
+
+      _ ->
+        # An outer-joined projection can be a map with every field nil.
+        # Do not send the placeholder to rerank when no legacy hits exist.
+        {:ok, for({nil, nil, %{id: id} = row} <- rows, is_binary(id), do: row)}
     end
   end
 

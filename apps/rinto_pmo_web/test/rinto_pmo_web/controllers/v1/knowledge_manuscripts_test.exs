@@ -389,7 +389,7 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
     end)
 
     assert {:ok, [first, second]} = Facts.list(%{q: "term", limit: 2})
-    assert %{revision_id: ^selected, markdown: "Dedicated current"} = first
+    assert %{revision_id: ^selected, summary: "Dedicated current"} = first
     assert %{revision_id: ^earlier, statement: "Approved"} = second
   end
 

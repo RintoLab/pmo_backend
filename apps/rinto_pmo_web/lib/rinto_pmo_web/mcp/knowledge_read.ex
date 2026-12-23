@@ -15,7 +15,10 @@ defmodule RintoPMOWeb.MCP.KnowledgeRead do
       %{
         "id" => Schema.uuid("#{type} record ID"),
         "view" =>
-          Schema.enum("Full adds evidence and audit to unpaged reads.", ~w(essential full)),
+          Schema.enum(
+            "Essential returns a bounded summary for dedicated knowledge. Full returns source and audit; use content pages for large revisions.",
+            ~w(essential full)
+          ),
         "include_revisions" =>
           Schema.boolean(
             "Explicitly allow history or exact revisions; default to effective only."

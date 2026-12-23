@@ -1,7 +1,8 @@
 defmodule RintoPMOWeb.MCP.RevisionTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{Approval, Facts, Habits, Input, Manuscripts}
+  alias RintoPMO.Knowledge.{Approval, FactReads, Input, Labels, Manuscripts}
+  alias RintoPMO.MCPCredentials
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{Caller, KnowledgeRead, Reply, Schema, Tool}
 
@@ -32,12 +33,12 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
 
   def register(server) do
     tools =
-      for {type, context} <- [fact: Facts, habit: Habits],
+      for type <- [:fact, :habit],
           {operation, description, read_only?} <- tools(type) do
         Tool.new(
           "#{type}-#{operation}",
           fn args, ctx ->
-            call(type, context, operation, args, ctx, read_only?)
+            call(type, operation, args, ctx)
           end,
           description: description,
           input_schema: schema(operation, type),
@@ -121,52 +122,65 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
   defp view,
     do:
       Schema.enum(
-        "Defaults to essential. Only full includes evidence, labels and audit.",
+        "Defaults to essential (bounded summary for dedicated knowledge). Full includes Markdown, labels and audit.",
         ~w(essential full)
       )
 
-  defp call(type, _context, :show, args, ctx, true),
+  defp call(type, :show, args, ctx),
     do: Reply.run(fn -> KnowledgeRead.tool(type, args, ctx) end)
 
-  defp call(type, _context, :register, args, ctx, false),
+  defp call(type, :register, args, ctx),
     do: Reply.run(fn -> Manuscripts.register(Caller.requirement_caller(ctx), type, args) end)
 
-  defp call(type, _context, :propose_correction, args, ctx, false) do
+  defp call(type, :propose_correction, args, ctx) do
     {id, manuscript} = Map.pop!(args, "id")
     Reply.run(fn -> Manuscripts.propose(Caller.requirement_caller(ctx), type, id, manuscript) end)
   end
 
-  defp call(type, context, operation, args, ctx, read_only?) do
-    input = Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
+  defp call(type, :list, args, ctx) do
+    Reply.run(fn -> authorized_list(type, input(args), ctx) end)
+  end
+
+  defp call(type, operation, args, ctx) when operation in [:confirm, :reject] do
     audit = %{actor_id: ctx.auth.actor_id, channel: "mcp"}
 
     Reply.run(fn ->
-      result =
-        if operation in [:confirm, :reject] do
-          Approval.submit(Caller.requirement_caller(ctx), type, operation, input, audit)
-        else
-          execute(context, operation, input, audit)
-        end
-
-      if read_only? do
-        KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
-          protocol_version: ctx.negotiated_protocol_version
-        )
-      else
-        result
-      end
+      Approval.submit(Caller.requirement_caller(ctx), type, operation, input(args), audit)
     end)
   end
 
-  defp execute(context, :list, input, _audit), do: context.list(input)
-
-  defp execute(context, operation, input, audit) when operation in [:bind_label, :unbind_label] do
-    with {:ok, %{id: id, label_id: label_id}} <- Input.parse(input, id: :id, label_id: :id) do
-      case operation do
-        :bind_label -> context.bind_label(id, {:id, label_id}, audit)
-        :unbind_label -> context.unbind_label(id, label_id, audit)
+  defp call(type, operation, args, ctx) do
+    Reply.run(fn ->
+      with {:ok, %{id: id, label_id: label_id}} <-
+             Input.parse(input(args), id: :id, label_id: :id) do
+        Labels.write_knowledge(Caller.requirement_caller(ctx), type, operation, id, label_id)
       end
-    end
-    |> Reply.label_write()
+      |> Reply.label_write()
+    end)
   end
+
+  defp authorized_list(type, input, ctx) do
+    %{actor_id: actor, credential_id: credential} = ctx.auth
+    grant = fn -> MCPCredentials.current_grant(credential, actor, "tool:#{type}-list") end
+
+    with {:ok, generation} <- grant.() do
+      authorize = fn -> confirm_grant(grant.(), generation) end
+
+      result =
+        type
+        |> FactReads.list(input, authorize)
+        |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
+          protocol_version: ctx.negotiated_protocol_version
+        )
+
+      with :ok <- authorize.(), do: result
+    end
+  end
+
+  defp confirm_grant({:ok, generation}, generation), do: :ok
+  defp confirm_grant({:ok, _changed}, _original), do: {:error, :forbidden}
+  defp confirm_grant(error, _generation), do: error
+
+  defp input(args),
+    do: Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
 end

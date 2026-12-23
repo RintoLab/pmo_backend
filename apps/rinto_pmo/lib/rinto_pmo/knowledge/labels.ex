@@ -17,6 +17,7 @@ defmodule RintoPMO.Knowledge.Labels do
 
   alias RintoPMO.Properties.Property
   alias RintoPMO.Requirements.{Lifecycle, Requirement, RequirementLabel, Tree}
+  alias RintoPMO.Reviews.Authority
 
   @type target :: :fact | :habit | :skill | :requirement | :document
 
@@ -102,17 +103,54 @@ defmodule RintoPMO.Knowledge.Labels do
 
   def bind(target, id, {:id, _} = selector, audit), do: bind_once(target, id, selector, audit)
 
-  defp bind_once(target, id, selector, audit) do
+  # The MCP path must enter through the Actor and original credential locks;
+  # trusted internal callers use the same mutation without a second lock order.
+  def write_knowledge(caller, type, operation, id, label_id)
+      when type in [:fact, :habit] and operation in [:bind_label, :unbind_label] do
+    Authority.write(caller, "tool:#{type}-#{operation}", fn _repo, auth ->
+      audit = %{actor_id: auth.actor_id, channel: "mcp"}
+
+      type |> apply_change(operation, id, label_id, audit) |> authorized_receipt()
+    end)
+  end
+
+  defp authorized_receipt({:ok, {count, receipt}}) do
+    outcome = if count == 1, do: :changed, else: :unchanged
+    {:ok, {outcome, receipt, fn _auth -> true end}}
+  end
+
+  defp authorized_receipt(error), do: error
+
+  defp bind_once(target, id, {:id, label_id}, audit) do
+    run_change(target, :bind_label, id, label_id, audit)
+  end
+
+  defp run_change(target, operation, id, label_id, audit) do
+    Repo.transact(fn ->
+      with {:ok, {_count, receipt}} <- apply_change(target, operation, id, label_id, audit),
+           do: {:ok, receipt}
+    end)
+  end
+
+  defp apply_change(target, :bind_label, id, label_id, audit) do
     {binding, key} = binding_schema(target)
 
-    Repo.transact(fn ->
-      with {:ok, row} <- lock_resource(target, id),
-           {:ok, label} <- resolve_label(selector),
-           {count, _} <- insert_binding(binding, key, id, label.id),
-           :ok <- record(count, target, row, "label_bound", label.id, audit) do
-        {:ok, Label.view(label)}
-      end
-    end)
+    with {:ok, row} <- lock_resource(target, id),
+         {:ok, label} <- resolve_label({:id, label_id}),
+         {count, _} <- insert_binding(binding, key, id, label.id),
+         :ok <- record(count, target, row, "label_bound", label.id, audit) do
+      {:ok, {count, Label.view(label)}}
+    end
+  end
+
+  defp apply_change(target, :unbind_label, id, label_id, audit) do
+    {binding, key} = binding_schema(target)
+
+    with {:ok, row} <- lock_resource(target, id),
+         {count, _} <- delete_binding(binding, key, id, label_id),
+         :ok <- record(count, target, row, "label_unbound", label_id, audit) do
+      {:ok, {count, %{unbound: count == 1}}}
+    end
   end
 
   defp insert_binding(binding, key, id, label_id) do
@@ -122,17 +160,8 @@ defmodule RintoPMO.Knowledge.Labels do
     )
   end
 
-  def unbind(target, id, label_id, audit \\ nil) do
-    {binding, key} = binding_schema(target)
-
-    Repo.transact(fn ->
-      with {:ok, row} <- lock_resource(target, id),
-           {count, _} <- delete_binding(binding, key, id, label_id),
-           :ok <- record(count, target, row, "label_unbound", label_id, audit) do
-        {:ok, %{unbound: count == 1}}
-      end
-    end)
-  end
+  def unbind(target, id, label_id, audit \\ nil),
+    do: run_change(target, :unbind_label, id, label_id, audit)
 
   defp delete_binding(binding, key, id, label_id) do
     Repo.delete_all(from b in binding, where: field(b, ^key) == ^id and b.label_id == ^label_id)

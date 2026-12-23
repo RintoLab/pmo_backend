@@ -47,11 +47,16 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
              "habit_id" => ^id,
              "revision_id" => ^first,
              "content_seq" => 1,
-             "markdown" => "Lead with counterexamples",
+             "summary" => "Lead with counterexamples",
              "content_source" => "dedicated"
            } = effective = value(token, "habit-show", %{id: id})
 
     assert effective["labels"] == []
+    refute Map.has_key?(effective, "markdown")
+
+    assert %{"markdown" => "Lead with counterexamples"} =
+             value(token, "habit-show", %{id: id, view: "full"})
+
     listed = Map.delete(effective, "labels")
     assert [^listed] = value(token, "habit-list")
     assert [] = candidates("habit")

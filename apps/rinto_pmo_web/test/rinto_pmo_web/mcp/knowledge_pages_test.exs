@@ -164,6 +164,74 @@ defmodule RintoPMOWeb.MCP.KnowledgePagesTest do
            end)
   end
 
+  test "default list, show and template return a bounded visible summary; exact pages preserve source",
+       c do
+    prefix = "[Visible title](https://example.invalid/hidden-destination)\n\n"
+    body = prefix <> String.duplicate("X", 65_536 - byte_size(prefix) - 4) <> "💡"
+    assert byte_size(body) == 65_536
+
+    keys =
+      ~w(tool:fact-register tool:fact-list tool:fact-show tool:fact-propose_correction resource_template:rinto://fact/{id})
+
+    {_, auth} = grant(c, keys)
+
+    assert {:ok, %{"id" => id, "revision_id" => a}} =
+             MCPHelpers.call(
+               Server,
+               "fact-register",
+               %{"title" => "Large", "markdown" => body, "request_id" => "largest"},
+               auth
+             )
+
+    assert {:ok, _} =
+             RevisionWrites.confirm(
+               :fact,
+               %{id: id, revision_id: a, expected_current_revision_id: nil},
+               %{channel: "http_api", actor_id: c.current_actor.id}
+             )
+
+    assert {:ok, %{"revision_id" => _}} =
+             MCPHelpers.call(
+               Server,
+               "fact-propose_correction",
+               %{
+                 "id" => id,
+                 "base_revision_id" => a,
+                 "expected_pending_revision_id" => nil,
+                 "title" => "Pending",
+                 "markdown" => "Unapproved material",
+                 "request_id" => "pending-large"
+               },
+               auth
+             )
+
+    assert {:ok, [%{revision_id: ^a, summary: text} = row]} =
+             MCPHelpers.call(Server, "fact-list", %{"limit" => 1}, auth)
+
+    assert String.starts_with?(text, "Visible title")
+    assert byte_size(text) <= 640
+    refute text =~ "hidden-destination"
+    refute Map.has_key?(row, :markdown)
+    assert %{"summary" => ^text, "revision_id" => ^a} = current = page(id, %{}, auth)
+    assert resource(id, %{}, auth) == current
+    refute Map.has_key?(current, "markdown")
+    refute Map.has_key?(current, "pending_revision_id")
+
+    assert MCPHelpers.refusal!(call(id, %{"view" => "full"}, auth)) =~
+             "knowledge_result_too_large"
+
+    selectors = %{
+      "page" => "content",
+      "include_revisions" => true,
+      "view" => "full",
+      "revision_id" => a
+    }
+
+    read = fn cursor -> page(id, with_cursor(selectors, cursor), auth) end
+    assert %{"fragments" => head, "next_cursor" => cursor} = read.(nil)
+    assert body_text(head ++ tail(read, cursor)) == body
+  end
+
   defp grant(c, keys) do
     {:ok, credential, token} = MCPHelpers.issue(c.current_actor, c.agent.id, keys)
     {credential, %{"authorization" => "Bearer " <> token}}
@@ -178,7 +246,8 @@ defmodule RintoPMOWeb.MCP.KnowledgePagesTest do
   end
 
   defp resource_read(id, args, auth) do
-    uri = "rinto://fact/#{id}?" <> URI.encode_query(args)
+    base = "rinto://fact/#{id}"
+    uri = if args == %{}, do: base, else: base <> "?" <> URI.encode_query(args)
     FastestMCP.read_resource(Server, uri, auth_input: auth)
   end
 
