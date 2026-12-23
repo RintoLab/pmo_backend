@@ -28,6 +28,10 @@ defmodule RintoPMOWeb.ErrorJSON do
     chat_unexpected_response: {502, "Multica returned an unexpected chat response."},
     unauthorized: {401, "The request carries no valid actor token."},
     forbidden: {403, "The caller is not allowed to perform this action."},
+    case_revision_conflict: {409, "The Case revision has changed."},
+    case_impact_changed: {409, "The Case deletion impact has changed."},
+    case_knowledge_conflict: {409, "The knowledge record cannot be linked in its current state."},
+    case_content_unavailable: {503, "Case content is temporarily unavailable."},
     invalid_mcp_token_request: {422, "Send a valid MCP credential issue request as JSON."},
     invalid_mcp_token_update_request:
       {422, "Send a valid MCP credential replacement request as JSON."},

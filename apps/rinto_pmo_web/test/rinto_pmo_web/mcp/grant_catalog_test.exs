@@ -13,9 +13,9 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
     catalog = Grants.catalog([%{key: @unmapped, name: "unclassified", kind: "tool"} | entries])
     cells = catalog.metadata.cells
     assert catalog.valid
-    assert catalog.metadata.mapping_version == "r8.6"
-    assert length(cells) == 46
-    assert length(entries) == 94
+    assert catalog.metadata.mapping_version == "r8.7"
+    assert length(cells) == 50
+    assert length(entries) == 110
 
     assert %{
              resource: "draft_book_history",
@@ -60,11 +60,17 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 21,
-             "write" => 13,
-             "bind" => 5,
-             "special" => 7
+             "read" => 22,
+             "write" => 14,
+             "bind" => 6,
+             "special" => 8
            }
+
+    assert %{operation: "special", capability_keys: keys} =
+             Enum.find(cells, &(&1.resource == "case" and &1.operation == "special"))
+
+    assert Enum.sort(keys) == ~w(tool:case-unvoid tool:case-void)
+    refute Enum.any?(entries, &(&1.key == "tool:case-delete"))
 
     key_counts =
       Enum.reduce(cells, %{}, fn cell, acc ->
@@ -77,10 +83,10 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
       end)
 
     assert key_counts == %{
-             "read" => 44,
-             "write" => 27,
-             "bind" => 9,
-             "special" => 14
+             "read" => 50,
+             "write" => 33,
+             "bind" => 11,
+             "special" => 16
            }
 
     assert Enum.find(cells, &(&1.resource == "reference")) == %{
@@ -111,7 +117,7 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              "credential_cell" => %{
                "resource" => "business_search",
                "operation" => "read",
-               "mapping_version" => "r8.6"
+               "mapping_version" => "r8.7"
              },
              "input_schema" => %{"$ref" => "#/components/schemas/BusinessSearchMCPInput"},
              "structured_result" => %{"$ref" => "#/components/schemas/BusinessSearchPage"}

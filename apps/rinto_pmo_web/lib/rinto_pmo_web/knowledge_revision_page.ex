@@ -1,7 +1,9 @@
 defmodule RintoPMOWeb.KnowledgeRevisionPage do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.RevisionReads
+  alias RintoPMO.Actors
+  alias RintoPMO.Cases.Snapshot
+  alias RintoPMO.Knowledge.{CaseDetails, RevisionReads}
   alias RintoPMOWeb.{DraftBookContentPage, Endpoint}
 
   @salt "knowledge-revisions:v1"
@@ -17,6 +19,28 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
       {:ok, Map.put(result, :next_cursor, encode(binding, stamp, next))}
     end
   end
+
+  def exact({:rest, {:web, actor_id, _generation}}, type, id, rid, %{include_cases: true}) do
+    Snapshot.read(fn ->
+      with {:ok, record} <- RevisionReads.record(type, id),
+           {:ok, header, snapshot} <- RevisionReads.exact(record, rid),
+           actor = Actors.get_actor!(actor_id),
+           {:ok, cases} <- CaseDetails.web_revision_cases(actor, record),
+           :ok <- RevisionReads.unchanged(record) do
+        {:ok,
+         header
+         |> RevisionReads.wire_content(snapshot)
+         |> Map.merge(%{
+           current_revision_id: record.current_revision_id,
+           pending_revision_id: record.pending_revision_id,
+           reviewable: header.classification == "current_pending",
+           cases: cases
+         })}
+      end
+    end)
+  end
+
+  def exact(_scope, _type, _id, _rid, %{include_cases: true}), do: {:error, :bad_request}
 
   def exact(scope, type, id, rid, selectors) do
     with {:ok, record} <- RevisionReads.record(type, id),

@@ -52,9 +52,9 @@ defmodule RintoPMO.Knowledge.FactReads do
          {:ok, detail} <- show_record(type, input) do
       if surface == :mcp and input.view == "essential" do
         labels = labels_for(type, [input.id])
-        budget(Map.put(detail, :labels, Map.get(labels, input.id, [])))
+        {:ok, Map.put(detail, :labels, Map.get(labels, input.id, []))}
       else
-        budget(detail)
+        {:ok, detail}
       end
     end
   end

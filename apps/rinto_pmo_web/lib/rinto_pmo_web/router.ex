@@ -52,6 +52,28 @@ defmodule RintoPMOWeb.Router do
     delete "/:id", MCPTokenController, :delete
   end
 
+  scope "/api/v1/cases", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+    get "/", CaseController, :index, log: false
+    get "/search", CaseController, :search, log: false
+    post "/", CaseController, :create, log: false
+    get "/:id", CaseController, :show
+    patch "/:id", CaseController, :update, log: false
+    get "/:id/revisions", CaseController, :revisions
+    get "/:id/revisions/:revision_id", CaseController, :revision
+    get "/:id/labels", CaseController, :labels
+    put "/:id/labels/:label_id", CaseController, :bind_label, log: false
+    delete "/:id/labels/:label_id", CaseController, :unbind_label
+    put "/:id/facts/:target_id", CaseController, :link_fact, log: false
+    delete "/:id/facts/:target_id", CaseController, :unlink_fact
+    put "/:id/habits/:target_id", CaseController, :link_habit, log: false
+    delete "/:id/habits/:target_id", CaseController, :unlink_habit
+    put "/:id/pending-delete", CaseController, :void, log: false
+    delete "/:id/pending-delete", CaseController, :unvoid, log: false
+    get "/:id/deletion-impact", CaseController, :impact
+    delete "/:id", CaseController, :delete, log: false
+  end
+
   scope "/api/v1/worksets/:id/attachments", RintoPMOWeb.V1 do
     pipe_through [:no_store, :api]
     post "/uploads", DraftBookUploadController, :create, log: false

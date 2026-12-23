@@ -4,7 +4,7 @@ defmodule RintoPMO.MCPCredentials.Grants do
   the occupied cells of one locked credential, against the live catalog.
   """
 
-  @mapping_version "r8.6"
+  @mapping_version "r8.7"
   @retired ~w(tool:document-list_labels tool:document-list_label_candidates tool:reference-resolve
               tool:fact-list_candidates tool:habit-list_candidates)
   @legacy Map.new(
@@ -57,6 +57,12 @@ defmodule RintoPMO.MCPCredentials.Grants do
     {"habit", "write", ~w(tool:habit-register tool:habit-propose_correction)},
     {"habit", "bind", ~w(tool:habit-bind_label tool:habit-unbind_label)},
     {"habit", "special", ~w(tool:habit-confirm tool:habit-reject)},
+    {"case", "read",
+     ~w(tool:case-list tool:case-search tool:case-show tool:case-list_revisions tool:case-get_revision resource_template:rinto://case/{id})},
+    {"case", "write",
+     ~w(tool:case-register tool:case-update tool:case-link_fact tool:case-unlink_fact tool:case-link_habit tool:case-unlink_habit)},
+    {"case", "bind", ~w(tool:case-bind_label tool:case-unbind_label)},
+    {"case", "special", ~w(tool:case-void tool:case-unvoid)},
     {"skill", "read",
      ~w(tool:skill-list tool:skill-show resource_template:rinto://skill/{id} prompt:prepare_skill)},
     {"skill", "write", ~w(tool:skill-create)},

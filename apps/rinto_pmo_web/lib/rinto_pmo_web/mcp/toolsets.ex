@@ -30,6 +30,9 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     fact-confirm fact-reject fact-bind_label fact-unbind_label
     habit-list habit-show habit-list_annotations habit-register habit-propose_correction
     habit-confirm habit-reject habit-bind_label habit-unbind_label
+    case-list case-search case-show case-list_revisions case-get_revision
+    case-register case-update case-link_fact case-unlink_fact case-link_habit case-unlink_habit
+    case-bind_label case-unbind_label case-void case-unvoid
   )
 
   @discussion_write ~w(draft_book-create_annotation draft_book-reply_annotation

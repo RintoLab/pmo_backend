@@ -1,12 +1,13 @@
 defmodule RintoPMOWeb.MCP.KnowledgeRead do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{Facts, Habits}
+  alias RintoPMO.Cases.Access
+  alias RintoPMO.Knowledge.CaseDetails
   alias RintoPMO.MCPCredentials
   alias RintoPMOWeb.{KnowledgeAPI, KnowledgeRevisionPage}
   alias RintoPMOWeb.MCP.{Caller, Schema}
 
-  @contexts %{fact: Facts, habit: Habits}
+  @case_detail_keys ["tool:case-show", "resource_template:rinto://case/{id}"]
   @selector_keys ~w(view include_revisions page revision_id cursor)a
   @keys Map.new(@selector_keys, &{Atom.to_string(&1), &1})
 
@@ -132,14 +133,15 @@ defmodule RintoPMOWeb.MCP.KnowledgeRead do
     key = grant(channel, type)
 
     with true <- MapSet.member?(published, key),
-         {:ok, generation} <- MCPCredentials.current_grant(credential, actor, key) do
+         {:ok, generation} <- MCPCredentials.current_grant(credential, actor, key),
+         {:ok, case_key} <-
+           precheck_case_grant(selectors, credential, actor, published, generation) do
       scope = {:mcp, channel, actor, credential, generation, selectors[:view]}
-      result = snapshot(scope, type, id, selectors)
+      result = snapshot(scope, type, id, selectors, context, key, case_key)
 
-      case MCPCredentials.current_grant(credential, actor, key) do
-        {:ok, ^generation} -> budget(result, context, selectors)
-        {:ok, _generation} -> {:error, :forbidden}
-        error -> error
+      with :ok <- confirm_grant(credential, actor, key, generation),
+           :ok <- confirm_case_grant(credential, actor, case_key, generation) do
+        finalize(result, context, selectors)
       end
     else
       false -> {:error, :forbidden}
@@ -147,23 +149,68 @@ defmodule RintoPMOWeb.MCP.KnowledgeRead do
     end
   end
 
+  defp precheck_case_grant(selectors, credential, actor, published, generation) do
+    if single_show?(selectors) do
+      published_case_keys = Enum.filter(@case_detail_keys, &MapSet.member?(published, &1))
+      find_case_grant(published_case_keys, credential, actor, generation)
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp find_case_grant([], _credential, _actor, _generation), do: {:ok, nil}
+
+  defp find_case_grant([key | rest], credential, actor, generation) do
+    case MCPCredentials.current_grant(credential, actor, key) do
+      {:ok, ^generation} -> {:ok, key}
+      {:ok, _changed} -> {:error, :forbidden}
+      {:error, :forbidden} -> find_case_grant(rest, credential, actor, generation)
+      error -> error
+    end
+  end
+
+  defp confirm_grant(credential, actor, key, generation) do
+    case MCPCredentials.current_grant(credential, actor, key) do
+      {:ok, ^generation} -> :ok
+      {:ok, _changed} -> {:error, :forbidden}
+      error -> error
+    end
+  end
+
+  defp confirm_case_grant(_credential, _actor, nil, _generation), do: :ok
+
+  defp confirm_case_grant(credential, actor, key, generation),
+    do: confirm_grant(credential, actor, key, generation)
+
+  defp single_show?(selectors),
+    do: not is_map_key(selectors, :page) and not is_map_key(selectors, :revision_id)
+
   defp grant(:tool, type), do: "tool:#{type}-show"
   defp grant(:template, type), do: "resource_template:rinto://#{type}/{id}"
 
-  defp snapshot(scope, type, id, selectors) do
-    if valid?(selectors), do: selected(scope, type, id, selectors), else: {:error, :bad_request}
+  defp snapshot(scope, type, id, selectors, context, key, case_key) do
+    if valid?(selectors),
+      do: selected(scope, type, id, selectors, context, key, case_key),
+      else: {:error, :bad_request}
   end
 
-  defp selected(scope, type, id, %{page: "history"} = selectors),
+  defp selected(scope, type, id, %{page: "history"} = selectors, _context, _key, _case_key),
     do: KnowledgeRevisionPage.history(scope, type, id, Map.take(selectors, [:cursor]))
 
-  defp selected(scope, type, id, %{revision_id: rid} = selectors),
+  defp selected(scope, type, id, %{revision_id: rid} = selectors, _context, _key, _case_key),
     do: KnowledgeRevisionPage.exact(scope, type, id, rid, Map.take(selectors, [:page, :cursor]))
 
-  defp selected(_scope, type, id, selectors) do
-    with {:ok, result} <- Map.fetch!(@contexts, type).mcp_show(Map.put(selectors, :id, id)) do
-      {:ok, Map.drop(result, [:current_revision_id, :pending_revision_id])}
-    end
+  defp selected(_scope, type, id, selectors, context, key, case_key) do
+    keys = if case_key, do: [key, case_key], else: [key]
+    access = Access.mcp(Caller.actor(context), keys)
+    CaseDetails.mcp(type, Map.put(selectors, :id, id), access)
+  end
+
+  # Single-object Fact/Habit show (and one-layer linked Cases) have no app-layer
+  # response size cap. Paged history and exact single-revision views keep their
+  # bounded RINTO-22 wire contracts.
+  defp finalize(result, context, selectors) do
+    if single_show?(selectors), do: result, else: budget(result, context, selectors)
   end
 
   defp budget(result, context, selectors) do

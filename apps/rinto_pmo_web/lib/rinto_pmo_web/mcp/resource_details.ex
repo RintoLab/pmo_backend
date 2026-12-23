@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   import Ecto.Query
 
   alias RintoPMO.Annotations.Annotation
+  alias RintoPMO.Cases.Reads
 
   alias RintoPMO.Documents.{
     ChangeSnapshot,
@@ -17,7 +18,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   alias RintoPMO.Knowledge.{Labels, SkillRevisions}
   alias RintoPMO.{MCPCredentials, Repo, Requirements, Reviews}
   alias RintoPMO.Requirements.{Body, Tracking}
-  alias RintoPMOWeb.MCP.KnowledgeRead
+  alias RintoPMOWeb.MCP.{CaseTools, KnowledgeRead}
   alias RintoPMOWeb.RequirementContentPage
   alias RintoPMOWeb.V1.{AnnotationJSON, DocumentContentJSON, RequirementJSON}
 
@@ -133,6 +134,9 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do
     KnowledgeRead.template(Map.fetch!(@knowledge, type), id, selectors, context)
   end
+
+  def read("case", id, _parent, selectors, context),
+    do: Reads.show(CaseTools.access(context), id, selectors[:scope])
 
   defp document_body(%{content_format: :legacy} = document, revision) do
     %{

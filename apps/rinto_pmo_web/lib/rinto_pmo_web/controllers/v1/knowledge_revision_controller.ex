@@ -92,6 +92,9 @@ defmodule RintoPMOWeb.V1.KnowledgeRevisionController do
       [] ->
         {:ok, %{}}
 
+      [{"include_cases", "true"}] ->
+        {:ok, %{include_cases: true}}
+
       [{"page", "content"}] ->
         {:ok, %{page: "content"}}
 

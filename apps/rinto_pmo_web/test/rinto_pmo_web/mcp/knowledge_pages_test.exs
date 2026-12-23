@@ -217,8 +217,13 @@ defmodule RintoPMOWeb.MCP.KnowledgePagesTest do
     refute Map.has_key?(current, "markdown")
     refute Map.has_key?(current, "pending_revision_id")
 
-    assert MCPHelpers.refusal!(call(id, %{"view" => "full"}, auth)) =~
-             "knowledge_result_too_large"
+    # Single-object show has no 65,536 B app-layer cap (Plan v3 / Spec v4 §4.3);
+    # exact single-revision reads keep the 24 KiB inline threshold and page=content.
+    assert %{"revision_id" => ^a, "markdown" => ^body} = page(id, %{"view" => "full"}, auth)
+
+    assert MCPHelpers.refusal!(
+             call(id, %{"include_revisions" => true, "view" => "full", "revision_id" => a}, auth)
+           ) =~ "knowledge_result_too_large"
 
     selectors = %{
       "page" => "content",

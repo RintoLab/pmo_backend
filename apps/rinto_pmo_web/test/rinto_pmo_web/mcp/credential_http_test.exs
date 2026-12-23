@@ -4,6 +4,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
+  alias FastestMCP.Registry, as: MCPRegistry
+  alias FastestMCP.ServerRuntime
   alias FastestMCP.Transport.Serializer
 
   alias RintoPMO.{
@@ -24,6 +26,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
   alias RintoPMO.Attachments.{Attachment, Key, Storage, Upload}
+  alias RintoPMO.Cases.Case
 
   alias RintoPMO.Documents.{
     Categories,
@@ -33,6 +36,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     DocumentBlock,
     DocumentRevision,
     NativeDocuments,
+    RevisionEvent,
     WorkingCopy
   }
 
@@ -71,7 +75,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMOWeb.V1.AnnotationJSON
 
   @management "/api/v1/mcp-tokens"
-  @resource_types ~w(annotation block document draft_book fact habit proposal requirement skill)
+  @resource_types ~w(annotation block case document draft_book fact habit proposal requirement skill)
   @release_origin "https://pmo.example.test:8443"
   @knowledge_show_grants ~w(tool:fact-show tool:habit-show tool:skill-show)
   @modern "2026-07-28"
@@ -129,12 +133,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                           {"requirement-bind_multica_issue", "tool:bind_requirement_issue"}
                         ]
   @requirement_names Enum.map(@requirement_grants, &elem(&1, 0))
+  @case_names ~w(case-list case-search case-show case-list_revisions case-get_revision
+                 case-register case-update case-link_fact case-unlink_fact case-link_habit case-unlink_habit
+                 case-bind_label case-unbind_label case-void case-unvoid)
   @requirement_body_names ~w(requirement-list_revisions requirement-get_revision requirement-list_annotations requirement-create_annotation requirement-reply_annotation)
   @all_published_names Enum.sort(
                          @published_names ++
                            @draft_book_names ++
                            @draft_book_version_names ++
-                           @requirement_names ++ @requirement_body_names
+                           @requirement_names ++ @requirement_body_names ++ @case_names
                        )
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
@@ -302,7 +309,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     args = %{q: "R35-HTTP", sources: ~w(draft_book_item requirement_body fact habit), limit: 1}
 
     assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
-    assert catalog["mapping_version"] == "r8.6"
+    assert catalog["mapping_version"] == "r8.7"
 
     assert %{"resource" => "business_search", "operation" => "read", "capability_keys" => [key]} in catalog[
              "cells"
@@ -641,9 +648,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert skill_snapshot() == before
   end
 
-  test "essential labels count toward both knowledge budgets without changing the revision", %{
-    base: base
-  } do
+  test "large knowledge detail labels stay complete across both protocols", %{base: base} do
     actor = insert(:multica_agent)
     audit = %{actor_id: actor.id, channel: "mcp"}
     {id, revision} = skill_source(Facts, audit, "unchanged")
@@ -668,31 +673,815 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       assert length(labels) == length(ids)
 
-      assert {_, "Knowledge resource exceeds the read limit"} =
-               resource_error(base, token, uri <> "?view=full", opts)
+      full_uri = uri <> "?view=full"
+
+      assert %{"revision_id" => ^revision, "labels" => full_labels} =
+               resource_value(base, token, full_uri, full_uri, opts)
+
+      assert length(full_labels) == length(ids)
     end
 
     pad_labels([one], count + 1)
     assert {:ok, _} = Facts.mcp_show(%{id: id})
 
     for opts <- sessions do
-      assert {_, "Knowledge resource exceeds the read limit"} =
-               resource_error(base, token, uri, opts)
+      assert %{"revision_id" => ^revision, "labels" => labels} =
+               resource_value(base, token, uri, uri, opts)
 
       response =
         mcp(base, token, "tools/call", %{"name" => "fact-show", "arguments" => %{id: id}}, opts)
 
-      assert tool_error(%{response | body: rpc_body(response.body)}) =~
-               "knowledge_result_too_large"
+      assert %{"revision_id" => ^revision, "labels" => ^labels} = value(response)
     end
 
     for n <- 91..231, do: bind_long_label(id, n)
 
-    assert {:error, :knowledge_result_too_large, %{required_bytes: size, available_bytes: 65_536}} =
-             Facts.mcp_show(%{id: id})
-
-    assert size > 65_536
+    assert {:ok, expanded} = Facts.mcp_show(%{id: id})
+    assert length(expanded.labels) == 231
+    assert byte_size(JSON.encode!(expanded)) > 65_536
     assert {:ok, %{revision_id: ^revision}} = Facts.show(%{id: id})
+  end
+
+  test "document-backed Case editing and full one-layer reads use exact grants", %{base: base} do
+    actor = insert(:multica_agent)
+    audit = %{actor_id: actor.id, channel: "mcp"}
+    {fact_id, fact_revision} = skill_source(Facts, audit, "Case evidence target")
+    markdown = String.duplicate("判🙂\"\n", 9000) <> "末尾"
+
+    assert %{status: 201, body: %{"id" => id, "revision_id" => revision}} =
+             web(base, :post, "/api/v1/cases", %{
+               request_id: UUIDv7.generate(),
+               title: "Judgment",
+               markdown: markdown
+             })
+
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{id}/facts/#{fact_id}")
+
+    assert %{
+             status: 200,
+             body: %{
+               "data" => %{
+                 "revision_id" => ^fact_revision,
+                 "current_revision_id" => ^fact_revision,
+                 "cases" => [%{"id" => ^id, "markdown" => ^markdown}]
+               }
+             }
+           } =
+             web(
+               base,
+               :get,
+               "/api/v1/facts/#{fact_id}/revisions/#{fact_revision}?include_cases=true"
+             )
+
+    assert %{status: 404} =
+             web(
+               base,
+               :get,
+               "/api/v1/facts/#{fact_id}/revisions/#{revision}?include_cases=true"
+             )
+
+    assert %{status: 400} =
+             web(
+               base,
+               :get,
+               "/api/v1/facts/#{fact_id}/revisions/#{fact_revision}?include_cases=true&include_cases=true"
+             )
+
+    assert %{status: 200, body: %{"items" => [%{"id" => ^id}]}} =
+             web(base, :get, "/api/v1/cases/search?q=" <> URI.encode_www_form("末尾"))
+
+    {_, narrow} = seed_grant(actor, ["tool:fact-show"])
+    refute Map.has_key?(value(call(base, narrow, "fact-show", %{id: fact_id})), "cases")
+
+    {_, token} =
+      seed_grant(actor, [
+        "tool:fact-show",
+        "tool:case-update",
+        "resource_template:rinto://case/{id}"
+      ])
+
+    uri = "rinto://case/#{id}"
+
+    for opts <- [[version: @modern], resource_session(base, token)] do
+      edited_uri = uri <> "?scope=content"
+
+      assert %{"revision_id" => ^revision, "blocks" => blocks} =
+               resource_value(base, token, edited_uri, edited_uri, opts)
+
+      assert Enum.map_join(blocks, & &1["content"]) == markdown
+
+      data = resource_value(base, token, uri, uri, opts)
+      assert data["markdown"] == markdown
+
+      assert [
+               %{
+                 "id" => ^fact_id,
+                 "revision_id" => ^fact_revision,
+                 "content_source" => "legacy"
+               } = fact
+             ] = data["facts"]
+
+      refute Map.has_key?(fact, "cases")
+      refute Map.has_key?(fact, "title")
+      refute Map.has_key?(fact, "document_id")
+
+      result =
+        mcp(
+          base,
+          token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: fact_id}},
+          opts
+        )
+
+      assert %{"cases" => [%{"id" => ^id, "markdown" => ^markdown}]} = value(result)
+    end
+
+    for name <- ["case-show", "case-get_revision", "case-delete"] do
+      assert %{"error" => _} =
+               rpc_body(call(base, token, name, %{id: id, revision_id: revision}).body)
+    end
+
+    assert %{status: 401} = web(base, :get, "/api/v1/cases/#{id}/deletion-impact", nil, token)
+  end
+
+  test "option A candidate access via D, dedicated/legacy mixed peers, and immediate C/D revocation over MCP",
+       %{base: base} do
+    agent = insert(:multica_agent)
+    audit = %{actor_id: agent.id, channel: "mcp"}
+
+    {_, writer} =
+      seed_grant(agent, ~w(
+        tool:fact-register tool:fact-propose_correction tool:fact-show
+        tool:habit-register tool:habit-show
+      ))
+
+    # Pending-only dedicated Fact & Habit
+    assert %{"id" => pending_fact, "revision_id" => pending_fact_rev} =
+             value(
+               call(base, writer, "fact-register", %{
+                 "title" => "Pending Dedicated Fact",
+                 "markdown" => "Pending fact body",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    assert %{"id" => pending_habit, "revision_id" => pending_habit_rev} =
+             value(
+               call(base, writer, "habit-register", %{
+                 "title" => "Pending Dedicated Habit",
+                 "markdown" => "Pending habit body",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    # Confirmed dedicated Fact A with a newer pending revision B (physical is_latest == B)
+    assert %{"id" => dual_fact, "revision_id" => dual_rev_a} =
+             value(
+               call(base, writer, "fact-register", %{
+                 "title" => "Confirmed Fact A",
+                 "markdown" => "Confirmed body A",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    assert {:ok, _} =
+             Facts.confirm(
+               %{id: dual_fact, revision_id: dual_rev_a, expected_current_revision_id: nil},
+               audit
+             )
+
+    assert %{"revision_id" => dual_rev_b} =
+             value(
+               call(base, writer, "fact-propose_correction", %{
+                 "id" => dual_fact,
+                 "base_revision_id" => dual_rev_a,
+                 "expected_pending_revision_id" => nil,
+                 "title" => "Pending Fact B",
+                 "markdown" => "Pending body B",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    refute dual_rev_a == dual_rev_b
+
+    # Confirmed legacy Fact for mixed dedicated + legacy peer check
+    {legacy_fact, legacy_rev} = skill_source(Facts, audit, "Mixed legacy statement")
+
+    assert %{status: 201, body: %{"id" => case_id}} =
+             web(base, :post, "/api/v1/cases", %{
+               request_id: UUIDv7.generate(),
+               title: "Option A Case",
+               markdown: "Case body"
+             })
+
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/facts/#{dual_fact}")
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/facts/#{legacy_fact}")
+
+    # Without D (only list/confirm/case-show/link), pending-only link is rejected and hidden
+    {_, no_d_token} =
+      seed_grant(agent, ~w(
+        tool:case-show tool:case-link_fact tool:case-unlink_fact
+        tool:case-link_habit tool:case-unlink_habit
+        tool:fact-list tool:habit-list tool:fact-confirm tool:habit-confirm
+      ))
+
+    assert tool_error(
+             call(base, no_d_token, "case-link_fact", %{id: case_id, target_id: pending_fact})
+           ) =~ "forbidden"
+
+    assert tool_error(
+             call(base, no_d_token, "case-link_habit", %{
+               id: case_id,
+               target_id: pending_habit
+             })
+           ) =~ "forbidden"
+
+    # Link via D = tool:<type>-show and via D = resource_template:rinto://<type>/{id}
+    {_, show_d_token} =
+      seed_grant(agent, ~w(
+        tool:case-show tool:case-link_fact tool:case-unlink_fact tool:fact-show
+      ))
+
+    {_, tmpl_d_token} =
+      seed_grant(agent, ~w(
+        resource_template:rinto://case/{id}
+        tool:case-link_fact tool:case-unlink_fact
+        tool:case-link_habit tool:case-unlink_habit
+        resource_template:rinto://fact/{id}
+        resource_template:rinto://habit/{id}
+      ))
+
+    assert %{"changed" => true} =
+             value(
+               call(base, show_d_token, "case-link_fact", %{
+                 id: case_id,
+                 target_id: pending_fact
+               })
+             )
+
+    assert %{"changed" => true} =
+             value(
+               call(base, tmpl_d_token, "case-link_habit", %{
+                 id: case_id,
+                 target_id: pending_habit
+               })
+             )
+
+    # Without D, case-show omits both facts and habits completely (no candidate or detail leak)
+    no_d_view = value(call(base, no_d_token, "case-show", %{id: case_id}))
+    refute Map.has_key?(no_d_view, "facts")
+    refute Map.has_key?(no_d_view, "habits")
+
+    # With D (tool:fact-show only), case-show exposes mixed dedicated+legacy confirmed peers
+    # (exact rev A, never physical latest B) AND pending-only Fact, while omitting habits.
+    show_d_view = value(call(base, show_d_token, "case-show", %{id: case_id}))
+    refute Map.has_key?(show_d_view, "habits")
+    by_id = Map.new(show_d_view["facts"], &{&1["id"], &1})
+    assert Map.keys(by_id) |> Enum.sort() == Enum.sort([dual_fact, legacy_fact, pending_fact])
+
+    assert %{
+             "revision_id" => ^dual_rev_a,
+             "status" => "confirmed",
+             "content_source" => "dedicated",
+             "title" => "Confirmed Fact A",
+             "markdown" => "Confirmed body A"
+           } = by_id[dual_fact]
+
+    refute Map.has_key?(by_id[dual_fact], "document_id")
+
+    assert %{
+             "revision_id" => ^legacy_rev,
+             "status" => "confirmed",
+             "content_source" => "legacy",
+             "statement" => "Mixed legacy statement"
+           } = by_id[legacy_fact]
+
+    refute Map.has_key?(by_id[legacy_fact], "title")
+    refute Map.has_key?(by_id[legacy_fact], "markdown")
+
+    # With D (both tool and resource template), case-show / rinto://case/{id} exposes pending-only peers
+    for {token, reader} <- [
+          {show_d_token, fn t -> value(call(base, t, "case-show", %{id: case_id})) end},
+          {tmpl_d_token,
+           fn t ->
+             uri = "rinto://case/#{case_id}"
+             resource_value(base, t, uri, uri)
+           end}
+        ] do
+      view = reader.(token)
+      pending_row = Enum.find(view["facts"], &(&1["id"] == pending_fact))
+
+      assert %{
+               "revision_id" => ^pending_fact_rev,
+               "status" => "pending",
+               "content_source" => "dedicated",
+               "title" => "Pending Dedicated Fact",
+               "markdown" => "Pending fact body"
+             } = pending_row
+
+      refute Map.has_key?(pending_row, "document_id")
+    end
+
+    tmpl_view =
+      resource_value(base, tmpl_d_token, "rinto://case/#{case_id}", "rinto://case/#{case_id}")
+
+    assert [
+             %{
+               "id" => ^pending_habit,
+               "revision_id" => ^pending_habit_rev,
+               "status" => "pending",
+               "content_source" => "dedicated",
+               "title" => "Pending Dedicated Habit",
+               "markdown" => "Pending habit body"
+             }
+           ] = tmpl_view["habits"]
+
+    # Default fact-show / rinto://fact/{id} still returns 404 on pending-only,
+    # while include_revisions=true + C returns cases on both pending-only and confirmed.
+    assert tool_error(call(base, show_d_token, "fact-show", %{id: pending_fact})) =~ "not_found"
+
+    assert %{"error" => %{"data" => %{"fastestmcp" => %{"code" => "not_found"}}}} =
+             rpc_body(
+               mcp(base, tmpl_d_token, "resources/read", %{
+                 "uri" => "rinto://fact/#{pending_fact}"
+               }).body
+             )
+
+    pending_uri = "rinto://fact/#{pending_fact}?include_revisions=true"
+
+    assert %{
+             "revisions" => [%{"revision_id" => ^pending_fact_rev}],
+             "cases" => [%{"id" => ^case_id, "markdown" => "Case body"}]
+           } = resource_value(base, tmpl_d_token, pending_uri, pending_uri)
+
+    assert %{
+             "revisions" => [%{"revision_id" => ^pending_fact_rev}],
+             "cases" => [%{"id" => ^case_id, "markdown" => "Case body"}]
+           } =
+             value(
+               call(base, show_d_token, "fact-show", %{
+                 id: pending_fact,
+                 include_revisions: true
+               })
+             )
+
+    # Immediate C and D revocation on an existing legacy 2025-11-25 session
+    {revokable_id, revokable_token} =
+      seed_grant(agent, ~w(tool:fact-show tool:case-show))
+
+    opts = legacy_session(base, revokable_token)
+    session = Keyword.fetch!(opts, :session)
+
+    try do
+      first =
+        mcp(
+          base,
+          revokable_token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: dual_fact}},
+          opts
+        )
+
+      assert %{"revision_id" => ^dual_rev_a, "cases" => [%{"id" => ^case_id}]} = value(first)
+
+      # Revoke C (keep D) via management API -> next call on the SAME session immediately omits cases
+      {catalog, row} = snapshot(base, revokable_id)
+
+      assert %{status: 200} =
+               web(
+                 base,
+                 :patch,
+                 @management <> "/" <> revokable_id,
+                 edit(catalog, row, ["tool:fact-show"])
+               )
+
+      second =
+        mcp(
+          base,
+          revokable_token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: dual_fact}},
+          opts
+        )
+
+      second_data = value(second)
+      assert second_data["revision_id"] == dual_rev_a
+      refute Map.has_key?(second_data, "cases")
+
+      # Revoke D -> next call on the SAME session is immediately rejected
+      {catalog2, row2} = snapshot(base, revokable_id)
+
+      assert %{status: 200} =
+               web(base, :patch, @management <> "/" <> revokable_id, edit(catalog2, row2, []))
+
+      third =
+        mcp(
+          base,
+          revokable_token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: dual_fact}},
+          opts
+        )
+
+      assert %{"error" => _} = rpc_body(third.body)
+    after
+      Req.delete(base <> "/mcp",
+        headers: [
+          {"authorization", "Bearer #{revokable_token}"},
+          {"mcp-protocol-version", @legacy},
+          {"mcp-session-id", session}
+        ],
+        retry: false
+      )
+    end
+
+    # Unlink via D (template) succeeds cleanly
+    assert %{"changed" => true} =
+             value(
+               call(base, tmpl_d_token, "case-unlink_fact", %{
+                 id: case_id,
+                 target_id: pending_fact
+               })
+             )
+
+    assert %{"changed" => true} =
+             value(
+               call(base, tmpl_d_token, "case-unlink_habit", %{
+                 id: case_id,
+                 target_id: pending_habit
+               })
+             )
+  end
+
+  test "legacy SSE POST delivers the 2,170,026 B single paragraph across Case, Habit, and Fact tools under configured replay limits",
+       %{base: base} do
+    max_stream_bytes = 16 * 1024 * 1024
+    max_total_bytes = 256 * 1024 * 1024
+
+    assert {:ok, runtime} = ServerRuntime.fetch(All)
+    assert runtime.config.sse_replay_max_stream_bytes == max_stream_bytes
+    assert runtime.config.sse_replay_max_total_bytes == max_total_bytes
+    assert runtime.runtime_quota.limits.sse_replay_bytes == max_total_bytes
+
+    actor = insert(:multica_agent)
+    audit = %{actor_id: actor.id, channel: "mcp"}
+    {fact_id, fact_revision} = skill_source(Facts, audit, "Short linked fact")
+    {habit_id, habit_revision} = skill_source(Habits, audit, "Short linked habit")
+
+    unit = "字🙂\""
+    size = 2_170_026
+    available = size - byte_size("终")
+
+    markdown =
+      String.duplicate(unit, div(available, byte_size(unit))) <>
+        String.duplicate("Z", rem(available, byte_size(unit))) <> "终"
+
+    assert byte_size(markdown) == size
+    refute String.contains?(markdown, "\n")
+
+    assert %{status: 201, body: %{"id" => case_id, "revision_id" => case_revision}} =
+             web(base, :post, "/api/v1/cases", %{
+               request_id: UUIDv7.generate(),
+               title: "Large SSE Replay Case",
+               markdown: markdown
+             })
+
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/facts/#{fact_id}")
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/habits/#{habit_id}")
+
+    {_, token} = seed_grant(actor, ~w(tool:case-show tool:habit-show tool:fact-show))
+    opts = legacy_session(base, token) ++ [extra_headers: [{"accept-encoding", "identity"}]]
+    session = Keyword.fetch!(opts, :session)
+
+    try do
+      assert {:ok, session_pid} = MCPRegistry.lookup_session(All, session)
+      %{replay: replay} = :sys.get_state(session_pid)
+      assert replay.max_stream_bytes == max_stream_bytes
+      assert replay.max_total_bytes == max_total_bytes
+
+      for {tool, id, verify} <- [
+            {"case-show", case_id,
+             fn data ->
+               assert data["revision_id"] == case_revision
+               assert data["markdown"] == markdown
+               assert String.ends_with?(data["markdown"], "终")
+               assert [%{"id" => ^fact_id, "revision_id" => ^fact_revision}] = data["facts"]
+               assert [%{"id" => ^habit_id, "revision_id" => ^habit_revision}] = data["habits"]
+             end},
+            {"habit-show", habit_id,
+             fn data ->
+               assert data["revision_id"] == habit_revision
+
+               assert [
+                        %{
+                          "id" => ^case_id,
+                          "revision_id" => ^case_revision,
+                          "markdown" => ^markdown
+                        }
+                      ] = data["cases"]
+             end},
+            {"fact-show", fact_id,
+             fn data ->
+               assert data["revision_id"] == fact_revision
+
+               assert [
+                        %{
+                          "id" => ^case_id,
+                          "revision_id" => ^case_revision,
+                          "markdown" => ^markdown
+                        }
+                      ] = data["cases"]
+             end}
+          ] do
+        response =
+          mcp(base, token, "tools/call", %{"name" => tool, "arguments" => %{id: id}}, opts)
+
+        assert %{status: 200, headers: %{"content-type" => ["text/event-stream"]}, body: body} =
+                 response
+
+        assert is_binary(body)
+        assert byte_size(body) > 4 * 1024 * 1024
+        assert %{"result" => %{"content" => [%{"text" => text}]} = result} = rpc_body(body)
+        refute result["isError"]
+        decoded = JSON.decode!(text)
+        assert result["structuredContent"] == decoded
+        verify.(decoded)
+      end
+
+      %{replay: after_replay} = :sys.get_state(session_pid)
+      assert after_replay.total_bytes > 12 * 1024 * 1024
+    after
+      Req.delete(base <> "/mcp",
+        headers: [
+          {"authorization", "Bearer #{token}"},
+          {"mcp-protocol-version", @legacy},
+          {"mcp-session-id", session}
+        ],
+        retry: false
+      )
+    end
+  end
+
+  test "Case writers can bind their own attachments with the canonical download grant", %{
+    base: base
+  } do
+    configure_case_upload_fixture()
+    writer = insert(:multica_agent)
+
+    {_, template_writer} =
+      seed_grant(writer, [
+        "tool:case-register",
+        "tool:case-update",
+        "resource_template:rinto://case/{id}",
+        @download_grant
+      ])
+
+    {_, show_writer} =
+      seed_grant(writer, ["tool:case-show", "tool:case-update", @download_grant])
+
+    first = stage_case_attachment(writer)
+    expect_case_promotion(Key.from_record(first), 200)
+    block = "## Evidence\n\n#{case_attachment_link(first)}\n\n"
+    attrs = case_registration(block <> block)
+
+    assert %{"id" => id, "revision_id" => revision, "replayed" => false} =
+             value(call(base, template_writer, "case-register", attrs))
+
+    assert %Attachment{actor_id: writer_id} = Repo.get!(Attachment, first.id)
+    assert writer_id == writer.id
+    refute Repo.get(Upload, first.id)
+
+    uri = "rinto://case/#{id}?scope=content"
+
+    assert %{
+             "blocks" => [
+               %{"block_id" => left, "content" => ^block},
+               %{"block_id" => right, "content" => ^block}
+             ]
+           } =
+             resource_value(base, template_writer, uri, uri)
+
+    second = stage_case_attachment(writer)
+    expect_case_promotion(Key.from_record(second), 200)
+    revised = "## Evidence\n\n#{case_attachment_link(second)}\n\n"
+    edit = case_revision_input(id, revision, right, revised)
+
+    assert %{"id" => ^id, "revision_id" => updated, "changed" => true} =
+             value(call(base, template_writer, "case-update", edit))
+
+    assert %Attachment{actor_id: ^writer_id} = Repo.get!(Attachment, second.id)
+    refute Repo.get(Upload, second.id)
+
+    assert %{
+             "blocks" => [
+               %{"block_id" => ^left, "content" => ^block},
+               %{"block_id" => ^right, "content" => ^revised}
+             ]
+           } =
+             value(call(base, show_writer, "case-show", %{id: id, scope: "content"}))
+
+    assert %{"id" => ^id, "revision_id" => revised_again, "changed" => true} =
+             value(
+               call(
+                 base,
+                 show_writer,
+                 "case-update",
+                 case_revision_input(id, updated, right, revised <> "Clarified.")
+               )
+             )
+
+    refute revised_again == updated
+  end
+
+  test "Case write grants do not supply attachment authority or ownership", %{base: base} do
+    writer = insert(:multica_agent)
+    {_, limited} = seed_grant(writer, ~w(tool:case-register tool:case-show tool:case-update))
+    {_, authorized} = seed_grant(writer, ["tool:case-register", @download_grant])
+    attachment = insert(:attachment, extension: "pdf")
+    holder = insert(:multica_agent)
+    foreign_upload = stage_case_attachment(holder)
+    before = case_write_counts()
+
+    assert tool_error(
+             call(
+               base,
+               limited,
+               "case-register",
+               case_registration(case_attachment_link(attachment))
+             )
+           ) =~
+             "validation_error"
+
+    assert tool_error(
+             call(
+               base,
+               authorized,
+               "case-register",
+               case_registration(case_attachment_link(foreign_upload))
+             )
+           ) =~
+             "attachment_not_found"
+
+    assert case_write_counts() == before
+    assert Repo.get!(Upload, foreign_upload.id).actor_id == holder.id
+    refute Repo.get(Attachment, foreign_upload.id)
+
+    assert %{"id" => id, "revision_id" => revision} =
+             value(call(base, limited, "case-register", case_registration("Original")))
+
+    assert %{"blocks" => [%{"block_id" => block}]} =
+             value(call(base, limited, "case-show", %{id: id, scope: "content"}))
+
+    assert tool_error(
+             call(
+               base,
+               limited,
+               "case-update",
+               case_revision_input(id, revision, block, case_attachment_link(attachment))
+             )
+           ) =~
+             "validation_error"
+
+    assert %{"revision_id" => ^revision, "markdown" => "Original"} =
+             value(call(base, limited, "case-show", %{id: id}))
+
+    assert %{"error" => _} =
+             rpc_body(
+               call(base, limited, @download, %{uri: "rinto://attachment/#{attachment.id}.pdf"}).body
+             )
+  end
+
+  test "failed Case attachment promotion rolls back creation and correction", %{base: base} do
+    configure_case_upload_fixture()
+    writer = insert(:multica_agent)
+
+    {_, token} =
+      seed_grant(writer, [
+        "tool:case-register",
+        "tool:case-update",
+        "tool:case-show",
+        @download_grant
+      ])
+
+    upload = stage_case_attachment(writer)
+    attrs = case_registration(case_attachment_link(upload))
+    counts = case_write_counts()
+
+    expect_case_promotion(Key.from_record(upload), 500)
+    assert tool_error(call(base, token, "case-register", attrs)) =~ "storage_failed"
+    assert case_write_counts() == counts
+    assert Repo.get!(Upload, upload.id) == upload
+    refute Repo.get(Attachment, upload.id)
+
+    refute Repo.exists?(
+             from(r in "knowledge_requests",
+               where:
+                 r.operation == "case_document_register" and r.request_id == ^attrs.request_id
+             )
+           )
+
+    assert %{"id" => id, "revision_id" => revision} =
+             value(call(base, token, "case-register", case_registration("Original")))
+
+    assert %{"blocks" => [%{"block_id" => block}]} =
+             value(call(base, token, "case-show", %{id: id, scope: "content"}))
+
+    case_before = Repo.get!(Case, id)
+    counts = case_write_counts()
+    expect_case_promotion(Key.from_record(upload), 500)
+
+    assert tool_error(
+             call(
+               base,
+               token,
+               "case-update",
+               case_revision_input(id, revision, block, case_attachment_link(upload))
+             )
+           ) =~
+             "storage_failed"
+
+    assert case_write_counts() == counts
+    assert Repo.get!(Case, id) == case_before
+    assert Repo.get!(Upload, upload.id) == upload
+    refute Repo.get(Attachment, upload.id)
+
+    assert %{"revision_id" => ^revision, "markdown" => "Original"} =
+             value(call(base, token, "case-show", %{id: id}))
+  end
+
+  defp configure_case_upload_fixture do
+    Req.Test.set_req_test_to_shared()
+    Req.Test.verify_on_exit!()
+    previous = Application.fetch_env(:rinto_pmo, :attachment_direct_upload)
+    Application.put_env(:rinto_pmo, :attachment_direct_upload, DirectUploadFixture)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, adapter} -> Application.put_env(:rinto_pmo, :attachment_direct_upload, adapter)
+        :error -> Application.delete_env(:rinto_pmo, :attachment_direct_upload)
+      end
+    end)
+  end
+
+  defp stage_case_attachment(actor) do
+    Repo.insert!(%Upload{
+      actor_id: actor.id,
+      content_type: "application/pdf",
+      extension: "pdf",
+      bind_expires_at: DateTime.add(DateTime.utc_now(), 600)
+    })
+  end
+
+  defp expect_case_promotion(key, status) do
+    Req.Test.expect(Storage, fn conn ->
+      assert %{method: "HEAD", path_info: ["test-bucket", "attachment-uploads", ^key]} = conn
+      fixture_attachment_head(conn, "application/pdf")
+    end)
+
+    Req.Test.expect(Storage, fn conn ->
+      assert %{method: "PUT", path_info: ["test-bucket", "attachments", ^key]} = conn
+      assert get_req_header(conn, "x-fixture-identity") == ["fixture-etag"]
+      send_resp(conn, status, "")
+    end)
+
+    if status == 200 do
+      Req.Test.expect(Storage, fn conn ->
+        assert %{method: "HEAD", path_info: ["test-bucket", "attachments", ^key]} = conn
+
+        conn
+        |> put_resp_header("x-fixture-source", "fixture-etag")
+        |> fixture_attachment_head("application/octet-stream")
+      end)
+    end
+  end
+
+  defp fixture_attachment_head(conn, content_type) do
+    conn
+    |> put_resp_header("content-length", "3")
+    |> put_resp_header("content-type", content_type)
+    |> put_resp_header("etag", "fixture-etag")
+    |> send_resp(200, "")
+  end
+
+  defp case_attachment_link(attachment),
+    do: "[Attachment](rinto://attachment/#{Key.from_record(attachment)})"
+
+  defp case_registration(markdown),
+    do: %{request_id: UUIDv7.generate(), title: "Case", markdown: markdown}
+
+  defp case_revision_input(id, revision, block, content),
+    do: %{
+      id: id,
+      base_revision_id: revision,
+      block_ops: [%{op: "update", block_id: block, content: content}]
+    }
+
+  defp case_write_counts do
+    Enum.map(
+      [Case, Document, DocumentRevision, DocumentBlock, RevisionEvent],
+      &Repo.aggregate(&1, :count)
+    )
   end
 
   defp bind_long_label(id, n) do
@@ -707,7 +1496,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     )
   end
 
-  test "only Skill details, resources and exports bypass knowledge budgets", %{base: base} do
+  test "details, resources and Skill exports bypass list budgets", %{base: base} do
     agent = insert(:multica_agent)
     audit = %{actor_id: agent.id, channel: "mcp"}
     {fact, _} = skill_source(Facts, audit, "Fact")
@@ -743,7 +1532,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       end
 
       for uri <- ["rinto://fact/#{fact}", "rinto://habit/#{habit}"] do
-        assert {_, "Knowledge resource exceeds the read limit"} = resource_error(base, token, uri)
+        assert %{"revision_id" => _} = resource_value(base, token, uri, uri)
       end
     end
 
@@ -1573,7 +2362,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.6"
+    assert catalog["mapping_version"] == "r8.7"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -3126,15 +3915,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         [@prepare_grant, @download_grant, @prompt_grant, "prompt:prepare_skill"]
 
     {_, baseline} = seed_grant(agent, baseline_grants)
-    additional = Enum.map(@draft_book_grants ++ @requirement_grants, &elem(&1, 1))
 
-    {_, full} =
-      seed_grant(
-        agent,
-        baseline_grants ++
-          additional ++
-          Enum.map(@draft_book_version_names ++ @requirement_body_names, &"tool:#{&1}")
-      )
+    additional =
+      Enum.map(@draft_book_grants ++ @requirement_grants, &elem(&1, 1)) ++
+        Enum.map(
+          @draft_book_version_names ++ @requirement_body_names ++ @case_names,
+          &"tool:#{&1}"
+        )
+
+    {_, full} = seed_grant(agent, baseline_grants ++ additional)
 
     assert names(mcp(base, baseline, "tools/list")) == @published_names
     assert names(mcp(base, full, "tools/list")) == @all_published_names
@@ -4947,7 +5736,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     expected_grants =
       [{@prepare, @prepare_grant}, {@download, @download_grant}] ++
         Enum.map(
-          @draft_book_names ++ @draft_book_version_names ++ @requirement_body_names,
+          @draft_book_names ++
+            @draft_book_version_names ++ @requirement_body_names ++ @case_names,
           &{&1, "tool:#{&1}"}
         ) ++
         @requirement_grants ++
@@ -5933,6 +6723,63 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       %{agent: insert(:multica_agent)}
     end
 
+    test "rejects writes from previous r8.5 and r8.6 catalogs without widening existing grants",
+         %{
+           base: base,
+           agent: agent
+         } do
+      isolate()
+      keys = ~w(tool:document-show tool:draft_book-get_revision)
+      {id, token} = seed_grant(agent, keys)
+      path = @management <> "/" <> id
+      original = Repo.get!(Credential, id)
+      {catalog, row} = snapshot(base, id)
+      assert catalog["mapping_version"] == "r8.7"
+      assert catalog["completion_enabled"]
+      assert row["capability_keys"] == keys
+      assert names(mcp(base, token, "tools/list")) == ["document-show", "draft_book-get_revision"]
+
+      # Stale catalog_version digests from prior r8.4/r8.5/r8.6 schemas must be rejected
+      # with 409 catalog_changed on issue/replace/complete while retaining revoke (DELETE).
+      previous_versions = [
+        "c61af8741c6efd16549d79d9bb55d17ff2b6462cf621506baec97df9125e2008",
+        "36fbc382666e4de84859af204aebe71d0a11fc22457e86b99a616134e242fc28",
+        Base.encode16(:crypto.hash(:sha256, "r8.5-stale-catalog"), case: :lower),
+        Base.encode16(:crypto.hash(:sha256, "r8.6-stale-catalog"), case: :lower)
+      ]
+
+      for version <- previous_versions do
+        stale = %{catalog | "catalog_version" => version}
+
+        assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+                 web(base, :post, @management, %{
+                   actor_id: agent.id,
+                   capability_keys: keys,
+                   catalog_version: version
+                 })
+
+        assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+                 web(base, :patch, path, edit(stale, row, keys ++ ["tool:case-show"]))
+
+        completion =
+          Grants.complete(
+            keys,
+            Enum.map(catalog["cells"], fn cell ->
+              %{capability_keys: cell["capability_keys"]}
+            end)
+          )
+
+        assert %{status: 409, body: %{"error" => "catalog_changed"}} =
+                 web(base, :patch, path, edit(stale, row, completion, "complete"))
+      end
+
+      assert Repo.get!(Credential, id) == original
+      assert snapshot(base, id) == {catalog, row}
+      assert names(mcp(base, token, "tools/list")) == ["document-show", "draft_book-get_revision"]
+      assert %{status: 204} = web(base, :delete, path)
+      assert %{status: 401} = mcp(base, token, "tools/list")
+    end
+
     test "protects retired history and completes only the occupied cells of one credential", %{
       base: base,
       agent: agent
@@ -5963,8 +6810,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.6"
-      assert length(catalog["cells"]) == 46
+      assert catalog["mapping_version"] == "r8.7"
+      assert length(catalog["cells"]) == 50
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -6122,7 +6969,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 46
+      assert length(gen1.metadata.cells) == 50
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -6130,7 +6977,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 45
+      assert length(gen2.metadata.cells) == 49
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -6170,7 +7017,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 46
+      assert length(gen3.metadata.cells) == 50
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

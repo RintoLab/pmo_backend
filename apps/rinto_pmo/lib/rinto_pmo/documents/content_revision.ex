@@ -22,7 +22,7 @@ defmodule RintoPMO.Documents.ContentRevision do
 
     with :ok <- verify_snapshot(document, parent, blocks, source),
          :ok <- bind_for_append(repo, parent, blocks, actor_id, opts) do
-      persist(repo, document, parent, blocks, actor_id, source)
+      persist(repo, document, parent, blocks, actor_id, source, opts)
     end
   end
 
@@ -39,15 +39,15 @@ defmodule RintoPMO.Documents.ContentRevision do
     true = repo.in_transaction?()
 
     with :ok <- verify_snapshot(document, parent, blocks, source) do
-      persist(repo, document, parent, blocks, actor_id, source)
+      persist(repo, document, parent, blocks, actor_id, source, [])
     end
   end
 
-  defp persist(repo, document, parent, blocks, actor_id, source) do
+  defp persist(repo, document, parent, blocks, actor_id, source, opts) do
     with :ok <- mark_parent_superseded(repo, document, parent),
          {:ok, revision} <- insert_revision(repo, document, parent, actor_id, blocks),
          :ok <- index_links(repo, document, revision),
-         :ok <- ChunkIndex.stage(repo, revision),
+         :ok <- stage_index(repo, document, revision, opts),
          :ok <- record_event(repo, document, revision, source) do
       {:ok, revision}
     end
@@ -89,11 +89,26 @@ defmodule RintoPMO.Documents.ContentRevision do
   defp bind_for_append(repo, parent, blocks, actor_id, opts) do
     changed = changed_references(parent, blocks)
 
-    case Keyword.fetch(opts, :resolution_attachments) do
-      {:ok, snapshot} -> Guard.bind_resolution_and_check(repo, changed, actor_id, snapshot)
-      :error -> Guard.bind_and_check(repo, changed)
+    with :ok <- check_references(repo, changed, opts) do
+      case Keyword.fetch(opts, :resolution_attachments) do
+        {:ok, snapshot} -> Guard.bind_resolution_and_check(repo, changed, actor_id, snapshot)
+        :error -> Guard.bind_and_check(repo, changed)
+      end
     end
   end
+
+  defp check_references(repo, changed, opts) do
+    case Keyword.fetch(opts, :reference_check) do
+      {:ok, check} -> check.(repo, changed)
+      :error -> :ok
+    end
+  end
+
+  defp stage_index(repo, %Document{is_native: false}, revision, opts) do
+    if Keyword.get(opts, :index, true), do: ChunkIndex.stage(repo, revision), else: :ok
+  end
+
+  defp stage_index(repo, _document, revision, _opts), do: ChunkIndex.stage(repo, revision)
 
   @doc false
   def changed_references(parent, [_title | body]) do
