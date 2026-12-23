@@ -196,6 +196,15 @@ defmodule RintoPMO.Cases.LinkLockTest do
       )
 
     if receipt_ids != [] do
+      receipt_strings = Enum.map(receipt_ids, &Ecto.UUID.load!/1)
+
+      Repo.delete_all(
+        from j in Oban.Job,
+          where:
+            j.worker == "RintoPMO.EventBus.ProcessEvent" and
+              fragment("?->>'receipt_id' = ANY(?)", j.args, ^receipt_strings)
+      )
+
       instance_ids =
         Repo.all(from i in "bus_instances", where: i.receipt_id in ^receipt_ids, select: i.id)
 
