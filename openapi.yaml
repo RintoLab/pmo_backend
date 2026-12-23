@@ -2749,6 +2749,13 @@ paths:
       - url: "/"
     get:
       summary: "Read an exact-position attachment with the same MCP credential that obtained the ticket"
+      description: >-
+        Use the original MCP bearer. For a dedicated Fact or Habit, request a ticket via
+        attachment-get_download_url with source fact or habit, business id and revision_id,
+        and annotation_id or annotation_id plus reply_id for a discussion placement.
+        The ticket is short-lived and requires the download key and exact-version full-text
+        read permission; discussion placements also require the corresponding list_annotations
+        key. Redemption verifies that the attachment actually appears at that exact position.
       parameters:
         - name: ticket
           in: path

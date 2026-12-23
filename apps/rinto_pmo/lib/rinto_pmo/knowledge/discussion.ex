@@ -70,23 +70,32 @@ defmodule RintoPMO.Knowledge.Discussion do
     end
   end
 
-  def download(caller, {type, _, _} = target, root_id, reply_id, key) do
-    action = fn ->
-      with {:ok, auth} <- Authority.read(caller),
-           :ok <- Authority.need(auth, "tool:attachment_download_url"),
-           :ok <- location_permission(auth, type, root_id),
-           {:ok, _record, physical} <- snapshot(target),
-           {:ok, location} <- location(physical, root_id, reply_id),
-           {:ok, file} <- Dedicated.locate(Repo, location, key),
-           {:ok, bytes} <- Dedicated.read(file),
-           {:ok, current} <- Authority.read(caller),
-           :ok <- Authority.need(current, "tool:attachment_download_url"),
-           :ok <- location_permission(current, type, root_id) do
-        {:ok, file, bytes}
-      end
-    end
+  def locate(caller, target, root, reply_id, key) do
+    read_attachment(caller, target, root, reply_id, key, &{:ok, &1})
+  end
 
-    RevisionReads.authorized(caller, type, action)
+  def download(caller, target, root, reply_id, key) do
+    read_attachment(caller, target, root, reply_id, key, fn file ->
+      with {:ok, bytes} <- Dedicated.read(file), do: {:ok, file, bytes}
+    end)
+  end
+
+  defp read_attachment(caller, {type, _, _} = target, root_id, reply_id, key, project) do
+    with :ok <- attachment_permission(caller, type, root_id),
+         {:ok, _record, physical} <- snapshot(target),
+         {:ok, location} <- location(physical, root_id, reply_id),
+         {:ok, file} <- Dedicated.locate(Repo, location, key),
+         result = project.(file),
+         :ok <- attachment_permission(caller, type, root_id) do
+      result
+    end
+  end
+
+  defp attachment_permission(caller, type, root) do
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- Content.grant(auth, type),
+         :ok <- Authority.need(auth, "tool:attachment_download_url"),
+         do: location_permission(auth, type, root)
   end
 
   defp location_permission(_auth, _, nil), do: :ok
