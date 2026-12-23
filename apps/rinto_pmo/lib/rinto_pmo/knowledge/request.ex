@@ -9,16 +9,54 @@ defmodule RintoPMO.Knowledge.Request do
          do: {:ok, result}
   end
 
-  def run_with_status(operation, scope, request_id, input, write) do
+  # The caller holds the typed record lock before consulting any historical scope spelling.
+  def run_with_status(operation, {:library_record, id}, request_id, input, write) do
+    scope = "library/" <> id
+    raw_scope = raw_library_scope(id)
     fingerprint = fingerprint(input)
     key = %{operation: operation, scope: scope, request_id: request_id}
 
     Repo.transact(fn ->
-      case reserve(key, fingerprint) do
-        {1, _} -> store_result(key, write.())
-        {0, _} -> replay(key, fingerprint)
+      matches =
+        from(r in "knowledge_requests",
+          where: r.operation == ^operation and r.request_id == ^request_id,
+          where: fragment("lower(?)", r.scope) == ^scope or r.scope in ^raw_scope,
+          distinct: true,
+          limit: 2,
+          select: {r.fingerprint, r.result}
+        )
+        |> Repo.all()
+
+      case matches do
+        [] -> run_reserved(key, fingerprint, write)
+        [{^fingerprint, result}] when not is_nil(result) -> {:ok, {:replayed, result}}
+        _ -> {:error, :request_id_conflict}
       end
     end)
+  end
+
+  def run_with_status(operation, scope, request_id, input, write) do
+    fingerprint = fingerprint(input)
+    key = %{operation: operation, scope: scope, request_id: request_id}
+
+    Repo.transact(fn -> run_reserved(key, fingerprint, write) end)
+  end
+
+  defp run_reserved(key, fingerprint, write) do
+    case reserve(key, fingerprint) do
+      {1, _} -> store_result(key, write.())
+      {0, _} -> replay(key, fingerprint)
+    end
+  end
+
+  # Ecto also accepted raw 16-byte UUIDs. Only a value representable as SQL text
+  # could have been stored as part of a legacy scope, and raw bytes are case-sensitive.
+  defp raw_library_scope(id) do
+    raw = Ecto.UUID.dump!(id)
+
+    if String.valid?(raw) and not String.contains?(raw, <<0>>),
+      do: ["library/" <> raw],
+      else: []
   end
 
   defp store_result(key, {:ok, result}) do
