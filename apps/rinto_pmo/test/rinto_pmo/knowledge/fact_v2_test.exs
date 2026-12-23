@@ -4,6 +4,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
   alias RintoPMO.AIMock
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactEmbedding, FactRevision, Facts, Labels}
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
     %{a: audit(), b: audit()}
@@ -15,11 +16,15 @@ defmodule RintoPMO.Knowledge.FactV2Test do
 
     for field <- [:subject, :applies_to, :statement, :evidence] do
       assert {:error, :unresolvable_references, %{reason: :attachment_not_found, uris: [^uri]}} =
-               Facts.register(Map.put(input, field, "[missing evidence](#{uri})"), a)
+               LegacyKnowledgeFixture.register(
+                 Facts,
+                 Map.put(input, field, "[missing evidence](#{uri})"),
+                 a
+               )
     end
 
     assert Repo.aggregate(Fact, :count) == 0
-    assert {:ok, _} = Facts.register(input, a)
+    assert {:ok, _} = LegacyKnowledgeFixture.register(Facts, input, a)
   end
 
   test "ordinary views contain only confirmed snapshots; evidence and labels are full-only", %{
@@ -131,13 +136,18 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert ^r2 = correction(id, r1, "agent-a", %{statement: "B"}, a)
 
     assert {:error, :request_id_conflict} =
-             Facts.propose(
+             LegacyKnowledgeFixture.propose(
+               Facts,
                %{id: id, base_revision_id: r1, request_id: "agent-a", statement: "C"},
                a
              )
 
     assert {:ok, %{"status" => "unchanged", "revision_id" => ^r1}} =
-             Facts.propose(%{id: id, base_revision_id: r1, request_id: "no-change"}, a)
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{id: id, base_revision_id: r1, request_id: "no-change"},
+               a
+             )
 
     assert {:ok, []} = Facts.list_candidates()
 
@@ -163,24 +173,28 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     }
 
     assert {:error, {:fact_revision_conflict, %{pending_revision_id: ^first}}} =
-             Facts.propose(input, a)
+             LegacyKnowledgeFixture.propose(Facts, input, a)
 
     assert {:ok, %{reviewed_at: rejected_at}} = reject(id, first, b)
 
     assert {:error, :validation_error, %{subject: [_]}} =
-             Facts.propose(Map.delete(input, :subject), a)
+             LegacyKnowledgeFixture.propose(Facts, Map.delete(input, :subject), a)
 
     assert {:error, {:fact_revision_conflict, %{current_revision_id: nil}}} =
-             Facts.propose(%{input | base_revision_id: first}, a)
+             LegacyKnowledgeFixture.propose(Facts, %{input | base_revision_id: first}, a)
 
     missing = "rinto://attachment/#{UUIDv7.generate()}"
 
     assert {:error, :unresolvable_references, %{uris: [^missing]}} =
-             Facts.propose(Map.put(input, :evidence, "[missing](#{missing})"), a)
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               Map.put(input, :evidence, "[missing](#{missing})"),
+               a
+             )
 
     assert {:ok, []} = Facts.list_candidates()
     assert [] = change_payloads(id, "corrected")
-    assert {:ok, %{"revision_id" => second}} = Facts.propose(input, a)
+    assert {:ok, %{"revision_id" => second}} = LegacyKnowledgeFixture.propose(Facts, input, a)
     assert second != first
 
     assert {:ok,
@@ -203,17 +217,23 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:error, :not_found} = Facts.show(%{id: id})
 
     assert {:ok, %{"revision_id" => ^second, "status" => "unchanged"}} =
-             Facts.propose(%{input | request_id: "duplicate-live-snapshot"}, b)
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{input | request_id: "duplicate-live-snapshot"},
+               b
+             )
 
     assert {:error, {:fact_revision_conflict, %{classification: "rejected"}}} =
              confirm(id, first, nil, b)
 
     assert {:ok, %{current_revision_id: ^second}} = confirm(id, second, nil, b)
-    assert {:ok, %{"revision_id" => ^second}} = Facts.propose(input, a)
-    assert {:error, :request_id_conflict} = Facts.propose(%{input | statement: "Different"}, a)
+    assert {:ok, %{"revision_id" => ^second}} = LegacyKnowledgeFixture.propose(Facts, input, a)
+
+    assert {:error, :request_id_conflict} =
+             LegacyKnowledgeFixture.propose(Facts, %{input | statement: "Different"}, a)
 
     assert {:error, {:fact_revision_conflict, %{current_revision_id: ^second}}} =
-             Facts.propose(%{input | request_id: "no-longer-null"}, a)
+             LegacyKnowledgeFixture.propose(Facts, %{input | request_id: "no-longer-null"}, a)
 
     assert {:ok, %{fact_id: ^id, revision_id: ^second}} = Facts.show(%{id: id})
     assert {:ok, []} = Facts.list_candidates()
@@ -243,11 +263,15 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:ok, ^first} = Facts.request_exploration(input, b)
 
     result = %{exploration_request_id: req, evidence: "Source located"}
-    assert {:ok, %{"revision_id" => r2}} = Facts.complete_exploration(result, a)
-    assert {:ok, %{"revision_id" => ^r2}} = Facts.complete_exploration(result, a)
+
+    assert {:ok, %{"revision_id" => r2}} =
+             LegacyKnowledgeFixture.complete_exploration(Facts, result, a)
+
+    assert {:ok, %{"revision_id" => ^r2}} =
+             LegacyKnowledgeFixture.complete_exploration(Facts, result, a)
 
     assert {:error, :request_id_conflict} =
-             Facts.complete_exploration(%{result | evidence: "Other"}, a)
+             LegacyKnowledgeFixture.complete_exploration(Facts, %{result | evidence: "Other"}, a)
 
     assert {:ok, %{revision_id: ^r1}} = Facts.show(%{id: id})
 
@@ -287,7 +311,11 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:ok, _} = reject(id, r2, a)
 
     assert {:error, {:fact_revision_conflict, %{classification: "rejected"}}} =
-             Facts.complete_exploration(%{result | exploration_request_id: req2}, a)
+             LegacyKnowledgeFixture.complete_exploration(
+               Facts,
+               %{result | exploration_request_id: req2},
+               a
+             )
 
     assert {:ok, []} = Facts.list_candidates()
   end
@@ -320,15 +348,27 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     missing = "rinto://attachment/#{UUIDv7.generate()}"
 
     assert {:error, :unresolvable_references, %{uris: [^missing]}} =
-             Facts.complete_exploration(%{attrs | evidence: "[missing](#{missing})"}, b)
+             LegacyKnowledgeFixture.complete_exploration(
+               Facts,
+               %{attrs | evidence: "[missing](#{missing})"},
+               b
+             )
 
     assert {:ok, [%{revision_id: ^target}]} = Facts.list_candidates()
     assert [%{"revision_id" => ^target}] = change_payloads(id, "corrected")
-    assert {:ok, %{"revision_id" => revised}} = Facts.complete_exploration(attrs, b)
-    assert {:ok, %{"revision_id" => ^revised}} = Facts.complete_exploration(attrs, b)
+
+    assert {:ok, %{"revision_id" => revised}} =
+             LegacyKnowledgeFixture.complete_exploration(Facts, attrs, b)
+
+    assert {:ok, %{"revision_id" => ^revised}} =
+             LegacyKnowledgeFixture.complete_exploration(Facts, attrs, b)
 
     assert {:error, :request_id_conflict} =
-             Facts.complete_exploration(%{attrs | evidence: "Different"}, b)
+             LegacyKnowledgeFixture.complete_exploration(
+               Facts,
+               %{attrs | evidence: "Different"},
+               b
+             )
 
     assert {:ok, %{revision_id: ^base, subject: "Subject"}} = Facts.show(%{id: id})
 
@@ -378,7 +418,8 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:error,
             {:fact_revision_conflict,
              %{classification: "superseded", pending_revision_id: ^latest}}} =
-             Facts.complete_exploration(
+             LegacyKnowledgeFixture.complete_exploration(
+               Facts,
                %{exploration_request_id: request, evidence: "Late result"},
                a
              )
@@ -387,7 +428,8 @@ defmodule RintoPMO.Knowledge.FactV2Test do
 
     assert {:error,
             {:fact_revision_conflict, %{current_revision_id: ^latest, pending_revision_id: nil}}} =
-             Facts.complete_exploration(
+             LegacyKnowledgeFixture.complete_exploration(
+               Facts,
                %{exploration_request_id: request, evidence: "Late result"},
                a
              )
@@ -479,13 +521,19 @@ defmodule RintoPMO.Knowledge.FactV2Test do
 
   defp register(audit, overrides \\ %{}) do
     attrs = Map.merge(%{subject: "Subject", statement: "A", request_id: "register"}, overrides)
-    assert {:ok, %{"fact_id" => id, "pending_revision_id" => rev}} = Facts.register(attrs, audit)
+
+    assert {:ok, %{"fact_id" => id, "pending_revision_id" => rev}} =
+             LegacyKnowledgeFixture.register(Facts, attrs, audit)
+
     {id, rev}
   end
 
   defp correction(id, base, request_id, fields, audit) do
     input = Map.merge(fields, %{id: id, base_revision_id: base, request_id: request_id})
-    assert {:ok, %{"revision_id" => revision}} = Facts.propose(input, audit)
+
+    assert {:ok, %{"revision_id" => revision}} =
+             LegacyKnowledgeFixture.propose(Facts, input, audit)
+
     revision
   end
 

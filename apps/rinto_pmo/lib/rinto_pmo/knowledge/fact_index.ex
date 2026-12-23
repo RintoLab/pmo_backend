@@ -2,6 +2,15 @@ defmodule RintoPMO.Knowledge.FactIndex do
   @moduledoc false
   use RintoPMO, :context
 
+  alias RintoPMO.Documents.{
+    Chunk,
+    ChunkIndex,
+    ChunkIndexState,
+    Document,
+    DocumentBlock,
+    DocumentRevision
+  }
+
   alias RintoPMO.Knowledge.{Fact, FactLabel, FactRevision, Labels, SemanticRead}
   alias RintoPMO.Utils
 
@@ -13,6 +22,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   def fill(type \\ :fact) do
     rows =
       current(type)
+      |> legacy()
       |> missing()
       |> where(
         [revision],
@@ -35,7 +45,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
 
   def fill_revision(id) do
     row =
-      from(r in FactRevision, where: r.id == ^id)
+      from(r in FactRevision, where: r.id == ^id and is_nil(r.document_revision_id))
       |> missing()
       |> index_rows()
       |> Repo.one()
@@ -75,9 +85,9 @@ defmodule RintoPMO.Knowledge.FactIndex do
     visible = visible_library(label_id)
 
     if Repo.exists?(visible) do
-      with :ok <- complete_index(visible),
+      with :ok <- complete_index(legacy(visible)),
            {:ok, vector} <- query_vector(query) do
-        rank_current(visible, query, vector, limit, 1)
+        rank_current(visible, query, vector, limit, 1, &allow_read/0)
       end
     else
       {:ok, []}
@@ -85,16 +95,18 @@ defmodule RintoPMO.Knowledge.FactIndex do
   end
 
   # Unlike the retired search interface, v2 reads never create fact vectors.
-  def search_visible(visible, query, limit) do
+  def search_visible(visible, query, limit, authorize \\ &allow_read/0) do
     if Repo.exists?(visible) do
-      with :ok <- index_ready(visible),
+      with :ok <- index_ready(legacy(visible)),
            {:ok, vector} <- query_vector(query) do
-        rank_current(visible, query, vector, limit, 1)
+        rank_current(visible, query, vector, limit, 1, authorize)
       end
     else
       {:ok, []}
     end
   end
+
+  defp allow_read, do: :ok
 
   defp index_ready(visible) do
     case Repo.one(
@@ -192,6 +204,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   end
 
   defp missing(query), do: where(query, [revision], is_nil(revision.embedding))
+  defp legacy(query), do: where(query, [_r, f], f.content_source == :legacy)
 
   defp index_rows(query) do
     select(query, [revision], %{
@@ -324,10 +337,12 @@ defmodule RintoPMO.Knowledge.FactIndex do
     :error
   end
 
-  defp rank_current(visible, query, vector, limit, retries) do
-    with {:ok, candidates} <- snapshot(visible, vector),
+  defp rank_current(visible, query, vector, limit, retries, authorize) do
+    with {:ok, candidates} <- mixed_snapshot(visible, vector),
+         :ok <- authorize.(),
          {:ok, ranked} <- SemanticRead.rerank(query, candidates),
-         {:ok, latest} <- snapshot(visible, vector) do
+         :ok <- authorize.(),
+         {:ok, latest} <- mixed_snapshot(visible, vector) do
       cond do
         latest == candidates ->
           {:ok,
@@ -337,16 +352,110 @@ defmodule RintoPMO.Knowledge.FactIndex do
            |> Enum.map(&search_result/1)}
 
         retries > 0 ->
-          rank_current(visible, query, vector, limit, retries - 1)
+          rank_current(visible, query, vector, limit, retries - 1, authorize)
 
         true ->
           updating()
       end
     else
-      {:error, :fact_index_updating} = error -> error
-      {:error, :ai_unavailable, _details} = error -> error
-      _ -> unavailable(:rerank)
+      {:error, reason} = error
+      when reason in [:fact_index_updating, :content_integrity_error, :forbidden, :unauthorized] ->
+        error
+
+      {:error, :ai_unavailable, _details} = error ->
+        error
+
+      _ ->
+        unavailable(:rerank)
     end
+  end
+
+  defp mixed_snapshot(visible, vector) do
+    dedicated = where(visible, [_r, f], f.content_source == :dedicated)
+
+    with {:ok, old} <- snapshot(legacy(visible), vector),
+         {:ok, new} <- dedicated_candidates(dedicated, vector) do
+      {:ok, old ++ new}
+    end
+  end
+
+  defp dedicated_candidates(query, vector) do
+    profile = ChunkIndex.profile()
+
+    eligible =
+      from [r, f] in query,
+        left_join: d in Document,
+        on: d.id == f.document_id and not d.is_native and d.content_format == :blocks_v2,
+        left_join: v in DocumentRevision,
+        on: v.document_id == d.id and v.id == r.document_revision_id,
+        left_join: s in ChunkIndexState,
+        on: s.revision_id == v.id and s.index_profile == ^profile,
+        select: %{revision: r.id, fact: f.id, physical: v.id, doc: d.id, state: s.state}
+
+    recall_when_ready(eligible, profile, vector)
+  end
+
+  defp recall_when_ready(eligible, profile, vector) do
+    readiness = from row in subquery(eligible), select: {row.physical, row.state}
+
+    case Repo.all(readiness) do
+      [] ->
+        {:ok, []}
+
+      states ->
+        cond do
+          Enum.any?(states, fn {physical, _} -> is_nil(physical) end) ->
+            {:error, :content_integrity_error}
+
+          Enum.any?(states, fn {_, state} -> state == :failed end) ->
+            unavailable(:fact_embedding)
+
+          Enum.any?(states, fn {_, state} -> state != :ready end) ->
+            updating()
+
+          true ->
+            {:ok, recall_dedicated(eligible, profile, vector)}
+        end
+    end
+  end
+
+  defp recall_dedicated(eligible, profile, vector) do
+    # Each role is recalled independently; distances never order the union
+    # with legacy candidates. Only one text per immutable business version is reranked.
+    [:body, :title]
+    |> Enum.flat_map(fn role -> Repo.all(chunk_role(eligible, profile, vector, role)) end)
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.map(fn row ->
+      text = binary_part(row.content, row.start_byte, row.end_byte - row.start_byte)
+
+      %{
+        id: row.id,
+        fact_id: row.fact_id,
+        text: text,
+        subject: "",
+        applies_to: nil,
+        statement: text
+      }
+    end)
+  end
+
+  defp chunk_role(eligible, profile, vector, role) do
+    from row in subquery(eligible),
+      join: c in Chunk,
+      on:
+        c.revision_id == row.physical and c.document_id == row.doc and c.index_profile == ^profile,
+      join: b in DocumentBlock,
+      on: b.id == c.document_block_id and b.revision_id == c.revision_id and b.role == ^role,
+      where: not is_nil(c.embedding),
+      order_by: [asc: fragment("? <=> ?", c.embedding, ^vector), asc: c.id],
+      limit: @recall_limit,
+      select: %{
+        id: row.revision,
+        fact_id: row.fact,
+        content: b.content,
+        start_byte: c.start_byte,
+        end_byte: c.end_byte
+      }
   end
 
   # Both readiness and recall are evaluated by the same statement. The outer
@@ -388,19 +497,15 @@ defmodule RintoPMO.Knowledge.FactIndex do
       )
 
     case rows do
-      [{nil, nil, nil}] ->
-        {:ok, []}
-
-      [{nil, nil, _} | _] ->
-        {:ok, Enum.map(rows, &elem(&1, 2))}
-
-      [{_, nil, nil}] ->
-        updating()
-
-      [{_, retry_at, nil}] ->
-        if DateTime.after?(retry_at, DateTime.utc_now()),
+      [{pending, retry_at, _}] when not is_nil(pending) ->
+        if retry_at && DateTime.after?(retry_at, DateTime.utc_now()),
           do: unavailable(:fact_embedding),
           else: updating()
+
+      _ ->
+        # An outer-joined projection can be a map with every field nil.
+        # Do not send the placeholder to rerank when no legacy hits exist.
+        {:ok, for({nil, nil, %{id: id} = row} <- rows, is_binary(id), do: row)}
     end
   end
 

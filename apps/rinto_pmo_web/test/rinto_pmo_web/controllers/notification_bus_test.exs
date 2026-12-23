@@ -8,6 +8,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
   alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.EventBus.{Deliver, Delivery, ProcessEvent, Receipt, Rule, Target}
   alias RintoPMO.Knowledge.{Facts, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
 
   @base "/api/v1/notifications"
@@ -1798,7 +1799,8 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     for {kind, label, domain} <- [{"fact", "事实", Facts}, {"habit", "习惯", Habits}] do
       {:ok, record} =
-        domain.register(
+        LegacyKnowledgeFixture.register(
+          domain,
           %{subject: "Private subject", statement: "Private text", request_id: "registration"},
           audit
         )

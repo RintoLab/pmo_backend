@@ -1,6 +1,8 @@
 defmodule RintoPMOWeb.V1.DraftBookDiscussionController do
   use RintoPMOWeb, :controller
 
+  alias RintoPMO.Knowledge.Discussion, as: KnowledgeDiscussion
+  alias RintoPMO.Requirements.Discussion, as: RequirementDiscussion
   alias RintoPMO.Reviews.Discussion
   alias RintoPMOWeb.DraftBookAttachment
   alias RintoPMOWeb.MCP.{Caller, Servers.All}
@@ -88,13 +90,16 @@ defmodule RintoPMOWeb.V1.DraftBookDiscussionController do
 
   defp download(ctx, {:requirement, id, rid}, root, reply, key),
     do:
-      RintoPMO.Requirements.Discussion.download(
+      RequirementDiscussion.download(
         Caller.requirement_caller(ctx),
         {id, rid},
         root,
         reply,
         key
       )
+
+  defp download(ctx, {type, _, _} = target, root, reply, key) when type in [:fact, :habit],
+    do: KnowledgeDiscussion.download(Caller.requirement_caller(ctx), target, root, reply, key)
 
   defp download(ctx, target, root, reply, key),
     do: Discussion.download(Caller.draft_book_caller(ctx), target, root, reply, key)

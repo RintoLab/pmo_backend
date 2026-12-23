@@ -2,13 +2,15 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
     author = insert(:multica_agent)
     audit = %{actor_id: author.id, channel: "mcp"}
 
     assert {:ok, %{"habit_id" => id}} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                %{
                  body: "Write the user-facing change first.",
                  reference: "Record-level writing guide",
@@ -97,18 +99,29 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     refute Map.has_key?(selected, "statement")
 
     assert %{
-             "detail" => %{
+             "detail" =>
+               %{"revision_id" => ^first, "reference" => "Record-level writing guide"} = effective
+           } =
+             conn |> get("/api/v1/knowledge-library?tab=habit&id=#{id}") |> json_response(200)
+
+    refute Map.has_key?(effective, "pending_revision_id")
+    refute Map.has_key?(effective, "revisions")
+
+    assert %{
+             "data" => %{
                "current_revision_id" => ^first,
                "pending_revision_id" => ^candidate,
-               "reference" => "Record-level writing guide",
                "revisions" => [latest | _] = revisions
              }
-           } = conn |> get("/api/v1/knowledge-library?tab=habit&id=#{id}") |> json_response(200)
+           } =
+             conn |> get("/api/v1/habits/#{id}/revisions") |> json_response(200)
 
     assert latest["revision_id"] == candidate
-    assert latest["body"] == selected["body"]
-    assert latest["evidence"] == selected["evidence"]
     refute Enum.any?(revisions, &Map.has_key?(&1, "reference"))
+
+    assert %{"data" => snapshot} = conn |> get(target) |> json_response(200)
+    assert snapshot["statement"] == selected["body"]
+    assert snapshot["evidence"] == selected["evidence"]
 
     for {path, action, body} <- [
           {old, "confirm", %{expected_current_revision_id: first}},
@@ -117,20 +130,20 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
         ] do
       assert %{
                "error" => "habit_revision_conflict",
-               "details" => %{
-                 "current_revision_id" => ^first,
-                 "pending_revision_id" => ^candidate,
-                 "revision_id" => attempted,
-                 "classification" => classification
-               }
+               "details" => details
              } = decide(conn, path, action, body, 409)
 
-      assert path == "/api/v1/habits/#{id}/revisions/#{attempted}"
-      assert classification == if(path == old, do: "superseded", else: "current_pending")
+      assert details == %{}
+
+      assert %{"current_revision_id" => ^first, "pending_revision_id" => ^candidate} =
+               read(conn, target)
     end
 
     assert decide(conn, target, "reject", %{}, 200) ==
-             decide(conn, target, "reject", %{}, 200)
+             %{"habit_id" => id, "revision_id" => candidate, "status" => "rejected"}
+
+    assert decide(conn, target, "reject", %{}, 200) ==
+             %{"habit_id" => id, "revision_id" => candidate, "status" => "already_processed"}
 
     assert %{
              "classification" => "rejected",
@@ -142,18 +155,12 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     next =
       propose(id, first, %{statement: "Start with the change users will notice."}, "new", audit)
 
-    assert %{
-             "current_revision_id" => ^next,
-             "pending_revision_id" => nil,
-             "status" => "confirmed"
-           } =
-             decide(
-               conn,
-               "/api/v1/habits/#{id}/revisions/#{next}",
-               "confirm",
-               %{expected_current_revision_id: first},
-               200
-             )
+    next_path = "/api/v1/habits/#{id}/revisions/#{next}"
+
+    assert decide(conn, next_path, "confirm", %{expected_current_revision_id: first}, 200) ==
+             %{"habit_id" => id, "revision_id" => next, "status" => "confirmed"}
+
+    assert %{"current_revision_id" => ^next, "pending_revision_id" => nil} = read(conn, next_path)
 
     assert %{"classification" => "historical_confirmed", "reviewable" => false} =
              read(conn, initial)
@@ -167,7 +174,11 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
          first: first
        } do
     assert {:ok, %{"fact_id" => fact, "pending_revision_id" => fact_revision}} =
-             Facts.register(%{subject: "Fact", statement: "Statement", request_id: "fact"}, audit)
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "Fact", statement: "Statement", request_id: "fact"},
+               audit
+             )
 
     target = "/api/v1/habits/#{id}/revisions/#{first}"
 
@@ -196,13 +207,17 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     assert %{"status" => "already_confirmed", "archived" => true} =
              decide(conn, "/api/v1/habits/#{id}", "confirm", %{expected_content_seq: 1}, 200)
 
-    assert %{"status" => "already_confirmed"} =
-             decide(conn, target, "confirm", %{expected_current_revision_id: nil}, 200)
+    assert decide(conn, target, "confirm", %{expected_current_revision_id: nil}, 200) ==
+             %{"habit_id" => id, "revision_id" => first, "status" => "already_processed"}
 
     assert %{"error" => "habit_archived"} = decide(conn, target, "reject", %{}, 409)
 
     assert {:ok, %{"habit_id" => new_id, "pending_revision_id" => pending}} =
-             Habits.register(%{statement: "Never confirmed", request_id: "other"}, audit)
+             LegacyKnowledgeFixture.register(
+               Habits,
+               %{statement: "Never confirmed", request_id: "other"},
+               audit
+             )
 
     assert {:ok, _} = Habits.archive(%{ids: [new_id]}, audit)
     archived = "/api/v1/habits/#{new_id}/revisions/#{pending}"
@@ -220,7 +235,8 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
 
   defp propose(id, base, content, key, audit) do
     assert {:ok, %{"revision_id" => revision}} =
-             Habits.propose(
+             LegacyKnowledgeFixture.propose(
+               Habits,
                Map.merge(%{id: id, base_revision_id: base, request_id: key}, content),
                audit
              )

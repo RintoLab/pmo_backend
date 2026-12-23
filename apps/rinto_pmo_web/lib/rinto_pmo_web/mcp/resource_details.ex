@@ -14,13 +14,14 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     WorkingCopies
   }
 
-  alias RintoPMO.Knowledge.{Facts, Habits, Labels, SkillRevisions}
+  alias RintoPMO.Knowledge.{Labels, SkillRevisions}
   alias RintoPMO.{MCPCredentials, Repo, Requirements, Reviews}
   alias RintoPMO.Requirements.{Body, Tracking}
-  alias RintoPMOWeb.{KnowledgeAPI, RequirementContentPage}
+  alias RintoPMOWeb.MCP.KnowledgeRead
+  alias RintoPMOWeb.RequirementContentPage
   alias RintoPMOWeb.V1.{AnnotationJSON, DocumentContentJSON, RequirementJSON}
 
-  @knowledge %{"fact" => Facts, "habit" => Habits}
+  @knowledge %{"fact" => :fact, "habit" => :habit}
 
   # These projections are reached only through an authorized resource template.
   def read("requirement", id, _parent, %{page: "content"} = selectors, context),
@@ -130,10 +131,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do
-    Map.fetch!(@knowledge, type).mcp_show(Map.put(selectors, :id, id))
-    |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
-      protocol_version: context.negotiated_protocol_version
-    )
+    KnowledgeRead.template(Map.fetch!(@knowledge, type), id, selectors, context)
   end
 
   defp document_body(%{content_format: :legacy} = document, revision) do

@@ -4,6 +4,7 @@ defmodule RintoPMO.BusinessKeywordSearch do
   import Ecto.Query
 
   alias RintoPMO.Documents.{Document, DocumentBlock, DocumentRevision, Markdown}
+  alias RintoPMO.Knowledge.{Fact, FactRevision}
   alias RintoPMO.Repo
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
@@ -11,14 +12,16 @@ defmodule RintoPMO.BusinessKeywordSearch do
 
   @book "draft_book_item"
   @requirement "requirement_body"
-  @sources [@book, @requirement]
+  @fact "fact"
+  @habit "habit"
+  @sources [@book, @requirement, @fact, @habit]
 
   def sources, do: @sources
 
   # REST's installation-owner authority is verified at the entry and after
   # scanning. Each branch filters its authorized business scope and picks at
   # most one current version per business identity before the union streams.
-  # The single SQL statement gives both branches the same read snapshot.
+  # The single SQL statement gives the selected branches the same read snapshot.
   def page(query, sources, limit, previous) do
     state = %{
       counts: Map.new(sources, &{&1, 0}),
@@ -64,16 +67,17 @@ defmodule RintoPMO.BusinessKeywordSearch do
     end) == {:ok, true}
   end
 
-  defp rows(sources) do
-    combined =
-      case sources do
-        [@book] -> draft_rows()
-        [@requirement] -> requirement_rows()
-        [@book, @requirement] -> union_all(draft_rows(), ^requirement_rows())
-      end
-
+  defp rows([first | rest]) do
+    combined = Enum.reduce(rest, source_rows(first), &union_rows/2)
     from row in subquery(combined), order_by: [row.rank, row.parent_id, row.id]
   end
+
+  defp union_rows(source, combined), do: union_all(combined, ^source_rows(source))
+
+  defp source_rows(@book), do: draft_rows()
+  defp source_rows(@requirement), do: requirement_rows()
+  defp source_rows(@fact), do: knowledge_rows(:fact, 2)
+  defp source_rows(@habit), do: knowledge_rows(:habit, 3)
 
   defp draft_rows do
     from item in ReviewDocument,
@@ -96,6 +100,8 @@ defmodule RintoPMO.BusinessKeywordSearch do
         version: item.version,
         title: t.content,
         title_block_id: t.block_id,
+        applies_to: type(^nil, :string),
+        evidence: type(^nil, :string),
         markdown:
           fragment(
             "(SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
@@ -123,9 +129,52 @@ defmodule RintoPMO.BusinessKeywordSearch do
         version: type(^nil, :integer),
         title: t.content,
         title_block_id: t.block_id,
+        applies_to: type(^nil, :string),
+        evidence: type(^nil, :string),
         markdown:
           fragment(
             "(SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
+            v.id
+          )
+      }
+  end
+
+  # Use the approved business revision, never a pending pointer, the physical
+  # document head, or the most recently submitted Habit sequence.
+  defp knowledge_rows(type, rank) do
+    from f in Fact.of_type(type),
+      join: r in FactRevision,
+      on: r.fact_id == f.id and r.id == f.current_revision_id and r.status == :confirmed,
+      left_join: d in Document,
+      on:
+        d.id == f.document_id and d.id == r.content_document_id and not d.is_native and
+          d.content_format == :blocks_v2,
+      left_join: v in DocumentRevision,
+      on: v.document_id == d.id and v.id == r.document_revision_id,
+      left_join: t in DocumentBlock,
+      on: t.revision_id == v.id and t.role == :title and t.position == 0,
+      where: is_nil(f.archived_at),
+      select: %{
+        rank: type(^rank, :integer),
+        parent_id: type(^nil, UUIDv7),
+        id: f.id,
+        revision_id: r.id,
+        version: r.habit_content_seq,
+        title:
+          fragment(
+            "CASE WHEN ? = 'legacy' THEN ? ELSE ? END",
+            f.content_source,
+            r.subject,
+            t.content
+          ),
+        title_block_id: t.block_id,
+        applies_to: r.applies_to,
+        evidence: r.evidence,
+        markdown:
+          fragment(
+            "CASE WHEN ? = 'legacy' THEN ? ELSE (SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body') END",
+            f.content_source,
+            r.statement,
             v.id
           )
       }
@@ -152,17 +201,31 @@ defmodule RintoPMO.BusinessKeywordSearch do
   end
 
   defp body_match(row, folded) do
-    case Markdown.visible_text(row.markdown) do
+    fields = [row.markdown, row.applies_to, row.evidence]
+
+    case Enum.reduce_while(fields, {:ok, nil}, &first_excerpt(&1, &2, folded)) do
+      {:ok, nil} -> {:ok, nil}
+      {:ok, text} -> {:ok, result(row, text)}
+      error -> error
+    end
+  end
+
+  defp first_excerpt(nil, acc, _needle), do: {:cont, acc}
+
+  defp first_excerpt(markdown, acc, needle) do
+    case Markdown.visible_text(markdown) do
       {:ok, visible} ->
-        case excerpt(visible, folded) do
-          nil -> {:ok, nil}
-          text -> {:ok, result(row, text)}
+        case excerpt(visible, needle) do
+          nil -> {:cont, acc}
+          text -> {:halt, {:ok, text}}
         end
 
       {:error, _} ->
-        {:error, :content_integrity_error}
+        {:halt, {:error, :content_integrity_error}}
     end
   end
+
+  defp anchor(item, %{title_block_id: nil}, _query), do: item
 
   defp anchor(item, row, query) do
     case :binary.match(row.title, query) do
@@ -193,6 +256,22 @@ defmodule RintoPMO.BusinessKeywordSearch do
       title: row.title,
       excerpt: excerpt
     }
+
+  defp result(%{rank: 2} = row, excerpt), do: knowledge_hit(@fact, row, excerpt)
+
+  defp result(%{rank: 3} = row, excerpt) do
+    @habit |> knowledge_hit(row, excerpt) |> Map.put(:content_seq, row.version)
+  end
+
+  defp knowledge_hit(source, row, excerpt) do
+    %{
+      source: source,
+      id: row.id,
+      revision_id: row.revision_id,
+      title: row.title,
+      excerpt: excerpt
+    }
+  end
 
   defp excerpt(text, folded_query) do
     folded = String.downcase(text)

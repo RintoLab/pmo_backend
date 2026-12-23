@@ -80,22 +80,27 @@ defmodule RintoPMO.Documents.ChunkIndex do
         from r in DocumentRevision, where: r.id == ^id, lock: "FOR UPDATE", preload: [:blocks]
       )
 
-    result =
-      case {revision, repo.one(state(id, profile()))} do
-        {nil, _} ->
-          :ok
-
-        {revision, nil} ->
-          stage(repo, revision)
-
-        {_revision, %ChunkIndexState{state: :ready}} ->
-          :ok
-
-        {_revision, %ChunkIndexState{state: pending}} when pending in [:building, :failed] ->
-          enqueue(id, profile(), :building)
-      end
-
+    result = if revision, do: restage(repo, revision), else: :ok
     if result == :ok, do: {:ok, :ok}, else: result
+  end
+
+  # Caller must hold the lock for the owning published surface: a revision
+  # lock for ordinary D2, or the typed current-record lock for knowledge.
+  @doc false
+  def restage(repo, %DocumentRevision{id: id} = revision) do
+    true = repo.in_transaction?()
+    profile = profile()
+
+    case repo.one(state(id, profile)) do
+      nil ->
+        stage(repo, revision)
+
+      %ChunkIndexState{state: :ready} ->
+        :ok
+
+      %ChunkIndexState{state: pending} when pending in [:building, :failed] ->
+        enqueue(id, profile, :building)
+    end
   end
 
   defp chunks(block, revision, profile) do

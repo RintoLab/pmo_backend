@@ -7,6 +7,7 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Change, Fact, FactExploration, FactRevision, Facts, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
 
   test "two independent DB transactions approve the same generation only once" do
@@ -17,7 +18,8 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
         agent = insert(:multica_agent)
 
         assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision_id}} =
-                 Habits.register(
+                 LegacyKnowledgeFixture.register(
+                   Habits,
                    %{statement: "One candidate", request_id: request_id},
                    %{actor_id: agent.id, channel: "mcp"}
                  )
@@ -65,7 +67,8 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
         audit = %{actor_id: agent.id, channel: "mcp"}
 
         assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision_id}} =
-                 Facts.register(
+                 LegacyKnowledgeFixture.register(
+                   Facts,
                    %{request_id: request_id, subject: "Subject", statement: "A"},
                    audit
                  )
@@ -138,7 +141,11 @@ defmodule RintoPMO.Knowledge.ApprovalConcurrencyTest do
         audit = %{actor_id: agent.id, channel: "mcp"}
 
         assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision}} =
-                 Habits.register(%{statement: "Rules for handoff", request_id: request_id}, audit)
+                 LegacyKnowledgeFixture.register(
+                   Habits,
+                   %{statement: "Rules for handoff", request_id: request_id},
+                   audit
+                 )
 
         {agent, id, revision}
       end)

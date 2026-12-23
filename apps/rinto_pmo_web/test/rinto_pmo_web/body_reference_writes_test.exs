@@ -5,6 +5,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
   alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock}
   alias RintoPMO.Knowledge.{Facts, HabitManagement, Skills}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
@@ -32,18 +33,22 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
      web: authenticate(build_conn())}
   end
 
-  test "Fact statements and evidence normalize on registration and correction, not at approval",
+  test "historical Fact snapshots preserve the normalized text the original writer stored",
        t do
     first = t.expected
     second = "Revised\n\n" <> t.expected
 
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
-             call(All, "fact-register", %{
-               "subject" => "Deployment",
-               "statement" => t.stable_body,
-               "evidence" => t.current_body,
-               "request_id" => "fact"
-             })
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{
+                 subject: "Deployment",
+                 statement: t.stable_body,
+                 evidence: t.current_body,
+                 request_id: "fact"
+               },
+               legacy_audit()
+             )
 
     assert {:ok, %{current: nil, pending: [%{statement: ^first, evidence: ^first}]}} =
              Facts.management_show(%{id: id})
@@ -57,14 +62,15 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> json_response(200)
 
     correction = %{
-      "id" => id,
-      "base_revision_id" => revision,
-      "statement" => "Revised\n\n" <> t.current_body,
-      "evidence" => "Revised\n\n" <> t.stable_body,
-      "request_id" => "correction"
+      id: id,
+      base_revision_id: revision,
+      statement: "Revised\n\n" <> t.current_body,
+      evidence: "Revised\n\n" <> t.stable_body,
+      request_id: "correction"
     }
 
-    assert {:ok, %{"revision_id" => next}} = call(All, "fact-propose_correction", correction)
+    assert {:ok, %{"revision_id" => next}} =
+             LegacyKnowledgeFixture.propose(Facts, correction, legacy_audit())
 
     assert {:ok,
             %{
@@ -74,13 +80,13 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
     equivalent = %{
       correction
-      | "statement" => second,
-        "evidence" => second,
-        "request_id" => "same"
+      | statement: second,
+        evidence: second,
+        request_id: "same"
     }
 
     assert {:ok, %{"revision_id" => ^next, "status" => "unchanged"}} =
-             call(All, "fact-propose_correction", equivalent)
+             LegacyKnowledgeFixture.propose(Facts, equivalent, legacy_audit())
   end
 
   test "Habit normalizes its body, not the original source/reference URL", t do
@@ -89,7 +95,8 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     raw_url = t.stable
 
     assert {:ok, %{"habit_id" => id}} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                %{
                  body: t.stable_body,
                  reference: raw_url,
@@ -107,12 +114,18 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
     angle_body = String.replace(t.current_body, "Pasted: #{t.current}", "Pasted: <#{t.current}>")
     args = %{id: id, expected_content_seq: 1, body: angle_body}
-    assert {:ok, %{content_seq: 1, confirmed: true}} = HabitManagement.update(args, audit)
+
+    assert {:ok, %{content_seq: 1, confirmed: true}} =
+             LegacyKnowledgeFixture.update(HabitManagement, args, audit)
 
     updated = "Updated\n\n" <> expected
 
     assert {:ok, %{content_seq: 2}} =
-             HabitManagement.update(%{args | body: "Updated\n\n" <> t.current_body}, audit)
+             LegacyKnowledgeFixture.update(
+               HabitManagement,
+               %{args | body: "Updated\n\n" <> t.current_body},
+               audit
+             )
 
     assert {:ok, %{body: ^updated, reference: ^raw_url, content_seq: 2}} =
              HabitManagement.show(id, :latest)

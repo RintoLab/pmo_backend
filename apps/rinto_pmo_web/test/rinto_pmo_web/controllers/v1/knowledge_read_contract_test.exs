@@ -2,14 +2,16 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Knowledge.{Facts, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
     %{audit: %{actor_id: insert(:multica_agent).id, channel: "mcp"}}
   end
 
-  test "Habit REST lists and shows the formal summary without hiding rejected revisions", %{
-    audit: audit
-  } do
+  test "Habit effective views exclude pending and rejected content; explicit history retains both",
+       %{
+         audit: audit
+       } do
     {id, approved} = habit("A approved", audit)
 
     assert {:ok, _} =
@@ -24,10 +26,9 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
     summary = %{
       "id" => id,
       "content_seq" => 1,
-      "body" => "A approved",
-      "status" => "confirmed",
-      "classification" => "current_confirmed",
-      "confirmed" => true
+      "revision_id" => approved,
+      "content_source" => "legacy",
+      "type" => "habit"
     }
 
     assert %{"records" => [row]} = library("tab=habit&confirmed=true")
@@ -38,46 +39,51 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
     assert %{"detail" => detail} = library("tab=habit&id=#{id}")
     assert Map.take(detail, Map.keys(summary)) == summary
 
-    assert [
-             %{
-               "revision_id" => ^candidate,
-               "content_seq" => 2,
-               "body" => "B rejected",
-               "status" => "rejected"
-             },
-             %{
-               "revision_id" => ^approved,
-               "content_seq" => 1,
-               "body" => "A approved",
-               "classification" => "current_confirmed"
-             }
-           ] = detail["revisions"]
-
     pending = propose_habit(id, approved, "C pending", audit)
+    assert %{"detail" => ^detail} = library("tab=habit&id=#{id}")
+    refute Map.has_key?(detail, "pending_revision_id")
+    refute Map.has_key?(detail, "revisions")
+
+    path = "/api/v1/habits/#{id}/revisions"
 
     assert %{
-             "detail" => %{
-               "body" => "A approved",
-               "content_seq" => 1,
-               "revisions" => [
-                 %{
-                   "revision_id" => ^pending,
-                   "body" => "C pending",
-                   "classification" => "current_pending"
-                 },
-                 %{"revision_id" => ^candidate, "classification" => "rejected"},
-                 %{"revision_id" => ^approved, "classification" => "current_confirmed"}
-               ]
-             }
-           } = library("tab=habit&id=#{id}")
+             "revisions" => [
+               %{"revision_id" => ^pending, "classification" => "current_pending"},
+               %{"revision_id" => ^candidate, "classification" => "rejected"},
+               %{"revision_id" => ^approved, "classification" => "current_confirmed"}
+             ]
+           } = data(path)
 
-    assert %{"error" => "knowledge_content_conflict"} =
+    assert %{"statement" => "A approved", "content_seq" => 1} = data(path <> "/#{approved}")
+
+    assert %{"statement" => "B rejected", "content_seq" => 2, "classification" => "rejected"} =
+             data(path <> "/#{candidate}")
+
+    assert %{"statement" => "C pending", "classification" => "current_pending"} =
+             data(path <> "/#{pending}")
+
+    assert %{"error" => "knowledge_content_conflict", "details" => details} =
              authenticate(build_conn())
              |> post("/api/v1/habits/#{id}/confirm", %{expected_content_seq: 1})
              |> json_response(409)
+
+    assert details == %{}
+
+    replay =
+      authenticate(build_conn())
+      |> post("/api/v1/habits/#{id}/revisions/#{approved}/confirm", %{
+        expected_current_revision_id: nil
+      })
+      |> json_response(200)
+
+    assert replay == %{
+             "habit_id" => id,
+             "revision_id" => approved,
+             "status" => "already_processed"
+           }
   end
 
-  test "Habit REST includes never-approved entries and chooses pending before the rejected fallback",
+  test "Habit management lists live pending; never-approved entries require explicit reads",
        %{
          audit: audit
        } do
@@ -87,65 +93,49 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
     assert {:ok, _} = Habits.reject(%{id: pending_id, revision_id: first}, audit)
     pending = propose_habit(pending_id, nil, "Pending resubmission", audit)
 
-    assert %{"records" => records} = library("tab=habit")
+    assert %{"records" => []} = library("tab=habit")
 
     assert %{
-             ^rejected_id => %{
-               "content_seq" => 1,
-               "body" => "Only rejected",
-               "status" => "rejected",
-               "confirmed" => false
-             },
-             ^pending_id => %{
-               "content_seq" => 2,
-               "body" => "Pending resubmission",
-               "status" => "pending",
-               "confirmed" => false
-             }
-           } = Map.new(records, &{&1["id"], &1})
+             "records" => [
+               %{"id" => ^pending_id, "pending_revision_id" => ^pending, "content_seq" => 2}
+             ]
+           } =
+             library("tab=habit&projection=management")
 
-    assert %{
-             "detail" => %{
-               "confirmed" => false,
-               "status" => "rejected",
-               "body" => "Only rejected",
-               "revisions" => [
-                 %{"revision_id" => ^rejected, "classification" => "rejected"}
-               ]
-             }
-           } = library("tab=habit&id=#{rejected_id}")
+    assert %{"statement" => "Only rejected", "classification" => "rejected", "content_seq" => 1} =
+             data("/api/v1/habits/#{rejected_id}/revisions/#{rejected}")
 
-    assert %{
-             "detail" => %{
-               "body" => "Pending resubmission",
-               "revisions" => [
-                 %{"revision_id" => ^pending, "classification" => "current_pending"},
-                 %{"revision_id" => ^first, "classification" => "rejected"}
-               ]
-             }
-           } = library("tab=habit&id=#{pending_id}")
+    assert %{"statement" => "Pending resubmission", "classification" => "current_pending"} =
+             data("/api/v1/habits/#{pending_id}/revisions/#{pending}")
+
+    assert %{"statement" => "Old rejected", "classification" => "rejected"} =
+             data("/api/v1/habits/#{pending_id}/revisions/#{first}")
   end
 
-  test "Fact REST still defaults to all entries and all revisions in detail", %{audit: audit} do
+  test "a rejected Fact is absent from effective views but remains visible in explicit history",
+       %{audit: audit} do
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
-             Facts.register(
+             LegacyKnowledgeFixture.register(
+               Facts,
                %{subject: "Only rejected", statement: "B", request_id: "fact"},
                audit
              )
 
     assert {:ok, _} = Facts.reject(%{id: id, revision_id: revision}, audit)
-    assert %{"records" => [%{"id" => ^id}]} = library("tab=fact")
+    assert %{"records" => []} = library("tab=fact")
 
     assert %{
-             "detail" => %{
-               "current" => nil,
-               "pending" => [],
-               "history" => [
-                 %{"id" => ^revision, "statement" => "B", "state" => "rejected"}
-               ]
-             }
-           } = library("tab=fact&id=#{id}")
+             "current_revision_id" => nil,
+             "pending_revision_id" => nil,
+             "revisions" => [%{"revision_id" => ^revision, "classification" => "rejected"}]
+           } =
+             data("/api/v1/facts/#{id}/revisions")
+
+    assert %{"statement" => "B", "classification" => "rejected"} =
+             data("/api/v1/facts/#{id}/revisions/#{revision}")
   end
+
+  defp data(path), do: (authenticate(build_conn()) |> get(path) |> json_response(200))["data"]
 
   defp library(query) do
     authenticate(build_conn())
@@ -155,14 +145,19 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
 
   defp habit(statement, audit) do
     assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision}} =
-             Habits.register(%{statement: statement, request_id: statement}, audit)
+             LegacyKnowledgeFixture.register(
+               Habits,
+               %{statement: statement, request_id: statement},
+               audit
+             )
 
     {id, revision}
   end
 
   defp propose_habit(id, base, statement, audit) do
     assert {:ok, %{"revision_id" => revision}} =
-             Habits.propose(
+             LegacyKnowledgeFixture.propose(
+               Habits,
                %{id: id, base_revision_id: base, statement: statement, request_id: statement},
                audit
              )

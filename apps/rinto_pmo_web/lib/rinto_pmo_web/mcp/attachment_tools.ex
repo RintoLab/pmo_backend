@@ -32,7 +32,7 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
         title: "Get a temporary attachment download URL",
         description:
           "Exchanges a bound rinto://attachment/ URI for a read-only GET URL and its lifetime " <>
-            "in seconds. For a dedicated draft or requirement attachment, provide the exact target. " <>
+            "in seconds. For a dedicated business attachment, provide its exact target and location. " <>
             "Its return URL requires the same MCP credential and is not a public signed URL.",
         input_schema:
           Schema.object(
@@ -71,6 +71,14 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
             "body_revision_id" => Schema.uuid("Exact requirement body version")
           }),
           ~w(source id body_revision_id)
+        ),
+        Schema.object(
+          Map.merge(location, %{
+            "source" => Schema.enum("Knowledge source", ~w(fact habit)),
+            "id" => Schema.uuid("Fact or Habit ID"),
+            "revision_id" => Schema.uuid("Exact business revision")
+          }),
+          ~w(source id revision_id)
         )
       ]
     }
@@ -134,6 +142,12 @@ defmodule RintoPMOWeb.MCP.AttachmentTools do
 
         "draft_book_item" ->
           {target["draft_book_id"], target["document_id"], target["revision_id"]}
+
+        "fact" ->
+          {:fact, target["id"], target["revision_id"]}
+
+        "habit" ->
+          {:habit, target["id"], target["revision_id"]}
       end
 
     with {:ok, response} <-

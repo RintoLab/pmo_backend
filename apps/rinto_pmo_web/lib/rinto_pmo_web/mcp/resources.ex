@@ -42,7 +42,8 @@ defmodule RintoPMOWeb.MCP.Resources do
   defp describe(type, description, page) when type in @knowledge do
     full_view =
       if type in ~w(fact habit),
-        do: " Includes direct labels. Add view=full for evidence and audit fields.",
+        do:
+          " Includes direct labels. Use page=history with include_revisions=true, or page=content with view=full and the exact revision_id.",
         else: ""
 
     description <>
@@ -90,32 +91,58 @@ defmodule RintoPMOWeb.MCP.Resources do
       {:ok, payload} ->
         Content.new(payload, uri: ResourceAddress.uri(type, id, selectors), mime_type: @mime)
 
-      {:error, code} when code in [:not_found, :forbidden, :unauthorized] ->
-        raise unavailable()
-
-      {:error, :content_read_changed} ->
-        raise Error,
-          code: :invalid_params,
-          message: "Current content changed",
-          details: %{code: "content_read_changed"}
-
-      {:error, :content_result_too_large, details} ->
-        raise Error,
-          code: :invalid_params,
-          message: "Read complete current content with page=content",
-          details: Map.put(details, :code, "content_result_too_large")
-
-      {:error, :bad_request} ->
-        raise Error, code: :invalid_params, message: "Invalid current content cursor"
-
-      {:error, :content_integrity_error} ->
-        raise Error, code: :internal_error, message: "Content could not be read consistently"
-
-      {:error, :knowledge_result_too_large, _details} ->
-        raise Error, code: :internal_error, message: "Knowledge resource exceeds the read limit"
+      error ->
+        raise_read_error(error)
     end
   rescue
     Ecto.NoResultsError -> reraise unavailable(), __STACKTRACE__
+  end
+
+  defp raise_read_error({:error, code}) when code in [:not_found, :forbidden, :unauthorized] do
+    raise unavailable()
+  end
+
+  defp raise_read_error({:error, :knowledge_read_changed}) do
+    raise Error,
+      code: :invalid_params,
+      message: "The knowledge snapshot changed. Read it again.",
+      details: %{code: "knowledge_read_changed"}
+  end
+
+  defp raise_read_error({:error, :legacy_content_not_connected}) do
+    raise Error,
+      code: :invalid_params,
+      message: "This revision has only its original fields, not content pages.",
+      details: %{code: "legacy_content_not_connected"}
+  end
+
+  defp raise_read_error({:error, :content_read_changed}) do
+    raise Error,
+      code: :invalid_params,
+      message: "Current content changed",
+      details: %{code: "content_read_changed"}
+  end
+
+  defp raise_read_error({:error, :content_result_too_large, details}) do
+    raise Error,
+      code: :invalid_params,
+      message: "Read complete current content with page=content",
+      details: Map.put(details, :code, "content_result_too_large")
+  end
+
+  defp raise_read_error({:error, :bad_request}) do
+    raise Error, code: :invalid_params, message: "Invalid current content cursor"
+  end
+
+  defp raise_read_error({:error, :content_integrity_error}) do
+    raise Error, code: :internal_error, message: "Content could not be read consistently"
+  end
+
+  defp raise_read_error({:error, :knowledge_result_too_large, details}) do
+    raise Error,
+      code: :invalid_params,
+      message: "Knowledge resource exceeds the read limit",
+      details: Map.put(details, :code, "knowledge_result_too_large")
   end
 
   defp unavailable do

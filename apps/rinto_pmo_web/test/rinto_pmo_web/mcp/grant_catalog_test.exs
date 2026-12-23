@@ -2,18 +2,20 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
   use ExUnit.Case, async: true
   alias RintoPMO.MCPCredentials.Grants
   alias RintoPMOWeb.MCP.Capabilities
+  alias RintoPMOWeb.MCP.Servers.All
 
   @unmapped "tool:unclassified"
-  @history ~w(tool:document-list_label_candidates tool:document-list_labels tool:reference-resolve)
+  @history ~w(tool:document-list_label_candidates tool:document-list_labels tool:reference-resolve
+             tool:fact-list_candidates tool:habit-list_candidates)
 
   test "each exact published key belongs to one cell and no unclassified key expands" do
     entries = Capabilities.catalog() |> Map.values() |> List.flatten()
     catalog = Grants.catalog([%{key: @unmapped, name: "unclassified", kind: "tool"} | entries])
     cells = catalog.metadata.cells
     assert catalog.valid
-    assert catalog.metadata.mapping_version == "r8.5"
-    assert length(cells) == 41
-    assert length(entries) == 89
+    assert catalog.metadata.mapping_version == "r8.6"
+    assert length(cells) == 46
+    assert length(entries) == 94
 
     assert %{
              resource: "draft_book_history",
@@ -34,7 +36,16 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
                ~w(tool:draft_book-create_annotation tool:draft_book-reply_annotation)
            } in cells
 
-    refute Enum.any?(entries, &(&1.key == "tool:business-search"))
+    assert %{
+             resource: "business_search",
+             operation: "read",
+             capability_keys: ["tool:business-search"]
+           } in cells
+
+    refute "tool:business-search" in Grants.complete(
+             ~w(tool:document-search tool:fact-list tool:habit-show),
+             cells
+           )
 
     for {resource, operation, tool} <- [
           {"document_category", "read", "document-list_categories"},
@@ -49,8 +60,8 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 18,
-             "write" => 11,
+             "read" => 21,
+             "write" => 13,
              "bind" => 5,
              "special" => 7
            }
@@ -66,8 +77,8 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
       end)
 
     assert key_counts == %{
-             "read" => 43,
-             "write" => 23,
+             "read" => 44,
+             "write" => 27,
              "bind" => 9,
              "special" => 14
            }
@@ -86,6 +97,39 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
         check_subset(subset, retired, cell, catalog)
       end
     end
+  end
+
+  test "OpenAPI documents the published MCP search shape and its independent cell" do
+    path = Path.expand("../../../../../openapi.yaml", __DIR__)
+
+    [spec] =
+      :yamerl_constr.file(String.to_charlist(path), [:str_node_as_binary, map_node_format: :map])
+
+    assert %{
+             "name" => "business-search",
+             "capability_key" => "tool:business-search",
+             "credential_cell" => %{
+               "resource" => "business_search",
+               "operation" => "read",
+               "mapping_version" => "r8.6"
+             },
+             "input_schema" => %{"$ref" => "#/components/schemas/BusinessSearchMCPInput"},
+             "structured_result" => %{"$ref" => "#/components/schemas/BusinessSearchPage"}
+           } = get_in(spec, ["paths", "/business-search", "x-mcp-tool"])
+
+    tool = Enum.find(All.server([]).tools, &(&1.name == "business-search"))
+    documented = get_in(spec, ["components", "schemas", "BusinessSearchMCPInput"])
+    assert comparable_search_schema(tool.input_schema) == comparable_search_schema(documented)
+  end
+
+  defp comparable_search_schema(schema) do
+    update_in(schema, ["properties"], fn props ->
+      props
+      |> Map.new(fn {key, property} -> {key, Map.delete(property, "description")} end)
+      |> update_in(["sources", "items"], fn item ->
+        item |> Map.delete("description") |> Map.update!("enum", &Enum.sort/1)
+      end)
+    end)
   end
 
   defp subsets([]), do: [[]]
@@ -129,7 +173,9 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
           first,
           %{first | kind: "other"},
           %{first | key: "tool:document-list_labels"},
-          %{first | key: "tool:reference-resolve"}
+          %{first | key: "tool:reference-resolve"},
+          %{first | key: "tool:fact-list_candidates"},
+          %{first | key: "tool:habit-list_candidates"}
         ] do
       invalid = Grants.catalog([bad | entries])
       refute invalid.valid

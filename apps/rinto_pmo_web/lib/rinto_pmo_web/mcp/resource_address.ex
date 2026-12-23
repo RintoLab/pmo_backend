@@ -3,12 +3,12 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
 
   alias RintoPMO.References
   alias RintoPMO.References.Web
+  alias RintoPMOWeb.MCP.KnowledgeRead
   alias RintoPMOWeb.RequirementContentPage
 
   @knowledge ~w(fact habit skill)
   @full_view_types ~w(fact habit)
   @history "include_revisions=true"
-  @full "view=full"
 
   @type selectors :: %{
           optional(:include_revisions) => true,
@@ -91,7 +91,12 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   end
 
   defp query_terms(nil), do: []
-  defp query_terms(query), do: String.split(query, "&", parts: 4)
+  defp query_terms(query), do: String.split(query, "&", parts: 7)
+
+  defp knowledge(type, id, terms) when type in @full_view_types do
+    with {:ok, selectors} <- KnowledgeRead.uri_selectors(terms),
+         do: identity(type, id, nil, selectors)
+  end
 
   defp knowledge(type, id, terms) do
     with {:ok, selectors} <- selectors(type, terms, %{}) do
@@ -105,10 +110,6 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
        when not is_map_key(selected, :include_revisions),
        do: selectors(type, rest, Map.put(selected, :include_revisions, true))
 
-  defp selectors(type, [@full | rest], selected)
-       when type in @full_view_types and not is_map_key(selected, :view),
-       do: selectors(type, rest, Map.put(selected, :view, "full"))
-
   defp selectors(_type, _terms, _selected), do: :error
 
   defp identity(type, id, parent, selectors) when byte_size(id) == 36 do
@@ -121,17 +122,23 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
     base = "rinto://#{type}/#{id}"
 
     query =
-      if type == "requirement" and Map.has_key?(selectors, :page) do
-        [URI.encode_query(Map.take(selectors, [:page, :cursor]))]
-      else
-        for {key, term} <- [view: @full, include_revisions: @history],
-            Map.has_key?(selectors, key),
-            do: term
+      cond do
+        type == "requirement" and Map.has_key?(selectors, :page) ->
+          URI.encode_query(Map.take(selectors, [:page, :cursor]))
+
+        type in @full_view_types ->
+          KnowledgeRead.uri_query(selectors)
+
+        Map.has_key?(selectors, :include_revisions) ->
+          @history
+
+        true ->
+          ""
       end
 
     case query do
-      [] -> base
-      terms -> base <> "?" <> Enum.join(terms, "&")
+      "" -> base
+      terms -> base <> "?" <> terms
     end
   end
 end

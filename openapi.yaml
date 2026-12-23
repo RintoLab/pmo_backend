@@ -803,11 +803,11 @@ paths:
       responses:
         "200":
           description: "Confirmed or already confirmed; replay preserves attribution and time."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitConfirmation"}}}
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeHabitConfirmation'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Stale version, a version no longer awaiting review, or an archived habit."
+          description: "Stale version, no longer awaiting review, or archived. Stale content sequence returns knowledge_content_conflict with no current sequence."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /habits/{id}/revisions/{revision_id}/approval:
@@ -840,12 +840,12 @@ paths:
         content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionConfirmInput"}}}
       responses:
         "200":
-          description: "Decision applied or replayed without changing its original attribution."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionConfirmation"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeHabitRevisionDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Archived habit, or revision conflict with live current_revision_id, pending_revision_id, revision_id and classification."
+          description: "Archived habit or revision conflict; does not include later pointers or sequence."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /habits/{id}/revisions/{revision_id}/reject:
@@ -859,12 +859,12 @@ paths:
         - {in: path, name: revision_id, required: true, schema: {type: string, format: uuid}}
       responses:
         "200":
-          description: "Decision applied or replayed without changing its original attribution."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeHabitRevisionDecision"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeHabitRevisionDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Archived habit, or revision conflict with live current_revision_id, pending_revision_id, revision_id and classification."
+          description: "Archived habit or revision conflict; does not include later pointers or sequence."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /habits/{id}/exploration-requests:
@@ -924,12 +924,12 @@ paths:
         content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeLibraryFactConfirmationInput"}}}
       responses:
         "200":
-          description: "Confirmed or already confirmed; replay preserves attribution and time."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactConfirmation"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeFactDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
-          description: "Wrong base, revision no longer reviewable, or fact archived. Revision conflicts include live current_revision_id and pending_revision_id, revision_id and classification."
+          description: "Wrong base, revision no longer reviewable, or fact archived. No later pointers are returned."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
         "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /facts/{id}/revisions/{revision_id}/approval:
@@ -967,8 +967,8 @@ paths:
               additionalProperties: false
       responses:
         "200":
-          description: "Rejected; repeating the same decision preserves attribution and time."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeFactDecision"}}}
+          description: "Decision, already_processed, or committed without details after loss of access."
+          content: {"application/json": {"schema": {oneOf: [{$ref: '#/components/schemas/KnowledgeFactDecision'}, {$ref: '#/components/schemas/KnowledgeApprovalCommitted'}]}}}
         "401": {"$ref": "#/components/responses/Unauthorized"}
         "404": {"$ref": "#/components/responses/NotFound"}
         "409":
@@ -1145,18 +1145,455 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/PropertyConflict'}
         '422': {$ref: '#/components/responses/PropertyValidation'}
+  /facts/{id}/revisions:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+    get:
+      summary: List exact business revision identities without content
+      parameters:
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        "200":
+          description: Version directory
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeRevisionDirectory'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+    post:
+      summary: Submit a whole knowledge manuscript with both expected pointers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/KnowledgeManuscriptInput'}
+      responses:
+        "201":
+          description: Candidate created
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeManuscriptReceipt'}}}
+        "200":
+          description: Same content or request replay, or a commit without visible details
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeManuscriptReceipt'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/preview:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+    post:
+      summary: Preview the canonical manuscript against the current and pending revisions without writing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/KnowledgeManuscriptInput'}
+      responses:
+        "200":
+          description: Read-only comparison
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeManuscriptPreview'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read exactly one visible knowledge revision
+      parameters:
+        - {in: query, name: page, schema: {type: string, enum: [content]}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        "200":
+          description: An exact legacy or dedicated snapshot, or a content page
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeExactRevision'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}/annotations:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: List discussions on the selected knowledge revision
+      responses:
+        "200": {description: Data envelope containing the revision's discussions}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+    post:
+      summary: Create a discussion on the exact revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: {type: string}
+                block_id: {type: string, format: uuid}
+                selection:
+                  type: object
+                  required: [start, end, quote]
+                  properties: {start: {type: integer, minimum: 0}, end: {type: integer, minimum: 1}, quote: {type: string}}
+      responses:
+        "201": {description: Data envelope containing the created discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}/annotations/{aid}:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read one discussion at the exact knowledge revision
+      responses:
+        "200": {description: Data envelope containing the discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}/annotations/{aid}/replies:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Reply to a discussion on the exact revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [content], properties: {content: {type: string}}}
+      responses:
+        "201": {description: Data envelope containing the reply}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}/annotations/{aid}/confirm:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Close a discussion, not a knowledge approval
+      responses:
+        "200": {description: Data envelope containing the updated discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+    delete:
+      summary: Reopen a discussion
+      responses:
+        "200": {description: Data envelope containing the updated discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}/attachments/{attachment_id}/content:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: attachment_id, required: true, schema: {type: string}}
+    get:
+      summary: Download a referenced attachment from this exact location
+      responses:
+        "200": {description: Authenticated bytes with no-store}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}/annotations/{aid}/attachments/{attachment_id}/content:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: attachment_id, required: true, schema: {type: string}}
+    get:
+      summary: Download a referenced attachment from this exact location
+      responses:
+        "200": {description: Authenticated bytes with no-store}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /facts/{id}/revisions/{rid}/annotations/{aid}/replies/{reply_id}/attachments/{attachment_id}/content:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: reply_id, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: attachment_id, required: true, schema: {type: string}}
+    get:
+      summary: Download a referenced attachment from this exact location
+      responses:
+        "200": {description: Authenticated bytes with no-store}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+    get:
+      summary: List exact business revision identities without content
+      parameters:
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: content_seq, description: Select a fixed confirmed Habit sequence, schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: Version directory
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeRevisionDirectory'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+    post:
+      summary: Submit a whole knowledge manuscript with both expected pointers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/KnowledgeManuscriptInput'}
+      responses:
+        "201":
+          description: Candidate created
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeManuscriptReceipt'}}}
+        "200":
+          description: Same content or request replay, or a commit without visible details
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeManuscriptReceipt'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/preview:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+    post:
+      summary: Preview the canonical manuscript against the current and pending revisions without writing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/KnowledgeManuscriptInput'}
+      responses:
+        "200":
+          description: Read-only comparison
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeManuscriptPreview'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read exactly one visible knowledge revision
+      parameters:
+        - {in: query, name: page, schema: {type: string, enum: [content]}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        "200":
+          description: An exact legacy or dedicated snapshot, or a content page
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/KnowledgeExactRevision'}}}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}/annotations:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: List discussions on the selected knowledge revision
+      responses:
+        "200": {description: Data envelope containing the revision's discussions}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+    post:
+      summary: Create a discussion on the exact revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: {type: string}
+                block_id: {type: string, format: uuid}
+                selection:
+                  type: object
+                  required: [start, end, quote]
+                  properties: {start: {type: integer, minimum: 0}, end: {type: integer, minimum: 1}, quote: {type: string}}
+      responses:
+        "201": {description: Data envelope containing the created discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}/annotations/{aid}:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read one discussion at the exact knowledge revision
+      responses:
+        "200": {description: Data envelope containing the discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}/annotations/{aid}/replies:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Reply to a discussion on the exact revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [content], properties: {content: {type: string}}}
+      responses:
+        "201": {description: Data envelope containing the reply}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}/annotations/{aid}/confirm:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Close a discussion, not a knowledge approval
+      responses:
+        "200": {description: Data envelope containing the updated discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+    delete:
+      summary: Reopen a discussion
+      responses:
+        "200": {description: Data envelope containing the updated discussion}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}/attachments/{attachment_id}/content:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: attachment_id, required: true, schema: {type: string}}
+    get:
+      summary: Download a referenced attachment from this exact location
+      responses:
+        "200": {description: Authenticated bytes with no-store}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}/annotations/{aid}/attachments/{attachment_id}/content:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: attachment_id, required: true, schema: {type: string}}
+    get:
+      summary: Download a referenced attachment from this exact location
+      responses:
+        "200": {description: Authenticated bytes with no-store}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
+  /habits/{id}/revisions/{rid}/annotations/{aid}/replies/{reply_id}/attachments/{attachment_id}/content:
+    parameters:
+      - {$ref: '#/components/parameters/KnowledgeRecordId'}
+      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: reply_id, required: true, schema: {type: string, format: uuid}}
+      - {in: path, name: attachment_id, required: true, schema: {type: string}}
+    get:
+      summary: Download a referenced attachment from this exact location
+      responses:
+        "200": {description: Authenticated bytes with no-store}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {description: Changed knowledge snapshot or revision conflict}
+        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
   /knowledge-library:
     get:
       tags: ["Knowledge Library"]
       operationId: "readKnowledgeLibraryPage"
       summary: "Read the authenticated knowledge-library page projection"
       description: >-
-        Fact and Habit lists are unfiltered by default, including confirmed and unconfirmed
-        as well as archived and unarchived entries. Explicit confirmation, archive and label
-        filters are ANDed. Summaries prefer the current confirmed revision, then the live
-        pending revision, then the latest revision. Details include all revisions and their
-        states, direct labels, and change history. Skill list label filters match only
-        labels directly bound to the skill, not labels on its sources. No writes.
+        Fact and Habit reads default to effective confirmed, unarchived versions only.
+        Pending candidates require a separately authorized management projection.
+        Exact history is read at the business revision endpoints. Skill label filters
+        match direct Skill labels only. No writes.
       parameters:
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
@@ -1183,6 +1620,9 @@ paths:
           schema: {type: string, enum: [any, all], default: any}
         - {$ref: '#/components/parameters/KnowledgeConfirmed'}
         - {$ref: '#/components/parameters/KnowledgeArchived'}
+        - {in: query, name: projection, schema: {type: string, enum: [management]}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
       responses:
         "200":
           description: "Page or record projection; the tab identifies the record type."
@@ -2309,6 +2749,13 @@ paths:
       - url: "/"
     get:
       summary: "Read an exact-position attachment with the same MCP credential that obtained the ticket"
+      description: >-
+        Use the original MCP bearer. For a dedicated Fact or Habit, request a ticket via
+        attachment-get_download_url with source fact or habit, business id and revision_id,
+        and annotation_id or annotation_id plus reply_id for a discussion placement.
+        The ticket is short-lived and requires the download key and exact-version full-text
+        read permission; discussion placements also require the corresponding list_annotations
+        key. Redemption verifies that the attachment actually appears at that exact position.
       parameters:
         - name: ticket
           in: path
@@ -2327,8 +2774,19 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
   "/business-search":
+    x-mcp-tool:
+      name: business-search
+      capability_key: tool:business-search
+      credential_cell: {resource: business_search, operation: read, mapping_version: r8.6}
+      input_schema: {$ref: "#/components/schemas/BusinessSearchMCPInput"}
+      structured_result: {$ref: "#/components/schemas/BusinessSearchPage"}
+      description: >-
+        Published on the combined MCP server. The search key alone grants no source read.
+        The server intersects requested sources with independently authorized current snapshots.
+        An empty intersection is forbidden without counts or items. The REST and MCP cursors
+        are not interchangeable.
     get:
-      summary: "Search authorized current DraftBook items and requirement bodies"
+      summary: "Search authorized current DraftBook items, requirement bodies, Facts and Habits"
       parameters:
         - name: q
           in: query
@@ -2341,7 +2799,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: ["draft_book_item", "requirement_body", "draft_book_item,requirement_body", "requirement_body,draft_book_item"]
+            description: "Comma-separated nonempty subset of draft_book_item, requirement_body, fact, habit, without duplicates."
         - name: limit
           in: query
           schema:
@@ -2372,6 +2830,8 @@ paths:
                 $ref: "#/components/schemas/APIError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "414":
+          description: "Transport request-line limit exceeded. May be returned by ingress without a JSON body."
         "422":
           $ref: "#/components/responses/ValidationError"
         "409":
@@ -8406,8 +8866,12 @@ components:
         - $ref: '#/components/schemas/KnowledgeRevisionPointers'
         - type: object
           properties:
+            type: {type: string, enum: [habit]}
+            id: {type: string, format: uuid}
             habit_id: {type: string, format: uuid}
             revision_id: {type: string, format: uuid}
+            can_confirm: {type: boolean}
+            can_reject: {type: boolean}
             base_revision_id: {type: string, format: uuid, nullable: true}
             content_seq: {type: integer, minimum: 1}
             body: {type: string}
@@ -8424,7 +8888,7 @@ components:
             reviewed_by: {type: string, format: uuid, nullable: true}
             archived_at: {type: string, format: date-time, nullable: true}
             snapshot_backfilled: {type: boolean}
-          required: [habit_id, revision_id, base_revision_id, content_seq, body, subject, applies_to, evidence, status, classification, reviewable, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
+          required: [type, id, habit_id, revision_id, can_confirm, can_reject, base_revision_id, content_seq, body, subject, applies_to, evidence, status, classification, reviewable, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
     KnowledgeHabitRevisionConfirmInput:
       type: object
       properties:
@@ -8432,25 +8896,19 @@ components:
       required: [expected_current_revision_id]
       additionalProperties: false
     KnowledgeHabitRevisionDecision:
-      allOf:
-        - $ref: '#/components/schemas/KnowledgeRevisionPointers'
-        - type: object
-          properties:
-            habit_id: {type: string, format: uuid}
-            revision_id: {type: string, format: uuid}
-            content_seq: {type: integer, minimum: 1}
-            reviewed_at: {type: string, format: date-time}
-            reviewed_by: {type: string, format: uuid, nullable: true}
-            status: {type: string, enum: [confirmed, already_confirmed, rejected]}
-          required: [habit_id, revision_id, content_seq, reviewed_at, reviewed_by, status]
-    KnowledgeHabitRevisionConfirmation:
-      allOf:
-        - $ref: '#/components/schemas/KnowledgeHabitRevisionDecision'
-        - type: object
-          properties:
-            confirmed_at: {type: string, format: date-time}
-            confirmed_by: {type: string, format: uuid, nullable: true}
-          required: [confirmed_at, confirmed_by]
+      type: object
+      properties:
+        habit_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        status: {type: string, enum: [confirmed, rejected, already_processed]}
+      required: [habit_id, revision_id, status]
+      additionalProperties: false
+    KnowledgeApprovalCommitted:
+      type: object
+      properties:
+        result: {type: string, enum: [committed]}
+      required: [result]
+      additionalProperties: false
     KnowledgeResourceExplorationInput:
       type: object
       properties:
@@ -8525,10 +8983,118 @@ components:
         channel: {"type": "string", "enum": ["http_api", "mcp", "feishu_bot"]}
         channel_subject: {"type": "string", "nullable": true}
       required: ["action", "version", "performed_at", "operator_id", "channel", "channel_subject"]
+    KnowledgeManuscriptInput:
+      type: object
+      additionalProperties: false
+      required: [title, markdown, request_id, base_revision_id, expected_pending_revision_id]
+      properties:
+        title: {type: string}
+        markdown: {type: string, minLength: 1}
+        request_id: {type: string, minLength: 1, maxLength: 128}
+        base_revision_id: {type: string, format: uuid, nullable: true}
+        expected_pending_revision_id: {type: string, format: uuid, nullable: true}
+    KnowledgeManuscriptReceipt:
+      type: object
+      required: [result]
+      properties:
+        result: {type: string, enum: [submitted, unchanged, replayed, committed]}
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        content_seq: {type: integer, minimum: 1}
+    KnowledgeManuscriptPreview:
+      type: object
+      required: [type, id, base_revision_id, expected_pending_revision_id, canonical, from_current, from_pending]
+      properties:
+        type: {type: string, enum: [fact, habit]}
+        id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid, nullable: true}
+        expected_pending_revision_id: {type: string, format: uuid, nullable: true}
+        content_seq: {type: integer, minimum: 1}
+        canonical: {type: object, required: [title, markdown], properties: {title: {type: string}, markdown: {type: string}}}
+        from_current: {$ref: '#/components/schemas/KnowledgePreviewSide'}
+        from_pending: {$ref: '#/components/schemas/KnowledgePreviewSide'}
+    KnowledgePreviewSide:
+      type: object
+      nullable: true
+      required: [revision_id, title_diff, markdown_diff]
+      properties:
+        revision_id: {type: string, format: uuid}
+        title_diff: {type: array, items: {$ref: '#/components/schemas/KnowledgePreviewSegment'}}
+        markdown_diff: {type: array, items: {$ref: '#/components/schemas/KnowledgePreviewSegment'}}
+    KnowledgePreviewSegment:
+      type: object
+      required: [op, text]
+      properties:
+        op: {type: string, enum: [equal, remove, add]}
+        text: {type: string}
+    KnowledgeRevisionSummary:
+      type: object
+      required: [type, id, content_source, revision_id, base_revision_id, classification]
+      properties:
+        type: {type: string, enum: [fact, habit]}
+        id: {type: string, format: uuid}
+        content_source: {type: string, enum: [legacy, dedicated]}
+        revision_id: {type: string, format: uuid}
+        base_revision_id: {type: string, format: uuid, nullable: true}
+        classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
+        content_seq: {type: integer, minimum: 1}
+        archived_at: {type: string, format: date-time, nullable: true}
+        proposed_at: {type: string, format: date-time}
+        proposed_by: {type: string, format: uuid, nullable: true}
+    KnowledgeExactRevision:
+      allOf:
+        - {$ref: '#/components/schemas/KnowledgeRevisionSummary'}
+        - type: object
+          properties:
+            subject: {type: string}
+            statement: {type: string}
+            applies_to: {type: string, nullable: true}
+            evidence: {type: string, nullable: true}
+            blocks: {type: array, items: {type: object}}
+            fragments: {type: array, items: {type: object}}
+            next_cursor: {type: string, nullable: true}
+    KnowledgeRevisionDirectory:
+      type: object
+      required: [type, id, content_source, current_revision_id, pending_revision_id, revisions, next_cursor]
+      properties:
+        type: {type: string, enum: [fact, habit]}
+        id: {type: string, format: uuid}
+        content_source: {type: string, enum: [legacy, dedicated]}
+        current_revision_id: {type: string, format: uuid, nullable: true}
+        pending_revision_id: {type: string, format: uuid, nullable: true}
+        revisions: {type: array, items: {$ref: '#/components/schemas/KnowledgeRevisionSummary'}}
+        next_cursor: {type: string, nullable: true}
+    EffectiveKnowledgeRecord:
+      type: object
+      required: [type, id, content_source, revision_id, title]
+      properties:
+        type: {type: string, enum: [fact, habit]}
+        id: {type: string, format: uuid}
+        content_source: {type: string, enum: [legacy, dedicated]}
+        revision_id: {type: string, format: uuid}
+        title: {type: string}
+        content_seq: {type: integer, minimum: 1}
+        applies_to: {type: string, nullable: true}
+        reference: {type: string, nullable: true}
+    ManagementKnowledgeRecord:
+      type: object
+      required: [type, id, content_source, title, current_revision_id, pending_revision_id, can_resubmit]
+      properties:
+        type: {type: string, enum: [fact, habit]}
+        id: {type: string, format: uuid}
+        content_source: {type: string, enum: [legacy, dedicated]}
+        title: {type: string}
+        current_revision_id: {type: string, format: uuid, nullable: true}
+        pending_revision_id: {type: string, format: uuid, nullable: true}
+        content_seq: {type: integer, minimum: 1}
+        can_resubmit: {type: boolean}
+        archived_at: {type: string, format: date-time, nullable: true}
     KnowledgeLibraryProjection:
       type: "object"
       properties:
         tab: {"type": "string", "enum": ["habit", "fact", "skill"]}
+        projection: {type: string, enum: [management]}
+        next_cursor: {type: string, nullable: true}
         records: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeLibraryRecord"}}
         detail: {"$ref": "#/components/schemas/KnowledgeLibraryRecord"}
         labels: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeLabel"}}
@@ -8536,9 +9102,8 @@ components:
       required: ["tab", "labels"]
     KnowledgeLibraryRecord:
       anyOf:
-        - $ref: "#/components/schemas/KnowledgeHabit"
-        - $ref: "#/components/schemas/KnowledgeHabitDetail"
-        - $ref: "#/components/schemas/KnowledgeFact"
+        - $ref: "#/components/schemas/EffectiveKnowledgeRecord"
+        - $ref: "#/components/schemas/ManagementKnowledgeRecord"
         - $ref: "#/components/schemas/KnowledgeSkillObservation"
     KnowledgeSkillObservation:
       allOf:
@@ -8566,27 +9131,22 @@ components:
         pending_revision_id: {type: string, format: uuid, nullable: true}
       required: [fact_id, revision_id, current_revision_id, pending_revision_id]
     KnowledgeFactDecision:
-      allOf:
-        - {$ref: '#/components/schemas/KnowledgeFactVersion'}
-        - type: object
-          properties:
-            reviewed_at: {type: string, format: date-time}
-            reviewed_by: {type: string, format: uuid, nullable: true}
-            status: {type: string, enum: [confirmed, already_confirmed, rejected]}
-          required: [reviewed_at, reviewed_by, status]
-    KnowledgeFactConfirmation:
-      allOf:
-        - {$ref: '#/components/schemas/KnowledgeFactDecision'}
-        - type: object
-          properties:
-            confirmed_at: {type: string, format: date-time}
-            confirmed_by: {type: string, format: uuid, nullable: true}
-          required: [confirmed_at, confirmed_by]
+      type: object
+      properties:
+        fact_id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        status: {type: string, enum: [confirmed, rejected, already_processed]}
+      required: [fact_id, revision_id, status]
+      additionalProperties: false
     KnowledgeFactApproval:
       allOf:
         - {$ref: '#/components/schemas/KnowledgeFactVersion'}
         - type: object
           properties:
+            type: {type: string, enum: [fact]}
+            id: {type: string, format: uuid}
+            can_confirm: {type: boolean}
+            can_reject: {type: boolean}
             base_revision_id: {type: string, format: uuid, nullable: true}
             status: {type: string, enum: [pending, confirmed, rejected]}
             classification: {type: string, enum: [current_pending, current_confirmed, historical_confirmed, superseded, rejected]}
@@ -8602,7 +9162,7 @@ components:
             reviewed_by: {type: string, format: uuid, nullable: true}
             archived_at: {type: string, format: date-time, nullable: true}
             snapshot_backfilled: {type: boolean}
-          required: [base_revision_id, status, classification, reviewable, subject, applies_to, statement, evidence, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
+          required: [type, id, can_confirm, can_reject, base_revision_id, status, classification, reviewable, subject, applies_to, statement, evidence, proposed_at, proposed_via, proposed_by, reviewed_at, reviewed_by, archived_at, snapshot_backfilled]
     KnowledgeFactIndex:
       type: "object"
       properties:
@@ -8932,18 +9492,35 @@ components:
         inserted_at: {type: string, format: date-time}
         position: {type: integer, minimum: 0}
         content: {type: string}
+    BusinessSearchMCPInput:
+      type: object
+      additionalProperties: false
+      required: [q, sources]
+      properties:
+        q: {type: string, description: "Literal case-insensitive keyword; 1–4096 UTF-8 bytes after trimming."}
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          items: {type: string, enum: [draft_book_item, requirement_body, fact, habit]}
+        limit: {type: integer, minimum: 1, maximum: 50, default: 20}
+        cursor: {type: string, minLength: 1, maxLength: 2048}
     BusinessSearchPage:
       type: object
       required: [applied_sources, source_counts, total, items, next_cursor]
       properties:
         applied_sources:
           type: array
-          items: {type: string, enum: [draft_book_item, requirement_body]}
+          items: {type: string, enum: [draft_book_item, requirement_body, fact, habit]}
         source_counts:
           type: object
+          additionalProperties: false
           properties:
             draft_book_item: {type: integer, minimum: 0}
             requirement_body: {type: integer, minimum: 0}
+            fact: {type: integer, minimum: 0}
+            habit: {type: integer, minimum: 0}
         total: {type: integer, minimum: 0}
         next_cursor: {type: string, nullable: true}
         items:
@@ -8952,6 +9529,29 @@ components:
             oneOf:
               - $ref: "#/components/schemas/DraftBookSearchHit"
               - $ref: "#/components/schemas/RequirementSearchHit"
+              - $ref: "#/components/schemas/FactSearchHit"
+              - $ref: "#/components/schemas/HabitSearchHit"
+    FactSearchHit:
+      type: object
+      required: [source, id, revision_id, title, excerpt]
+      properties:
+        source: {type: string, enum: [fact]}
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        title: {type: string}
+        excerpt: {type: string}
+        anchor: {$ref: "#/components/schemas/BusinessSearchAnchor"}
+    HabitSearchHit:
+      type: object
+      required: [source, id, revision_id, content_seq, title, excerpt]
+      properties:
+        source: {type: string, enum: [habit]}
+        id: {type: string, format: uuid}
+        revision_id: {type: string, format: uuid}
+        content_seq: {type: integer, minimum: 1}
+        title: {type: string}
+        excerpt: {type: string}
+        anchor: {$ref: "#/components/schemas/BusinessSearchAnchor"}
     BusinessSearchAnchor:
       type: object
       required: [block_id, start, end]

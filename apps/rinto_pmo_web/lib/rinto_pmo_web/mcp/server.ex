@@ -8,11 +8,13 @@ defmodule RintoPMOWeb.MCP.Server do
   """
 
   alias RintoPMOWeb.MCP.AttachmentTools
+  alias RintoPMOWeb.MCP.BusinessSearchTool
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
   alias RintoPMOWeb.MCP.DocumentTools
   alias RintoPMOWeb.MCP.DraftBookTools
   alias RintoPMOWeb.MCP.HabitPrompts
+  alias RintoPMOWeb.MCP.KnowledgeDiscussionTools
   alias RintoPMOWeb.MCP.KnowledgeTools
   alias RintoPMOWeb.MCP.Planning
   alias RintoPMOWeb.MCP.PropertyTools
@@ -27,10 +29,12 @@ defmodule RintoPMOWeb.MCP.Server do
   # stay private until an approved release explicitly adds their identities here.
   @published ~w(
     tool:attachment-prepare_upload tool:attachment-get_download_url
-    tool:fact-list tool:fact-show tool:fact-list_candidates
+    tool:fact-list tool:fact-show
+    tool:fact-list_annotations tool:fact-create_annotation tool:fact-reply_annotation
     tool:fact-register tool:fact-propose_correction tool:fact-confirm tool:fact-reject
     tool:fact-bind_label tool:fact-unbind_label
-    tool:habit-list tool:habit-show tool:habit-list_candidates
+    tool:habit-list tool:habit-show
+    tool:habit-list_annotations tool:habit-create_annotation tool:habit-reply_annotation
     tool:habit-register tool:habit-propose_correction tool:habit-confirm tool:habit-reject
     tool:habit-bind_label tool:habit-unbind_label
     tool:label-list tool:property-list tool:property-write
@@ -47,7 +51,7 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:draft_book-list_revisions tool:draft_book-get_revision tool:draft_book-list_annotations
     tool:draft_book-create_annotation tool:draft_book-reply_annotation
     tool:draft_book-prototype_create tool:draft_book-prototype_append_files
-    tool:link-convert
+    tool:link-convert tool:business-search
     tool:requirement-list tool:requirement-create tool:requirement-update
     tool:requirement-list_revisions tool:requirement-get_revision tool:requirement-list_annotations
     tool:requirement-create_annotation tool:requirement-reply_annotation
@@ -103,6 +107,8 @@ defmodule RintoPMOWeb.MCP.Server do
     |> KnowledgeTools.register()
     |> PropertyTools.register()
     |> RevisionTools.register()
+    |> KnowledgeDiscussionTools.register()
+    |> BusinessSearchTool.register()
     |> SkillTools.register()
   end
 end

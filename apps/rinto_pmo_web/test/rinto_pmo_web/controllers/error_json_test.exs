@@ -111,6 +111,8 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     draft_book_attachment_unsupported:
       {422, "This older draft does not support dedicated attachment uploads.", %{}},
     search_changed: {409, "The search results changed. Restart at the first page.", %{}},
+    knowledge_read_changed: {409, "The knowledge snapshot changed. Read it again.", %{}},
+    knowledge_discussion_closed: {409, "Reopen the discussion before replying.", %{}},
     content_read_changed: {409, "Current content changed. Start again from its first page.", %{}},
     content_result_too_large:
       {422, "Read complete current content with page=content.", %{page: "content"}},

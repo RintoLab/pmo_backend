@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.DraftBookAttachment do
 
   import Plug.Conn
   alias RintoPMO.{Attachments, Reviews.Discussion}
+  alias RintoPMO.Knowledge.Discussion, as: KnowledgeDiscussion
   alias RintoPMO.Requirements.Discussion, as: RequirementDiscussion
   alias RintoPMOWeb.{Endpoint, MCP.Caller}
 
@@ -25,6 +26,9 @@ defmodule RintoPMOWeb.DraftBookAttachment do
 
   defp locate(ctx, {:requirement, id, rid}, root, reply, key),
     do: RequirementDiscussion.locate(Caller.requirement_caller(ctx), {id, rid}, root, reply, key)
+
+  defp locate(ctx, {type, _, _} = target, root, reply, key) when type in [:fact, :habit],
+    do: KnowledgeDiscussion.locate(Caller.requirement_caller(ctx), target, root, reply, key)
 
   defp locate(ctx, target, root, reply, key),
     do: Discussion.locate(Caller.draft_book_caller(ctx), target, root, reply, key)

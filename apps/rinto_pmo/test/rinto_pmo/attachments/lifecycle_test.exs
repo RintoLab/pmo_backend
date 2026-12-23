@@ -9,6 +9,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   alias RintoPMO.Documents
   alias RintoPMO.Documents.{Document, DocumentRevision}
   alias RintoPMO.Knowledge.Facts
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Links
   alias RintoPMO.References
   alias RintoPMO.References.Resolver
@@ -259,7 +260,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     statement = "Read [the original](#{registration.uri})."
 
     assert {:ok, %{"fact_id" => fact, "pending_revision_id" => base}} =
-             Facts.register(
+             LegacyKnowledgeFixture.register(
+               Facts,
                %{subject: "Topic", statement: statement, request_id: "register"},
                audit
              )
@@ -277,7 +279,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     Repo.delete!(Attachments.get_attachment!(registration.res_key))
 
     assert {:ok, %{"revision_id" => candidate}} =
-             Facts.propose(
+             LegacyKnowledgeFixture.propose(
+               Facts,
                %{
                  id: fact,
                  base_revision_id: base,
@@ -303,7 +306,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     evidence = "[New evidence](#{research.uri})"
 
     assert {:ok, %{"revision_id" => followup}} =
-             Facts.complete_exploration(
+             LegacyKnowledgeFixture.complete_exploration(
+               Facts,
                %{exploration_request_id: request, evidence: evidence},
                audit
              )
