@@ -22,5 +22,7 @@ defmodule RintoPMO.Cases.Access do
       allows?(access, "resource_template:rinto://#{kind}/{id}")
   end
 
-  def candidate?(access, type), do: allows?(access, "tool:#{type}-list_candidates")
+  # Option A (2026-12-23): tool:{fact|habit}-list_candidates are retired in r8.6+;
+  # MCP pending-only Fact/Habit visibility for Case linking and reverse lookup uses D.
+  def candidate?(access, type) when type in [:fact, :habit], do: detail?(access, type)
 end

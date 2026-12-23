@@ -13,9 +13,10 @@ defmodule RintoPMO.Cases.Content do
     Markdown
   }
 
-  alias RintoPMO.Knowledge.Request
+  alias RintoPMO.Knowledge.{Fact, FactRevision, Request}
   alias RintoPMO.References
   alias RintoPMO.References.Guard
+  alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Reviews.ReviewDocument
 
   def register(%Access{actor: actor} = access, attrs) do
@@ -77,9 +78,23 @@ defmodule RintoPMO.Cases.Content do
     book_documents =
       from item in ReviewDocument, where: not is_nil(item.document_id), select: item.document_id
 
+    requirement_documents =
+      from item in Requirement, where: not is_nil(item.document_id), select: item.document_id
+
+    fact_documents =
+      from item in Fact, where: not is_nil(item.document_id), select: item.document_id
+
+    fact_revision_documents =
+      from item in FactRevision,
+        where: not is_nil(item.content_document_id),
+        select: item.content_document_id
+
     from d in Document,
       where: not d.is_native and d.content_format == :blocks_v2,
-      where: d.id not in subquery(book_documents)
+      where: d.id not in subquery(book_documents),
+      where: d.id not in subquery(requirement_documents),
+      where: d.id not in subquery(fact_documents),
+      where: d.id not in subquery(fact_revision_documents)
   end
 
   def ordered_blocks, do: from(b in DocumentBlock, order_by: b.position)

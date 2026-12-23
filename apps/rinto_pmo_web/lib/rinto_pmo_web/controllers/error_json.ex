@@ -118,6 +118,10 @@ defmodule RintoPMOWeb.ErrorJSON do
     proposal_expired: {409, "This proposal has changed or expired. Refresh the review."},
     document_read_only: {409, "This document cannot be edited in its current state."},
     human_publication_required: {403, "Only the installation owner can publish formal changes."},
+    stale_requirement_body:
+      {409, "The requirement body changed. Read the current body before editing."},
+    legacy_content_not_connected: {422, "This older content has no dedicated body history."},
+    requirement_discussion_closed: {409, "Reopen this discussion before replying."},
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},
@@ -128,6 +132,8 @@ defmodule RintoPMOWeb.ErrorJSON do
     draft_book_attachment_unsupported:
       {422, "This older draft does not support dedicated attachment uploads."},
     search_changed: {409, "The search results changed. Restart at the first page."},
+    knowledge_read_changed: {409, "The knowledge snapshot changed. Read it again."},
+    knowledge_discussion_closed: {409, "Reopen the discussion before replying."},
     content_read_changed: {409, "Current content changed. Start again from its first page."},
     content_result_too_large: {422, "Read complete current content with page=content."},
     content_integrity_error: {500, "The requested content could not be read consistently."},

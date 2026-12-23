@@ -54,6 +54,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     Skills
   }
 
+  alias RintoPMO.LegacyKnowledgeFixture
+
   alias RintoPMO.MCPCredentials.{Credential, Grants}
   alias RintoPMO.References.{Resolver, Web}
   alias RintoPMO.Requirements.{Requirement, StatusEntry, Tracking}
@@ -96,10 +98,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                      @download,
                      @prepare
                      | @document_label_tools ++
-                         ~w(fact-list fact-show fact-list_candidates fact-register
+                         ~w(fact-list fact-show fact-list_annotations fact-create_annotation fact-reply_annotation fact-register
                            fact-propose_correction fact-confirm fact-reject fact-bind_label
                            fact-unbind_label
-                           habit-list habit-show habit-list_candidates habit-register
+                           habit-list habit-show habit-list_annotations habit-create_annotation habit-reply_annotation habit-register
                            habit-propose_correction habit-confirm habit-reject habit-bind_label
                            habit-unbind_label label-list property-list property-write
                            document-list document-show document-create document-classify
@@ -108,7 +110,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
                            document-reply_annotation link-convert skill-create skill-list
-                           skill-show skill-export skill-bind_label skill-unbind_label planning-calibration)
+                           skill-show skill-export skill-bind_label skill-unbind_label planning-calibration business-search)
                    ])
   @draft_book_show "draft_book-show_document"
   @draft_book_show_grant "tool:#{@draft_book_show}"
@@ -134,11 +136,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   @case_names ~w(case-list case-search case-show case-list_revisions case-get_revision
                  case-register case-update case-link_fact case-unlink_fact case-link_habit case-unlink_habit
                  case-bind_label case-unbind_label case-void case-unvoid)
+  @requirement_body_names ~w(requirement-list_revisions requirement-get_revision requirement-list_annotations requirement-create_annotation requirement-reply_annotation)
   @all_published_names Enum.sort(
                          @published_names ++
                            @draft_book_names ++
                            @draft_book_version_names ++
-                           @requirement_names ++ @case_names
+                           @requirement_names ++ @requirement_body_names ++ @case_names
                        )
   @legacy_fact_names ~w(fact_archive fact_confirm fact_label_bind fact_label_list
                         fact_label_unbind fact_list fact_propose_correction fact_register
@@ -264,7 +267,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert length(retired) == 119
 
     internal = Server.definition(All, []).tools
+
     assert Enum.sort(Enum.map(internal, & &1.name)) == @all_published_names
+    assert :ok = Capabilities.validate(["tool:business-search"])
 
     assert %{status: 200, body: %{"tools" => tools}} = web(base, :get, @management <> "/catalog")
     assert Enum.sort(Enum.map(tools, & &1["name"])) == @all_published_names
@@ -291,6 +296,106 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     for key <- legacy_keys -- current_keys do
       assert {:error, :invalid_capability_keys} = Capabilities.validate([key])
     end
+  end
+
+  test "business-search is issued explicitly and independently gates every source over MCP HTTP",
+       %{base: base} do
+    key = "tool:business-search"
+    tool = "business-search"
+    fact_keys = ~w(tool:fact-list resource_template:rinto://fact/{id})
+    agent = insert(:multica_agent)
+    audit = %{actor_id: agent.id, channel: "mcp"}
+    {old_id, old_token} = seed_grant(agent, fact_keys)
+    args = %{q: "R35-HTTP", sources: ~w(draft_book_item requirement_body fact habit), limit: 1}
+
+    assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
+    assert catalog["mapping_version"] == "r8.7"
+
+    assert %{"resource" => "business_search", "operation" => "read", "capability_keys" => [key]} in catalog[
+             "cells"
+           ]
+
+    assert names(mcp(base, old_token, "tools/list")) == ["fact-list"]
+
+    assert rejection(call(base, old_token, tool, args)) ==
+             rejection(call(base, old_token, "unregistered_tool"))
+
+    {_, search_only} = issue_search(base, catalog, agent, [key])
+    assert names(mcp(base, search_only, "tools/list")) == [tool]
+    withdrawn = release_fixture([key])
+    assert names(mcp(withdrawn, search_only, "tools/list")) == []
+
+    assert rejection(call(withdrawn, search_only, tool, args)) ==
+             rejection(call(withdrawn, search_only, "unregistered_tool"))
+
+    error = call(base, search_only, tool, args)
+    assert tool_error(error) =~ "403 (forbidden)"
+    assert %{"result" => result} = rpc_body(error.body)
+    refute Map.has_key?(result, "structuredContent")
+
+    for title <- ["R35-HTTP first", "R35-HTTP second"] do
+      assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
+               LegacyKnowledgeFixture.register(
+                 Facts,
+                 %{subject: title, statement: "A match", request_id: title},
+                 audit
+               )
+
+      assert {:ok, _} =
+               Facts.confirm(
+                 %{id: id, revision_id: revision, expected_current_revision_id: nil},
+                 audit
+               )
+    end
+
+    {granted_id, token} = issue_search(base, catalog, agent, [key | fact_keys])
+    assert names(mcp(base, token, "tools/list")) == [tool, "fact-list"]
+
+    assert %{
+             "applied_sources" => ["fact"],
+             "source_counts" => %{"fact" => 2},
+             "total" => 2,
+             "items" => [%{"id" => first}],
+             "next_cursor" => cursor
+           } = value(call(base, token, tool, args))
+
+    next = Map.put(args, :cursor, cursor)
+
+    assert %{"total" => 2, "items" => [%{"id" => second}], "next_cursor" => nil} =
+             value(call(base, token, tool, next))
+
+    refute first == second
+
+    assert %{"total" => 0, "source_counts" => %{"fact" => 0}, "items" => [], "next_cursor" => nil} =
+             value(call(base, token, tool, %{args | q: "not-a-match"}))
+
+    assert tool_error(call(base, token, tool, %{args | sources: ["habit"]})) =~ "403 (forbidden)"
+
+    assert tool_error(call(base, token, tool, %{args | q: String.duplicate("甲", 1364) <> "💡a"})) =~
+             "422 (validation_error)"
+
+    assert rejection(call(base, token, tool, %{args | sources: ["fact", "fact"]})) ==
+             rejection(call(base, token, "unregistered_tool"))
+
+    assert Repo.get!(Credential, old_id).capability_keys == Enum.sort(fact_keys)
+
+    assert %{status: 200} = replace_grants(base, granted_id, [key, "tool:fact-list"])
+    denied = call(base, token, tool, next)
+    assert tool_error(denied) =~ "403 (forbidden)"
+    assert %{"result" => result} = rpc_body(denied.body)
+    refute Map.has_key?(result, "structuredContent")
+  end
+
+  defp issue_search(base, catalog, agent, keys) do
+    assert %{status: 201, body: %{"credential" => credential, "token" => token}} =
+             web(base, :post, @management, %{
+               actor_id: agent.id,
+               catalog_version: catalog["catalog_version"],
+               capability_keys: keys
+             })
+
+    assert credential["capability_keys"] == Enum.sort(keys)
+    {credential["id"], token}
   end
 
   @tag :tmp_dir
@@ -615,31 +720,31 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{
              status: 200,
              body: %{
-               "selected_revision" => %{
+               "data" => %{
                  "revision_id" => ^fact_revision,
-                 "classification" => "current_confirmed"
-               },
-               "cases" => [%{"id" => ^id, "markdown" => ^markdown}]
+                 "current_revision_id" => ^fact_revision,
+                 "cases" => [%{"id" => ^id, "markdown" => ^markdown}]
+               }
              }
            } =
              web(
                base,
                :get,
-               "/api/v1/knowledge-library?tab=fact&id=#{fact_id}&revision_id=#{fact_revision}"
+               "/api/v1/facts/#{fact_id}/revisions/#{fact_revision}?include_cases=true"
              )
 
     assert %{status: 404} =
              web(
                base,
                :get,
-               "/api/v1/knowledge-library?tab=fact&id=#{fact_id}&revision_id=#{revision}"
+               "/api/v1/facts/#{fact_id}/revisions/#{revision}?include_cases=true"
              )
 
-    assert %{status: 422} =
+    assert %{status: 400} =
              web(
                base,
                :get,
-               "/api/v1/knowledge-library?tab=fact&id=#{fact_id}&revision_id=#{fact_revision}&revision_id=#{fact_revision}"
+               "/api/v1/facts/#{fact_id}/revisions/#{fact_revision}?include_cases=true&include_cases=true"
              )
 
     assert %{status: 200, body: %{"items" => [%{"id" => ^id}]}} =
@@ -667,8 +772,18 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       data = resource_value(base, token, uri, uri, opts)
       assert data["markdown"] == markdown
-      assert [%{"id" => ^fact_id, "revision_id" => ^fact_revision} = fact] = data["facts"]
+
+      assert [
+               %{
+                 "id" => ^fact_id,
+                 "revision_id" => ^fact_revision,
+                 "content_source" => "legacy"
+               } = fact
+             ] = data["facts"]
+
       refute Map.has_key?(fact, "cases")
+      refute Map.has_key?(fact, "title")
+      refute Map.has_key?(fact, "document_id")
 
       result =
         mcp(
@@ -688,6 +803,315 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
 
     assert %{status: 401} = web(base, :get, "/api/v1/cases/#{id}/deletion-impact", nil, token)
+  end
+
+  test "option A candidate access via D, dedicated/legacy mixed peers, and immediate C/D revocation over MCP",
+       %{base: base} do
+    agent = insert(:multica_agent)
+    audit = %{actor_id: agent.id, channel: "mcp"}
+
+    {_, writer} =
+      seed_grant(agent, ~w(
+        tool:fact-register tool:fact-propose_correction tool:fact-show
+        tool:habit-register tool:habit-show
+      ))
+
+    # Pending-only dedicated Fact & Habit
+    assert %{"id" => pending_fact, "revision_id" => pending_fact_rev} =
+             value(
+               call(base, writer, "fact-register", %{
+                 "title" => "Pending Dedicated Fact",
+                 "markdown" => "Pending fact body",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    assert %{"id" => pending_habit, "revision_id" => pending_habit_rev} =
+             value(
+               call(base, writer, "habit-register", %{
+                 "title" => "Pending Dedicated Habit",
+                 "markdown" => "Pending habit body",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    # Confirmed dedicated Fact A with a newer pending revision B (physical is_latest == B)
+    assert %{"id" => dual_fact, "revision_id" => dual_rev_a} =
+             value(
+               call(base, writer, "fact-register", %{
+                 "title" => "Confirmed Fact A",
+                 "markdown" => "Confirmed body A",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    assert {:ok, _} =
+             Facts.confirm(
+               %{id: dual_fact, revision_id: dual_rev_a, expected_current_revision_id: nil},
+               audit
+             )
+
+    assert %{"revision_id" => dual_rev_b} =
+             value(
+               call(base, writer, "fact-propose_correction", %{
+                 "id" => dual_fact,
+                 "base_revision_id" => dual_rev_a,
+                 "expected_pending_revision_id" => nil,
+                 "title" => "Pending Fact B",
+                 "markdown" => "Pending body B",
+                 "request_id" => UUIDv7.generate()
+               })
+             )
+
+    refute dual_rev_a == dual_rev_b
+
+    # Confirmed legacy Fact for mixed dedicated + legacy peer check
+    {legacy_fact, legacy_rev} = skill_source(Facts, audit, "Mixed legacy statement")
+
+    assert %{status: 201, body: %{"id" => case_id}} =
+             web(base, :post, "/api/v1/cases", %{
+               request_id: UUIDv7.generate(),
+               title: "Option A Case",
+               markdown: "Case body"
+             })
+
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/facts/#{dual_fact}")
+    assert %{status: 200} = web(base, :put, "/api/v1/cases/#{case_id}/facts/#{legacy_fact}")
+
+    # Without D (only list/confirm/case-show/link), pending-only link is rejected and hidden
+    {_, no_d_token} =
+      seed_grant(agent, ~w(
+        tool:case-show tool:case-link_fact tool:case-unlink_fact
+        tool:case-link_habit tool:case-unlink_habit
+        tool:fact-list tool:habit-list tool:fact-confirm tool:habit-confirm
+      ))
+
+    assert tool_error(
+             call(base, no_d_token, "case-link_fact", %{id: case_id, target_id: pending_fact})
+           ) =~ "forbidden"
+
+    assert tool_error(
+             call(base, no_d_token, "case-link_habit", %{
+               id: case_id,
+               target_id: pending_habit
+             })
+           ) =~ "forbidden"
+
+    # Link via D = tool:<type>-show and via D = resource_template:rinto://<type>/{id}
+    {_, show_d_token} =
+      seed_grant(agent, ~w(
+        tool:case-show tool:case-link_fact tool:case-unlink_fact tool:fact-show
+      ))
+
+    {_, tmpl_d_token} =
+      seed_grant(agent, ~w(
+        resource_template:rinto://case/{id}
+        tool:case-link_fact tool:case-unlink_fact
+        tool:case-link_habit tool:case-unlink_habit
+        resource_template:rinto://fact/{id}
+        resource_template:rinto://habit/{id}
+      ))
+
+    assert %{"changed" => true} =
+             value(
+               call(base, show_d_token, "case-link_fact", %{
+                 id: case_id,
+                 target_id: pending_fact
+               })
+             )
+
+    assert %{"changed" => true} =
+             value(
+               call(base, tmpl_d_token, "case-link_habit", %{
+                 id: case_id,
+                 target_id: pending_habit
+               })
+             )
+
+    # Without D, case-show omits both facts and habits completely (no candidate or detail leak)
+    no_d_view = value(call(base, no_d_token, "case-show", %{id: case_id}))
+    refute Map.has_key?(no_d_view, "facts")
+    refute Map.has_key?(no_d_view, "habits")
+
+    # With D (tool:fact-show only), case-show exposes mixed dedicated+legacy confirmed peers
+    # (exact rev A, never physical latest B) AND pending-only Fact, while omitting habits.
+    show_d_view = value(call(base, show_d_token, "case-show", %{id: case_id}))
+    refute Map.has_key?(show_d_view, "habits")
+    by_id = Map.new(show_d_view["facts"], &{&1["id"], &1})
+    assert Map.keys(by_id) |> Enum.sort() == Enum.sort([dual_fact, legacy_fact, pending_fact])
+
+    assert %{
+             "revision_id" => ^dual_rev_a,
+             "status" => "confirmed",
+             "content_source" => "dedicated",
+             "title" => "Confirmed Fact A",
+             "markdown" => "Confirmed body A"
+           } = by_id[dual_fact]
+
+    refute Map.has_key?(by_id[dual_fact], "document_id")
+
+    assert %{
+             "revision_id" => ^legacy_rev,
+             "status" => "confirmed",
+             "content_source" => "legacy",
+             "statement" => "Mixed legacy statement"
+           } = by_id[legacy_fact]
+
+    refute Map.has_key?(by_id[legacy_fact], "title")
+    refute Map.has_key?(by_id[legacy_fact], "markdown")
+
+    # With D (both tool and resource template), case-show / rinto://case/{id} exposes pending-only peers
+    for {token, reader} <- [
+          {show_d_token, fn t -> value(call(base, t, "case-show", %{id: case_id})) end},
+          {tmpl_d_token,
+           fn t ->
+             uri = "rinto://case/#{case_id}"
+             resource_value(base, t, uri, uri)
+           end}
+        ] do
+      view = reader.(token)
+      pending_row = Enum.find(view["facts"], &(&1["id"] == pending_fact))
+
+      assert %{
+               "revision_id" => ^pending_fact_rev,
+               "status" => "pending",
+               "content_source" => "dedicated",
+               "title" => "Pending Dedicated Fact",
+               "markdown" => "Pending fact body"
+             } = pending_row
+
+      refute Map.has_key?(pending_row, "document_id")
+    end
+
+    tmpl_view =
+      resource_value(base, tmpl_d_token, "rinto://case/#{case_id}", "rinto://case/#{case_id}")
+
+    assert [
+             %{
+               "id" => ^pending_habit,
+               "revision_id" => ^pending_habit_rev,
+               "status" => "pending",
+               "content_source" => "dedicated",
+               "title" => "Pending Dedicated Habit",
+               "markdown" => "Pending habit body"
+             }
+           ] = tmpl_view["habits"]
+
+    # Default fact-show / rinto://fact/{id} still returns 404 on pending-only,
+    # while include_revisions=true + C returns cases on both pending-only and confirmed.
+    assert tool_error(call(base, show_d_token, "fact-show", %{id: pending_fact})) =~ "not_found"
+
+    assert %{"error" => %{"data" => %{"fastestmcp" => %{"code" => "not_found"}}}} =
+             rpc_body(
+               mcp(base, tmpl_d_token, "resources/read", %{
+                 "uri" => "rinto://fact/#{pending_fact}"
+               }).body
+             )
+
+    pending_uri = "rinto://fact/#{pending_fact}?include_revisions=true"
+
+    assert %{
+             "revisions" => [%{"revision_id" => ^pending_fact_rev}],
+             "cases" => [%{"id" => ^case_id, "markdown" => "Case body"}]
+           } = resource_value(base, tmpl_d_token, pending_uri, pending_uri)
+
+    assert %{
+             "revisions" => [%{"revision_id" => ^pending_fact_rev}],
+             "cases" => [%{"id" => ^case_id, "markdown" => "Case body"}]
+           } =
+             value(
+               call(base, show_d_token, "fact-show", %{
+                 id: pending_fact,
+                 include_revisions: true
+               })
+             )
+
+    # Immediate C and D revocation on an existing legacy 2025-11-25 session
+    {revokable_id, revokable_token} =
+      seed_grant(agent, ~w(tool:fact-show tool:case-show))
+
+    opts = legacy_session(base, revokable_token)
+    session = Keyword.fetch!(opts, :session)
+
+    try do
+      first =
+        mcp(
+          base,
+          revokable_token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: dual_fact}},
+          opts
+        )
+
+      assert %{"revision_id" => ^dual_rev_a, "cases" => [%{"id" => ^case_id}]} = value(first)
+
+      # Revoke C (keep D) via management API -> next call on the SAME session immediately omits cases
+      {catalog, row} = snapshot(base, revokable_id)
+
+      assert %{status: 200} =
+               web(
+                 base,
+                 :patch,
+                 @management <> "/" <> revokable_id,
+                 edit(catalog, row, ["tool:fact-show"])
+               )
+
+      second =
+        mcp(
+          base,
+          revokable_token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: dual_fact}},
+          opts
+        )
+
+      second_data = value(second)
+      assert second_data["revision_id"] == dual_rev_a
+      refute Map.has_key?(second_data, "cases")
+
+      # Revoke D -> next call on the SAME session is immediately rejected
+      {catalog2, row2} = snapshot(base, revokable_id)
+
+      assert %{status: 200} =
+               web(base, :patch, @management <> "/" <> revokable_id, edit(catalog2, row2, []))
+
+      third =
+        mcp(
+          base,
+          revokable_token,
+          "tools/call",
+          %{"name" => "fact-show", "arguments" => %{id: dual_fact}},
+          opts
+        )
+
+      assert %{"error" => _} = rpc_body(third.body)
+    after
+      Req.delete(base <> "/mcp",
+        headers: [
+          {"authorization", "Bearer #{revokable_token}"},
+          {"mcp-protocol-version", @legacy},
+          {"mcp-session-id", session}
+        ],
+        retry: false
+      )
+    end
+
+    # Unlink via D (template) succeeds cleanly
+    assert %{"changed" => true} =
+             value(
+               call(base, tmpl_d_token, "case-unlink_fact", %{
+                 id: case_id,
+                 target_id: pending_fact
+               })
+             )
+
+    assert %{"changed" => true} =
+             value(
+               call(base, tmpl_d_token, "case-unlink_habit", %{
+                 id: case_id,
+                 target_id: pending_habit
+               })
+             )
   end
 
   test "legacy SSE POST delivers the 2,170,026 B single paragraph across Case, Habit, and Fact tools under configured replay limits",
@@ -1190,7 +1614,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert other_revision != r1
 
     assert {:ok, %{"revision_id" => newer}} =
-             Facts.propose(
+             LegacyKnowledgeFixture.propose(
+               Facts,
                %{
                  id: fact,
                  base_revision_id: fr,
@@ -1404,7 +1829,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     key = if context == Facts, do: "fact_id", else: "habit_id"
 
     assert {:ok, %{^key => id, "pending_revision_id" => revision}} =
-             context.register(
+             LegacyKnowledgeFixture.register(
+               context,
                %{subject: "Source fixture", statement: statement, request_id: UUIDv7.generate()},
                audit
              )
@@ -1936,7 +2362,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.5"
+    assert catalog["mapping_version"] == "r8.7"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -2999,7 +3425,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     for {type, context, field} <- [{"fact", Facts, "fact_id"}, {"habit", Habits, "habit_id"}] do
       assert {:ok, %{^field => id, "pending_revision_id" => pending}} =
-               context.register(
+               LegacyKnowledgeFixture.register(
+                 context,
                  %{
                    subject: "Pending only",
                    statement: "Not current",
@@ -3020,8 +3447,6 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           value(call(base, tools, type <> "-show", Map.put(args, :include_revisions, true)))
 
         assert %{
-                 "current_revision_id" => nil,
-                 "pending_revision_id" => ^pending,
                  "revisions" => [
                    %{
                      "revision_id" => ^pending,
@@ -3034,6 +3459,20 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
         refute Map.has_key?(expected, "revision_id")
         refute Map.has_key?(expected, "statement")
+        refute Map.has_key?(expected, "current_revision_id")
+        refute Map.has_key?(expected, "pending_revision_id")
+
+        history = %{id: id, page: "history", include_revisions: true}
+
+        assert %{
+                 "current_revision_id" => nil,
+                 "pending_revision_id" => ^pending,
+                 "revisions" => [%{"revision_id" => ^pending}]
+               } =
+                 directory =
+                 value(call(base, tools, type <> "-show", history))
+
+        refute Map.has_key?(hd(directory["revisions"]), "statement")
 
         [canonical | _] = inputs = knowledge_uris(type, id, true, full?)
 
@@ -3073,7 +3512,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       key = type <> "_id"
 
       assert {:ok, %{^key => id, "pending_revision_id" => original}} =
-               domain.register(
+               LegacyKnowledgeFixture.register(
+                 domain,
                  %{
                    subject: "Fixture",
                    statement: "Original",
@@ -3090,7 +3530,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                )
 
       assert {:ok, %{"revision_id" => current}} =
-               domain.propose(
+               LegacyKnowledgeFixture.propose(
+                 domain,
                  %{
                    id: id,
                    base_revision_id: original,
@@ -3477,7 +3918,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     additional =
       Enum.map(@draft_book_grants ++ @requirement_grants, &elem(&1, 1)) ++
-        Enum.map(@draft_book_version_names ++ @case_names, &"tool:#{&1}")
+        Enum.map(
+          @draft_book_version_names ++ @requirement_body_names ++ @case_names,
+          &"tool:#{&1}"
+        )
 
     {_, full} = seed_grant(agent, baseline_grants ++ additional)
 
@@ -3624,7 +4068,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_, token} = seed_grant(insert(:multica_agent), Enum.map(@requirement_grants, &elem(&1, 1)))
     stub(RintoPMO.DocumentsMock, :list_documents, fn _ -> [] end)
 
-    assert %{"id" => root, "status" => "backlog"} =
+    assert %{"id" => root, "result" => "created"} =
              value(
                call(base, token, "requirement-create", %{
                  title: "Root"
@@ -3653,7 +4097,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert %{
              "id" => child,
-             "status_sequence" => 1,
+             "body_revision_id" => child_base,
+             "result" => "created",
              "parent_id" => ^root
            } =
              value(call(base, token, "requirement-create", %{title: "Leaf", parent_id: root}))
@@ -3668,13 +4113,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              )
 
     assert %{title: "Leaf", status: :backlog, status_sequence: 1} =
-             Repo.get!(Requirement, child)
+             Requirements.get_requirement!(child)
 
-    assert %{"status_sequence" => 1, "priority" => 1} =
+    assert %{"result" => "updated", "priority" => 1} =
              value(
                call(base, token, "requirement-update", %{
                  id: child,
                  description: "Scope",
+                 base_body_revision_id: child_base,
                  priority: 1
                })
              )
@@ -3999,7 +4445,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Enum.map(ids, snapshot) == before
 
     assert %{"id" => ^a} =
-             value(call(base, writer, "requirement-update", %{id: a, title: "Edited"}))
+             value(call(base, writer, "requirement-update", %{id: a, priority: 2}))
 
     assert Enum.map(ids, snapshot) == before
 
@@ -4131,7 +4577,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {_id, first} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
     {_id, second} = seed_grant(insert(:multica_agent), ["tool:requirement_set_estimate"])
 
-    assert %{status: 201, body: %{"data" => %{"id" => id, "updated_at" => initial_updated_at}}} =
+    assert %{
+             status: 201,
+             body: %{
+               "data" => %{
+                 "id" => id,
+                 "updated_at" => initial_updated_at,
+                 "body_revision_id" => initial_body
+               }
+             }
+           } =
              web(base, :post, "/api/v1/requirements", %{
                title: "No task"
              })
@@ -4161,7 +4616,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              status: 200,
              body: %{"data" => %{"status_sequence" => 1, "tracking" => %{"estimate" => ^last}}}
            } =
-             web(base, :patch, path, %{title: "New title"})
+             web(base, :patch, path, %{title: "New title", base_body_revision_id: initial_body})
 
     assert %{status: 404} = web(base, :get, path <> "/estimate-history")
 
@@ -5281,7 +5736,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     expected_grants =
       [{@prepare, @prepare_grant}, {@download, @download_grant}] ++
         Enum.map(
-          @draft_book_names ++ @draft_book_version_names ++ @case_names,
+          @draft_book_names ++
+            @draft_book_version_names ++ @requirement_body_names ++ @case_names,
           &{&1, "tool:#{&1}"}
         ) ++
         @requirement_grants ++
@@ -6024,6 +6480,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       requirement
       |> Map.take(~w(id parent_id title description priority status status_sequence archived_at)a)
       |> Map.merge(%{
+        content_source: :legacy,
+        body_revision_id: nil,
+        blocks: [],
         tracking: tracking,
         labels: [],
         multica_issues: [%{issue_id: issue, url: nil}]
@@ -6115,7 +6574,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
   defp pending_resource_revision(context, audit, id, base, statement) do
     assert {:ok, %{"revision_id" => pending}} =
-             context.propose(
+             LegacyKnowledgeFixture.propose(
+               context,
                %{
                  id: id,
                  base_revision_id: base,
@@ -6263,26 +6723,29 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       %{agent: insert(:multica_agent)}
     end
 
-    test "rejects writes from both previous r8.4 catalogs without widening existing grants", %{
-      base: base,
-      agent: agent
-    } do
+    test "rejects writes from previous r8.5 and r8.6 catalogs without widening existing grants",
+         %{
+           base: base,
+           agent: agent
+         } do
       isolate()
       keys = ~w(tool:document-show tool:draft_book-get_revision)
       {id, token} = seed_grant(agent, keys)
       path = @management <> "/" <> id
       original = Repo.get!(Credential, id)
       {catalog, row} = snapshot(base, id)
-      assert catalog["mapping_version"] == "r8.5"
+      assert catalog["mapping_version"] == "r8.7"
       assert catalog["completion_enabled"]
       assert row["capability_keys"] == keys
       assert names(mcp(base, token, "tools/list")) == ["document-show", "draft_book-get_revision"]
 
-      # Published schemas from the Case and Draft Book parents, respectively,
-      # using the same isolated test policy as the current catalog.
+      # Stale catalog_version digests from prior r8.4/r8.5/r8.6 schemas must be rejected
+      # with 409 catalog_changed on issue/replace/complete while retaining revoke (DELETE).
       previous_versions = [
         "c61af8741c6efd16549d79d9bb55d17ff2b6462cf621506baec97df9125e2008",
-        "36fbc382666e4de84859af204aebe71d0a11fc22457e86b99a616134e242fc28"
+        "36fbc382666e4de84859af204aebe71d0a11fc22457e86b99a616134e242fc28",
+        Base.encode16(:crypto.hash(:sha256, "r8.5-stale-catalog"), case: :lower),
+        Base.encode16(:crypto.hash(:sha256, "r8.6-stale-catalog"), case: :lower)
       ]
 
       for version <- previous_versions do
@@ -6347,8 +6810,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.5"
-      assert length(catalog["cells"]) == 42
+      assert catalog["mapping_version"] == "r8.7"
+      assert length(catalog["cells"]) == 50
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -6436,6 +6899,39 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                )
     end
 
+    test "retired candidate keys cannot be discovered, dispatched, or added to grants",
+         %{base: base, agent: agent} do
+      isolate()
+      retired = ~w(tool:fact-list_candidates tool:habit-list_candidates)
+      current = "tool:fact-list"
+
+      for active <- [[], [current]] do
+        {id, token} = seed_grant(agent, retired ++ active)
+        {catalog, row} = snapshot(base, id)
+        assert row["status"] == "active"
+        assert row["capability_keys"] == active
+        assert row["retired_capability_keys"] == retired
+        assert row["unknown_capability_keys"] == []
+
+        assert names(mcp(base, token, "tools/list")) ==
+                 Enum.map(active, &String.replace_prefix(&1, "tool:", ""))
+
+        unavailable = rejection(call(base, token, "unregistered_tool"))
+
+        for "tool:" <> name <- retired do
+          assert rejection(call(base, token, name, %{})) == unavailable
+        end
+
+        assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+                 web(
+                   base,
+                   :patch,
+                   @management <> "/" <> id,
+                   edit(catalog, row, retired ++ active)
+                 )
+      end
+    end
+
     test "handles retired-only reference-resolve credentials and suspend/restore generation transitions",
          %{base: base, agent: agent} do
       isolate()
@@ -6473,7 +6969,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 42
+      assert length(gen1.metadata.cells) == 50
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -6481,7 +6977,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 41
+      assert length(gen2.metadata.cells) == 49
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -6521,7 +7017,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 42
+      assert length(gen3.metadata.cells) == 50
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

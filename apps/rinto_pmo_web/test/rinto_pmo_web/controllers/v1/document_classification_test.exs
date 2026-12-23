@@ -4,11 +4,9 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
   alias RintoPMO.Documents
   alias RintoPMO.DocumentsMock
 
-  alias RintoPMO.Requirements
-
   setup do
     stub_with(DocumentsMock, Documents)
-    {:ok, requirement} = Requirements.create_requirement(%{title: "Login"})
+    {:ok, requirement} = RintoPMO.Factory.create_requirement_fixture(%{title: "Login"})
     %{requirement: requirement}
   end
 
@@ -101,7 +99,7 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     })
     |> json_response(200)
 
-    {:ok, _} = Requirements.archive_requirement(requirement)
+    {:ok, _} = RintoPMO.Requirements.archive_requirement(requirement)
 
     response =
       conn
@@ -122,7 +120,7 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     {:ok, _} = Documents.pin_document(spec)
 
     {:ok, child} =
-      Requirements.create_requirement(%{title: "Child", parent_id: requirement.id})
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: requirement.id})
 
     {:ok, child_doc} =
       Documents.create_document(%{title: "Child spec", kind: "spec", requirement_id: child.id})

@@ -1,12 +1,13 @@
 defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
-  @moduledoc false
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Cases.Access
-  alias RintoPMO.Knowledge.{CaseDetails, Change, Facts, HabitManagement, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{Change, Input, Labels, LibraryProjection, Skills}
+  alias RintoPMO.Reviews.Authority
+  alias RintoPMOWeb.{Endpoint, Plugs.ActorToken}
 
   @tabs %{"habit" => :habit, "fact" => :fact, "skill" => :skill}
   @max_label_ids_bytes 50 * 37 - 1
+  @management_salt "knowledge-library-management:v1"
 
   def show(conn, _params) do
     specs = specs(conn.query_params)
@@ -18,10 +19,9 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
         {key, parse_query_value(key, value)}
       end)
 
-    with :ok <- validate_revision_query(conn),
-         {:ok, filters} <- Input.parse(query, specs),
+    with {:ok, filters} <- Input.parse(query, specs),
          :ok <- validate_labels(filters),
-         {:ok, view} <- load_view(conn, Map.fetch!(@tabs, filters.tab), filters) do
+         {:ok, view} <- view(conn, Map.fetch!(@tabs, filters.tab), filters) do
       conn |> put_resp_header("cache-control", "no-store") |> json(view)
     end
   end
@@ -35,63 +35,77 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
       archived: optional(:boolean)
     ]
 
-    cond do
-      is_map_key(@tabs, query["tab"]) and not Map.has_key?(query, "id") ->
-        specs ++ [label_ids: optional(:ids), label_match: {:default, {:enum, ~w(any all)}, "any"}]
-
-      query["tab"] in ["fact", "habit"] and Map.has_key?(query, "id") ->
-        specs ++ [revision_id: optional(:id)]
-
-      true ->
+    specs =
+      if query["tab"] in ["fact", "habit"] do
+        specs ++
+          [
+            projection: optional({:enum, ~w(management)}),
+            cursor: optional({:text, 2048}),
+            limit: {:default, {:integer, 1..50}, 20}
+          ]
+      else
         specs
-    end
-  end
+      end
 
-  defp validate_revision_query(conn) do
-    count =
-      Enum.count(URI.query_decoder(conn.query_string), fn {key, _} -> key == "revision_id" end)
-
-    if count > 1 or (count == 1 and not is_binary(conn.query_params["revision_id"])) do
-      Input.invalid(:revision_id, "must be a single revision UUID")
+    if is_map_key(@tabs, query["tab"]) and not Map.has_key?(query, "id") do
+      specs ++ [label_ids: optional(:ids), label_match: {:default, {:enum, ~w(any all)}, "any"}]
     else
-      :ok
+      specs
     end
   end
-
-  defp load_view(conn, type, %{id: id} = filters)
-       when type in [:fact, :habit] and not is_nil(id) do
-    access = Access.web(conn.assigns.current_actor)
-    CaseDetails.web(type, id, filters.revision_id, access, fn -> view(type, filters) end)
-  end
-
-  defp load_view(_, type, filters), do: view(type, filters)
 
   defp validate_labels(%{label_id: id, label_ids: ids}) when not is_nil(id) and not is_nil(ids),
     do: Input.invalid(:label_ids, "cannot be combined with label_id")
 
   defp validate_labels(_filters), do: :ok
 
-  defp view(tab, %{id: nil} = filters) do
-    with {:ok, rows} <- list(tab, filters) do
-      {:ok, %{tab: tab, records: rows, labels: Labels.list()}}
+  defp view(_conn, :skill, %{id: nil} = filters),
+    do: {:ok, %{tab: :skill, records: Skills.list(filters, true), labels: Labels.list()}}
+
+  defp view(_conn, :skill, %{id: id}) do
+    with {:ok, record} <- Skills.show(id, true),
+         {:ok, labels} <- Labels.list_for(:skill, id) do
+      {:ok, %{tab: :skill, detail: record, labels: labels, changes: Change.list(:skill, id)}}
     end
   end
 
-  defp view(tab, %{id: id}) do
-    with {:ok, record} <- record(tab, id),
-         {:ok, labels} <- Labels.list_for(tab, id) do
-      {:ok, %{tab: tab, detail: record, labels: labels, changes: Change.list(tab, id)}}
+  defp view(conn, type, filters) do
+    caller = ActorToken.draft_book_caller(conn)
+
+    with {:ok, _} <- Authority.read(caller) do
+      result = project(caller, type, filters)
+      with {:ok, _} <- Authority.read(caller), do: result
     end
   end
 
-  defp list(:habit, filters), do: {:ok, HabitManagement.list(filters)}
-  defp list(:fact, filters), do: Facts.management_list(filters)
-  defp list(:skill, filters), do: {:ok, Skills.list(filters, true)}
+  defp project(caller, type, %{projection: "management", confirmed: nil} = filters) do
+    binding = {caller, type, Map.delete(filters, :cursor)}
 
-  defp record(:habit, id), do: HabitManagement.show(id)
-  defp record(:skill, id), do: Skills.show(id, true)
+    with {:ok, id} <- management_after(binding, filters.cursor),
+         {:ok, view, next} <- LibraryProjection.management(type, filters, id, filters.limit) do
+      {:ok, Map.put(view, :next_cursor, management_next(binding, next))}
+    end
+  end
 
-  defp record(:fact, id), do: Facts.management_show(%{id: id})
+  defp project(_, type, %{projection: nil, cursor: nil} = filters),
+    do: LibraryProjection.effective(type, filters)
+
+  defp project(_, _, _),
+    do: Input.invalid(:projection, "incompatible knowledge projection filters")
+
+  defp management_after(_, nil), do: {:ok, nil}
+
+  defp management_after(binding, token) do
+    case Phoenix.Token.decrypt(Endpoint, @management_salt, token, max_age: 300) do
+      {:ok, {^binding, id}} -> {:ok, id}
+      _ -> {:error, :bad_request}
+    end
+  end
+
+  defp management_next(_, nil), do: nil
+
+  defp management_next(binding, id),
+    do: Phoenix.Token.encrypt(Endpoint, @management_salt, {binding, id})
 
   defp optional(type), do: {:default, {:nullable, type}, nil}
   defp parse_query_value(key, "true") when key in [:confirmed, :archived], do: true
@@ -102,5 +116,13 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
        do: String.split(value, ",")
 
   defp parse_query_value(:label_ids, _value), do: :invalid
+
+  defp parse_query_value(:limit, value) do
+    case Integer.parse(value) do
+      {limit, ""} -> limit
+      _ -> :invalid
+    end
+  end
+
   defp parse_query_value(_key, value), do: value
 end

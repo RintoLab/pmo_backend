@@ -5,6 +5,7 @@ defmodule RintoPMOWeb.V1.ResourceExplorationTest do
 
   alias RintoPMO.EventBus.{Deliver, Delivery, Instance, ProcessEvent, Receipt, Routing, Targets}
   alias RintoPMO.Knowledge.{FactExploration, Facts, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
 
   @default_guidance "请通过 PMO MCP 读取这条记录的最新提案和已确认内容。"
@@ -144,7 +145,7 @@ defmodule RintoPMOWeb.V1.ResourceExplorationTest do
   defp register(type, domain, audit) do
     attrs = %{statement: "Original text", request_id: "registration"}
     attrs = if type == :fact, do: Map.put(attrs, :subject, "Topic"), else: attrs
-    assert {:ok, result} = domain.register(attrs, audit)
+    assert {:ok, result} = LegacyKnowledgeFixture.register(domain, attrs, audit)
     {Map.fetch!(result, "#{type}_id"), result["pending_revision_id"]}
   end
 
@@ -158,7 +159,8 @@ defmodule RintoPMOWeb.V1.ResourceExplorationTest do
 
   defp propose(domain, id, base, text, audit) do
     assert {:ok, %{"revision_id" => revision}} =
-             domain.propose(
+             LegacyKnowledgeFixture.propose(
+               domain,
                %{id: id, base_revision_id: base, statement: text, request_id: text},
                audit
              )

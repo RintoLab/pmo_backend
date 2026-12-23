@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
   alias FastestMCP.Transport.Serializer
-  alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{Approval, Facts, Input, Labels, Skills}
   alias RintoPMO.Knowledge.ResourceExploration
   alias RintoPMO.Properties.Text
   alias RintoPMOWeb.MCP.Schema
@@ -43,11 +43,41 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def fields(:fact_request_exploration),
     do: @revision ++ [request_id: @request_id, question: @fact_text]
 
-  def call(operation, params, audit, transport) do
+  def call(operation, params, audit, transport, caller \\ nil) do
     with {:ok, input} <- parse(params, fields(operation)) do
-      operation |> execute(input, audit, transport) |> error_details()
+      operation |> dispatch(input, audit, transport, caller) |> error_details()
     end
   end
+
+  defp dispatch(:habit_confirm, attrs, audit, :http, caller),
+    do: Approval.submit_habit_sequence(caller, attrs, audit)
+
+  defp dispatch(operation, attrs, audit, :http, caller)
+       when operation in [
+              :fact_confirm,
+              :fact_reject,
+              :habit_confirm_revision,
+              :habit_reject_revision
+            ] do
+    {type, action} =
+      case operation do
+        :fact_confirm -> {:fact, :confirm}
+        :fact_reject -> {:fact, :reject}
+        :habit_confirm_revision -> {:habit, :confirm}
+        :habit_reject_revision -> {:habit, :reject}
+      end
+
+    Approval.submit(caller, type, action, attrs, audit)
+  end
+
+  defp dispatch(:fact_approval, attrs, _audit, :http, caller),
+    do: Approval.material(caller, :fact, attrs)
+
+  defp dispatch(:habit_approval, attrs, _audit, :http, caller),
+    do: Approval.material(caller, :habit, attrs)
+
+  defp dispatch(operation, attrs, audit, transport, _caller),
+    do: execute(operation, attrs, audit, transport)
 
   defp error_details({:error, {code, details}})
        when code in [:fact_revision_conflict, :habit_revision_conflict],
@@ -94,13 +124,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   defp description(:applies_to), do: "Applicable version or condition."
   defp description(key), do: key |> to_string() |> String.replace("_", " ") |> String.capitalize()
 
-  defp execute(:habit_confirm, attrs, audit, _transport),
-    do: HabitManagement.confirm(attrs, audit)
-
-  defp execute(:habit_approval, attrs, _audit, :http), do: HabitManagement.approval(attrs)
-  defp execute(:habit_confirm_revision, attrs, audit, :http), do: Habits.confirm(attrs, audit)
-  defp execute(:habit_reject_revision, attrs, audit, :http), do: Habits.reject(attrs, audit)
-
   defp execute(:fact_explore_resource, attrs, _audit, :http),
     do: ResourceExploration.request(:fact, attrs)
 
@@ -117,11 +140,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   end
 
   defp execute(:skill_confirm, attrs, audit, _transport), do: Skills.confirm(attrs, audit)
-
-  defp execute(:fact_confirm, attrs, audit, _transport), do: Facts.confirm(attrs, audit)
-
-  defp execute(:fact_approval, attrs, _audit, :http), do: Facts.approval(attrs)
-  defp execute(:fact_reject, attrs, audit, :http), do: Facts.reject(attrs, audit)
 
   defp execute(:fact_request_exploration, attrs, audit, :http),
     do: Facts.request_exploration(attrs, audit)

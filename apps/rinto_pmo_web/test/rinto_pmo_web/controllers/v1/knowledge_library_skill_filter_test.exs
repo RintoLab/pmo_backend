@@ -2,12 +2,17 @@ defmodule RintoPMOWeb.V1.KnowledgeLibrarySkillFilterTest do
   use RintoPMOWeb.ConnCase, async: true
 
   alias RintoPMO.Knowledge.{Habits, Labels, Skills}
+  alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
     audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
 
     assert {:ok, %{"habit_id" => habit_id, "pending_revision_id" => revision}} =
-             Habits.register(%{statement: "Source habit", request_id: "source"}, audit)
+             LegacyKnowledgeFixture.register(
+               Habits,
+               %{statement: "Source habit", request_id: "source"},
+               audit
+             )
 
     assert {:ok, _} =
              Habits.confirm(

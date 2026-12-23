@@ -5,13 +5,15 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
   alias RintoPMO.Knowledge.Habits
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
-  test "the Web projection shows direct labels and independent state filters after MCP changes",
+  test "effective and management projections show scope-appropriate direct labels after MCP changes",
        %{current_actor: agent} do
     first = register("first")
     second = register("second")
     detail = "/api/v1/knowledge-library?tab=habit&id="
+    management = "/api/v1/knowledge-library?tab=habit&projection=management&id="
 
-    assert %{"labels" => []} = get(shared(), detail <> first) |> json_response(200)
+    assert %{"error" => "not_found"} = get(shared(), detail <> first) |> json_response(404)
+    assert %{"labels" => []} = get(shared(), management <> first) |> json_response(200)
 
     %{id: project, name: "project", value: "pmo"} = create_label(" project ", "PMO ")
     %{id: topic} = create_label("topic", "review")
@@ -21,10 +23,10 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
     bind(first, topic)
 
     assert %{"labels" => [%{"id" => ^project}, %{"id" => ^topic}]} =
-             get(shared(), detail <> first) |> json_response(200)
+             get(shared(), management <> first) |> json_response(200)
 
     assert %{"labels" => [%{"id" => ^project}]} =
-             get(shared(), detail <> second) |> json_response(200)
+             get(shared(), management <> second) |> json_response(200)
 
     assert %{"confirmed" => true} =
              post(shared(), "/api/v1/habits/#{first}/confirm", %{expected_content_seq: 1})
@@ -38,8 +40,8 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
     assert %{"records" => [%{"id" => ^first}]} =
              get(shared(), filter <> "&archived=false") |> json_response(200)
 
-    assert %{"records" => [%{"id" => ^second}]} =
-             get(shared(), filter <> "&confirmed=false") |> json_response(200)
+    assert %{"records" => []} =
+             get(shared(), filter <> "&projection=management") |> json_response(200)
 
     assert %{"records" => []} =
              get(shared(), filter <> "&confirmed=true&archived=true") |> json_response(200)
@@ -53,7 +55,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
     assert %{"labels" => [%{"id" => ^topic}]} =
              get(shared(), detail <> first) |> json_response(200)
 
-    assert %{"records" => [%{"id" => ^second}]} = get(shared(), filter) |> json_response(200)
+    assert %{"records" => []} = get(shared(), filter) |> json_response(200)
 
     assert {:ok, %{unbound: true}} =
              call(All, "habit-unbind_label", %{"id" => second, "label_id" => project})
@@ -100,7 +102,7 @@ defmodule RintoPMOWeb.V1.HabitLabelsTest do
 
   defp register(key) do
     assert {:ok, %{"habit_id" => id}} =
-             call(All, "habit-register", %{"statement" => key, "request_id" => key})
+             call(All, "habit-register", %{"title" => "", "markdown" => key, "request_id" => key})
 
     id
   end

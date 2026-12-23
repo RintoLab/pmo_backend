@@ -1,10 +1,12 @@
 defmodule RintoPMOWeb.MCP.HabitToolsTest do
   use RintoPMOWeb.ConnCase, async: true
 
+  alias RintoPMO.Knowledge.{Change, Fact, Facts, Habits}
+  alias RintoPMO.Repo
   alias RintoPMOWeb.MCPHelpers
 
   @version "2026-07-28"
-  @suffixes ~w(list show list_candidates register propose_correction confirm reject bind_label unbind_label)
+  @suffixes ~w(list show register propose_correction confirm reject bind_label unbind_label)
   @habit_names Enum.map(@suffixes, &"habit-#{&1}")
   @fact_names Enum.map(@suffixes, &"fact-#{&1}")
 
@@ -14,70 +16,93 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     token = issue(context, @habit_names)
     assert tools(token) == Enum.sort(@habit_names)
 
-    input = %{statement: "Lead with counterexamples", request_id: "register"}
+    input = %{title: "", markdown: "Lead with counterexamples", request_id: "register"}
 
     assert %{"habit_id" => id, "pending_revision_id" => first} =
              value(token, "habit-register", input)
 
-    assert %{"habit_id" => ^id, "pending_revision_id" => ^first} =
-             value(token, "habit-register", input)
+    assert value(token, "habit-register", input) == %{
+             "habit_id" => id,
+             "id" => id,
+             "revision_id" => first,
+             "content_seq" => 1,
+             "result" => "replayed"
+           }
 
     assert [] = value(token, "habit-list")
     assert_not_found(token, "habit-show", %{id: id})
 
     assert [%{"habit_id" => ^id, "revision_id" => ^first, "reviewable" => true}] =
-             value(token, "habit-list_candidates")
+             candidates("habit")
 
-    assert %{
-             "current_revision_id" => nil,
-             "revisions" => [%{"revision_id" => ^first, "status" => "pending"}]
-           } = value(token, "habit-show", %{id: id, include_revisions: true})
+    assert %{"revisions" => [%{"revision_id" => ^first, "status" => "pending"}]} =
+             history =
+             value(token, "habit-show", %{id: id, include_revisions: true})
 
-    assert %{"status" => "confirmed", "habit_id" => ^id, "current_revision_id" => ^first} =
-             value(token, "habit-confirm", review(id, first, nil))
+    refute Map.has_key?(history, "current_revision_id")
+    refute Map.has_key?(history, "pending_revision_id")
+
+    assert %{"current_revision_id" => nil, "pending_revision_id" => ^first} =
+             value(token, "habit-show", %{id: id, include_revisions: true, page: "history"})
+
+    assert value(token, "habit-confirm", review(id, first, nil)) ==
+             %{"status" => "confirmed", "habit_id" => id, "revision_id" => first}
 
     assert %{
              "habit_id" => ^id,
              "revision_id" => ^first,
              "content_seq" => 1,
-             "statement" => "Lead with counterexamples"
+             "summary" => "Lead with counterexamples",
+             "content_source" => "dedicated"
            } = effective = value(token, "habit-show", %{id: id})
 
     assert effective["labels"] == []
+    refute Map.has_key?(effective, "markdown")
+
+    assert %{"markdown" => "Lead with counterexamples"} =
+             value(token, "habit-show", %{id: id, view: "full"})
+
     listed = Map.delete(effective, "labels")
     assert [^listed] = value(token, "habit-list")
-    assert [] = value(token, "habit-list_candidates")
+    assert [] = candidates("habit")
 
     assert %{"revision_id" => correction} =
              value(token, "habit-propose_correction", %{
                id: id,
                base_revision_id: first,
+               expected_pending_revision_id: nil,
                request_id: "correct",
-               statement: "Lead with the conclusion"
+               title: "",
+               markdown: "Lead with the conclusion"
              })
 
     assert [
              %{
                "revision_id" => ^correction,
-               "statement" => "Lead with the conclusion",
                "content_seq" => 2
              }
            ] =
-             value(token, "habit-list_candidates")
+             candidates("habit")
+
+    assert %{
+             "blocks" => [
+               %{"role" => "title", "content" => ""},
+               %{"role" => "body", "content" => "Lead with the conclusion"}
+             ]
+           } =
+             exact(token, id, correction)
 
     assert [^listed] = value(token, "habit-list")
 
-    assert %{
-             "status" => "rejected",
-             "revision_id" => ^correction,
-             "current_revision_id" => ^first
-           } =
-             value(token, "habit-reject", target(id, correction))
+    assert value(token, "habit-reject", target(id, correction)) ==
+             %{"status" => "rejected", "habit_id" => id, "revision_id" => correction}
 
-    assert [] = value(token, "habit-list_candidates")
+    assert %{current_revision_id: ^first, pending_revision_id: nil} = Repo.get!(Fact, id)
+
+    assert [] = candidates("habit")
 
     assert [%{"revision_id" => ^correction, "status" => "rejected", "reviewable" => false}] =
-             value(token, "habit-list_candidates", %{status: "rejected"})
+             candidates("habit", %{status: "rejected"})
 
     assert [^listed] = value(token, "habit-list")
     assert ^effective = value(token, "habit-show", %{id: id})
@@ -88,35 +113,94 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
 
     assert %{"habit_id" => id, "pending_revision_id" => first} =
              value(token, "habit-register", %{
-               subject: "Do not inherit",
-               statement: "Old statement",
+               title: "Do not inherit",
+               markdown: "Old statement",
                request_id: "register"
              })
 
     assert %{"status" => "rejected"} = value(token, "habit-reject", target(id, first))
 
-    correction = %{id: id, base_revision_id: nil, request_id: "retry", statement: "New statement"}
+    correction = %{
+      id: id,
+      base_revision_id: nil,
+      expected_pending_revision_id: nil,
+      request_id: "retry",
+      title: "",
+      markdown: "New statement"
+    }
 
     assert %{"error" => %{"code" => -32_602}} =
-             call(token, "habit-propose_correction", Map.delete(correction, :statement))
+             call(token, "habit-propose_correction", Map.delete(correction, :markdown))
 
     assert %{"error" => %{"code" => -32_602}} =
              call(token, "habit-propose_correction", Map.put(correction, :type, "fact"))
 
     assert %{"revision_id" => second} = value(token, "habit-propose_correction", correction)
 
-    assert [%{"revision_id" => ^second, "subject" => "", "statement" => "New statement"}] =
-             value(token, "habit-list_candidates")
+    assert [%{"revision_id" => ^second, "classification" => "current_pending"}] =
+             candidates("habit")
+
+    assert %{
+             "blocks" => [
+               %{"role" => "title", "content" => ""},
+               %{"role" => "body", "content" => "New statement"}
+             ]
+           } =
+             exact(token, id, second)
 
     assert %{"result" => %{"isError" => true, "content" => [%{"text" => conflict}]}} =
              call(token, "habit-confirm", review(id, first, nil))
 
     assert conflict =~ "409 (habit_revision_conflict)"
-    assert conflict =~ "current_revision_id: null"
-    assert conflict =~ "pending_revision_id: #{second}"
+    refute conflict =~ "current_revision_id"
+    refute conflict =~ "pending_revision_id"
+    refute conflict =~ second
+    assert %{current_revision_id: nil, pending_revision_id: ^second} = Repo.get!(Fact, id)
 
-    assert %{"current_revision_id" => ^second} =
-             value(token, "habit-confirm", review(id, second, nil))
+    assert value(token, "habit-confirm", review(id, second, nil)) ==
+             %{"status" => "confirmed", "habit_id" => id, "revision_id" => second}
+
+    assert Repo.get!(Fact, id).current_revision_id == second
+  end
+
+  test "decision-only Habit credentials cannot see replacement pointers or sequences", context do
+    token = issue(context, @habit_names)
+    confirmer = issue(context, ["habit-confirm"])
+    rejecter = issue(context, ["habit-reject"])
+
+    assert %{"habit_id" => id, "pending_revision_id" => first} =
+             value(token, "habit-register", %{title: "", markdown: "First", request_id: "no-read"})
+
+    assert value(confirmer, "habit-confirm", review(id, first, nil)) ==
+             %{"habit_id" => id, "revision_id" => first, "status" => "confirmed"}
+
+    assert %{"revision_id" => later} =
+             value(token, "habit-propose_correction", %{
+               id: id,
+               base_revision_id: first,
+               expected_pending_revision_id: nil,
+               request_id: "later",
+               title: "",
+               markdown: "Later"
+             })
+
+    assert value(confirmer, "habit-confirm", review(id, first, nil)) ==
+             %{"habit_id" => id, "revision_id" => first, "status" => "already_processed"}
+
+    assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]} = result} =
+             call(rejecter, "habit-reject", target(id, first))
+
+    assert text =~ "409 (habit_revision_conflict)"
+    encoded = Jason.encode!(result)
+
+    for secret <- [later, "content_seq", "pending_revision_id", "current_revision_id"] do
+      refute encoded =~ secret
+    end
+
+    assert %{current_revision_id: ^first, pending_revision_id: ^later} = Repo.get!(Fact, id)
+
+    assert [%{action: "corrected"}, %{action: "confirmed"}, %{action: "created"}] =
+             Change.list(:habit, id)
   end
 
   test "a Fact-only credential neither discovers nor dispatches any Habit operation", context do
@@ -130,8 +214,16 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
           {"list", %{}},
           {"show", %{id: id}},
           {"list_candidates", %{}},
-          {"register", %{statement: "Preference", request_id: "register"}},
-          {"propose_correction", %{id: id, base_revision_id: rev, request_id: "edit"}},
+          {"register", %{title: "", markdown: "Preference", request_id: "register"}},
+          {"propose_correction",
+           %{
+             id: id,
+             base_revision_id: rev,
+             expected_pending_revision_id: nil,
+             title: "",
+             markdown: "Edit",
+             request_id: "edit"
+           }},
           {"confirm", review(id, rev, nil)},
           {"reject", target(id, rev)},
           {"bind_label", %{id: id, label_id: id}},
@@ -150,8 +242,18 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     token = issue(context, @fact_names ++ @habit_names)
     assert tools(token) == Enum.sort(@fact_names ++ @habit_names)
 
+    for kind <- ["fact", "habit"] do
+      assert %{
+               "error" => %{
+                 "code" => -32_602,
+                 "data" => %{"fastestmcp" => %{"code" => "not_found"}}
+               }
+             } =
+               call(token, "#{kind}-list_candidates", %{})
+    end
+
     assert {:ok, label} = RintoPMO.PropertyFixture.label("topic", "typed")
-    input = %{subject: "Subject", statement: "Statement", request_id: "same-key"}
+    input = %{title: "Subject", markdown: "Statement", request_id: "same-key"}
 
     assert %{"habit_id" => habit, "pending_revision_id" => hr} =
              value(token, "habit-register", input)
@@ -166,15 +268,17 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
           {"fact", "fact_id", fact, fr, habit, hr}
         ] do
       # The other type may still be pending or already confirmed; either way its ID cannot be used.
-      assert [%{^key => ^id, "revision_id" => ^rev}] = value(token, "#{prefix}-list_candidates")
+      assert [%{^key => ^id, "revision_id" => ^rev}] = candidates(prefix)
       assert_not_found(token, "#{prefix}-show", %{id: other_id, include_revisions: true})
       assert_not_found(token, "#{prefix}-confirm", review(other_id, other_rev, nil))
       assert_not_found(token, "#{prefix}-reject", target(other_id, other_rev))
       assert_not_found(token, "#{prefix}-confirm", review(id, other_rev, nil))
       assert_not_found(token, "#{prefix}-reject", target(id, other_rev))
 
-      assert %{"current_revision_id" => ^rev} =
-               value(token, "#{prefix}-confirm", review(id, rev, nil))
+      assert value(token, "#{prefix}-confirm", review(id, rev, nil)) ==
+               %{"status" => "confirmed", "#{prefix}_id" => id, "revision_id" => rev}
+
+      assert Repo.get!(Fact, id).current_revision_id == rev
     end
 
     for {prefix, key, id, other_id, other_rev} <- [
@@ -192,7 +296,9 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
       assert_not_found(token, "#{prefix}-propose_correction", %{
         id: other_id,
         base_revision_id: other_rev,
-        statement: "Wrong type",
+        expected_pending_revision_id: nil,
+        title: "",
+        markdown: "Wrong type",
         request_id: "cross-correction"
       })
 
@@ -216,6 +322,12 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     token
   end
 
+  defp candidates(kind, filters \\ %{}) do
+    context = if kind == "habit", do: Habits, else: Facts
+    assert {:ok, rows} = context.list_candidates(filters)
+    rows |> JSON.encode!() |> JSON.decode!()
+  end
+
   defp tools(token) do
     assert %{"result" => %{"tools" => tools}} = rpc(token, "tools/list", %{})
     Enum.sort(Enum.map(tools, & &1["name"]))
@@ -231,6 +343,15 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert JSON.decode!(text) == value
     value
   end
+
+  defp exact(token, id, rid),
+    do:
+      value(token, "habit-show", %{
+        id: id,
+        revision_id: rid,
+        view: "full",
+        include_revisions: true
+      })
 
   defp assert_not_found(token, name, args) do
     assert %{"result" => %{"isError" => true, "content" => [%{"text" => text}]}} =

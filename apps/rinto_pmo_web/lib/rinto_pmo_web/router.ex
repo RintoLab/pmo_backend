@@ -131,6 +131,30 @@ defmodule RintoPMOWeb.Router do
     get "/business-search", BusinessSearchController, :index
   end
 
+  for {segment, type} <- [{"facts", :fact}, {"habits", :habit}] do
+    scope "/api/v1/#{segment}/:id/revisions/:rid", RintoPMOWeb.V1,
+      private: %{knowledge_type: type} do
+      pipe_through [:no_store, :api]
+      get "/annotations", KnowledgeDiscussionController, :index
+      post "/annotations", KnowledgeDiscussionController, :create
+      get "/annotations/:aid", KnowledgeDiscussionController, :show
+      post "/annotations/:aid/replies", KnowledgeDiscussionController, :reply
+      post "/annotations/:aid/confirm", KnowledgeDiscussionController, :close
+      delete "/annotations/:aid/confirm", KnowledgeDiscussionController, :reopen
+
+      get "/attachments/:attachment_id/content", KnowledgeDiscussionController, :download,
+        log: false
+
+      get "/annotations/:aid/attachments/:attachment_id/content",
+          KnowledgeDiscussionController,
+          :download, log: false
+
+      get "/annotations/:aid/replies/:reply_id/attachments/:attachment_id/content",
+          KnowledgeDiscussionController,
+          :download, log: false
+    end
+  end
+
   scope "/api/v1", RintoPMOWeb.V1 do
     pipe_through :api
 
@@ -146,6 +170,16 @@ defmodule RintoPMOWeb.Router do
     get "/facts/:id/revisions/:revision_id/approval", KnowledgeController, :fact_approval
     post "/facts/:id/confirm", KnowledgeController, :fact_confirm
     post "/facts/:id/reject", KnowledgeController, :fact_reject
+
+    get "/facts/:id/revisions", KnowledgeRevisionController, :fact_index
+    get "/facts/:id/revisions/:rid", KnowledgeRevisionController, :fact_show
+    post "/facts/:id/revisions", KnowledgeRevisionController, :fact_create
+    post "/facts/:id/revisions/preview", KnowledgeRevisionController, :fact_preview
+
+    get "/habits/:id/revisions", KnowledgeRevisionController, :habit_index
+    get "/habits/:id/revisions/:rid", KnowledgeRevisionController, :habit_show
+    post "/habits/:id/revisions", KnowledgeRevisionController, :habit_create
+    post "/habits/:id/revisions/preview", KnowledgeRevisionController, :habit_preview
     post "/facts/:id/explorations", KnowledgeController, :fact_request_exploration
     post "/facts/:id/exploration-requests", KnowledgeController, :fact_explore_resource
     post "/skills/:id/confirm", KnowledgeController, :skill_confirm
@@ -275,6 +309,30 @@ defmodule RintoPMOWeb.Router do
     get "/requirements/:id/status-log", RequirementTrackingController, :status_log
     get "/requirements/:id/tracking", RequirementTrackingController, :summary
     put "/requirements/:id/estimate", RequirementTrackingController, :replace_estimate
+
+    post "/requirements/:id/body/attachments/uploads", RequirementBodyUploadController, :create,
+      log: false
+
+    get "/requirements/:id/body/revisions", RequirementController, :revisions
+    get "/requirements/:id/body/revisions/:rid", RequirementController, :revision
+
+    scope "/requirements/:id/body/revisions/:rid" do
+      get "/annotations", RequirementBodyDiscussionController, :index
+      post "/annotations", RequirementBodyDiscussionController, :create
+      get "/annotations/:aid", RequirementBodyDiscussionController, :show
+      post "/annotations/:aid/replies", RequirementBodyDiscussionController, :reply
+      post "/annotations/:aid/confirm", RequirementBodyDiscussionController, :confirm
+      delete "/annotations/:aid/confirm", RequirementBodyDiscussionController, :reopen
+      get "/attachments/:attachment_id/content", RequirementBodyDiscussionController, :attachment
+
+      get "/annotations/:aid/attachments/:attachment_id/content",
+          RequirementBodyDiscussionController,
+          :attachment
+
+      get "/annotations/:aid/replies/:reply_id/attachments/:attachment_id/content",
+          RequirementBodyDiscussionController,
+          :attachment
+    end
 
     get "/requirements/:id", RequirementController, :show
     patch "/requirements/:id", RequirementController, :update

@@ -4,6 +4,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
   alias RintoPMO.AIMock
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits, Labels, Skill, Skills}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Properties
 
   setup do
@@ -95,7 +96,8 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
       assert {:error, :not_found} = context.reject(target, audit)
 
       assert {:error, :not_found} =
-               context.propose(
+               LegacyKnowledgeFixture.propose(
+                 context,
                  %{
                    id: other,
                    base_revision_id: other_rev,
@@ -161,7 +163,9 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
     for context <- [Facts, Habits] do
       assert {:error, :validation_error, %{fields: _}} = context.list(%{type: :habit})
-      assert {:error, :validation_error, %{fields: _}} = context.register(%{type: :fact}, audit)
+
+      assert {:error, :validation_error, %{fields: _}} =
+               LegacyKnowledgeFixture.register(context, %{type: :fact}, audit)
     end
   end
 
@@ -311,7 +315,8 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
   defp register(Facts, audit) do
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
-             Facts.register(
+             LegacyKnowledgeFixture.register(
+               Facts,
                %{subject: "Record", statement: "An objective fact", request_id: "same-key"},
                audit
              )
@@ -321,7 +326,8 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
   defp register(Habits, audit) do
     assert {:ok, %{"habit_id" => id, "pending_revision_id" => revision}} =
-             Habits.register(
+             LegacyKnowledgeFixture.register(
+               Habits,
                %{
                  statement: "A personal preference",
                  applies_to: "For test design",
@@ -339,7 +345,8 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
   defp propose(id, base, key, text, audit) do
     assert {:ok, %{"revision_id" => revision}} =
-             Habits.propose(
+             LegacyKnowledgeFixture.propose(
+               Habits,
                %{
                  id: id,
                  base_revision_id: base,

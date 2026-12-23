@@ -3,6 +3,7 @@ defmodule RintoPMO.Factory do
 
   use ExMachina.Ecto, repo: RintoPMO.Repo
 
+  alias RintoPMO.{Actors, Repo, Requirements}
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
@@ -13,6 +14,78 @@ defmodule RintoPMO.Factory do
   alias RintoPMO.Documents.DocumentRevision
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Tasks.Task
+
+  defoverridable insert: 1, insert: 2
+
+  def insert(:requirement), do: insert(build(:requirement))
+
+  def insert(%Requirement{content_source: :legacy} = row) do
+    # Historical fixtures predate the cutover. Only this test DB insert is
+    # exempt from the trigger; application writes still use the public command.
+    {:ok, inserted} =
+      Repo.transact(fn repo ->
+        repo.query!("SET LOCAL session_replication_role = replica")
+
+        try do
+          {:ok, repo.insert!(row, mode: :savepoint)}
+        after
+          repo.query!("SET LOCAL session_replication_role = origin")
+        end
+      end)
+
+    inserted
+  end
+
+  def insert(record), do: super(record)
+
+  def insert(:requirement, attrs), do: insert(build(:requirement, attrs))
+  def insert(record, attrs), do: super(record, attrs)
+
+  def create_requirement_fixture(attrs, actor_id \\ nil, :rest = _channel \\ :rest) do
+    actor =
+      if actor_id,
+        do: Repo.get!(Actor, actor_id),
+        else: Actors.get_owner() || insert(:human_profile)
+
+    attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+
+    case Requirements.create_requirement({:web, actor.id, Actors.actor_token_generation()}, attrs) do
+      {:ok, {snapshot, _receipt}} -> {:ok, snapshot}
+      error -> error
+    end
+  end
+
+  def update_requirement(%Requirement{} = req, attrs) do
+    actor = Actors.get_owner() || insert(:human_profile)
+    attrs = Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+
+    attrs =
+      if Enum.any?(~w(title description), &Map.has_key?(attrs, &1)) do
+        {:ok, current} = Requirements.read_requirement(req.id)
+        body_precondition(attrs, current)
+      else
+        attrs
+      end
+
+    case Requirements.update_requirement(
+           {:web, actor.id, Actors.actor_token_generation()},
+           req.id,
+           attrs
+         ) do
+      {:ok, {snapshot, _receipt}} -> {:ok, snapshot}
+      error -> error
+    end
+  end
+
+  defp body_precondition(attrs, %{content_source: :legacy} = req),
+    do:
+      Map.put(attrs, "expected_legacy_body", %{
+        "title" => req.title,
+        "description" => req.description
+      })
+
+  defp body_precondition(attrs, req),
+    do: Map.put(attrs, "base_body_revision_id", req.body_revision_id)
 
   def actor_factory do
     %Actor{
@@ -112,6 +185,7 @@ defmodule RintoPMO.Factory do
 
   def requirement_factory do
     %Requirement{
+      content_source: :legacy,
       title: sequence(:requirement_title, &"Requirement #{&1}")
     }
   end

@@ -1,22 +1,20 @@
 defmodule RintoPMOWeb.MCP.RevisionTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.{CaseDetails, Facts, Habits, Input}
+  alias RintoPMO.Knowledge.{Approval, FactReads, Input, Labels, Manuscripts}
+  alias RintoPMO.MCPCredentials
   alias RintoPMOWeb.KnowledgeAPI
-  alias RintoPMOWeb.MCP.{Caller, CaseTools, Reply, Schema, Tool}
+  alias RintoPMOWeb.MCP.{Caller, KnowledgeRead, Reply, Schema, Tool}
 
   defp tools(type) do
     [
       {:list, "List current confirmed #{type}s; optional direct labels and semantic search.",
        true},
-      {:show,
-       "Read the current effective revision or every revision, with direct labels at the top level.",
+      {:show, "Read the effective revision or explicitly select history or exact revision pages.",
        true},
-      {:list_candidates, "List reviewable candidates or explicitly rejected revisions.", true},
-      {:register, "Register a #{type} with its first pending revision, not a confirmed #{type}.",
-       false},
+      {:register, "Register a complete #{type} manuscript as its first pending revision.", false},
       {:propose_correction,
-       "Submit a correction against the current confirmed revision, or resubmit a rejected initial registration with a null base.",
+       "Submit a complete manuscript with explicit current and pending revision preconditions. Never inherits omitted text.",
        false},
       {:confirm, "Confirm the exact pending revision against its expected current revision.",
        false},
@@ -29,20 +27,18 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
   end
 
   @argument_keys Map.new(
-                   ~w(id view label_ids label_match label_id q limit include_revisions status
-                      base_revision_id revision_id expected_current_revision_id request_id
-                      subject applies_to statement evidence)a,
+                   ~w(id view label_ids label_match label_id q limit revision_id expected_current_revision_id)a,
                    &{Atom.to_string(&1), &1}
                  )
 
   def register(server) do
     tools =
-      for {type, context} <- [fact: Facts, habit: Habits],
+      for type <- [:fact, :habit],
           {operation, description, read_only?} <- tools(type) do
         Tool.new(
           "#{type}-#{operation}",
           fn args, ctx ->
-            call(context, operation, args, ctx, read_only?)
+            call(type, operation, args, ctx)
           end,
           description: description,
           input_schema: schema(operation, type),
@@ -75,54 +71,26 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
     })
   end
 
-  defp schema(:show, type) do
-    Schema.object(
-      %{
-        "id" => record_id(type),
-        "view" =>
-          Schema.enum(
-            "Both views include direct labels. Only full includes evidence and audit.",
-            ~w(essential full)
-          ),
-        "include_revisions" =>
-          Schema.boolean(
-            "True returns all revisions with their states, even if none is effective. Omitted or false returns only the current effective revision, or not_found."
-          )
-      },
-      ["id"]
+  defp schema(:show, type), do: KnowledgeRead.schema(type)
+
+  defp schema(:propose_correction, type) do
+    manuscript_fields()
+    |> Map.merge(%{
+      "id" => Schema.uuid("#{type} record ID"),
+      "base_revision_id" =>
+        Schema.nullable(
+          Schema.uuid("Expected confirmed revision, or explicit null after initial rejection.")
+        ),
+      "expected_pending_revision_id" =>
+        Schema.nullable(Schema.uuid("Expected live pending revision, or explicit null if none."))
+    })
+    |> Schema.object(
+      ~w(id base_revision_id expected_pending_revision_id title markdown request_id)
     )
   end
 
-  defp schema(:list_candidates, type) do
-    Schema.object(%{
-      "status" =>
-        Schema.enum(
-          "Defaults to pending (only the current review target per #{type}).",
-          ~w(pending rejected)
-        )
-    })
-  end
-
-  defp schema(:propose_correction, type) do
-    %{"properties" => properties, "required" => required} = schema(:register, type)
-
-    properties
-    |> Map.merge(%{
-      "id" => record_id(type),
-      "base_revision_id" => Schema.nullable(Schema.uuid(correction_base_description(type)))
-    })
-    |> Schema.object(~w(id base_revision_id request_id))
-    |> Map.merge(%{
-      "if" => %{"properties" => %{"base_revision_id" => %{"type" => "null"}}},
-      "then" => %{"required" => List.delete(required, "request_id")}
-    })
-  end
-
-  defp schema(:register, :fact), do: KnowledgeAPI.schema(:fact_register)
-
-  defp schema(:register, :habit) do
-    update_in(schema(:register, :fact), ["required"], &List.delete(&1, "subject"))
-  end
+  defp schema(:register, _type),
+    do: Schema.object(manuscript_fields(), ~w(title markdown request_id))
 
   defp schema(:confirm, _type), do: KnowledgeAPI.schema(:fact_confirm)
   defp schema(:reject, _type), do: KnowledgeAPI.schema(:fact_reject)
@@ -130,74 +98,89 @@ defmodule RintoPMOWeb.MCP.RevisionTools do
   defp schema(operation, _type) when operation in [:bind_label, :unbind_label],
     do: KnowledgeAPI.schema(:fact_label_unbind)
 
-  defp record_id(type), do: Schema.uuid("#{String.capitalize(to_string(type))} UUID.")
-
-  defp correction_base_description(type) do
-    content = if type == :fact, do: "subject and statement are", else: "statement is"
-
-    "Current confirmed revision UUID. Explicit null is only for retrying a rejected initial registration; then #{content} required and no fields are inherited. With a UUID, omitted fields inherit the base and null clears applies_to or evidence."
+  defp manuscript_fields do
+    %{
+      "title" =>
+        Map.put(
+          Schema.string("Whole title; send the empty string for no title."),
+          "maxLength",
+          512
+        ),
+      "markdown" =>
+        Map.merge(Schema.string("Complete nonblank Markdown body."), %{
+          "minLength" => 1,
+          "maxLength" => 65_536
+        }),
+      "request_id" =>
+        Map.merge(Schema.string("Stable request ID. Reuse only for this exact input."), %{
+          "minLength" => 1,
+          "maxLength" => 128
+        })
+    }
   end
 
   defp view,
     do:
       Schema.enum(
-        "Defaults to essential. Only full includes evidence, labels and audit.",
+        "Defaults to essential (bounded summary for dedicated knowledge). Full includes Markdown, labels and audit.",
         ~w(essential full)
       )
 
-  defp call(context, :show, args, ctx, _) do
-    type = if context == Facts, do: :fact, else: :habit
-    input = Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
-    Reply.run(fn -> CaseDetails.mcp(type, input, CaseTools.access(ctx)) end)
+  defp call(type, :show, args, ctx),
+    do: Reply.run(fn -> KnowledgeRead.tool(type, args, ctx) end)
+
+  defp call(type, :register, args, ctx),
+    do: Reply.run(fn -> Manuscripts.register(Caller.requirement_caller(ctx), type, args) end)
+
+  defp call(type, :propose_correction, args, ctx) do
+    {id, manuscript} = Map.pop!(args, "id")
+    Reply.run(fn -> Manuscripts.propose(Caller.requirement_caller(ctx), type, id, manuscript) end)
   end
 
-  defp call(context, operation, args, ctx, read_only?) do
-    input = Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
-    audit = %{actor_id: Caller.actor(ctx).id, channel: "mcp"}
+  defp call(type, :list, args, ctx) do
+    Reply.run(fn -> authorized_list(type, input(args), ctx) end)
+  end
+
+  defp call(type, operation, args, ctx) when operation in [:confirm, :reject] do
+    audit = %{actor_id: ctx.auth.actor_id, channel: "mcp"}
 
     Reply.run(fn ->
-      result = execute(context, operation, input, audit)
-
-      if read_only? do
-        KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
-          protocol_version: ctx.negotiated_protocol_version
-        )
-      else
-        conflict_details(result)
-      end
+      Approval.submit(Caller.requirement_caller(ctx), type, operation, input(args), audit)
     end)
   end
 
-  defp execute(context, operation, input, _audit)
-       when operation in [:list, :list_candidates],
-       do: apply(context, operation, [input])
-
-  defp execute(context, operation, input, audit) when operation in [:register, :confirm, :reject],
-    do: apply(context, operation, [input, audit])
-
-  defp execute(context, :propose_correction, input, audit), do: context.propose(input, audit)
-
-  defp execute(context, operation, input, audit) when operation in [:bind_label, :unbind_label] do
-    with {:ok, %{id: id, label_id: label_id}} <- Input.parse(input, id: :id, label_id: :id) do
-      case operation do
-        :bind_label -> context.bind_label(id, {:id, label_id}, audit)
-        :unbind_label -> context.unbind_label(id, label_id, audit)
+  defp call(type, operation, args, ctx) do
+    Reply.run(fn ->
+      with {:ok, %{id: id, label_id: label_id}} <-
+             Input.parse(input(args), id: :id, label_id: :id) do
+        Labels.write_knowledge(Caller.requirement_caller(ctx), type, operation, id, label_id)
       end
+      |> Reply.label_write()
+    end)
+  end
+
+  defp authorized_list(type, input, ctx) do
+    %{actor_id: actor, credential_id: credential} = ctx.auth
+    grant = fn -> MCPCredentials.current_grant(credential, actor, "tool:#{type}-list") end
+
+    with {:ok, generation} <- grant.() do
+      authorize = fn -> confirm_grant(grant.(), generation) end
+
+      result =
+        type
+        |> FactReads.list(input, authorize)
+        |> KnowledgeAPI.within_budget(:knowledge_result_too_large,
+          protocol_version: ctx.negotiated_protocol_version
+        )
+
+      with :ok <- authorize.(), do: result
     end
-    |> Reply.label_write()
   end
 
-  defp conflict_details({:error, {code, details}})
-       when code in [:fact_revision_conflict, :habit_revision_conflict] do
-    # Reply omits absent details, but an empty live pointer is meaningful here.
-    details = %{
-      details
-      | current_revision_id: details.current_revision_id || "null",
-        pending_revision_id: details.pending_revision_id || "null"
-    }
+  defp confirm_grant({:ok, generation}, generation), do: :ok
+  defp confirm_grant({:ok, _changed}, _original), do: {:error, :forbidden}
+  defp confirm_grant(error, _generation), do: error
 
-    {:error, code, details}
-  end
-
-  defp conflict_details(result), do: result
+  defp input(args),
+    do: Map.new(args, fn {key, value} -> {Map.get(@argument_keys, key, key), value} end)
 end

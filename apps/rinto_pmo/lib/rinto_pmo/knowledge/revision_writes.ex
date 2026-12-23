@@ -4,6 +4,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
 
   alias RintoPMO.Knowledge.{
     Change,
+    Content,
     Fact,
     FactEmbedding,
     FactExploration,
@@ -22,6 +23,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   @review_target [id: :id, revision_id: :id]
   @request_id {:nonblank, 128}
   @evidence {:nullable, {:text, 65_536}}
+  @cutover_constraints ~w(facts_new_content_is_dedicated fact_revisions_new_content_is_dedicated)
   @content [subject: {:nonblank, 512}, statement: {:nonblank, 8_192}]
   @optional_content [applies_to: {:nullable, {:text, 1_024}}, evidence: @evidence]
 
@@ -33,7 +35,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
            Input.parse(attrs, present(attrs, fields, optional)) do
       input = registration_snapshot(type, attrs)
 
-      Repo.transact(fn -> register_request(type, request_id, input, audit) end)
+      legacy_transaction(fn -> register_request(type, request_id, input, audit) end)
       |> unwrap_write_error()
     end
   end
@@ -55,7 +57,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   def register_habit_body(%{request_id: request_id} = attrs, audit) do
     input = Map.delete(attrs, :request_id)
 
-    Repo.transact(fn -> body_registration_request(request_id, input, audit) end)
+    legacy_transaction(fn -> body_registration_request(request_id, input, audit) end)
     |> unwrap_write_error()
   end
 
@@ -100,7 +102,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
            Input.parse(attrs, required ++ correction_fields(type, attrs)) do
       input = Map.drop(attrs, [:id, :request_id])
 
-      Repo.transact(fn -> propose_request(type, id, request_id, input, audit) end)
+      legacy_transaction(fn -> propose_request(type, id, request_id, input, audit) end)
       |> unwrap_write_error()
     end
   end
@@ -138,6 +140,12 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
       )
     end
   end
+
+  defp propose_current(%{content_source: :dedicated}, _, _),
+    do:
+      {:error,
+       {:validation_error,
+        %{markdown: ["use the complete manuscript and both revision pointers"]}}}
 
   defp propose_current(fact, input, audit) do
     with :ok <- active(fact),
@@ -249,14 +257,23 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   defp approval(payload, nil), do: payload
   defp approval(payload, seq), do: Map.put(payload, "expected_content_seq", seq)
 
-  def confirm(type, attrs, audit) do
+  def confirm(type, attrs, audit), do: original_review(type, :confirm, attrs, audit)
+  def reject(type, attrs, audit), do: original_review(type, :reject, attrs, audit)
+
+  defp original_review(type, action, attrs, audit) do
+    with {:ok, result} <- decide_revision(type, action, attrs, audit),
+         do: {:ok, Map.delete(result, :replayed)}
+  end
+
+  @doc false
+  def decide_revision(type, :confirm, attrs, audit) do
     with {:ok, attrs} <-
            Input.parse(attrs, @review_target ++ [expected_current_revision_id: {:nullable, :id}]) do
       review(type, attrs, :confirmed, audit)
     end
   end
 
-  def reject(type, attrs, audit) do
+  def decide_revision(type, :reject, attrs, audit) do
     with {:ok, attrs} <- Input.parse(attrs, @review_target),
          do: review(type, attrs, :rejected, audit)
   end
@@ -269,28 +286,38 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   end
 
   defp review_decision(fact, revision, expected, status, audit) do
-    if revision.status == status and expected == revision.base_revision_id do
-      {:ok, review_result(fact, revision, true)}
-    else
-      decide(fact, revision, expected, status, audit)
+    with {:ok, _} <- Content.resolve(Repo, fact, revision) do
+      if revision.status == status and expected == revision.base_revision_id do
+        {:ok, review_result(fact, revision, true)}
+      else
+        decide(fact, revision, expected, status, audit)
+      end
     end
   end
 
   def edit_habit_body(%{id: id, expected_content_seq: seq, body: body}, audit) do
-    Repo.transact(fn ->
-      with {:ok, fact, latest} <- lock_habit_sequence(id, seq),
-           :ok <- active(fact),
-           {:ok, base, content} <- body_edit_snapshot(fact, latest, body),
-           {:ok, revision, _outcome} <- stage_snapshot(fact, base, content, "edited", audit) do
-        {:ok, {fact, revision}}
-      end
-    end)
+    legacy_transaction(fn -> edit_locked_habit_body(id, seq, body, audit) end)
     |> unwrap_write_error()
+  end
+
+  defp edit_locked_habit_body(id, seq, body, audit) do
+    with {:ok, fact, latest} <- lock_habit_sequence(id, seq),
+         :ok <- active(fact),
+         {:ok, base, content} <- body_edit_snapshot(fact, latest, body),
+         {:ok, revision, _outcome} <- stage_snapshot(fact, base, content, "edited", audit) do
+      {:ok, {fact, revision}}
+    end
   end
 
   # The sequence checks the latest submission; it does not select the base.
   # The existing hidden tool can still edit a live first draft in place as a
   # new candidate. A rejected first draft is never a source of inherited fields.
+  defp body_edit_snapshot(%{content_source: :dedicated}, _, _),
+    do:
+      {:error,
+       {:validation_error,
+        %{markdown: ["use the complete manuscript and both revision pointers"]}}}
+
   defp body_edit_snapshot(
          %{current_revision_id: nil, pending_revision_id: id},
          %{id: id, status: :pending} = draft,
@@ -308,7 +335,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
       with {:ok, fact, latest} <- lock_habit_sequence(id, seq),
            {:ok, result} <-
              review_decision(fact, latest, latest.base_revision_id, :confirmed, audit) do
-        {:ok, Map.put(result, :archived, not is_nil(fact.archived_at))}
+        {:ok, result |> Map.delete(:replayed) |> Map.put(:archived, not is_nil(fact.archived_at))}
       end
     end)
   end
@@ -372,6 +399,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
       current_revision_id: fact.current_revision_id,
       pending_revision_id: fact.pending_revision_id,
       status: status,
+      replayed: replay,
       reviewed_at: revision.reviewed_at,
       reviewed_by: revision.reviewed_by
     }
@@ -451,22 +479,29 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     with {:ok, attrs} <- Input.parse(attrs, fields),
          %FactExploration{} = exploration <-
            Repo.get(FactExploration, attrs.exploration_request_id) do
-      request_target(
-        exploration.fact_id,
-        exploration.revision_id,
-        "fact_exploration_complete",
-        exploration.id,
-        attrs,
-        fn fact, revision ->
-          complete_exploration(fact, revision, attrs, audit)
-        end
-      )
+      legacy_write(fn -> complete_for_original(exploration, attrs, audit) end)
       |> unwrap_write_error()
     else
       nil -> {:error, :not_found}
       error -> error
     end
   end
+
+  defp complete_for_original(exploration, attrs, audit) do
+    request_target(
+      exploration.fact_id,
+      exploration.revision_id,
+      "fact_exploration_complete",
+      exploration.id,
+      attrs,
+      fn fact, revision -> complete_exploration(fact, revision, attrs, audit) end
+    )
+  end
+
+  defp complete_exploration(%{content_source: :dedicated}, _, _, _),
+    do:
+      {:error,
+       {:validation_error, %{markdown: ["exploration cannot write evidence-only revisions"]}}}
 
   defp complete_exploration(fact, revision, attrs, audit) do
     with :ok <- exploration_target(fact, revision) do
@@ -591,6 +626,19 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
        do: conflict
 
   defp unwrap_write_error(result), do: Guard.unwrap_error(result)
+
+  defp legacy_transaction(write), do: legacy_write(fn -> Repo.transact(write) end)
+
+  # The database fence also catches an older binary trying to write. On the
+  # current binary return an actionable refusal after the entire transaction rolls back.
+  defp legacy_write(write) do
+    write.()
+  rescue
+    error in Ecto.ConstraintError ->
+      if error.constraint in @cutover_constraints,
+        do: {:error, :legacy_content_not_connected},
+        else: reraise(error, __STACKTRACE__)
+  end
 
   defp conflict(fact, revision) do
     details = %{

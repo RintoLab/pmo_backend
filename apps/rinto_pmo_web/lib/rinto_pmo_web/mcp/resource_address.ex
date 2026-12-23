@@ -3,15 +3,19 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
 
   alias RintoPMO.References
   alias RintoPMO.References.Web
+  alias RintoPMOWeb.MCP.KnowledgeRead
+  alias RintoPMOWeb.RequirementContentPage
 
   @knowledge ~w(fact habit skill)
   @full_view_types ~w(fact habit)
   @history "include_revisions=true"
-  @full "view=full"
 
   @type selectors :: %{
           optional(:include_revisions) => true,
           optional(:view) => String.t(),
+          optional(:page) => String.t(),
+          optional(:revision_id) => String.t(),
+          optional(:cursor) => String.t(),
           optional(:scope) => String.t()
         }
   @type identity :: {String.t(), String.t(), String.t() | nil, selectors()}
@@ -38,6 +42,20 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
       [id] -> case_identity(id, nil)
       [id, query] -> case_identity(id, query)
       _ -> :error
+    end
+  end
+
+  defp canonical("requirement", key) do
+    case String.split(key, "?", parts: 3) do
+      [id] ->
+        identity("requirement", id, nil, %{})
+
+      [id, query] when query != "" ->
+        with {:ok, selectors} <- RequirementContentPage.selectors(query),
+             do: identity("requirement", id, nil, selectors)
+
+      _ ->
+        :error
     end
   end
 
@@ -89,7 +107,12 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   defp case_identity(_, _), do: :error
 
   defp query_terms(nil), do: []
-  defp query_terms(query), do: String.split(query, "&", parts: 4)
+  defp query_terms(query), do: String.split(query, "&", parts: 7)
+
+  defp knowledge(type, id, terms) when type in @full_view_types do
+    with {:ok, selectors} <- KnowledgeRead.uri_selectors(terms),
+         do: identity(type, id, nil, selectors)
+  end
 
   defp knowledge(type, id, terms) do
     with {:ok, selectors} <- selectors(type, terms, %{}) do
@@ -103,10 +126,6 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
        when not is_map_key(selected, :include_revisions),
        do: selectors(type, rest, Map.put(selected, :include_revisions, true))
 
-  defp selectors(type, [@full | rest], selected)
-       when type in @full_view_types and not is_map_key(selected, :view),
-       do: selectors(type, rest, Map.put(selected, :view, "full"))
-
   defp selectors(_type, _terms, _selected), do: :error
 
   defp identity(type, id, parent, selectors) when byte_size(id) == 36 do
@@ -118,14 +137,20 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   def uri(type, id, selectors \\ %{}) do
     base = "rinto://#{type}/#{id}"
 
-    query =
-      for {key, term} <- [view: @full, include_revisions: @history, scope: "scope=content"],
-          Map.has_key?(selectors, key),
-          do: term
-
-    case query do
-      [] -> base
-      terms -> base <> "?" <> Enum.join(terms, "&")
+    case uri_query(type, selectors) do
+      "" -> base
+      terms -> base <> "?" <> terms
     end
   end
+
+  defp uri_query("case", %{scope: "content"}), do: "scope=content"
+
+  defp uri_query("requirement", %{page: _} = selectors),
+    do: URI.encode_query(Map.take(selectors, [:page, :cursor]))
+
+  defp uri_query(type, selectors) when type in @full_view_types,
+    do: KnowledgeRead.uri_query(selectors)
+
+  defp uri_query(_type, %{include_revisions: _}), do: @history
+  defp uri_query(_type, _selectors), do: ""
 end

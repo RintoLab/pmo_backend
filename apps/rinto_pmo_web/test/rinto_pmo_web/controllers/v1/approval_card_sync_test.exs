@@ -22,6 +22,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
   }
 
   alias RintoPMO.Knowledge.{Change, Facts, Habits, Labels}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Notify.Bot
 
   setup do
@@ -79,7 +80,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
 
       assert_mixed_report(result, item, hook, t3.id, [{t1, d1}, {t2, d2}])
 
-      reject(context, conn, item)
+      replay_rejection(context, conn, item)
       assert %{success: 0} = drain()
       assert_next_pending(context, item, t1, [d1, d2], type)
     end
@@ -133,7 +134,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
         request_id: "b"
       }
 
-      assert {:ok, %{"revision_id" => revision}} = context.propose(proposal, audit())
+      assert {:ok, %{"revision_id" => revision}} =
+               LegacyKnowledgeFixture.propose(context, proposal, audit())
+
       b = %{a | revision_id: revision}
       assert_occurrence(proposed, "corrected", b)
       drain()
@@ -200,7 +203,8 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       decision = receipt("#{type}.revision_decided")
 
       assert {:ok, %{"revision_id" => newer}} =
-               context.propose(
+               LegacyKnowledgeFixture.propose(
+                 context,
                  %{
                    id: reviewed.id,
                    base_revision_id: reviewed.revision_id,
@@ -782,7 +786,10 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     input = %{subject: "Approval", statement: "Version A", request_id: Ecto.UUID.generate()}
 
     assert {:ok, %{"pending_revision_id" => revision} = result} =
-             module.register(input, %{actor_id: creator.id, channel: "mcp"})
+             LegacyKnowledgeFixture.register(module, input, %{
+               actor_id: creator.id,
+               channel: "mcp"
+             })
 
     %{id: result["fact_id"] || result["habit_id"], revision_id: revision}
   end
@@ -803,6 +810,15 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
              |> json_response(200)
   end
 
+  defp replay_rejection(Habits, conn, item), do: reject(Habits, conn, item)
+
+  defp replay_rejection(Facts, conn, item) do
+    assert %{"status" => "already_processed"} =
+             conn
+             |> post("/api/v1/facts/#{item.id}/reject", Map.take(item, [:revision_id]))
+             |> json_response(200)
+  end
+
   defp assert_next_pending(context, item, target, old_deliveries, type) do
     proposal = %{
       id: item.id,
@@ -812,7 +828,9 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
       request_id: "b"
     }
 
-    assert {:ok, %{"revision_id" => b}} = context.propose(proposal, audit())
+    assert {:ok, %{"revision_id" => b}} =
+             LegacyKnowledgeFixture.propose(context, proposal, audit())
+
     route([target.id], ["#{type}.revision_proposed"])
     drain()
     assert_receive {:post, "T1", b_delivery, card}

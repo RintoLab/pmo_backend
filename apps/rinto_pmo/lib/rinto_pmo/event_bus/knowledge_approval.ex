@@ -7,6 +7,7 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
   use RintoPMO, :context
 
   alias RintoPMO.Actors
+  alias RintoPMO.Actors.Actor
 
   alias RintoPMO.EventBus.{
     ApprovalCard,
@@ -20,7 +21,7 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     Target
   }
 
-  alias RintoPMO.Knowledge.{Facts, HabitManagement, Habits, Input, RevisionWrites, Skills}
+  alias RintoPMO.Knowledge.{Approval, Input, RevisionWrites, Skills}
   alias RintoPMO.Notify.Bot
 
   @fact_fields [id: :id, revision_id: :id, expected_current_revision_id: {:nullable, :id}]
@@ -54,27 +55,118 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
 
   defp scope(_value), do: :error
 
-  defp run(:legacy, %{event: event}, value, _form, {bot_id, _delivery, _message}) do
-    with {:ok, operation, params} <- KnowledgeCard.action(event),
-         true <- Atom.to_string(operation) == value["operation"] and params === value["params"],
-         {:ok, attrs} <- parse_target(params, fields(operation)) do
-      audit = %{actor_id: nil, channel: "feishu_bot", channel_subject: bot_id}
-      result(:legacy, execute(operation, attrs, audit))
-    else
-      _invalid -> result(:legacy, :unauthorized)
+  defp run(:legacy, original, value, _form, {bot_id, _delivery, _message} = locator) do
+    audit = %{actor_id: nil, channel: "feishu_bot", channel_subject: bot_id}
+
+    case legacy_target(original, value) do
+      {:ok, :skill_confirm, attrs} ->
+        result(:legacy, Skills.confirm(attrs, audit))
+
+      {:ok, operation, _attrs} ->
+        answer =
+          card_decision(:legacy, locator, original.target_id, nil, fn verified ->
+            verified_legacy_decision(verified, value, operation, audit)
+          end)
+
+        result(:legacy, answer)
+
+      _invalid ->
+        result(:legacy, :unauthorized)
     end
   end
 
-  defp run(type, original, value, form, {_bot_id, delivery, message}) do
+  defp run(type, original, value, form, {_bot_id, delivery, message} = locator) do
     with {:ok, operation} <- Map.fetch(@actions, value["action"]),
-         {:ok, attrs} <- review_target(type, original),
          {:ok, owner} <- Actors.get_unique_human() do
       audit = %{actor_id: owner.id, channel: "feishu_card_single_owner", channel_subject: message}
-      result(operation, execute_review(type, operation, attrs, audit, delivery, form))
+      context = {locator, delivery, form, audit}
+      result(operation, run_revision(type, operation, original, context))
     else
       _invalid -> result(type, :unauthorized)
     end
   end
+
+  defp run_revision(type, :explore, original, {_locator, delivery, form, audit}) do
+    with {:ok, attrs} <- review_target(type, original),
+         do: execute_explore(type, attrs, audit, delivery, form)
+  end
+
+  defp run_revision(type, action, original, {locator, _delivery, _form, audit}) do
+    card_decision(type, locator, original.target_id, audit.actor_id, fn verified ->
+      case review_target(type, verified) do
+        {:ok, attrs} -> decide_review(type, action, attrs, audit)
+        _invalid -> {:error, :unauthorized}
+      end
+    end)
+  end
+
+  defp verified_legacy_decision(verified, value, operation, audit) do
+    case legacy_target(verified, value) do
+      {:ok, ^operation, attrs} -> decide_legacy(operation, attrs, audit)
+      _invalid -> {:error, :unauthorized}
+    end
+  end
+
+  defp legacy_target(%{event: event}, value) do
+    with {:ok, operation, params} <- KnowledgeCard.action(event),
+         true <- Atom.to_string(operation) == value["operation"] and params === value["params"],
+         {:ok, attrs} <- parse_target(params, fields(operation)) do
+      {:ok, operation, attrs}
+    end
+  end
+
+  defp card_decision(mode, {bot, _delivery, _message} = locator, target, owner, decide) do
+    result =
+      Repo.transact(fn ->
+        with true <- lock_owner(owner),
+             ^bot <- Repo.one(from b in Bot, where: b.id == ^bot, select: b.id, lock: "FOR SHARE"),
+             ^target <-
+               Repo.one(from t in Target, where: t.id == ^target, select: t.id, lock: "FOR SHARE"),
+             {:ok, original} <- verify_original(mode, locator, target, owner) do
+          decide.(original)
+        else
+          _lost -> {:error, :unauthorized}
+        end
+      end)
+
+    case result do
+      {:ok, {outcome, receipt}} ->
+        case verify_original(mode, locator, target, owner) do
+          {:ok, _} -> {:ok, receipt}
+          _lost when outcome == :changed -> {:ok, %{result: "committed"}}
+          _lost -> {:error, :unauthorized}
+        end
+
+      error ->
+        error
+    end
+  end
+
+  defp lock_owner(nil), do: true
+
+  defp lock_owner(id) do
+    Repo.one(
+      from a in Actor,
+        where: a.id == ^id and a.source == :human,
+        select: a.id,
+        lock: "FOR SHARE"
+    ) == id
+  end
+
+  defp verify_original(mode, {bot, delivery, message}, target, owner) do
+    # Terminal successful deliveries cannot be retried or re-targeted. Read
+    # their evidence under the mutable Bot/Target locks, not in reverse order.
+    with true <- owner_current?(owner),
+         %{target_id: ^target} = original <-
+           Repo.one(delivered_card(bot, delivery, message, mode)) do
+      {:ok, original}
+    else
+      _lost -> {:error, :unauthorized}
+    end
+  end
+
+  defp owner_current?(nil), do: true
+  defp owner_current?(owner), do: match?({:ok, %{id: ^owner}}, Actors.get_unique_human())
 
   defp review_target(:fact, %{event: event}) do
     with {:ok, params} <- FactCardAction.candidate(event), do: parse_target(params, @fact_fields)
@@ -106,7 +198,7 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     Input.parse(attrs, fields)
   end
 
-  defp execute_review(type, :explore, attrs, audit, delivery, form) do
+  defp execute_explore(type, attrs, audit, delivery, form) do
     question = if is_map(form), do: form["question"]
 
     with {:ok, input} <- Input.parse(%{question: question}, question: {:nonblank, 8_192}) do
@@ -123,18 +215,25 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     end
   end
 
-  defp execute_review(type, operation, attrs, audit, _delivery, _form) do
-    context = if type == :fact, do: Facts, else: Habits
+  defp decide_review(type, :confirm, attrs, audit),
+    do: Approval.decide(type, :confirm, attrs, audit)
 
-    case operation do
-      :confirm -> context.confirm(attrs, audit)
-      :reject -> context.reject(Map.take(attrs, [:id, :revision_id]), audit)
-    end
-  end
+  defp decide_review(type, :reject, attrs, audit),
+    do: Approval.decide(type, :reject, Map.take(attrs, [:id, :revision_id]), audit)
 
-  defp execute(:fact_confirm, attrs, audit), do: Facts.confirm(attrs, audit)
-  defp execute(:habit_confirm, attrs, audit), do: HabitManagement.confirm(attrs, audit)
-  defp execute(:skill_confirm, attrs, audit), do: Skills.confirm(attrs, audit)
+  defp decide_legacy(:fact_confirm, attrs, audit),
+    do: Approval.decide(:fact, :confirm, attrs, audit)
+
+  defp decide_legacy(:habit_confirm, attrs, audit),
+    do: Approval.decide_habit_sequence(attrs, audit)
+
+  defp result(operation, {:ok, %{status: "already_processed"}})
+       when operation in [:legacy, :confirm, :reject],
+       do: toast(:info, "此操作已处理，无需重复操作。")
+
+  defp result(operation, {:ok, %{result: "committed"}})
+       when operation in [:legacy, :confirm, :reject],
+       do: toast(:success, "操作已提交；当前无法查看详情。")
 
   defp result(:legacy, {:ok, %{status: "confirmed"}}), do: toast(:success, "已确认此版本。")
 
@@ -157,7 +256,10 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
   defp result(:explore, {:error, :validation_error, _}),
     do: toast(:error, "请填写非空调查问题（最多 8192 字节）。")
 
-  defp result(:legacy, {:error, {code, _}})
+  defp result(:legacy, {:error, {:knowledge_content_conflict, _seq}}),
+    do: result(:legacy, {:error, :knowledge_content_conflict})
+
+  defp result(:legacy, {:error, code})
        when code in [
               :knowledge_content_conflict,
               :fact_revision_conflict,
@@ -165,7 +267,9 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
             ],
        do: toast(:warning, "此版本无法确认，请刷新知识库后重新核对。")
 
-  defp result(_operation, {:error, {code, _}})
+  defp result(:explore, {:error, {code, _}}), do: result(:explore, {:error, code})
+
+  defp result(_operation, {:error, code})
        when code in [:fact_revision_conflict, :habit_revision_conflict],
        do: toast(:warning, "此修订已不可操作，请查看修订状态。")
 
@@ -173,7 +277,8 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
        when code in [:not_found, :fact_archived, :habit_archived],
        do: toast(:warning, "此修订已不可操作，请查看修订状态。")
 
-  defp result(_operation, :unauthorized), do: toast(:error, "无法核验此卡片操作，请查看修订状态。")
+  defp result(_operation, reason) when reason in [:unauthorized, {:error, :unauthorized}],
+    do: toast(:error, "无法核验此卡片操作，请查看修订状态。")
 
   defp result(_operation, _unknown),
     do: toast(:warning, "未取得操作结果，请查看修订状态后重试。")
@@ -195,7 +300,7 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
         on: card.delivery_id == d.id,
         where: target.channel == "feishu" and bot.id == ^bot_id,
         where: bot.state == "ready" and is_nil(bot.deleted_at) and receipt.source == "pmo",
-        select: %{event: map(receipt, [:type, :payload]), card: card}
+        select: %{event: map(receipt, [:type, :payload]), card: card, target_id: target.id}
 
     verify_binding(query, mode, message)
   end

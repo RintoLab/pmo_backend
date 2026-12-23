@@ -6,9 +6,13 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   alias RintoPMO.Attachments.Storage
   alias RintoPMO.Cases.Case
   alias RintoPMO.Documents.{ChunkIndexState, Document, DocumentBlock, RevisionEvent}
+  alias RintoPMO.Knowledge.{Facts, Habits, Manuscripts}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
   alias RintoPMO.Reviews.ReviewDocument
+  alias RintoPMOWeb.MCP.{BusinessSearchTool, Servers}
+  alias RintoPMOWeb.MCPHelpers
 
   test "a dedicated book item shares no public identity, retains exact anchors and reads each version",
        c do
@@ -259,8 +263,282 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              data(get(c.conn, "/api/v1/business-search?q=20%25&sources=draft_book_item"))
 
     assert %{"error" => "validation_error"} =
-             c.conn |> get("/api/v1/business-search?q=期限&sources=fact") |> json_response(422)
+             c.conn |> get("/api/v1/business-search?q=期限&sources=skill") |> json_response(422)
   end
+
+  test "four sources select confirmed legacy and dedicated knowledge before counting and paging",
+       c do
+    base = book(c, "Synthetic")
+    draft = create(c, base, "期限", "期限 also matches body")
+
+    assert {:ok, requirement} =
+             RintoPMO.Factory.create_requirement_fixture(%{
+               title: "Requirement",
+               description: "期限"
+             })
+
+    audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
+
+    {fact, a} =
+      seed_knowledge(
+        Facts,
+        "fact_id",
+        "期限",
+        "[evidence](https://example.test/hidden-destination)",
+        audit
+      )
+
+    grants = ~w(tool:habit-register)
+    assert {:ok, credential, _} = MCPHelpers.issue(c.current_actor, audit.actor_id, grants)
+    caller = {:mcp, audit.actor_id, credential.id, MapSet.new(grants)}
+
+    assert {:ok, %{"id" => habit, "revision_id" => h}} =
+             Manuscripts.register(caller, :habit, %{
+               title: "期限",
+               markdown: "Dedicated body",
+               request_id: "dedicated"
+             })
+
+    assert {:ok, _} =
+             Habits.confirm(
+               %{id: habit, revision_id: h, expected_current_revision_id: nil},
+               audit
+             )
+
+    assert {:ok, %{"pending_revision_id" => _}} =
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "期限", statement: "Only pending", request_id: "unapproved"},
+               audit
+             )
+
+    query = business_url("期限", "draft_book_item,requirement_body,fact,habit", 1)
+    first = data(get(c.conn, query))
+    assert first["total"] == 4
+
+    assert first["source_counts"] == %{
+             "draft_book_item" => 1,
+             "requirement_body" => 1,
+             "fact" => 1,
+             "habit" => 1
+           }
+
+    assert [%{"source" => "draft_book_item", "document_id" => draft_id}] = first["items"]
+    assert draft_id == draft["id"]
+
+    second = search_next(c, query, first)
+    assert [%{"source" => "requirement_body", "id" => requirement_id}] = second["items"]
+    assert requirement_id == requirement.id
+    third = search_next(c, query, second)
+    assert [%{"source" => "fact", "id" => ^fact, "revision_id" => ^a} = hit] = third["items"]
+    refute Map.has_key?(hit, "anchor")
+
+    assert {:ok, %{"revision_id" => b}} =
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{id: fact, base_revision_id: a, statement: "延期", request_id: "new"},
+               audit
+             )
+
+    last = search_next(c, query, third)
+
+    assert [
+             %{
+               "source" => "habit",
+               "id" => ^habit,
+               "revision_id" => ^h,
+               "content_seq" => 1,
+               "anchor" => %{"block_id" => _, "start" => 0, "end" => 6}
+             }
+           ] =
+             last["items"]
+
+    assert last["next_cursor"] == nil
+    assert %{"total" => 2} = data(get(c.conn, business_url("期限", "requirement_body,fact", 1)))
+    assert %{"total" => 0} = data(get(c.conn, business_url("延期", "fact", 1)))
+    assert %{"total" => 0} = data(get(c.conn, business_url("hidden-destination", "fact", 1)))
+
+    assert {:ok, _} =
+             Facts.confirm(%{id: fact, revision_id: b, expected_current_revision_id: a}, audit)
+
+    assert %{"total" => 1, "items" => [%{"revision_id" => ^b}]} =
+             data(get(c.conn, business_url("延期", "fact", 1)))
+
+    # The title still matches. The seen Fact version, not the count, changes.
+    assert %{"error" => "search_changed"} =
+             c.conn |> get(search_next_url(query, third)) |> json_response(409)
+
+    assert %{"total" => 4} = data(get(c.conn, query))
+    assert_mcp_four_source_pages(c, audit.actor_id)
+  end
+
+  defp assert_mcp_four_source_pages(c, actor_id) do
+    keys = ~w(tool:business-search tool:draft_book-list resource_template:rinto://draft_book/{id}
+              tool:draft_book-show_document tool:requirement_list resource_template:rinto://requirement/{id}
+              tool:fact-list tool:fact-show tool:habit-list resource_template:rinto://habit/{id})
+    {:ok, _, token} = MCPHelpers.issue(c.current_actor, actor_id, keys)
+    auth = %{"authorization" => "Bearer " <> token}
+    sources = ~w(draft_book_item requirement_body fact habit)
+    args = %{"q" => "期限", "sources" => sources, "limit" => 1}
+
+    seen =
+      Enum.reduce(sources, nil, fn source, cursor ->
+        args = if cursor, do: Map.put(args, "cursor", cursor), else: args
+
+        assert {:ok,
+                %{
+                  total: 4,
+                  applied_sources: ^sources,
+                  items: [%{source: ^source}],
+                  next_cursor: next
+                }} =
+                 MCPHelpers.call(Servers.All, "business-search", args, auth)
+
+        if source != "habit", do: assert(is_binary(next))
+        next
+      end)
+
+    assert seen == nil
+  end
+
+  test "MCP search intersects source grants before exact counts", c do
+    agent = insert(:multica_agent)
+    audit = %{actor_id: agent.id, channel: "mcp"}
+
+    args = %{
+      "q" => "期限",
+      "sources" => ~w(draft_book_item requirement_body fact habit),
+      "limit" => 1
+    }
+
+    key = "tool:business-search"
+    allowed = ~w(tool:fact-list resource_template:rinto://fact/{id})
+    _ = seed_knowledge(Facts, "fact_id", "期限", "first", audit)
+    _ = seed_knowledge(Habits, "habit_id", "期限", "hidden", audit)
+
+    assert {:ok, %{"fact_id" => hidden}} =
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "期限", statement: "candidate", request_id: "hidden"},
+               audit
+             )
+
+    refute is_nil(hidden)
+    assert {:ok, only_search, _} = MCPHelpers.issue(c.current_actor, agent.id, [key])
+
+    assert {:error, :forbidden} =
+             BusinessSearchTool.search(
+               {:mcp, agent.id, only_search.id, MapSet.new([key | allowed])},
+               args
+             )
+
+    assert {:ok, grant, _} = MCPHelpers.issue(c.current_actor, agent.id, [key | allowed])
+
+    assert {:error, :forbidden} =
+             BusinessSearchTool.search({:mcp, agent.id, grant.id, MapSet.new(allowed)}, args)
+
+    caller = {:mcp, agent.id, grant.id, MapSet.new([key | allowed])}
+
+    assert {:ok,
+            %{
+              applied_sources: ["fact"],
+              source_counts: %{"fact" => 1},
+              total: 1,
+              items: [%{source: "fact"}],
+              next_cursor: nil
+            }} = BusinessSearchTool.search(caller, args)
+
+    assert {:error, :forbidden} =
+             BusinessSearchTool.search(caller, %{args | "sources" => ["habit"]})
+
+    assert {:error, :bad_request} =
+             BusinessSearchTool.search(caller, %{args | "sources" => ["fact", "fact"]})
+  end
+
+  test "published MCP continuation tracks the authorized prefix, not pending candidates", c do
+    audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
+    {first, a} = seed_knowledge(Facts, "fact_id", "期限", "Original", audit)
+
+    assert {:ok, %{"fact_id" => second, "pending_revision_id" => next}} =
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "期限", statement: "Second", request_id: "mcp-second"},
+               audit
+             )
+
+    assert {:ok, _} =
+             Facts.confirm(
+               %{id: second, revision_id: next, expected_current_revision_id: nil},
+               audit
+             )
+
+    keys = ~w(tool:business-search tool:fact-list tool:fact-show)
+    {:ok, _, token} = MCPHelpers.issue(c.current_actor, audit.actor_id, keys)
+    auth = %{"authorization" => "Bearer " <> token}
+    rpc = fn args -> MCPHelpers.call(Servers.All, "business-search", args, auth) end
+    args = %{"q" => "期限", "sources" => ["fact"], "limit" => 1}
+
+    assert {:ok, %{total: 2, items: [%{id: ^first, revision_id: ^a}], next_cursor: cursor}} =
+             rpc.(args)
+
+    continuation = Map.put(args, "cursor", cursor)
+
+    assert {:ok, %{"revision_id" => b}} =
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{
+                 id: first,
+                 base_revision_id: a,
+                 statement: "Replacement with the same title",
+                 request_id: "mcp-pending"
+               },
+               audit
+             )
+
+    assert {:ok, %{total: 2, items: [%{id: ^second, revision_id: ^next}], next_cursor: nil}} =
+             rpc.(continuation)
+
+    url = business_url("期限", "fact", 1)
+    rest = data(get(c.conn, url))
+
+    assert MCPHelpers.refusal!(rpc.(Map.put(args, "cursor", rest["next_cursor"]))) =~
+             "bad_request"
+
+    assert %{"error" => "bad_request"} =
+             c.conn |> get(search_next_url(url, %{"next_cursor" => cursor})) |> json_response(400)
+
+    assert {:ok, _} =
+             Facts.confirm(%{id: first, revision_id: b, expected_current_revision_id: a}, audit)
+
+    broken = rpc.(continuation)
+    assert MCPHelpers.refusal!(broken) =~ "search_changed"
+    assert {:ok, %FastestMCP.Tools.Result{structured_content: nil}} = broken
+    assert {:ok, %{total: 2, items: [%{id: ^first, revision_id: ^b}]}} = rpc.(args)
+  end
+
+  defp seed_knowledge(context, id_key, title, body, audit) do
+    attrs = %{statement: body, request_id: "seed-#{id_key}"}
+    attrs = if title == "", do: attrs, else: Map.put(attrs, :subject, title)
+
+    assert {:ok, %{^id_key => id, "pending_revision_id" => rev}} =
+             LegacyKnowledgeFixture.register(context, attrs, audit)
+
+    assert {:ok, _} =
+             context.confirm(
+               %{id: id, revision_id: rev, expected_current_revision_id: nil},
+               audit
+             )
+
+    {id, rev}
+  end
+
+  defp business_url(term, sources, limit),
+    do: "/api/v1/business-search?" <> URI.encode_query(q: term, sources: sources, limit: limit)
+
+  defp search_next(c, query, page), do: data(get(c.conn, search_next_url(query, page)))
+
+  defp search_next_url(query, %{"next_cursor" => cursor}) when is_binary(cursor),
+    do: query <> "&" <> URI.encode_query(cursor: cursor)
 
   test "a maximum-length keyword survives its cursor round trip and still detects same-count changes",
        c do

@@ -103,11 +103,11 @@ defmodule RintoPMO.RequirementSchedulingTest do
     monday = estimated(ctx, "Existing Monday", 480)
     larger = estimated(ctx, "New work", 70)
     smaller = estimated(ctx, "Low priority", 50)
-    assert {:ok, _} = Requirements.update_requirement(smaller, %{priority: 5})
+    assert {:ok, _} = RintoPMO.Factory.update_requirement(smaller, %{priority: 5})
     assert {:ok, %{added_count: 1}} = schedule(monday, @monday)
     assert {:ok, %{added_count: 1}} = schedule(larger)
     assert {:ok, %{added_count: 1}} = schedule(smaller)
-    assert {:ok, _} = Requirements.update_requirement(larger, %{priority: 1})
+    assert {:ok, _} = RintoPMO.Factory.update_requirement(larger, %{priority: 1})
 
     assert [{@monday, 480}] = slots(monday)
     assert [{@tuesday, 70}] = slots(larger)
@@ -275,7 +275,7 @@ defmodule RintoPMO.RequirementSchedulingTest do
   end
 
   defp requirement(ctx, attrs) do
-    {:ok, r} = Requirements.create_requirement(attrs, ctx.owner.id, :rest)
+    {:ok, r} = RintoPMO.Factory.create_requirement_fixture(attrs, ctx.owner.id, :rest)
     r
   end
 

@@ -16,6 +16,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     Habits
   }
 
+  alias RintoPMO.LegacyKnowledgeFixture
+
   alias RintoPMO.Repo
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -95,7 +97,8 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
       current = current_revision(id).id
 
       assert {:ok, %{"revision_id" => revision}} =
-               Habits.propose(
+               LegacyKnowledgeFixture.propose(
+                 Habits,
                  %{id: id, base_revision_id: current, statement: "H2", request_id: "h2"},
                  audit
                )
@@ -149,7 +152,10 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
 
   defp current_revision(id), do: Repo.get!(FactRevision, Repo.get!(Fact, id).current_revision_id)
 
-  defp stored(type, text, label, vec) do
+  defp stored(type, text, label, vec),
+    do: LegacyKnowledgeFixture.import_snapshot(fn -> seed_snapshot(type, text, label, vec) end)
+
+  defp seed_snapshot(type, text, label, vec) do
     now = DateTime.utc_now()
 
     fact =

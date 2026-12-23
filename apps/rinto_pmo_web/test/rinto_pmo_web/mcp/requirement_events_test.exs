@@ -4,9 +4,8 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
   import Ecto.Query
   import RintoPMOWeb.MCPHelpers
 
-  alias RintoPMO.DocumentsMock
   alias RintoPMO.EventBus.{ProcessEvent, Receipt}
-  alias RintoPMO.Repo
+  alias RintoPMO.{Repo, Requirements}
   alias RintoPMO.Requirements.Requirement
   alias RintoPMOWeb.MCP.FixtureServer, as: MCP
 
@@ -15,7 +14,6 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
   end
 
   test "REST and MCP emit the same facts for create, metadata edit and transition", ctx do
-    expect(DocumentsMock, :list_documents, 4, fn _ -> [] end)
     opts = %{"title" => "Export", "parent_id" => ctx.parent_id}
 
     assert %{"data" => %{"id" => rest_id}} =
@@ -26,21 +24,31 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
     update = %{"title" => " Renamed ", "priority" => 2, "description" => ""}
     rest_path = ~p"/api/v1/requirements/#{rest_id}"
     transition_path = ~p"/api/v1/requirements/#{rest_id}/transitions"
-    mcp_update = Map.put(update, "id", mcp_id)
 
-    for _ <- 1..2 do
-      assert %{"data" => %{"title" => "Renamed"}} =
-               ctx.rest |> patch(rest_path, update) |> json_response(200)
+    for result <- ["updated", "unchanged"] do
+      assert %{"data" => %{"title" => "Renamed", "result" => ^result}} =
+               ctx.rest |> patch(rest_path, body_command(update, rest_id)) |> json_response(200)
 
-      assert {:ok, %{"title" => "Renamed"}} = call(MCP, "requirement-update", mcp_update)
+      assert {:ok, %{"result" => ^result}} =
+               call(
+                 MCP,
+                 "requirement-update",
+                 Map.put(body_command(update, mcp_id), "id", mcp_id)
+               )
     end
 
-    # The same edit replayed through the other transport is also a no-op.
-    assert {:ok, %{"title" => "Renamed"}} =
-             call(MCP, "requirement-update", Map.put(update, "id", rest_id))
+    # Repeating the same edit against the current version on the other transport is a no-op.
+    assert {:ok, %{"result" => "unchanged"}} =
+             call(
+               MCP,
+               "requirement-update",
+               Map.put(body_command(update, rest_id), "id", rest_id)
+             )
 
-    assert %{"data" => %{"title" => "Renamed"}} =
-             ctx.rest |> patch(~p"/api/v1/requirements/#{mcp_id}", update) |> json_response(200)
+    assert %{"data" => %{"title" => "Renamed", "result" => "unchanged"}} =
+             ctx.rest
+             |> patch(~p"/api/v1/requirements/#{mcp_id}", body_command(update, mcp_id))
+             |> json_response(200)
 
     transition = %{
       "command_id" => Ecto.UUID.generate(),
@@ -93,7 +101,9 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
 
     # Exactly one receipt and routing job per successful underlying change.
     assert Repo.aggregate(Receipt, :count) == 6
-    assert Repo.aggregate(Oban.Job, :count) == 6
+
+    assert Repo.aggregate(from(j in Oban.Job, where: j.worker == ^inspect(ProcessEvent)), :count) ==
+             6
   end
 
   test "rejected writes on either surface leave no receipts, jobs or requirement changes", ctx do
@@ -105,15 +115,21 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
       "description" => "[Missing](rinto://attachment/#{Ecto.UUID.generate()})"
     }
 
-    assert %{"error" => "unresolvable_references"} =
+    assert %{"error" => "validation_error", "details" => %{"attachments" => [_]}} =
              ctx.rest |> post(~p"/api/v1/requirements", attrs) |> json_response(422)
 
-    assert refusal!(call(MCP, "requirement-create", attrs)) =~ "422 (unresolvable_references)"
+    assert refusal!(call(MCP, "requirement-create", attrs)) =~ "422 (validation_error)"
+
+    legacy_edit =
+      Map.put(attrs, "expected_legacy_body", %{
+        "title" => requirement.title,
+        "description" => requirement.description
+      })
 
     assert %{"error" => "unresolvable_references"} =
-             ctx.rest |> patch(~p"/api/v1/requirements/#{id}", attrs) |> json_response(422)
+             ctx.rest |> patch(~p"/api/v1/requirements/#{id}", legacy_edit) |> json_response(422)
 
-    assert refusal!(call(MCP, "requirement-update", Map.put(attrs, "id", id))) =~
+    assert refusal!(call(MCP, "requirement-update", Map.put(legacy_edit, "id", id))) =~
              "422 (unresolvable_references)"
 
     stale = %{
@@ -161,7 +177,14 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
 
     assert_event(id, "requirement.archived", %{"requirement_id" => id, "parent_id" => parent_id})
     assert Repo.aggregate(Receipt, :count) == 3
-    assert Repo.aggregate(Oban.Job, :count) == 3
+
+    assert Repo.aggregate(from(j in Oban.Job, where: j.worker == ^inspect(ProcessEvent)), :count) ==
+             3
+  end
+
+  defp body_command(attrs, id) do
+    %{body_revision_id: revision} = Requirements.get_requirement!(id)
+    Map.put(attrs, "base_body_revision_id", revision)
   end
 
   defp assert_event(id, type, payload) do

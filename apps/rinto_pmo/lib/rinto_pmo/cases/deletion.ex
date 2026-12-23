@@ -26,7 +26,10 @@ defmodule RintoPMO.Cases.Deletion do
     {"document_working_copies", :document_id},
     {"document_pending_resolutions", :document_id},
     {"document_labels", :document_id},
-    {"dedicated_attachment_references", :document_id}
+    {"dedicated_attachment_references", :document_id},
+    {"requirements", :document_id},
+    {"facts", :document_id},
+    {"fact_revisions", :content_document_id}
   ]
 
   def impact(access, id, attrs) do
@@ -138,36 +141,49 @@ defmodule RintoPMO.Cases.Deletion do
       from(r in FactRevision,
         where: r.fact_id in ^ids,
         order_by: [desc: r.id],
-        select: map(r, [:id, :fact_id, :status, :subject])
+        select:
+          struct(r, [
+            :id,
+            :fact_id,
+            :status,
+            :subject,
+            :statement,
+            :applies_to,
+            :evidence,
+            :content_document_id,
+            :document_revision_id
+          ])
       )
       |> Repo.all()
       |> Enum.group_by(& &1.fact_id)
 
+    with {:ok, pairs} <- select_impact_revisions(linked, revisions),
+         {:ok, resolved} <- KnowledgeTargets.impact_titles(pairs) do
+      {:ok,
+       Enum.map(resolved, fn {fact, revision, title} ->
+         %{id: fact.id, subject: impact_subject(title), status: revision.status}
+       end)}
+    end
+  end
+
+  defp select_impact_revisions(linked, revisions) do
     Enum.reduce_while(linked, {:ok, []}, fn fact, {:ok, acc} ->
-      case impact_target(fact, Map.get(revisions, fact.id, [])) do
-        {:ok, row} -> {:cont, {:ok, [row | acc]}}
-        :error -> {:halt, {:error, :case_content_unavailable}}
+      fact_revs = Map.get(revisions, fact.id, [])
+
+      selected =
+        case fact.current_revision_id || fact.pending_revision_id do
+          nil -> List.first(fact_revs)
+          rid -> Enum.find(fact_revs, &(&1.id == rid))
+        end
+
+      case selected do
+        %FactRevision{} = revision -> {:cont, {:ok, [{fact, revision} | acc]}}
+        nil -> {:halt, {:error, :case_content_unavailable}}
       end
     end)
     |> case do
       {:ok, rows} -> {:ok, Enum.reverse(rows)}
       error -> error
-    end
-  end
-
-  defp impact_target(fact, revisions) do
-    selected =
-      case fact.current_revision_id || fact.pending_revision_id do
-        nil -> List.first(revisions)
-        id -> Enum.find(revisions, &(&1.id == id))
-      end
-
-    case selected do
-      %{subject: subject, status: status} ->
-        {:ok, %{id: fact.id, subject: impact_subject(subject), status: status}}
-
-      nil ->
-        :error
     end
   end
 

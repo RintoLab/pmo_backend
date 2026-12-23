@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
   alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Labels, Skills}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.FixtureServer, as: All
@@ -25,7 +26,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"habit_id" => ^id} = register_habit(agent, input)
 
     assert {:error, :request_id_conflict} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                Map.put_new(%{input | body: "Other words"}, :reference, nil),
                audit(agent)
              )
@@ -34,19 +36,22 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     creator = agent.id
 
-    assert %{
-             "detail" => %{
-               "actor_id" => ^creator,
-               "body" => "Attach acceptance evidence to PRs.",
-               "reference" => "SCENE-42",
-               "registered_via" => %{"channel" => "mcp", "source" => "RINTO-27"},
-               "archived_via" => %{"channel" => "mcp"},
-               "archived" => true,
-               "confirmed" => false
-             }
-           } = get(shared(), library("habit", id: id)) |> json_response(200)
+    assert {:ok, row} = HabitManagement.show(id)
 
-    assert %{"records" => [%{"id" => ^id}]} =
+    assert %{
+             "actor_id" => ^creator,
+             "body" => "Attach acceptance evidence to PRs.",
+             "reference" => "SCENE-42",
+             "registered_via" => %{"channel" => "mcp", "source" => "RINTO-27"},
+             "archived_via" => %{"channel" => "mcp"},
+             "archived" => true,
+             "confirmed" => false
+           } = stringify(row)
+
+    assert %{"error" => "not_found"} =
+             get(shared(), library("habit", id: id)) |> json_response(404)
+
+    assert %{"records" => []} =
              get(shared(), library("habit", archived: true, confirmed: false))
              |> json_response(200)
   end
@@ -82,8 +87,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert %{"status" => "already_confirmed", "confirmed_by" => ^human_id} = confirm_habit(habit)
 
-    assert %{"status" => "already_confirmed", "confirmed_by" => ^human_id} =
-             confirm_fact(fact, revision, nil)
+    assert confirm_fact(fact, revision, nil) ==
+             %{"fact_id" => fact, "revision_id" => revision, "status" => "already_processed"}
+
+    assert Repo.get!(FactRevision, revision).reviewed_by == human_id
 
     assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
   end
@@ -94,7 +101,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     audit = %{actor_id: agent.id, channel: "mcp"}
 
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => rev}} =
-             Facts.register(%{subject: "Topic", statement: "A", request_id: "v2-http"}, audit)
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{subject: "Topic", statement: "A", request_id: "v2-http"},
+               audit
+             )
 
     approval = "/api/v1/facts/#{id}/revisions/#{rev}/approval"
     reject = "/api/v1/facts/#{id}/reject"
@@ -128,15 +139,17 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"status" => "rejected"} =
              post(shared(), reject, %{revision_id: rev}) |> json_response(200)
 
-    assert %{"classification" => "rejected", "reviewable" => false} =
+    assert %{"classification" => "rejected", "reviewable" => false, "pending_revision_id" => nil} =
              get(shared(), approval) |> json_response(200)
 
-    assert %{"error" => "fact_revision_conflict", "details" => %{"pending_revision_id" => nil}} =
+    assert %{"error" => "fact_revision_conflict", "details" => details} =
              post(shared(), fact_confirmation(id), %{
                revision_id: rev,
                expected_current_revision_id: nil
              })
              |> json_response(409)
+
+    assert details == %{}
   end
 
   test "the cutover removes generic REST and former project-scoped fact routes" do
@@ -184,8 +197,11 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     archive_habits(agent, [second])
     assert %{"markdown" => "first", "count" => 1} = skill()
 
-    assert %{"detail" => %{"archived" => true, "body" => "second\nwith \"quotes\""}} =
-             get(shared(), library("habit", id: second)) |> json_response(200)
+    assert {:ok, %{archived: true, body: "second\nwith \"quotes\""}} =
+             HabitManagement.show(second)
+
+    assert %{"error" => "not_found"} =
+             get(shared(), library("habit", id: second)) |> json_response(404)
 
     confirm_habit(second)
     assert %{"markdown" => "first"} = skill()
@@ -252,8 +268,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"detail" => %{"approved" => true, "sources" => [%{"habit_id" => ^habit}]}} =
              get(shared(), library("skill", id: skill)) |> json_response(200)
 
-    assert %{"detail" => %{"skills" => [%{"id" => ^skill}], "reference" => "source"}} =
-             get(shared(), library("habit", id: habit)) |> json_response(200)
+    assert {:ok, %{skills: [%{id: ^skill}], reference: "source"}} = HabitManagement.show(habit)
+
+    assert %{"error" => "not_found"} =
+             get(shared(), library("habit", id: habit)) |> json_response(404)
   end
 
   test "fact library filters only by direct labels and validates selectors", %{
@@ -271,16 +289,21 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     mcp_result("habit-bind_label", %{id: habit, label_id: habit_label})
     mcp_result("fact-bind_label", %{id: bound, label_id: label})
 
-    {unbound_view, bound_view} = {fact(unbound), fact(bound)}
-    expected = Enum.sort_by([unbound_view, bound_view], & &1["id"])
-    assert %{"records" => ^expected} = get(shared(), library("fact")) |> json_response(200)
+    assert %{"records" => []} = get(shared(), library("fact")) |> json_response(200)
 
-    assert %{"records" => [^bound_view]} =
-             get(shared(), library("fact", label_id: label)) |> json_response(200)
+    projection = [projection: "management"]
+
+    assert %{"records" => records} =
+             get(shared(), library("fact", projection)) |> json_response(200)
+
+    assert Enum.map(records, & &1["id"]) == Enum.sort([unbound, bound])
+
+    assert %{"records" => [%{"id" => ^bound}]} =
+             get(shared(), library("fact", projection ++ [label_id: label])) |> json_response(200)
 
     for id <- [habit_label, UUIDv7.generate()] do
       assert %{"records" => []} =
-               get(shared(), library("fact", label_id: id)) |> json_response(200)
+               get(shared(), library("fact", projection ++ [label_id: id])) |> json_response(200)
     end
 
     assert %{"error" => "unauthorized"} = get(build_conn(), library("fact")) |> json_response(401)
@@ -300,9 +323,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     mcp_result("fact-bind_label", %{id: id, label_id: label})
     assert [%{"id" => ^id}] = archive_facts(agent, [id])
 
-    archived = fact(id)
+    assert {:ok, [%{id: ^label}]} = Labels.list_for(:fact, id)
 
-    assert %{"records" => [^archived]} =
+    assert %{"records" => []} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
 
     assert mcp_result("label-list", %{}) ==
@@ -324,7 +347,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     expected = stringify(rows)
     assert get(shared(), "/api/v1/labels?k=topic") |> json_response(200) == expected
 
-    assert %{"records" => [^archived], "labels" => ^expected} =
+    assert %{"records" => [], "labels" => ^expected} =
              get(shared(), library("fact", label_id: label)) |> json_response(200)
   end
 
@@ -362,15 +385,18 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     b = correction(id, a, "B")
     assert ^b = correction(id, a, "B")
 
-    assert refusal!(
-             call(All, "fact-propose_correction", %{
-               "id" => id,
-               "base_revision_id" => a,
-               "statement" => "other",
-               "evidence" => "proof",
-               "request_id" => "B"
-             })
-           ) =~ "request_id_conflict"
+    assert {:error, :request_id_conflict} =
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{
+                 id: id,
+                 base_revision_id: a,
+                 statement: "other",
+                 evidence: "proof",
+                 request_id: "B"
+               },
+               legacy_audit()
+             )
 
     c = correction(id, a, "C")
 
@@ -382,7 +408,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     assert %{
              "error" => "fact_revision_conflict",
-             "details" => %{"current_revision_id" => ^a, "pending_revision_id" => ^c}
+             "details" => details
            } =
              post(shared(), fact_confirmation(id), %{
                revision_id: b,
@@ -390,8 +416,24 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              })
              |> json_response(409)
 
-    assert %{"current_revision_id" => ^c, "confirmed_at" => at} = confirm_fact(id, c, a)
-    assert %{"confirmed_at" => ^at} = confirm_fact(id, c, a)
+    assert details == %{}
+
+    assert %{"current_revision_id" => ^a, "pending_revision_id" => ^c} =
+             get(shared(), "/api/v1/facts/#{id}/revisions/#{c}/approval") |> json_response(200)
+
+    assert confirm_fact(id, c, a) == %{
+             "fact_id" => id,
+             "revision_id" => c,
+             "status" => "confirmed"
+           }
+
+    reviewed_at = Repo.get!(FactRevision, c).reviewed_at
+    assert reviewed_at
+
+    assert confirm_fact(id, c, a) ==
+             %{"fact_id" => id, "revision_id" => c, "status" => "already_processed"}
+
+    assert Repo.get!(FactRevision, c).reviewed_at == reviewed_at
 
     assert %{
              "pending" => [],
@@ -594,7 +636,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   defp register_habit(agent, input) do
     assert {:ok, habit} =
-             HabitManagement.register(
+             LegacyKnowledgeFixture.register(
+               HabitManagement,
                Map.merge(%{reference: nil, source: nil}, input),
                audit(agent)
              )
@@ -640,29 +683,46 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   end
 
   defp fact_confirmation(id), do: "/api/v1/facts/#{id}/confirm"
-  defp fact(id), do: (get(shared(), library("fact", id: id)) |> json_response(200))["detail"]
+
+  defp fact(id) do
+    # Inspect stored audit and index state independently of the public
+    # effective projection, which must no longer include candidate history.
+    assert {:ok, value} = Facts.management_show(%{id: id})
+    stringify(value)
+  end
 
   defp register_fact(request_id, statement \\ "A") do
-    %{"fact_id" => fact, "pending_revision_id" => revision} =
-      mcp_result("fact-register", %{
-        subject: "Merge approver",
-        applies_to: "release 0.8.5",
-        statement: statement,
-        evidence: "Initial evidence",
-        request_id: request_id
-      })
+    assert {:ok, %{"fact_id" => fact, "pending_revision_id" => revision}} =
+             LegacyKnowledgeFixture.register(
+               Facts,
+               %{
+                 subject: "Merge approver",
+                 applies_to: "release 0.8.5",
+                 statement: statement,
+                 evidence: "Initial evidence",
+                 request_id: request_id
+               },
+               legacy_audit()
+             )
 
     {fact, revision}
   end
 
   defp correction(id, base, statement) do
-    mcp_result("fact-propose_correction", %{
-      id: id,
-      base_revision_id: base,
-      statement: statement,
-      evidence: "Proof for #{statement}",
-      request_id: statement
-    })["revision_id"]
+    assert {:ok, %{"revision_id" => revision}} =
+             LegacyKnowledgeFixture.propose(
+               Facts,
+               %{
+                 id: id,
+                 base_revision_id: base,
+                 statement: statement,
+                 evidence: "Proof for #{statement}",
+                 request_id: statement
+               },
+               legacy_audit()
+             )
+
+    revision
   end
 
   defp confirm_fact(id, revision, expected) do

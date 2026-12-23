@@ -3,7 +3,10 @@ defmodule RintoPMOWeb.V1.RequirementController do
 
   alias RintoPMO.Documents
   alias RintoPMO.Requirements
+  alias RintoPMO.Requirements.History
+  alias RintoPMO.Reviews.Authority
   alias RintoPMOWeb.Plugs.ActorToken
+  alias RintoPMOWeb.RequirementContentPage
   alias RintoPMOWeb.V1.{RequirementFilter, RequirementScheduleParams}
 
   def index(conn, params) do
@@ -11,10 +14,9 @@ defmodule RintoPMOWeb.V1.RequirementController do
          {:ok, window} <- RequirementScheduleParams.list_window(params) do
       {filters, allocations} = schedule_filter(filters, window)
 
-      render(conn, :index,
-        requirements: Requirements.search_requirements(filters),
-        allocations: allocations
-      )
+      with {:ok, rows} <- Requirements.checked_search(filters) do
+        render(conn, :index, requirements: rows, allocations: allocations)
+      end
     end
   end
 
@@ -27,9 +29,39 @@ defmodule RintoPMOWeb.V1.RequirementController do
 
   def show(conn, %{"id" => value}) do
     with {:ok, id} <- requirement_id(value) do
-      render_requirement(conn, Requirements.get_requirement!(id))
+      case RequirementContentPage.rest(conn, id) do
+        :inline -> inline(conn, id)
+        {:ok, page} -> json(conn, %{data: page})
+        error -> error
+      end
     end
   end
+
+  defp inline(conn, id) do
+    with {:ok, requirement} <- Requirements.read_requirement(id),
+         {:ok, _} <- Authority.read(caller(conn)) do
+      render_requirement(conn, requirement)
+    end
+  end
+
+  def revisions(conn, %{"id" => value}) do
+    with :ok <- exact_query(conn),
+         {:ok, id} <- requirement_id(value),
+         {:ok, rows} <- History.directory(caller(conn), id),
+         do: json(conn, %{data: rows})
+  end
+
+  def revision(conn, %{"id" => value, "rid" => ref}) do
+    with :ok <- exact_query(conn),
+         {:ok, id} <- requirement_id(value),
+         {:ok, rid} <- requirement_id(ref),
+         {:ok, row} <- History.exact(caller(conn), id, rid),
+         do: json(conn, %{data: row})
+  end
+
+  defp exact_query(%{query_string: ""}), do: :ok
+  defp exact_query(_), do: {:error, :bad_request}
+  defp caller(conn), do: ActorToken.draft_book_caller(conn)
 
   def document_references(conn, %{"id" => value}) do
     with {:ok, id} <- requirement_id(value),
@@ -42,23 +74,15 @@ defmodule RintoPMOWeb.V1.RequirementController do
     attrs = conn.body_params
 
     with :ok <- RequirementFilter.validate_creation_parent(attrs["parent_id"]),
-         {:ok, requirement} <-
-           Requirements.create_requirement(
-             attrs,
-             ActorToken.current_actor!(conn).id,
-             :rest
-           ) do
-      conn
-      |> put_status(:created)
-      |> render_requirement(Requirements.get_requirement!(requirement.id))
+         {:ok, outcome} <- Requirements.create_requirement(caller(conn), attrs) do
+      render_write(put_status(conn, :created), outcome)
     end
   end
 
   def update(conn, %{"id" => value}) do
     with {:ok, id} <- requirement_id(value),
-         {:ok, requirement} <-
-           Requirements.update_requirement(Requirements.get_requirement!(id), conn.body_params) do
-      render_requirement(conn, requirement)
+         {:ok, outcome} <- Requirements.update_requirement(caller(conn), id, conn.body_params) do
+      render_write(conn, outcome)
     end
   end
 
@@ -77,12 +101,18 @@ defmodule RintoPMOWeb.V1.RequirementController do
     end
   end
 
-  defp render_requirement(conn, requirement) do
+  defp render_write(conn, %{result: "committed"} = receipt), do: json(conn, %{data: receipt})
+
+  defp render_write(conn, {requirement, receipt}),
+    do: render_requirement(conn, requirement, receipt.result)
+
+  defp render_requirement(conn, requirement, result \\ nil) do
     documents = Documents.list_documents(%{requirement_id: requirement.id})
 
     render(conn, :show,
       requirement: requirement,
       include_schedule: true,
+      result: result,
       documents: documents,
       multica_issues: Requirements.list_multica_issues(requirement)
     )

@@ -2,6 +2,8 @@
 
 Choose [PostgreSQL](#postgresql), [MinIO](#minio), or the [Sandbox API](#sandbox-api). These are references, not a stack you must start together. PostgreSQL and MinIO can run independently. You can prepare the API without either one; running it requires both. For Web use the frontend repository's `infra/README.md` at the paired revision.
 
+Formal image build, publication, and Compose deployment definitions live in [`release/`](release/README.md). Development, testing, QA, and Sandbox components must not depend on `infra/release/`.
+
 Use the Sandbox Skill for resource allocation, instance lifecycle, and general configuration operations. For standalone PostgreSQL or MinIO, set `instance_project` to the verified project assigned to this component instance, not a directory default. From the chosen component directory, check the exact options you will use to start it:
 
 ```sh
@@ -28,7 +30,7 @@ The upstream entrypoint bootstraps fresh clusters in the `postgres` maintenance 
 
 [Reference Compose](minio/compose.yaml) · [Server sample](minio/minio.env.example)
 
-`minio` serves S3 on private port 9000 (`server /data`). Set `PMO_MINIO_ENV_FILE` to the restricted `-minio` file and `PMO_MINIO_IMAGE` to the approved Chainguard image by digest. Keep `nocopy`. Verify UID 65532, the actual GID and host mapping; only on a confirmed fresh, dedicated volume give that identity a writable `/data` root with mode 0700. Do not recursively change ownership on a used volume or run MinIO as root. From `infra/minio/`, run this only if `${instance_project}_minio-data` and `${instance_project}_default` are the verified volume and private network for this instance:
+`minio` serves S3 on private port 9000 (`server /data`). The reference Compose uses `cgr.dev/chainguard/minio:latest`. Set `PMO_MINIO_ENV_FILE` to the restricted `-minio` file. Keep `nocopy`. Verify UID 65532, the actual GID and host mapping; only on a confirmed fresh, dedicated volume give that identity a writable `/data` root with mode 0700. Do not recursively change ownership on a used volume or run MinIO as root. From `infra/minio/`, run this only if `${instance_project}_minio-data` and `${instance_project}_default` are the verified volume and private network for this instance:
 
 ```sh
 docker compose --project-name "${instance_project:?set the verified instance project}" \

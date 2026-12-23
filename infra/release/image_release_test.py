@@ -11,7 +11,7 @@ import unittest
 import yaml
 
 
-BACKEND = Path(__file__).resolve().parents[1]
+BACKEND = Path(__file__).resolve().parents[2]
 VERSION = "1.2.3"
 SHA = "1" * 40
 OTHER_SHA = "2" * 40
@@ -78,18 +78,24 @@ class ImageReleaseTest(unittest.TestCase):
                 compile_, build = jobs["compile"], jobs["build"]
                 self.assertEqual(compile_["if"], "${{ !github.event.deleted }}")
                 self.assertEqual(compile_["runs-on"], LABELS[component])
-                image = (self.roots[component] / "Dockerfile").read_text()
+                image = (self.roots[component] / "infra/release/Dockerfile").read_text()
                 self.assertIn(f"FROM {compile_['container']} AS build\n", image)
                 self.assertEqual(build["runs-on"], "image-builder")
                 self.assertEqual(build["needs"], "compile")
                 self.assertNotIn("if", build)  # Implicit success() dependency.
                 self.assertNotIn("secrets.", str(compile_))
                 self.assertNotIn("PACKAGE_PUBLISH_", str(compile_))
+                self.assertEqual(run_step(compile_, "Check VERSION and determine the image tag"),
+                                 "bash infra/release/check-version.sh")
+                self.assertEqual(run_step(compile_, INPUTS[component][0]),
+                                 "bash infra/release/compile.sh")
                 self.assertEqual([s.get("uses") for s in build["steps"]], [
-                    "actions/download-artifact@v4", None,
+                    "actions/checkout@v4", "actions/download-artifact@v4", None,
                 ])
-                self.assertEqual(build["steps"][0]["with"]["name"], "image-input")
+                self.assertEqual(build["steps"][0]["with"], {"persist-credentials": "false"})
+                self.assertEqual(build["steps"][1]["with"]["name"], "image-input")
                 self.assertEqual(compile_["steps"][-1]["with"]["name"], "image-input")
+                self.assertEqual(build["steps"][-1]["run"], "bash infra/release/publish.sh")
                 self.assertEqual(build["steps"][-1]["env"], {
                     "VERSION": "${{ needs.compile.outputs.version }}",
                     "TAG": "${{ needs.compile.outputs.tag }}",
@@ -113,25 +119,26 @@ esac''',
         }
         browser_config_inputs = (
             "src/runtime-config.mjs",
-            "deploy/nginx/write-config.mjs",
-            "deploy/nginx/40-browser-config.sh",
+            "infra/release/nginx/write-config.mjs",
+            "infra/release/nginx/40-browser-config.sh",
         )
         for component, (step, expected) in INPUTS.items():
             with self.subTest(component=component), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 src = self.roots[component]
-                (root / "Dockerfile").write_bytes((src / "Dockerfile").read_bytes())
-                (root / "deploy/nginx").mkdir(parents=True)
-                for f in (src / "deploy/nginx").glob("*.conf*"):
-                    (root / "deploy/nginx" / f.name).write_bytes(f.read_bytes())
+                (root / "infra/release").mkdir(parents=True)
+                (root / "infra/release/Dockerfile").write_bytes(
+                    (src / "infra/release/Dockerfile").read_bytes())
                 if component == "frontend":
+                    (root / "infra/release/nginx").mkdir(parents=True)
+                    for f in (src / "infra/release/nginx").glob("*.conf*"):
+                        (root / "infra/release/nginx" / f.name).write_bytes(f.read_bytes())
                     for name in browser_config_inputs:
                         (root / name).parent.mkdir(parents=True, exist_ok=True)
                         (root / name).write_bytes((src / name).read_bytes())
                 (root / ".env").touch()
                 env = self.mock_env(root, scripts)
-                jobs = self.workflows[component]["jobs"]
-                result = self.run_shell(run_step(jobs["compile"], step), root, env)
+                result = self.run_script(src / "infra/release/compile.sh", root, env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 with tarfile.open(root / "image-input.tar") as archive:
                     self.assertIn("context/Dockerfile", archive.getnames())
@@ -142,7 +149,7 @@ esac''',
                     if component == "backend":
                         self.assertTrue(artifact.mode & 0o111)
                     else:
-                        self.assertIn("context/deploy/nginx/compose-upstream.conf", archive.getnames())
+                        self.assertIn("context/infra/release/nginx/compose-upstream.conf", archive.getnames())
                         for name in browser_config_inputs:
                             self.assertIn(f"context/{name}", archive.getnames())
 
@@ -179,9 +186,6 @@ esac''',
             root = Path(tmp)
             (root / "VERSION").write_text(version + "\n")
             (root / "package.json").write_text('{"version": "%s"}\n' % (package_version or version))
-            (root / "deploy").mkdir()
-            (root / "deploy/validate_version.sh").write_bytes(
-                (BACKEND / "deploy/validate_version.sh").read_bytes())
             (root / "handoff").mkdir()
             _, expected_input = INPUTS[component]
             compiled = root / "compiled" / expected_input
@@ -204,13 +208,12 @@ esac''',
 esac''',
                 "docker": DOCKER,
             }, GITHUB_REF=ref, EXPECTED_INPUT=expected_input, EXPECTED_MODE=f"{mode:o}", **overrides)
-            jobs = self.workflows[component]["jobs"]
-            result = self.run_shell(run_step(jobs["compile"], "Check VERSION and determine the image tag"),
-                                    root, env)
+            src = self.roots[component]
+            result = self.run_script(src / "infra/release/check-version.sh", root, env)
             if result.returncode == 0:
                 outputs = dict(line.split("=", 1) for line in (root / "outputs").read_text().splitlines())
                 env.update(VERSION=outputs["version"], TAG=outputs["tag"])
-                result = self.run_shell(run_step(jobs["build"], "Assemble and publish the image"), root, env)
+                result = self.run_script(src / "infra/release/publish.sh", root, env)
 
             published = bool(expected and env["MOCK_DIGEST"] == DIGEST and env["MOCK_PUSH_FAIL"] == "false")
             self.assertEqual(result.returncode, 0 if expected is None or published else 1, result.stderr)
@@ -243,8 +246,8 @@ esac''',
         return env
 
     @staticmethod
-    def run_shell(script, root, env):
-        return subprocess.run(["bash", "-c", script], cwd=root, env=env, text=True,
+    def run_script(script, root, env):
+        return subprocess.run(["bash", str(script)], cwd=root, env=env, text=True,
                               capture_output=True, timeout=15)
 
 

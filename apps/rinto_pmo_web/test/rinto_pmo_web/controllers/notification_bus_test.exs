@@ -8,6 +8,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
   alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.EventBus.{Deliver, Delivery, ProcessEvent, Receipt, Rule, Target}
   alias RintoPMO.Knowledge.{Facts, Habits}
+  alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
 
   @base "/api/v1/notifications"
@@ -1798,7 +1799,8 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     for {kind, label, domain} <- [{"fact", "事实", Facts}, {"habit", "习惯", Habits}] do
       {:ok, record} =
-        domain.register(
+        LegacyKnowledgeFixture.register(
+          domain,
           %{subject: "Private subject", statement: "Private text", request_id: "registration"},
           audit
         )
@@ -1872,8 +1874,10 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     rule([hook], types)
 
-    assert {:ok, %{id: id} = requirement} = Requirements.create_requirement(%{title: "Draft"})
-    assert {:ok, _} = Requirements.update_requirement(requirement, %{title: "Edited"})
+    assert {:ok, %{id: id} = requirement} =
+             RintoPMO.Factory.create_requirement_fixture(%{title: "Draft"})
+
+    assert {:ok, _} = RintoPMO.Factory.update_requirement(requirement, %{title: "Edited"})
 
     assert {:ok, _} =
              Requirements.Lifecycle.transition(id, actor, :rest, %{
@@ -1915,7 +1919,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
     rule([target], ["requirement.status_changed"])
 
-    {:ok, root} = Requirements.create_requirement(%{title: "Root"})
+    {:ok, root} = RintoPMO.Factory.create_requirement_fixture(%{title: "Root"})
     assert [%Receipt{type: "requirement.created"}] = Repo.all(Receipt)
 
     command = %{command_id: Ecto.UUID.generate(), expected_sequence: 1, to_status: "in_design"}
@@ -1924,7 +1928,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
     assert conn |> post(path, command) |> json_response(200) |> Map.fetch!("data") == event
 
     {:ok, _child} =
-      Requirements.create_requirement(%{title: "Child", parent_id: root.id})
+      RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: root.id})
 
     receipt = Repo.get_by!(Receipt, type: "requirement.status_changed")
     assert :ok = ProcessEvent.perform(Repo.get!(Oban.Job, receipt.job_id))
