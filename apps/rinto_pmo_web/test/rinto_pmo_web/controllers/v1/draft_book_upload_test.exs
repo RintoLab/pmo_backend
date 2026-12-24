@@ -101,11 +101,17 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
     refute Repo.exists?(Upload)
   end
 
-  test "rejects all writes to archived books and does not route legacy edits via general binding",
+  test "rejects all writes to archived books and allows dedicated draft edits via general binding",
        c do
-    {:ok, legacy} = LegacyDraftFixture.create(c.book.id, %{title: "Legacy", markdown: "Old body"})
-    edit = %{"document_id" => legacy.id, "base_version" => 1}
-    assert_error(c.conn, c.path, request(edit), 422, "draft_book_attachment_unsupported")
+    {:ok, dedicated} =
+      LegacyDraftFixture.create(c.book.id, %{title: "Dedicated", markdown: "Body"})
+
+    edit = %{"document_id" => dedicated.id, "base_version" => 1}
+
+    assert %{"data" => %{"res_key" => _}} =
+             sign(c.conn, c.path, request(edit)) |> json_response(201)
+
+    Repo.delete_all(Upload)
 
     item = draft(c.conn, c.path)
     assert {:ok, _} = Reviews.set_archived(c.book.id, true)

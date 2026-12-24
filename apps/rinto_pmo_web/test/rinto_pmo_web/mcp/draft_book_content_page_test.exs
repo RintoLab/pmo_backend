@@ -45,7 +45,15 @@ defmodule RintoPMOWeb.MCP.DraftBookContentPageTest do
     assert rebuilt == body
 
     assert {:ok, _} =
-             Reviews.update_document(book.id, item.id, %{base_version: 1, markdown: "new head"})
+             Reviews.DraftBook.update(
+               {:web, c.human_actor.id, RintoPMO.Actors.actor_token_generation()},
+               book.id,
+               item.id,
+               %{
+                 "base_version" => 1,
+                 "markdown" => "new head"
+               }
+             )
 
     assert {:ok, %Result{is_error: true, structured_content: changed}} = read(input, next)
 

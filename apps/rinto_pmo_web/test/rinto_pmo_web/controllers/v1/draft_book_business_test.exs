@@ -233,8 +233,6 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   test "search filters by authorized current source and refuses an equal-count changed prefix",
        c do
     base = book(c, "Searchable")
-    [book_id | _] = String.split(String.replace_prefix(base, "/api/v1/worksets/", ""), "/")
-    {:ok, _legacy} = RintoPMO.LegacyDraftFixture.create(book_id, %{title: "期限 old"})
     first = create(c, base, "期限 A", "[visible](https://example.test/hidden_destination)")
     second = create(c, base, "期限 B", "20% or 20xx")
     archived = book(c, "Archived")
@@ -346,7 +344,7 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     assert requirement_id == requirement.id
     third = search_next(c, query, second)
     assert [%{"source" => "fact", "id" => ^fact, "revision_id" => ^a} = hit] = third["items"]
-    refute Map.has_key?(hit, "anchor")
+    assert %{"block_id" => _, "start" => 0, "end" => 6} = hit["anchor"]
 
     assert {:ok, %{"revision_id" => b}} =
              LegacyKnowledgeFixture.propose(

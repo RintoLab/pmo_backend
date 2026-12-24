@@ -110,12 +110,17 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
   end
 
   test "list defaults to independent documents, even for pins, and supports explicit scope and kind",
-       %{conn: conn, requirement: requirement} do
+       %{conn: conn, requirement: requirement, current_actor: actor} do
     {:ok, public} =
-      Documents.create_document(%{title: "RFC", kind: "rfc"})
+      Documents.create_document(%{title: "RFC", actor_id: actor.id})
 
     {:ok, spec} =
-      Documents.create_document(%{title: "Spec", kind: "spec", requirement_id: requirement.id})
+      Documents.create_document(%{
+        title: "Spec",
+        kind: "spec",
+        requirement_id: requirement.id,
+        actor_id: actor.id
+      })
 
     {:ok, _} = Documents.pin_document(spec)
 
@@ -123,7 +128,12 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
       RintoPMO.Factory.create_requirement_fixture(%{title: "Child", parent_id: requirement.id})
 
     {:ok, child_doc} =
-      Documents.create_document(%{title: "Child spec", kind: "spec", requirement_id: child.id})
+      Documents.create_document(%{
+        title: "Child spec",
+        kind: "spec",
+        requirement_id: child.id,
+        actor_id: actor.id
+      })
 
     assert ids(get(conn, ~p"/api/v1/documents")) == [public.id]
     assert ids(get(conn, ~p"/api/v1/documents?requirement_id=none")) == [public.id]
@@ -190,27 +200,29 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
     assert kind_only["data"]["scope_binding_id"] == binding
     assert kind_only["data"]["latest_revision"] == before["latest_revision"]
 
-    refused =
+    unlinked =
       conn
       |> patch(request_path, Map.put(preconditions, "requirement_id", nil))
-      |> json_response(422)
+      |> json_response(200)
 
-    assert refused["details"]["requirement_id"]
+    assert unlinked["data"]["scope"] == "native"
+    assert unlinked["data"]["locked"] == true
+    assert unlinked["data"]["scope_binding_id"] != binding
+    assert unlinked["data"]["latest_revision"] == before["latest_revision"]
 
-    assert %{requirement_id: requirement_id, kind: :rfc, status: :formal} =
+    assert %{requirement_id: nil, kind: nil, status: nil, locked: true} =
              Documents.get_document!(document.id)
 
-    assert requirement_id == requirement.id
-    assert ids(get(conn, ~p"/api/v1/documents")) == []
+    assert ids(get(conn, ~p"/api/v1/documents")) == [document.id]
     assert length(Documents.list_revisions(document)) == 1
   end
 
-  test "unbound legacy ownership cannot be assigned through metadata, with or without a draft or task",
+  test "independent native ownership transfer requires preconditions and blocks drafts or tasks",
        c do
     for condition <- [:clean, :draft, :consumed] do
       {:ok, doc} =
         Documents.create_document(%{
-          title: "Legacy",
+          title: "Native",
           markdown: "Keep evidence",
           actor_id: c.current_actor.id
         })
@@ -240,10 +252,10 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
       observed =
         Map.merge(fields, %{
           "scope" => "native",
-          "scope_binding_id" => nil,
+          "scope_binding_id" => doc.scope_binding_id,
           "expected_requirement_id" => nil,
           "base_revision_id" => head.id,
-          "expected_mode" => "read_only"
+          "expected_mode" => "direct"
         })
 
       assert %{"error" => "intent_required"} = c.conn |> patch(path, fields) |> json_response(422)
@@ -253,28 +265,58 @@ defmodule RintoPMOWeb.V1.DocumentClassificationTest do
                |> patch(path, Map.put(observed, "scope_binding_id", UUIDv7.generate()))
                |> json_response(409)
 
-      assert %{"error" => "document_read_only"} =
-               c.conn |> patch(path, observed) |> json_response(409)
+      case condition do
+        :clean ->
+          transferred = c.conn |> patch(path, observed) |> json_response(200)
+          assert transferred["data"]["scope"] == "requirement"
+          assert transferred["data"]["requirement_id"] == c.requirement.id
+          assert transferred["data"]["kind"] == "task"
+          assert transferred["data"]["scope_binding_id"] != doc.scope_binding_id
 
-      assert %{
-               "data" => %{
-                 "id" => id,
-                 "requirement_id" => nil,
-                 "latest_revision" => %{"id" => base}
-               }
-             } =
-               c.conn |> get(path) |> json_response(200)
+        :draft ->
+          assert %{"error" => _} = c.conn |> patch(path, observed) |> json_response(409)
 
-      assert {id, base} == {doc.id, head.id}
+          assert %{
+                   "data" => %{
+                     "id" => id,
+                     "scope" => "native",
+                     "latest_revision" => %{"id" => base}
+                   }
+                 } =
+                   c.conn |> get(path) |> json_response(200)
+
+          assert {id, base} == {doc.id, head.id}
+
+        :consumed ->
+          assert %{"error" => "validation_error"} =
+                   c.conn |> patch(path, observed) |> json_response(422)
+
+          assert %{
+                   "data" => %{
+                     "id" => id,
+                     "scope" => "native",
+                     "latest_revision" => %{"id" => base}
+                   }
+                 } =
+                   c.conn |> get(path) |> json_response(200)
+
+          assert {id, base} == {doc.id, head.id}
+      end
     end
   end
 
   test "metadata rejects absent requirements and cannot modify archived documents", %{
     conn: conn,
-    requirement: requirement
+    requirement: requirement,
+    current_actor: actor
   } do
     {:ok, document} =
-      Documents.create_document(%{title: "Spec", kind: "spec", requirement_id: requirement.id})
+      Documents.create_document(%{
+        title: "Spec",
+        kind: "spec",
+        requirement_id: requirement.id,
+        actor_id: actor.id
+      })
 
     path = ~p"/api/v1/documents/#{document.id}"
     input = conn |> get(path) |> json_response(200) |> Map.fetch!("data") |> metadata_input()
