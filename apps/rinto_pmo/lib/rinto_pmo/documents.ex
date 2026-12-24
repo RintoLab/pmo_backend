@@ -893,15 +893,9 @@ defmodule RintoPMO.Documents do
          {:ok, body_entries} <- apply_revision_block_ops(parent_body, attr(attrs, :block_ops, [])) do
       maybe_append_v2(
         repo,
-        document,
-        parent,
-        parent_title,
-        parent_body,
         actor,
-        title,
-        body_entries,
-        attrs,
-        opts[:skip_unchanged]
+        {document, parent, parent_title, parent_body},
+        %{title: title, body_entries: body_entries, attrs: attrs, skip?: opts[:skip_unchanged]}
       )
     end
   end
@@ -940,15 +934,9 @@ defmodule RintoPMO.Documents do
 
   defp maybe_append_v2(
          repo,
-         document,
-         parent,
-         parent_title,
-         parent_body,
          actor,
-         title,
-         body_entries,
-         attrs,
-         skip?
+         {document, parent, parent_title, parent_body},
+         %{title: title, body_entries: body_entries, attrs: attrs, skip?: skip?}
        ) do
     unchanged =
       parent_title.content == title and

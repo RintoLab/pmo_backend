@@ -14,6 +14,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   alias RintoPMO.References
   alias RintoPMO.References.Resolver
   alias RintoPMO.Reviews
+  alias RintoPMO.Reviews.DraftBook
 
   @pdf "%PDF-1.7 example"
 
@@ -354,7 +355,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     Repo.delete!(attachment)
 
     assert {:error, :validation_error, %{attachments: _}} =
-             RintoPMO.Reviews.DraftBook.update(caller, review.id, draft.id, %{
+             DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown <> " — corrected",
                base_version: draft.version
              })
@@ -381,7 +382,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     markdown = "[file](#{upload.uri})"
 
     assert {:error, :stale_review_document} =
-             RintoPMO.Reviews.DraftBook.update(caller, review.id, draft.id, %{
+             DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown,
                base_version: draft.version + 1
              })
@@ -389,7 +390,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     refute Repo.get(Attachment, Key.id(upload.res_key))
 
     assert {:ok, updated} =
-             RintoPMO.Reviews.DraftBook.update(caller, review.id, draft.id, %{
+             DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown,
                base_version: draft.version
              })

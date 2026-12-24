@@ -14,6 +14,16 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.Actors.Actor
   alias RintoPMO.{AIMock, LegacyKnowledgeFixture, MCPCredentials, PropertyFixture, Repo}
+
+  alias RintoPMO.Documents.{
+    Chunk,
+    ChunkIndex,
+    ChunkIndexState,
+    Document,
+    DocumentBlock,
+    DocumentRevision
+  }
+
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Labels}
   alias RintoPMO.MCPCredentials.Credential
@@ -223,7 +233,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
     seq = if type == :habit, do: 1
 
     doc =
-      Repo.insert!(%RintoPMO.Documents.Document{
+      Repo.insert!(%Document{
         is_native: false,
         content_format: :blocks_v2,
         status: nil,
@@ -231,12 +241,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
       })
 
     phys =
-      Repo.insert!(%RintoPMO.Documents.DocumentRevision{
+      Repo.insert!(%DocumentRevision{
         document_id: doc.id,
         creator_id: actor
       })
 
-    Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+    Repo.insert!(%DocumentBlock{
       revision_id: phys.id,
       block_id: UUIDv7.generate(),
       position: 0,
@@ -246,7 +256,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
     })
 
     body_block =
-      Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+      Repo.insert!(%DocumentBlock{
         revision_id: phys.id,
         block_id: UUIDv7.generate(),
         position: 1,
@@ -255,15 +265,15 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
         actor_id: actor
       })
 
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
 
-    Repo.insert!(%RintoPMO.Documents.ChunkIndexState{
+    Repo.insert!(%ChunkIndexState{
       revision_id: phys.id,
       index_profile: profile,
       state: :ready
     })
 
-    Repo.insert!(%RintoPMO.Documents.Chunk{
+    Repo.insert!(%Chunk{
       document_id: doc.id,
       revision_id: phys.id,
       document_block_id: body_block.id,

@@ -297,14 +297,16 @@ defmodule RintoPMO.Knowledge.SkillRevisionConcurrencyTest do
 
         Repo.delete_all(from r in FactRevision, where: r.fact_id in ^fact_ids)
         Repo.delete_all(from f in Fact, where: f.id in ^fact_ids)
-
-        if doc_ids != [] do
-          Repo.delete_all(from d in RintoPMO.Documents.Document, where: d.id in ^doc_ids)
-        end
-
+        delete_docs(doc_ids)
         Repo.delete_all(from a in RintoPMO.Actors.Actor, where: a.id in ^actors)
       end)
     end)
+  end
+
+  defp delete_docs([]), do: :ok
+
+  defp delete_docs(doc_ids) do
+    Repo.delete_all(from d in RintoPMO.Documents.Document, where: d.id in ^doc_ids)
   end
 
   defp seed(attrs), do: db(fn -> Repo.transact(fn -> seed_in_transaction(attrs) end) end)

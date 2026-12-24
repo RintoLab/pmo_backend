@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
   import Ecto.Query
 
   alias RintoPMO.{AIMock, MCPCredentials, Repo}
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Habits, Labels}
   alias RintoPMO.LegacyKnowledgeFixture
@@ -347,14 +348,14 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     vector = [1.0 | List.duplicate(0.0, 1_023)]
     phys_ar = Repo.get!(FactRevision, ar).document_revision_id
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
 
-    from(ch in RintoPMO.Documents.Chunk,
+    from(ch in Chunk,
       where: ch.revision_id == ^phys_ar and ch.index_profile == ^profile
     )
     |> Repo.update_all(set: [embedding: Pgvector.new(vector)])
 
-    from(s in RintoPMO.Documents.ChunkIndexState,
+    from(s in ChunkIndexState,
       where: s.revision_id == ^phys_ar and s.index_profile == ^profile
     )
     |> Repo.update_all(set: [state: :ready])

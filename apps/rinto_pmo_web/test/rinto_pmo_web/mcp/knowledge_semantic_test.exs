@@ -5,7 +5,15 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.AIMock
-  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState}
+
+  alias RintoPMO.Documents.{
+    Chunk,
+    ChunkIndex,
+    ChunkIndexState,
+    Document,
+    DocumentBlock,
+    DocumentRevision
+  }
 
   alias RintoPMO.Knowledge.{
     Fact,
@@ -187,7 +195,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     title = if type == :habit, do: "", else: "Example"
 
     doc =
-      Repo.insert!(%RintoPMO.Documents.Document{
+      Repo.insert!(%Document{
         is_native: false,
         content_format: :blocks_v2,
         status: nil,
@@ -195,12 +203,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
       })
 
     phys =
-      Repo.insert!(%RintoPMO.Documents.DocumentRevision{
+      Repo.insert!(%DocumentRevision{
         document_id: doc.id,
         creator_id: actor.id
       })
 
-    Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+    Repo.insert!(%DocumentBlock{
       revision_id: phys.id,
       block_id: UUIDv7.generate(),
       position: 0,
@@ -210,7 +218,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     })
 
     body_block =
-      Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+      Repo.insert!(%DocumentBlock{
         revision_id: phys.id,
         block_id: UUIDv7.generate(),
         position: 1,
@@ -219,15 +227,15 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
         actor_id: actor.id
       })
 
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
 
-    Repo.insert!(%RintoPMO.Documents.ChunkIndexState{
+    Repo.insert!(%ChunkIndexState{
       revision_id: phys.id,
       index_profile: profile,
       state: if(vec, do: :ready, else: :building)
     })
 
-    Repo.insert!(%RintoPMO.Documents.Chunk{
+    Repo.insert!(%Chunk{
       document_id: doc.id,
       revision_id: phys.id,
       document_block_id: body_block.id,

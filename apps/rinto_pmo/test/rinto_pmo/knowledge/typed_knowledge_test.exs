@@ -2,6 +2,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.AIMock
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits, Labels, Skill, Skills}
   alias RintoPMO.LegacyKnowledgeFixture
@@ -371,17 +372,17 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
   defp embed(revision, vector) do
     rev = Repo.get!(FactRevision, revision)
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
 
     Repo.update_all(
-      from(s in RintoPMO.Documents.ChunkIndexState,
+      from(s in ChunkIndexState,
         where: s.revision_id == ^rev.document_revision_id and s.index_profile == ^profile
       ),
       set: [state: :ready]
     )
 
     Repo.update_all(
-      from(c in RintoPMO.Documents.Chunk,
+      from(c in Chunk,
         where: c.revision_id == ^rev.document_revision_id and c.index_profile == ^profile
       ),
       set: [embedding: Pgvector.new(vector)]

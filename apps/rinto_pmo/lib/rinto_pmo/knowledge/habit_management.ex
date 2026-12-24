@@ -2,7 +2,10 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   @moduledoc false
   use RintoPMO, :context
 
+  alias RintoPMO.Documents.DocumentBlock
+
   alias RintoPMO.Knowledge.{
+    Content,
     Fact,
     FactIndex,
     FactReads,
@@ -161,7 +164,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   end
 
   defp hydrate_revision(habit, revision) do
-    case RintoPMO.Knowledge.Content.resolve(Repo, habit, revision) do
+    case Content.resolve(Repo, habit, revision) do
       {:ok, source} -> %{revision | subject: source.title, statement: source.markdown}
       {:error, _} -> revision
     end
@@ -225,7 +228,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     :habit
     |> FactIndex.current()
     |> FactIndex.filter_labels(:habit, label_filter(label_id))
-    |> join(:left, [r, _h], t in RintoPMO.Documents.DocumentBlock,
+    |> join(:left, [r, _h], t in DocumentBlock,
       on: t.revision_id == r.document_revision_id and t.role == :title and t.position == 0
     )
     |> join(:left, [r, _h], body in subquery(FactIndex.effective_body_subquery()),

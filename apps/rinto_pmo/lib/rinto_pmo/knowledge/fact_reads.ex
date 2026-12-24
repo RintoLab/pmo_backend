@@ -118,21 +118,20 @@ defmodule RintoPMO.Knowledge.FactReads do
   def list_candidates(type, attrs) do
     spec = {:default, {:enum, ~w(pending rejected)}, "pending"}
 
-    with {:ok, %{status: status}} <- Input.parse(attrs, status: spec) do
-      rows =
-        revisions(type)
-        |> by_candidate(status)
-        |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
-        |> Repo.all()
+    with {:ok, %{status: status}} <- Input.parse(attrs, status: spec),
+         rows =
+           revisions(type)
+           |> by_candidate(status)
+           |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
+           |> Repo.all(),
+         {:ok, candidates} <- Change.map_all(rows, &hydrate_candidate/1) do
+      budget(candidates)
+    end
+  end
 
-      with {:ok, candidates} <-
-             Change.map_all(rows, fn {fact, revision} ->
-               with {:ok, hydrated} <- hydrate_dedicated(fact, revision) do
-                 {:ok, candidate(fact, hydrated)}
-               end
-             end) do
-        budget(candidates)
-      end
+  defp hydrate_candidate({fact, revision}) do
+    with {:ok, hydrated} <- hydrate_dedicated(fact, revision) do
+      {:ok, candidate(fact, hydrated)}
     end
   end
 
@@ -380,24 +379,9 @@ defmodule RintoPMO.Knowledge.FactReads do
   end
 
   defp management_revision(revision, fact) do
-    classification = classify(fact, revision)
-
-    state =
-      case classification do
-        "current_confirmed" -> "current"
-        "historical_confirmed" -> "historical"
-        "current_pending" -> "pending"
-        "superseded" -> "stale"
-        "rejected" -> "rejected"
-      end
-
+    state = management_state(classify(fact, revision))
     confirmed = revision.status == :confirmed
-
-    revision =
-      case hydrate_dedicated(fact, revision) do
-        {:ok, hydrated} -> hydrated
-        {:error, _} -> revision
-      end
+    revision = maybe_hydrate(fact, revision)
 
     Map.take(revision, [:id | @fields] ++ @review)
     |> Map.merge(%{
@@ -406,6 +390,19 @@ defmodule RintoPMO.Knowledge.FactReads do
       confirmed_at: if(confirmed, do: revision.reviewed_at),
       confirmed_by: if(confirmed, do: revision.reviewed_by)
     })
+  end
+
+  defp management_state("current_confirmed"), do: "current"
+  defp management_state("historical_confirmed"), do: "historical"
+  defp management_state("current_pending"), do: "pending"
+  defp management_state("superseded"), do: "stale"
+  defp management_state("rejected"), do: "rejected"
+
+  defp maybe_hydrate(fact, revision) do
+    case hydrate_dedicated(fact, revision) do
+      {:ok, hydrated} -> hydrated
+      {:error, _} -> revision
+    end
   end
 
   defp hydrate_dedicated(fact, revision) do

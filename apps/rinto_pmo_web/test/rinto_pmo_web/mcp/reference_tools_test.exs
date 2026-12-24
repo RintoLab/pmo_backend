@@ -10,7 +10,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     Reviews
   }
 
-  alias RintoPMO.Documents.WorkingCopies
+  alias RintoPMO.Documents.{NativeDocuments, WorkingCopies}
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
@@ -282,7 +282,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     before_delete = call!(ctx.server, "link-convert", uri)
 
     assert {:ok, _} =
-             RintoPMO.Documents.NativeDocuments.update_content(
+             NativeDocuments.update_content(
                ctx.document.id,
                ctx.human_actor,
                %{

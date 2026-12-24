@@ -12,8 +12,8 @@ defmodule RintoPMO.DraftBookWriteConcurrencyTest do
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Repo
   alias RintoPMO.Reviews
-  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
+  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
 
   @create "tool:draft_book-document_create"
   @edit "tool:draft_book-document_update"

@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState, ChunkIndexWorker}
   alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Labels, Skills}
   alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
@@ -509,12 +510,12 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     {id, a} = register_fact("retry")
     confirm_fact(id, a, nil)
     phys = Repo.get!(FactRevision, a).document_revision_id
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
 
     expect(AIMock, :embed_documents, fn _ -> {:error, :not_configured} end)
 
     assert {:error, :not_configured} =
-             RintoPMO.Documents.ChunkIndexWorker.perform(%Oban.Job{
+             ChunkIndexWorker.perform(%Oban.Job{
                args: %{"revision_id" => phys, "index_profile" => profile}
              })
 
@@ -524,7 +525,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert :empty = FactIndex.fill()
 
     assert :ok =
-             RintoPMO.Documents.ChunkIndex.fill(phys, profile, fn texts ->
+             ChunkIndex.fill(phys, profile, fn texts ->
                {:ok, Enum.map(texts, fn _ -> vector(1) end)}
              end)
 
@@ -536,18 +537,18 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     {id, rev} = register_fact("retry-cap")
     confirm_fact(id, rev, nil)
     phys = Repo.get!(FactRevision, rev).document_revision_id
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
 
     assert :empty = FactIndex.fill()
     expect(AIMock, :embed_documents, fn _ -> {:error, :not_configured} end)
 
     assert {:error, :not_configured} =
-             RintoPMO.Documents.ChunkIndexWorker.perform(%Oban.Job{
+             ChunkIndexWorker.perform(%Oban.Job{
                args: %{"revision_id" => phys, "index_profile" => profile}
              })
 
     assert %{state: :failed} =
-             Repo.get_by!(RintoPMO.Documents.ChunkIndexState,
+             Repo.get_by!(ChunkIndexState,
                revision_id: phys,
                index_profile: profile
              )
@@ -580,30 +581,30 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     {good_id, good} = register_fact("worker-ready", "Usable")
     confirm_fact(bad_id, bad, nil)
     confirm_fact(good_id, good, nil)
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
     bad_phys = Repo.get!(FactRevision, bad).document_revision_id
     good_phys = Repo.get!(FactRevision, good).document_revision_id
 
     expect(AIMock, :embed_documents, fn _ -> {:error, :not_configured} end)
 
     assert {:error, :not_configured} =
-             RintoPMO.Documents.ChunkIndexWorker.perform(%Oban.Job{
+             ChunkIndexWorker.perform(%Oban.Job{
                args: %{"revision_id" => bad_phys, "index_profile" => profile}
              })
 
     assert :ok =
-             RintoPMO.Documents.ChunkIndex.fill(good_phys, profile, fn texts ->
+             ChunkIndex.fill(good_phys, profile, fn texts ->
                {:ok, Enum.map(texts, fn _ -> vector(1) end)}
              end)
 
     assert %{state: :failed} =
-             Repo.get_by!(RintoPMO.Documents.ChunkIndexState,
+             Repo.get_by!(ChunkIndexState,
                revision_id: bad_phys,
                index_profile: profile
              )
 
     assert %{state: :ready} =
-             Repo.get_by!(RintoPMO.Documents.ChunkIndexState,
+             Repo.get_by!(ChunkIndexState,
                revision_id: good_phys,
                index_profile: profile
              )
@@ -772,17 +773,17 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   defp seed_vector(revision, vector) do
     phys = Repo.get!(FactRevision, revision).document_revision_id
-    profile = RintoPMO.Documents.ChunkIndex.profile()
+    profile = ChunkIndex.profile()
 
     Repo.update_all(
-      from(c in RintoPMO.Documents.Chunk,
+      from(c in Chunk,
         where: c.revision_id == ^phys and c.index_profile == ^profile
       ),
       set: [embedding: Pgvector.new(vector)]
     )
 
     Repo.update_all(
-      from(s in RintoPMO.Documents.ChunkIndexState,
+      from(s in ChunkIndexState,
         where: s.revision_id == ^phys and s.index_profile == ^profile
       ),
       set: [state: :ready]
