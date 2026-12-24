@@ -246,49 +246,5 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
     {actor, root, leaf}
   end
 
-  defp cleanup_requirements(reqs) do
-    doc_ids = reqs |> Enum.map(& &1.document_id) |> Enum.reject(&is_nil/1)
-
-    actor_ids =
-      if doc_ids == [] do
-        []
-      else
-        Repo.all(
-          from r in RintoPMO.Documents.DocumentRevision,
-            where: r.document_id in ^doc_ids,
-            select: r.creator_id,
-            distinct: true
-        )
-      end
-
-    Enum.each(reqs, &Repo.delete!/1)
-
-    if doc_ids != [] do
-      rev_ids =
-        Repo.all(
-          from r in RintoPMO.Documents.DocumentRevision,
-            where: r.document_id in ^doc_ids,
-            select: r.id
-        )
-
-      Repo.delete_all(
-        from j in Oban.Job,
-          where: fragment("?->>'revision_id'", j.args) in ^rev_ids
-      )
-
-      Repo.delete_all(
-        from e in RintoPMO.Documents.RevisionEvent, where: e.document_id in ^doc_ids
-      )
-
-      Repo.delete_all(from d in RintoPMO.Documents.Document, where: d.id in ^doc_ids)
-    end
-
-    if actor_ids != [] do
-      Repo.delete_all(
-        from a in RintoPMO.Actors.Actor, where: a.id in ^actor_ids and a.kind == :agent
-      )
-    end
-  end
-
   defp db(fun), do: Sandbox.unboxed_run(Repo, fun)
 end

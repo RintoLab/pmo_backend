@@ -2,8 +2,9 @@ defmodule RintoPMO.Knowledge.FactV2Test do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.AIMock
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState, ChunkIndexWorker}
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Fact, FactEmbedding, FactRevision, Facts, Labels}
+  alias RintoPMO.Knowledge.{Fact, FactRevision, Facts, Labels}
   alias RintoPMO.LegacyKnowledgeFixture
 
   setup do
@@ -15,7 +16,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     input = %{subject: "Subject", statement: "A", request_id: "guarded-register"}
 
     for field <- [:subject, :applies_to, :statement, :evidence] do
-      assert {:error, :unresolvable_references, %{reason: :attachment_not_found, uris: [^uri]}} =
+      assert {:error, :validation_error, %{attachments: _}} =
                LegacyKnowledgeFixture.register(
                  Facts,
                  Map.put(input, field, "[missing evidence](#{uri})"),
@@ -27,7 +28,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:ok, _} = LegacyKnowledgeFixture.register(Facts, input, a)
   end
 
-  test "ordinary views contain only confirmed snapshots; evidence and labels are full-only", %{
+  test "ordinary views contain only confirmed snapshots; markdown and labels are full-only", %{
     a: audit
   } do
     {id, r1} = register(audit, %{evidence: "Basis", applies_to: "v1"})
@@ -46,13 +47,21 @@ defmodule RintoPMO.Knowledge.FactV2Test do
 
     assert {:ok, _} = confirm(id, r1, nil, audit)
 
-    assert {:ok, [%{revision_id: ^r1, statement: "A", applies_to: "v1"} = essential]} =
+    assert {:ok,
+            [
+              %{
+                revision_id: ^r1,
+                title: "Subject",
+                content_source: :dedicated,
+                summary: "A\nv1\nBasis"
+              } = essential
+            ]} =
              Facts.list()
 
-    refute Map.has_key?(essential, :evidence)
+    refute Map.has_key?(essential, :markdown)
     assert {:ok, ^essential} = Facts.show(%{id: id})
 
-    assert {:ok, %{evidence: "Basis", statement: "A", labels: []}} =
+    assert {:ok, %{title: "Subject", markdown: "A\n\nv1\n\nBasis", labels: []}} =
              Facts.show(%{id: id, view: "full"})
 
     r2 = correction(id, r1, "evidence-only", %{evidence: "Additional support"}, audit)
@@ -64,7 +73,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:ok, %{reviewed_at: ^at, status: "rejected"}} = reject(id, r2, audit)
     assert {:ok, []} = Facts.list_candidates()
 
-    assert {:ok, [%{revision_id: ^r2, evidence: "Additional support", status: "rejected"}]} =
+    assert {:ok, [%{revision_id: ^r2, status: "rejected"}]} =
              Facts.list_candidates(%{status: "rejected"})
 
     r3 =
@@ -81,20 +90,16 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     assert {:ok,
             %{
               revision_id: ^r3,
-              subject: "Changed subject",
-              statement: "New assertion",
-              applies_to: nil,
-              evidence: nil,
+              title: "Changed subject",
+              markdown: "New assertion",
               revisions: [
                 %{revision_id: ^r3, classification: "current_confirmed"},
                 %{revision_id: ^r2, classification: "rejected", status: "rejected"},
                 %{
                   revision_id: ^r1,
                   classification: "historical_confirmed",
-                  subject: "Subject",
-                  statement: "A",
-                  applies_to: "v1",
-                  evidence: "Basis"
+                  title: "Subject",
+                  markdown: "A\n\nv1\n\nBasis"
                 }
               ]
             }} =
@@ -185,7 +190,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
 
     missing = "rinto://attachment/#{UUIDv7.generate()}"
 
-    assert {:error, :unresolvable_references, %{uris: [^missing]}} =
+    assert {:error, :validation_error, %{attachments: _}} =
              LegacyKnowledgeFixture.propose(
                Facts,
                Map.put(input, :evidence, "[missing](#{missing})"),
@@ -204,14 +209,11 @@ defmodule RintoPMO.Knowledge.FactV2Test do
                 revision_id: ^second,
                 base_revision_id: nil,
                 current_revision_id: nil,
-                subject: "New subject",
-                statement: "New assertion",
-                evidence: nil,
-                applies_to: nil
+                reviewable: true
               }
             ]} = Facts.list_candidates()
 
-    assert {:ok, [%{revision_id: ^first, reviewed_at: ^rejected_at, evidence: "Old evidence"}]} =
+    assert {:ok, [%{revision_id: ^first, reviewed_at: ^rejected_at, status: "rejected"}]} =
              Facts.list_candidates(%{status: "rejected"})
 
     assert {:error, :not_found} = Facts.show(%{id: id})
@@ -280,8 +282,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
               %{
                 revision_id: ^r2,
                 base_revision_id: ^r1,
-                statement: "A",
-                evidence: "Source located"
+                reviewable: true
               }
             ]} = Facts.list_candidates()
 
@@ -347,7 +348,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     attrs = %{exploration_request_id: request, evidence: "Research evidence"}
     missing = "rinto://attachment/#{UUIDv7.generate()}"
 
-    assert {:error, :unresolvable_references, %{uris: [^missing]}} =
+    assert {:error, :validation_error, %{attachments: _}} =
              LegacyKnowledgeFixture.complete_exploration(
                Facts,
                %{attrs | evidence: "[missing](#{missing})"},
@@ -370,7 +371,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
                b
              )
 
-    assert {:ok, %{revision_id: ^base, subject: "Subject"}} = Facts.show(%{id: id})
+    assert {:ok, %{revision_id: ^base, title: "Subject"}} = Facts.show(%{id: id})
 
     assert {:ok,
             [
@@ -378,9 +379,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
                 revision_id: ^revised,
                 base_revision_id: ^base,
                 current_revision_id: ^base,
-                subject: "Candidate subject",
-                statement: "Candidate statement",
-                evidence: "Research evidence"
+                reviewable: true
               }
             ]} = Facts.list_candidates()
 
@@ -452,22 +451,31 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     refute match?({^id, ^rev}, register(a))
   end
 
-  test "unconfirmed revisions are embedded asynchronously and replay enqueues once", %{a: a} do
+  test "unconfirmed revisions are indexed asynchronously via ChunkIndexWorker and replay enqueues once",
+       %{a: a} do
     {id, revision} = register(a)
     assert {^id, ^revision} = register(a)
     assert_enqueued_embedding(revision)
 
-    expect(AIMock, :embed_documents, fn ["Subject\n\nA"] -> {:error, {:transport, :timeout}} end)
-    job = %Oban.Job{args: %{"revision_id" => revision}}
-    assert {:error, :fact_embedding_unavailable} = FactEmbedding.perform(job)
-    assert %{embedding: nil, embedding_failures: 1} = Repo.get!(FactRevision, revision)
+    rev = Repo.get!(FactRevision, revision)
+    profile = ChunkIndex.profile()
 
-    expect(AIMock, :embed_documents, fn ["Subject\n\nA"] -> {:ok, [vector(0)]} end)
-    assert :ok = FactEmbedding.perform(job)
-    assert :ok = FactEmbedding.perform(job)
+    expect(AIMock, :embed_documents, fn ["Subject", "A"] -> {:error, {:transport, :timeout}} end)
 
-    assert %{embedding: %Pgvector{}, embedding_failures: 0, status: :pending} =
-             Repo.get!(FactRevision, revision)
+    job = %Oban.Job{
+      args: %{"revision_id" => rev.document_revision_id, "index_profile" => profile}
+    }
+
+    assert {:error, _} = ChunkIndexWorker.perform(job)
+
+    expect(AIMock, :embed_documents, fn ["Subject", "A"] -> {:ok, [vector(0), vector(0)]} end)
+    assert :ok = ChunkIndexWorker.perform(job)
+    assert :ok = ChunkIndexWorker.perform(job)
+
+    assert Repo.get_by!(ChunkIndexState,
+             revision_id: rev.document_revision_id,
+             index_profile: profile
+           ).state == :ready
 
     assert {:ok, []} = Facts.list()
   end
@@ -508,7 +516,7 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     expect(AIMock, :embed_query, fn "search" -> {:ok, vector(0)} end)
 
     expect(AIMock, :rerank, fn "search", texts ->
-      assert texts == Enum.map(1..50, &"Subject\n\nstatement #{&1}")
+      assert texts == Enum.map(1..50, &"statement #{&1}")
       {:ok, Enum.map(0..49, &%{index: &1, score: &1 / 50})}
     end)
 
@@ -545,8 +553,22 @@ defmodule RintoPMO.Knowledge.FactV2Test do
   defp vector(y), do: [1.0, y * 1.0 | List.duplicate(0.0, 1_022)]
 
   defp seed_vector(id, vector) do
-    from(r in FactRevision, where: r.id == ^id)
-    |> Repo.update_all(set: [embedding: Pgvector.new(vector)])
+    rev = Repo.get!(FactRevision, id)
+    profile = ChunkIndex.profile()
+
+    Repo.update_all(
+      from(s in ChunkIndexState,
+        where: s.revision_id == ^rev.document_revision_id and s.index_profile == ^profile
+      ),
+      set: [state: :ready]
+    )
+
+    Repo.update_all(
+      from(c in Chunk,
+        where: c.revision_id == ^rev.document_revision_id and c.index_profile == ^profile
+      ),
+      set: [embedding: Pgvector.new(vector)]
+    )
   end
 
   defp bind(id, label_id, audit),
@@ -556,10 +578,16 @@ defmodule RintoPMO.Knowledge.FactV2Test do
     do: assert([_job] = Repo.all(embedding_jobs(revision)))
 
   defp embedding_jobs(revision) do
+    phys_id =
+      case Repo.get(FactRevision, revision) do
+        %FactRevision{document_revision_id: id} -> id
+        nil -> "missing"
+      end
+
     from j in Oban.Job,
       where:
-        j.worker == "RintoPMO.Knowledge.FactEmbedding" and
-          fragment("?->>'revision_id' = ?", j.args, ^revision)
+        j.worker == "RintoPMO.Documents.ChunkIndexWorker" and
+          fragment("?->>'revision_id' = ?", j.args, ^phys_id)
   end
 
   defp change_payloads(id, change) do

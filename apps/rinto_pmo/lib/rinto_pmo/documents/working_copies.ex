@@ -244,7 +244,12 @@ defmodule RintoPMO.Documents.WorkingCopies do
          {:ok, edited} <- apply_ops(copy.body, operations),
          {:ok, pending} <- remove_pending(copy.pending, Map.get(attrs, "resolve_pending_ids", [])),
          :ok <- check_body(repo, copy.body, edited) do
-      {:ok, %{edited | "title" => title}, pending}
+      title_actor_id =
+        if title == copy.body["title"],
+          do: copy.body["title_actor_id"] || actor_id,
+          else: actor_id
+
+      {:ok, Map.merge(edited, %{"title" => title, "title_actor_id" => title_actor_id}), pending}
     end
   end
 
@@ -470,6 +475,7 @@ defmodule RintoPMO.Documents.WorkingCopies do
 
     traverse(current_copies(repo, document, base), fn copy ->
       {body, pending} = rebase(copy, original, published, selected)
+      repo.delete!(copy)
 
       if body != published or pending != [] do
         successor = %WorkingCopy{

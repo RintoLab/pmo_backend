@@ -12,6 +12,7 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
     Content,
     Fact,
     FactExploration,
+    FactReads,
     FactRevision,
     Facts,
     HabitManagement,
@@ -49,15 +50,15 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
     with {:ok, %{request_id: request_id} = parsed} <-
            Input.parse(attrs, present(attrs, fields, optional)) do
       input = registration_snapshot(type, parsed)
+      run_tx(fn repo -> do_register_typed(repo, type, request_id, input, audit) end)
+    end
+  end
 
-      Repo.transact(fn repo ->
-        with {:ok, auth} <- actor_auth(repo, audit) do
-          Request.run("#{type}_register", @library_scope, request_id, input, fn ->
-            create_dedicated(repo, type, auth, normalize(input), audit)
-          end)
-        end
+  defp do_register_typed(repo, type, request_id, input, audit) do
+    with {:ok, auth} <- actor_auth(repo, audit) do
+      Request.run("#{type}_register", @library_scope, request_id, input, fn ->
+        create_dedicated(repo, type, auth, normalize(input), audit)
       end)
-      |> Guard.unwrap_error()
     end
   end
 
@@ -71,35 +72,39 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
 
     with {:ok, %{request_id: request_id} = parsed} <- Input.parse(attrs, fields) do
       input = Map.delete(parsed, :request_id)
+      run_tx(fn repo -> do_register_habit_body(repo, request_id, input, audit) end)
+    end
+  end
 
-      Repo.transact(fn repo ->
-        with {:ok, auth} <- actor_auth(repo, audit) do
-          Request.run("habit_register", "management", request_id, input, fn ->
-            snapshot = registration_snapshot(:habit, %{statement: input.body})
-            registration = Map.put(audit, :source, input.source)
-
-            with {:ok, fact, _rev} <-
-                   insert_dedicated_record(
-                     repo,
-                     :habit,
-                     auth,
-                     normalize(snapshot),
-                     audit,
-                     registration,
-                     input.reference
-                   ) do
-              {:ok,
-               %{
-                 "habit_id" => fact.id,
-                 "confirmed" => false,
-                 "archived" => false,
-                 "content_seq" => 1
-               }}
-            end
-          end)
-        end
+  defp do_register_habit_body(repo, request_id, input, audit) do
+    with {:ok, auth} <- actor_auth(repo, audit) do
+      Request.run("habit_register", "management", request_id, input, fn ->
+        insert_habit_body(repo, auth, input, audit)
       end)
-      |> Guard.unwrap_error()
+    end
+  end
+
+  defp insert_habit_body(repo, auth, input, audit) do
+    snapshot = registration_snapshot(:habit, %{statement: input.body})
+    registration = Map.put(audit, :source, input.source)
+
+    with {:ok, fact, _rev} <-
+           insert_dedicated_record(
+             repo,
+             :habit,
+             auth,
+             normalize(snapshot),
+             audit,
+             registration,
+             input.reference
+           ) do
+      {:ok,
+       %{
+         "habit_id" => fact.id,
+         "confirmed" => false,
+         "archived" => false,
+         "content_seq" => 1
+       }}
     end
   end
 
@@ -145,20 +150,20 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
     with {:ok, %{id: id, request_id: request_id} = parsed} <-
            Input.parse(attrs, required ++ correction_fields(type, attrs)) do
       input = Map.drop(parsed, [:id, :request_id])
+      run_tx(fn repo -> do_propose_typed(repo, type, id, request_id, input, audit) end)
+    end
+  end
 
-      Repo.transact(fn repo ->
-        with {:ok, auth} <- actor_auth(repo, audit),
-             {:ok, fact} <- lock_record(repo, type, id) do
-          Request.run(
-            "#{type}_propose_correction",
-            @library_scope <> "/" <> id,
-            request_id,
-            input,
-            fn -> propose_current(repo, auth, fact, input, audit) end
-          )
-        end
-      end)
-      |> Guard.unwrap_error()
+  defp do_propose_typed(repo, type, id, request_id, input, audit) do
+    with {:ok, auth} <- actor_auth(repo, audit),
+         {:ok, fact} <- lock_record(repo, type, id) do
+      Request.run(
+        "#{type}_propose_correction",
+        @library_scope <> "/" <> id,
+        request_id,
+        input,
+        fn -> propose_current(repo, auth, fact, input, audit) end
+      )
     end
   end
 
@@ -193,15 +198,7 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
   end
 
   defp propose_dedicated(repo, auth, fact, base_snap, title, markdown, audit, event_extra) do
-    pending_snap =
-      case fact.pending_revision_id do
-        nil ->
-          nil
-
-        pid ->
-          {:ok, snap} = Content.fetch(repo, fact, pid)
-          snap
-      end
+    pending_snap = fetch_pending_snapshot(repo, fact)
 
     cond do
       not is_nil(base_snap) and {base_snap.title, base_snap.markdown} == {title, markdown} ->
@@ -212,20 +209,31 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
         {:ok, %{"revision_id" => pending_snap.revision.id, "status" => "unchanged"}}
 
       true ->
-        with {:ok, source} <- prepare_source(title, markdown),
-             {:ok, revision} <-
-               persist_dedicated_revision(
-                 repo,
-                 auth,
-                 fact,
-                 base_snap,
-                 source,
-                 "corrected",
-                 audit,
-                 event_extra
-               ) do
-          {:ok, %{"revision_id" => revision.id}}
-        end
+        submit_dedicated(repo, auth, fact, base_snap, title, markdown, audit, event_extra)
+    end
+  end
+
+  defp fetch_pending_snapshot(_repo, %{pending_revision_id: nil}), do: nil
+
+  defp fetch_pending_snapshot(repo, %{pending_revision_id: pid} = fact) do
+    {:ok, snap} = Content.fetch(repo, fact, pid)
+    snap
+  end
+
+  defp submit_dedicated(repo, auth, fact, base_snap, title, markdown, audit, event_extra) do
+    with {:ok, source} <- prepare_source(title, markdown),
+         {:ok, revision} <-
+           persist_dedicated_revision(
+             repo,
+             auth,
+             fact,
+             base_snap,
+             source,
+             "corrected",
+             audit,
+             event_extra
+           ) do
+      {:ok, %{"revision_id" => revision.id}}
     end
   end
 
@@ -238,35 +246,39 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
 
     with {:ok, parsed} <- Input.parse(attrs, fields) do
       body = Web.normalize(parsed.body)
+      run_tx(fn repo -> do_edit_habit_body(repo, parsed, body, audit) end)
+    end
+  end
 
-      Repo.transact(fn repo ->
-        with {:ok, auth} <- actor_auth(repo, audit),
-             {:ok, habit} <- lock_record(repo, :habit, parsed.id),
-             :ok <- active(habit),
-             :ok <- check_seq(habit, parsed.expected_content_seq),
-             {:ok, latest_snap} <- latest_habit_snapshot(repo, habit) do
-          if latest_snap.markdown == body do
-            {:ok, habit_view(habit, latest_snap.revision, body)}
-          else
-            with {:ok, source} <- prepare_source(latest_snap.title, body),
-                 {:ok, revision} <-
-                   persist_dedicated_revision(
-                     repo,
-                     auth,
-                     habit,
-                     latest_snap,
-                     source,
-                     "corrected",
-                     audit,
-                     %{}
-                   ) do
-              updated = repo.get!(Fact, habit.id)
-              {:ok, habit_view(updated, revision, body)}
-            end
-          end
-        end
-      end)
-      |> Guard.unwrap_error()
+  defp do_edit_habit_body(repo, parsed, body, audit) do
+    with {:ok, auth} <- actor_auth(repo, audit),
+         {:ok, habit} <- lock_record(repo, :habit, parsed.id),
+         :ok <- active(habit),
+         :ok <- check_seq(habit, parsed.expected_content_seq),
+         {:ok, latest_snap} <- latest_habit_snapshot(repo, habit) do
+      apply_habit_body_edit(repo, auth, habit, latest_snap, body, audit)
+    end
+  end
+
+  defp apply_habit_body_edit(_repo, _auth, habit, %{markdown: body} = snap, body, _audit) do
+    {:ok, habit_view(habit, snap.revision, body)}
+  end
+
+  defp apply_habit_body_edit(repo, auth, habit, latest_snap, body, audit) do
+    with {:ok, source} <- prepare_source(latest_snap.title, body),
+         {:ok, revision} <-
+           persist_dedicated_revision(
+             repo,
+             auth,
+             habit,
+             latest_snap,
+             source,
+             "corrected",
+             audit,
+             %{}
+           ) do
+      updated = repo.get!(Fact, habit.id)
+      {:ok, habit_view(updated, revision, body)}
     end
   end
 
@@ -276,40 +288,44 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
     with {:ok, parsed} <- Input.parse(attrs, fields),
          %FactExploration{} = exploration <-
            Repo.get(FactExploration, parsed.exploration_request_id) do
-      Repo.transact(fn repo ->
-        with {:ok, auth} <- actor_auth(repo, audit),
-             {:ok, fact} <- lock_record(repo, :fact, exploration.fact_id) do
-          Request.run(
-            "fact_exploration_complete",
-            @library_scope <> "/" <> fact.id,
-            exploration.id,
-            parsed,
-            fn ->
-              with {:ok, rev_snap} <- Content.fetch(repo, fact, exploration.revision_id),
-                   :ok <- exploration_target(fact, rev_snap.revision) do
-                evidence = Web.normalize(parsed.evidence)
-                markdown = rev_snap.markdown <> "\n\n" <> evidence
-                extra = %{"exploration_request_id" => parsed.exploration_request_id}
-
-                propose_dedicated(
-                  repo,
-                  auth,
-                  fact,
-                  rev_snap,
-                  rev_snap.title,
-                  markdown,
-                  audit,
-                  extra
-                )
-              end
-            end
-          )
-        end
-      end)
-      |> Guard.unwrap_error()
+      run_tx(fn repo -> run_exploration_completion(repo, exploration, parsed, audit) end)
     else
       nil -> {:error, :not_found}
       error -> error
+    end
+  end
+
+  defp run_exploration_completion(repo, exploration, parsed, audit) do
+    with {:ok, auth} <- actor_auth(repo, audit),
+         {:ok, fact} <- lock_record(repo, :fact, exploration.fact_id) do
+      Request.run(
+        "fact_exploration_complete",
+        @library_scope <> "/" <> fact.id,
+        exploration.id,
+        parsed,
+        fn -> finish_exploration_write(repo, auth, fact, exploration, parsed, audit) end
+      )
+    end
+  end
+
+  defp finish_exploration_write(repo, auth, fact, exploration, parsed, audit) do
+    with {:ok, rev_snap} <- Content.fetch(repo, fact, exploration.revision_id),
+         :ok <- exploration_target(fact, rev_snap.revision) do
+      evidence = Web.normalize(parsed.evidence)
+      markdown = rev_snap.markdown <> "\n\n" <> evidence
+      extra = %{"exploration_request_id" => parsed.exploration_request_id}
+      propose_dedicated(repo, auth, fact, rev_snap, rev_snap.title, markdown, audit, extra)
+    end
+  end
+
+  defp run_tx(fun) do
+    case Repo.transact(fun) do
+      {:error, {code, _details}} = err
+      when code in [:fact_revision_conflict, :habit_revision_conflict] ->
+        err
+
+      other ->
+        Guard.unwrap_error(other)
     end
   end
 
@@ -470,18 +486,22 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
   defp exploration_target(%Fact{pending_revision_id: id} = fact, %{id: id, status: :pending}),
     do: active(fact)
 
-  defp exploration_target(fact, revision), do: conflict(fact, revision.id)
+  defp exploration_target(fact, revision),
+    do: conflict(fact, revision.id, FactReads.classify(fact, revision))
 
-  defp conflict(fact, expected) do
+  defp conflict(fact, expected, classification \\ nil) do
     code = if fact.type == :fact, do: :fact_revision_conflict, else: :habit_revision_conflict
 
-    {:error,
-     {code,
-      %{
-        current_revision_id: fact.current_revision_id,
-        pending_revision_id: fact.pending_revision_id,
-        expected: expected
-      }}}
+    details = %{
+      current_revision_id: fact.current_revision_id,
+      pending_revision_id: fact.pending_revision_id,
+      expected: expected
+    }
+
+    details =
+      if classification, do: Map.put(details, :classification, classification), else: details
+
+    {:error, {code, details}}
   end
 
   defp content_fields(:fact), do: {@content, @optional_content}

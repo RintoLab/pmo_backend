@@ -21,7 +21,7 @@ defmodule RintoPMO.Knowledge.HabitLabelsTest do
       on_exit(fn ->
         Sandbox.unboxed_run(Repo, fn ->
           Repo.delete!(document)
-          Repo.delete!(requirement)
+          cleanup_requirements([requirement])
           Repo.delete_all(from l in Label, where: l.property_id == ^label.property_id)
           Repo.delete_all(from p in Property, where: p.id == ^label.property_id)
         end)
