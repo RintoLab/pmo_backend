@@ -290,7 +290,6 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
            Repo.get_by(DocumentRevision, document_id: item.id, id: rev_id),
          true <-
            DraftBook.read_version?(auth, rev.version == item.version) or {:error, :not_found},
-         true <- item.content_source == :dedicated or {:error, :draft_book_discussion_unsupported},
          true <-
            (is_binary(rev.content_document_id) and is_binary(rev.document_revision_id)) or
              {:error, :content_integrity_error} do
@@ -444,12 +443,6 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
 
   defp mcp_document(item) do
     {book_id, packet} = item |> WorksetJSON.document() |> Map.pop(:workset_id)
-
-    packet =
-      if item.content_source == :legacy,
-        do: Map.drop(packet, [:content_source, :revision_id]),
-        else: packet
-
     Map.put(packet, :draft_book_id, book_id)
   end
 

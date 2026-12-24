@@ -114,13 +114,6 @@ defmodule RintoPMOWeb.MCP.Resources do
       details: %{code: "knowledge_read_changed"}
   end
 
-  defp raise_read_error({:error, :legacy_content_not_connected}) do
-    raise Error,
-      code: :invalid_params,
-      message: "This revision has only its original fields, not content pages.",
-      details: %{code: "legacy_content_not_connected"}
-  end
-
   defp raise_read_error({:error, :content_read_changed}) do
     raise Error,
       code: :invalid_params,

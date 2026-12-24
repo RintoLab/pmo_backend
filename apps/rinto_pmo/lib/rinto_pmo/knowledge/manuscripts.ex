@@ -261,9 +261,6 @@ defmodule RintoPMO.Knowledge.Manuscripts do
   defp lock_record(query, :locked), do: from(f in query, lock: "FOR UPDATE")
   defp lock_record(query, :shared), do: from(f in query, lock: "FOR SHARE")
 
-  defp targets(_repo, %Fact{content_source: :legacy}, _),
-    do: {:error, :legacy_content_not_connected}
-
   defp targets(_repo, %Fact{archived_at: time, type: type}, _) when not is_nil(time),
     do: {:error, archived(type)}
 

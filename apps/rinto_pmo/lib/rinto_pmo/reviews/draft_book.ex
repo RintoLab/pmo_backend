@@ -8,7 +8,6 @@ defmodule RintoPMO.Reviews.DraftBook do
   alias RintoPMO.Documents.DocumentRevision, as: PhysicalRevision
   alias RintoPMO.References.Guard
   alias RintoPMO.Repo
-  alias RintoPMO.Reviews
   alias RintoPMO.Reviews.{Authority, Content, DocumentRevision, Review, ReviewDocument}
 
   @current "tool:draft_book-show_document"
@@ -56,20 +55,6 @@ defmodule RintoPMO.Reviews.DraftBook do
       end
     end)
     |> Guard.unwrap_error()
-  end
-
-  defp save(_repo, _auth, book, %{content_source: :legacy} = item, attrs) do
-    case Reviews.update_document(book.id, item.id, attrs) do
-      {:ok, saved} ->
-        outcome = if saved.version == item.version, do: :unchanged, else: :changed
-        {:ok, {outcome, mark_result(saved, outcome), fn _ -> true end}}
-
-      {:error, code, detail} ->
-        {:error, {code, detail}}
-
-      error ->
-        error
-    end
   end
 
   defp save(repo, auth, book, item, attrs) do
@@ -142,9 +127,6 @@ defmodule RintoPMO.Reviews.DraftBook do
       version: item.version
     })
   end
-
-  def check_attachment_upload(_repo, %{content_source: :legacy}, _base),
-    do: {:error, :draft_book_attachment_unsupported}
 
   def check_attachment_upload(repo, item, base) do
     with :ok <- check_base(item, base),
@@ -276,5 +258,4 @@ defmodule RintoPMO.Reviews.DraftBook do
   end
 
   defp mark_result(item, :unchanged), do: %{item | result: "unchanged"}
-  defp mark_result(item, _), do: item
 end

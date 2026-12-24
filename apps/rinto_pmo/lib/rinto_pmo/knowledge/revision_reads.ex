@@ -36,10 +36,6 @@ defmodule RintoPMO.Knowledge.RevisionReads do
     end
   end
 
-  def wire_content(%{content_source: :legacy} = header, %{revision: revision}) do
-    Map.merge(header, Map.take(revision, [:subject, :statement, :applies_to, :evidence]))
-  end
-
   def wire_content(header, snapshot) do
     Map.put(
       header,

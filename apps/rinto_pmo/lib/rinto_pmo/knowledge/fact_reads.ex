@@ -139,9 +139,6 @@ defmodule RintoPMO.Knowledge.FactReads do
     end
   end
 
-  defp approval_snapshot(%Fact{content_source: :legacy} = fact, revision),
-    do: {:ok, candidate(fact, revision)}
-
   defp approval_snapshot(fact, revision) do
     with {:ok, source} <- Content.resolve(Repo, fact, revision) do
       # The existing card renderer refers to statement/subject. The content is
@@ -270,9 +267,6 @@ defmodule RintoPMO.Knowledge.FactReads do
     |> Repo.all()
     |> Enum.group_by(&elem(&1, 0), fn {_, label} -> Label.view(label) end)
   end
-
-  defp revision_projection(%{content_source: :legacy} = fact, revision, view),
-    do: {:ok, revision_view(fact, revision, view)}
 
   defp revision_projection(fact, revision, view) do
     with {:ok, snapshot} <- Content.resolve(Repo, fact, revision),

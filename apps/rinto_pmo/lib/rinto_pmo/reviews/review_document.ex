@@ -7,7 +7,7 @@ defmodule RintoPMO.Reviews.ReviewDocument do
     field :markdown, :string, default: ""
     field :version, :integer, default: 1
     field :base_version, :integer, virtual: true
-    field :content_source, Ecto.Enum, values: [:legacy, :dedicated], default: :legacy
+    field :content_source, Ecto.Enum, values: [:dedicated], default: :dedicated
     belongs_to :content_document, RintoPMO.Documents.Document, foreign_key: :document_id
     field :revision_id, UUIDv7, virtual: true
     field :document_revision_id, UUIDv7, virtual: true

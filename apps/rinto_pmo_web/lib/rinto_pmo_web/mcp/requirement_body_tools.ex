@@ -161,11 +161,9 @@ defmodule RintoPMOWeb.MCP.RequirementBodyTools do
              Authority.allowed?(auth, Body.current_grant()) or {:error, :forbidden},
          {:ok, id} <- cast_uuid(req_id),
          %Requirement{} = req <- Repo.get(Requirement, id) do
-      cond do
-        req.content_source == :legacy -> {:error, :legacy_content_not_connected}
-        is_binary(req.document_id) -> {:ok, {req.document_id, body_rev_id}}
-        true -> {:error, :content_integrity_error}
-      end
+      if is_binary(req.document_id),
+        do: {:ok, {req.document_id, body_rev_id}},
+        else: {:error, :content_integrity_error}
     else
       nil -> {:error, :not_found}
       error -> error

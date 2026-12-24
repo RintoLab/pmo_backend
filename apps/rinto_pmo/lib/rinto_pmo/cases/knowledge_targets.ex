@@ -224,30 +224,6 @@ defmodule RintoPMO.Cases.KnowledgeTargets do
     end
   end
 
-  defp project(
-         %Fact{content_source: :legacy, document_id: nil} = fact,
-         %FactRevision{
-           content_document_id: nil,
-           document_revision_id: nil,
-           subject: subject,
-           statement: statement
-         } = revision,
-         _physical
-       )
-       when is_binary(subject) and is_binary(statement) do
-    value =
-      revision
-      |> Map.take([:status, :subject, :applies_to, :statement, :evidence])
-      |> Map.merge(%{
-        id: fact.id,
-        revision_id: revision.id,
-        type: fact.type,
-        content_source: :legacy
-      })
-
-    {:ok, put_content_seq(value, fact, revision)}
-  end
-
   defp project(_, _, _), do: :error
 
   defp resolve_impact_title(
@@ -268,19 +244,6 @@ defmodule RintoPMO.Cases.KnowledgeTargets do
       _ -> :error
     end
   end
-
-  defp resolve_impact_title(
-         %Fact{content_source: :legacy, document_id: nil},
-         %FactRevision{
-           content_document_id: nil,
-           document_revision_id: nil,
-           subject: subject,
-           statement: statement
-         },
-         _physical
-       )
-       when is_binary(subject) and is_binary(statement),
-       do: {:ok, subject}
 
   defp resolve_impact_title(_, _, _), do: :error
 

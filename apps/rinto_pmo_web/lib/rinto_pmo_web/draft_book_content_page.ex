@@ -162,8 +162,6 @@ defmodule RintoPMOWeb.DraftBookContentPage do
   defp parts(%{content_source: :dedicated, blocks: blocks}),
     do: Enum.map(blocks, &{&1.role, &1.content, &1.block_id})
 
-  defp parts(revision), do: [{:title, revision.title, nil}, {:body, revision.markdown, nil}]
-
   defp collect([], _budget, _offset, parts), do: {Enum.reverse(parts), nil}
 
   defp collect([{{_, "", _}, _} | rest], budget, 0, parts), do: collect(rest, budget, 0, parts)

@@ -23,27 +23,6 @@ defmodule RintoPMO.Requirements.Body do
   def current_grant, do: @current
   def history_grant, do: @history
 
-  def resolve(_repo, %Requirement{content_source: :legacy, document_id: nil} = req, :current)
-      when is_binary(req.title) and is_binary(req.description) do
-    {:ok,
-     %{
-       id: req.id,
-       content_source: :legacy,
-       document_id: nil,
-       body_revision_id: nil,
-       parent_body_revision_id: nil,
-       title: req.title,
-       description: req.description,
-       blocks: [],
-       creator_id: nil,
-       inserted_at: nil,
-       current?: true
-     }}
-  end
-
-  def resolve(_repo, %Requirement{content_source: :legacy, document_id: nil}, {:revision, _}),
-    do: {:error, :legacy_content_not_connected}
-
   def resolve(repo, %Requirement{content_source: :dedicated, document_id: id} = req, selector)
       when is_binary(id) do
     with {:ok, d} <- document(repo, req),
@@ -107,9 +86,6 @@ defmodule RintoPMO.Requirements.Body do
   end
 
   defp view(req, _), do: broken(req.id)
-
-  def directory(_repo, %Requirement{content_source: :legacy, document_id: nil}),
-    do: {:error, :legacy_content_not_connected}
 
   def directory(repo, %Requirement{content_source: :dedicated} = req) do
     with {:ok, d} <- document(repo, req) do
@@ -219,19 +195,11 @@ defmodule RintoPMO.Requirements.Body do
   def project_current(query) do
     from [r, requirement_body_revision: v, requirement_body_title: t] in query,
       select_merge: %{
-        title:
-          fragment(
-            "CASE WHEN ? = 'legacy' THEN ? ELSE ? END",
-            r.content_source,
-            r.title,
-            t.content
-          ),
+        title: t.content,
         body_revision_id: v.id,
         description:
           fragment(
-            "CASE WHEN ? = 'legacy' THEN ? ELSE (SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body') END",
-            r.content_source,
-            r.description,
+            "(SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
             v.id
           )
       }
@@ -242,11 +210,9 @@ defmodule RintoPMO.Requirements.Body do
   def match_name(query, name) do
     from [r, requirement_body_title: t] in query,
       where:
-        (r.content_source == :dedicated and is_nil(t.id)) or
+        is_nil(t.id) or
           fragment(
-            "strpos(lower(CASE WHEN ? = 'legacy' THEN ? ELSE ? END), lower(?)) > 0",
-            r.content_source,
-            r.title,
+            "strpos(lower(?), lower(?)) > 0",
             t.content,
             ^name
           )

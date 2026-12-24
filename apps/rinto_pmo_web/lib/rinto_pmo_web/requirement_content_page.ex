@@ -125,13 +125,8 @@ defmodule RintoPMOWeb.RequirementContentPage do
 
   defp snapshot(%{content_source: :dedicated, body_revision_id: id}), do: {:dedicated, id}
 
-  defp snapshot(%{content_source: :legacy, title: title, description: text}),
-    do: {:legacy, :crypto.hash(:sha256, :erlang.term_to_binary({title, text}))}
-
   defp parts(%{content_source: :dedicated, blocks: blocks}),
     do: Enum.map(blocks, &{&1.role, &1.content, &1.block_id})
-
-  defp parts(body), do: [{:title, body.title, nil}, {:body, body.description, nil}]
 
   defp position(nil, _, _), do: {:ok, {0, 0}}
 

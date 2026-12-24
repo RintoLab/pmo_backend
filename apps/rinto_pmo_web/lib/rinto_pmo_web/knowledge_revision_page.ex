@@ -68,9 +68,6 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
   defp exact_view(header, snapshot, _record, selectors, _binding) when map_size(selectors) == 0,
     do: inline(header, snapshot)
 
-  defp exact_view(%{content_source: :legacy}, _, _, %{page: "content"}, _),
-    do: {:error, :legacy_content_not_connected}
-
   defp exact_view(header, snapshot, record, %{page: "content"} = selectors, binding) do
     stamp = RevisionReads.fingerprint(record)
 
@@ -84,7 +81,7 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
   defp inline(header, snapshot) do
     result = RevisionReads.wire_content(header, snapshot)
 
-    if header.content_source == :legacy or byte_size(JSON.encode!(result)) <= @max_inline_bytes do
+    if byte_size(JSON.encode!(result)) <= @max_inline_bytes do
       {:ok, result}
     else
       {:error, :knowledge_result_too_large, %{page: "content"}}

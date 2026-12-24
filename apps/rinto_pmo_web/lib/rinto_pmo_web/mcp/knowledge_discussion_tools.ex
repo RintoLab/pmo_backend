@@ -139,7 +139,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeDiscussionTools do
       if snapshot.physical do
         {:ok, {snapshot.physical.document_id, snapshot.physical.id}}
       else
-        {:error, :legacy_content_not_connected}
+        {:error, :content_integrity_error}
       end
     end
   end

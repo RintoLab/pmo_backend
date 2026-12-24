@@ -40,9 +40,6 @@ defmodule RintoPMOWeb.V1.RequirementBodyUploadController do
     end
   end
 
-  defp writable_target(_repo, _auth, %{content_source: :legacy}, _),
-    do: {:error, :legacy_content_not_connected}
-
   defp writable_target(repo, _auth, req, {:edit, base}) do
     with {:ok, current} <- Body.resolve(repo, req, :current) do
       if current.body_revision_id == base, do: :ok, else: {:error, :stale_requirement_body}
