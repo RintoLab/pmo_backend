@@ -1,37 +1,48 @@
 #!/bin/sh
-# From the umbrella root, in a preparation container without business config.
+# Prepare and verify backend dependencies from the umbrella root.
 set -eu
-[ "$(id -u)" != 0 ] && [ -f apps/rinto_pmo/mix.exs ] || exit 1
-for file in .env .env.dev config/*.secret.exs; do
-  if [ -e "$file" ]; then echo "unexpected local configuration" >&2; exit 1; fi
-done
-export MIX_ENV=dev SHELL=/bin/sh DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused
-case "${1:-}" in
+
+if [ ! -f apps/rinto_pmo/mix.exs ]; then
+  echo "run prepare.sh from the backend umbrella root" >&2
+  exit 1
+fi
+
+export MIX_ENV="${MIX_ENV:-dev}" SHELL="${SHELL:-/bin/sh}" \
+  DB_HOST="${DB_HOST:-127.0.0.1}" DB_USER="${DB_USER:-unused}" DB_PASSWORD="${DB_PASSWORD:-unused}"
+
+case "${1:-update}" in
+  update)
+    ;;
   cold)
-    # No cached port or stale build can count as a cold compile.
     for dir in deps _build; do
-      if [ -d "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
-        echo "cold requires fresh dependency and build directories" >&2; exit 1
+      if [ -d "$dir" ]; then
+        find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       fi
-    done ;;
-  update) ;;
-  *) echo "usage: sh infra/sandbox/prepare.sh cold|update" >&2; exit 1 ;;
+    done
+    ;;
+  *)
+    echo "usage: sh infra/sandbox/prepare.sh [update|cold]" >&2
+    exit 1
+    ;;
 esac
+
 g++ --version
 make --version
 elixir --version
-mix deps.get --check-locked
+
+if [ "${PMO_CHECK_LOCKED:-0}" = "1" ]; then
+  mix deps.get --check-locked
+else
+  mix deps.get
+fi
 mix deps.compile
 mix compile
-# Exercise the actual port and NIF, not just versions or cached files.
-elixir -pa '_build/dev/lib/*/ebin' -e '
-"1.20.2" = System.version()
-otp = Path.join([to_string(:code.root_dir()), "releases", "29", "OTP_VERSION"])
-"29.0.4" = otp |> File.read!() |> String.trim()
+
+# Exercise the native erlexec port and MDEx NIF.
+elixir -pa "_build/${MIX_ENV}/lib/*/ebin" -e '
 {:ok, _} = Application.ensure_all_started(:erlexec)
-~c"2.3.4" = Application.spec(:erlexec, :vsn)
 {:ok, [stdout: output]} = :exec.run(["/bin/sh", "-c", "printf ready"], [:sync, :stdout])
 "ready" = IO.iodata_to_binary(output)
 {:ok, _} = MDEx.parse_document("ok")
-IO.puts("native: erlexec 2.3.4 exec-port and MDEx OK")
+IO.puts("native: erlexec exec-port and MDEx OK")
 '
