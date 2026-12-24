@@ -341,6 +341,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   end
 
   test "a draft edit does not recheck an attachment URI already in the saved body" do
+    human = insert(:human_profile)
+    caller = {:web, human.id, RintoPMO.Actors.actor_token_generation()}
     attachment = insert(:attachment)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
     markdown = "[old file](rinto://attachment/#{attachment.id})"
@@ -351,7 +353,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     Repo.delete!(attachment)
 
     assert {:ok, _draft} =
-             Reviews.update_document(review.id, draft.id, %{
+             RintoPMO.Reviews.DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown <> " — corrected",
                base_version: draft.version
              })
@@ -366,7 +368,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   test "draft book snapshot and rejected stale save follow the same binding boundary", %{
     objects: objects
   } do
-    actor = insert(:actor)
+    actor = insert(:human_profile)
+    caller = {:web, actor.id, RintoPMO.Actors.actor_token_generation()}
     upload = application(actor)
     stage(objects, upload)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
@@ -377,7 +380,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     markdown = "[file](#{upload.uri})"
 
     assert {:error, :stale_review_document} =
-             Reviews.update_document(review.id, draft.id, %{
+             RintoPMO.Reviews.DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown,
                base_version: draft.version + 1
              })
@@ -385,7 +388,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     refute Repo.get(Attachment, Key.id(upload.res_key))
 
     assert {:ok, updated} =
-             Reviews.update_document(review.id, draft.id, %{
+             RintoPMO.Reviews.DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown,
                base_version: draft.version
              })

@@ -190,7 +190,7 @@ defmodule RintoPMO.Documents.OwnerPolicy do
              {:ok, initial_owner} <- resolve_owner(repo, document_id),
              {:ok, owner} <- lock_owner_chain(repo, initial_owner),
              {:ok, target} <- resolve_revision(repo, owner, revision_id),
-             :ok <- check_version_visibility(auth, owner, target),
+             :ok <- check_version_visibility(auth, owner, target, error_mode),
              :ok <- check_write_action(auth, owner, action),
              :ok <- check_writable(owner, error_mode),
              {:ok, {outcome, receipt}} <-
@@ -511,26 +511,33 @@ defmodule RintoPMO.Documents.OwnerPolicy do
   # Visibility & Authorization (anti-enumeration: version visibility -> 404; action -> 403)
   # ---------------------------------------------------------------------------
 
-  defp check_version_visibility(%{keys: :web}, _owner, _target), do: :ok
+  defp check_version_visibility(auth, owner, target, error_mode \\ :rest)
 
-  defp check_version_visibility(auth, %{kind: kind}, _target)
+  defp check_version_visibility(%{keys: :web}, _owner, _target, _error_mode), do: :ok
+
+  defp check_version_visibility(auth, %{kind: kind}, _target, _error_mode)
        when kind in [:native, :requirement_document] do
     if native_document_readable?(auth), do: :ok, else: {:error, :not_found}
   end
 
-  defp check_version_visibility(auth, %{kind: :draft_book}, %{current?: current?}) do
-    if draft_book_version_readable?(auth, current?), do: :ok, else: {:error, :not_found}
+  defp check_version_visibility(auth, %{kind: :draft_book}, %{current?: current?}, error_mode) do
+    cond do
+      draft_book_version_readable?(auth, current?) -> :ok
+      current? and error_mode == :mcp -> {:error, :forbidden}
+      true -> {:error, :not_found}
+    end
   end
 
-  defp check_version_visibility(auth, %{kind: type}, _target) when type in [:fact, :habit] do
+  defp check_version_visibility(auth, %{kind: type}, _target, _error_mode)
+       when type in [:fact, :habit] do
     if knowledge_readable?(auth, type), do: :ok, else: {:error, :not_found}
   end
 
-  defp check_version_visibility(auth, %{kind: :requirement_body}, %{current?: current?}) do
+  defp check_version_visibility(auth, %{kind: :requirement_body}, %{current?: current?}, _mode) do
     if requirement_version_readable?(auth, current?), do: :ok, else: {:error, :not_found}
   end
 
-  defp check_version_visibility(auth, %{kind: :case}, %{current?: current?}) do
+  defp check_version_visibility(auth, %{kind: :case}, %{current?: current?}, _mode) do
     if case_version_readable?(auth, current?), do: :ok, else: {:error, :not_found}
   end
 

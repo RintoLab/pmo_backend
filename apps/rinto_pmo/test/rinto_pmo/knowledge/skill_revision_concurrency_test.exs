@@ -190,25 +190,19 @@ defmodule RintoPMO.Knowledge.SkillRevisionConcurrencyTest do
              db(fn -> SkillRevisions.show(%{id: id}) end)
   end
 
-  defp source_fixture(audit),
-    do: RintoPMO.LegacyKnowledgeFixture.import_snapshot(fn -> seed_source(audit) end)
+  defp source_fixture(audit) do
+    {:ok, %{"fact_id" => fact_id, "pending_revision_id" => rev_id}} =
+      RintoPMO.LegacyKnowledgeFixture.register(
+        RintoPMO.Knowledge.Facts,
+        %{
+          subject: "source",
+          statement: "text",
+          request_id: "skill-source-#{System.unique_integer([:positive])}"
+        },
+        audit
+      )
 
-  defp seed_source(audit) do
-    now = DateTime.utc_now()
-
-    fact =
-      Repo.insert!(%Fact{actor_id: audit.actor_id, registered_at: now, registered_via: audit})
-
-    revision =
-      Repo.insert!(%FactRevision{
-        fact_id: fact.id,
-        subject: "source",
-        statement: "text",
-        proposed_at: now,
-        proposed_via: audit
-      })
-
-    %{source_id: fact.id, source_revision_id: revision.id}
+    %{source_id: fact_id, source_revision_id: rev_id}
   end
 
   defp snapshot(id) do
@@ -278,9 +272,36 @@ defmodule RintoPMO.Knowledge.SkillRevisionConcurrencyTest do
         wire = Ecto.UUID.dump!(id)
         Repo.delete_all(from c in "knowledge_changes", where: c.resource_id == ^wire)
         actors = Enum.map(audits, & &1.actor_id)
-        facts = from f in Fact, where: f.actor_id in ^actors, select: f.id
-        Repo.delete_all(from r in FactRevision, where: r.fact_id in subquery(facts))
-        Repo.delete_all(from f in Fact, where: f.actor_id in ^actors)
+        fact_rows = Repo.all(from f in Fact, where: f.actor_id in ^actors)
+        fact_ids = Enum.map(fact_rows, & &1.id)
+        doc_ids = fact_rows |> Enum.map(& &1.document_id) |> Enum.reject(&is_nil/1)
+        fact_wires = Enum.map(fact_ids, &Ecto.UUID.dump!/1)
+
+        Repo.delete_all(from c in "knowledge_changes", where: c.resource_id in ^fact_wires)
+
+        Repo.delete_all(
+          from r in "knowledge_requests", where: like(r.request_id, "skill-source-%")
+        )
+
+        Repo.delete_all(
+          from j in Oban.Job, where: j.worker == "RintoPMO.Documents.ChunkIndexWorker"
+        )
+
+        Repo.delete_all(
+          from r in Receipt, where: fragment("?->>'fact_id' = ANY(?)", r.payload, ^fact_ids)
+        )
+
+        Repo.update_all(from(f in Fact, where: f.id in ^fact_ids),
+          set: [current_revision_id: nil, pending_revision_id: nil]
+        )
+
+        Repo.delete_all(from r in FactRevision, where: r.fact_id in ^fact_ids)
+        Repo.delete_all(from f in Fact, where: f.id in ^fact_ids)
+
+        if doc_ids != [] do
+          Repo.delete_all(from d in RintoPMO.Documents.Document, where: d.id in ^doc_ids)
+        end
+
         Repo.delete_all(from a in RintoPMO.Actors.Actor, where: a.id in ^actors)
       end)
     end)

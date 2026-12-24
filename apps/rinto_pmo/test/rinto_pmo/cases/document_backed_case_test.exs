@@ -306,15 +306,14 @@ defmodule RintoPMO.Cases.DocumentBackedCaseTest do
              type: :fact,
              revision_id: ^legacy_rev,
              status: :confirmed,
-             content_source: :legacy,
-             subject: "Legacy Fact",
-             statement: "Legacy statement",
-             applies_to: "Legacy scope",
-             evidence: "Legacy evidence"
+             content_source: :dedicated,
+             title: "Legacy Fact",
+             markdown: "Legacy statement\n\nLegacy scope\n\nLegacy evidence"
            } = legacy_peer = by_id[legacy_id]
 
-    refute Map.has_key?(legacy_peer, :title)
-    refute Map.has_key?(legacy_peer, :markdown)
+    refute Map.has_key?(legacy_peer, :document_id)
+    refute Map.has_key?(legacy_peer, :content_document_id)
+    refute Map.has_key?(legacy_peer, :document_revision_id)
 
     assert %{
              id: ^ded_habit_id,

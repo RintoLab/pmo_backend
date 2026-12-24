@@ -299,10 +299,9 @@ defmodule RintoPMO.Documents do
   defp create_document_record(repo, attrs) do
     title = attr(attrs, :title, nil)
     markdown = attr(attrs, :markdown, "") || ""
-    req_id = attr(attrs, :requirement_id, nil)
 
     with {:ok, actor} <- creation_actor(repo, attr(attrs, :actor_id, nil)),
-         :ok <- validate_creation_title(title, req_id),
+         :ok <- validate_creation_title(title),
          {:ok, source} <- creation_source(title, markdown),
          {:ok, document} <- insert_blocks_v2_document(repo, attrs),
          blocks = ContentBlocks.initialize(source, actor.id),
@@ -322,13 +321,13 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  defp validate_creation_title(title, req_id) when is_binary(title) do
-    if is_nil(req_id) or String.trim(title) != "",
+  defp validate_creation_title(title) when is_binary(title) do
+    if String.trim(title) != "",
       do: :ok,
       else: {:error, {:validation_error, %{title: ["can't be blank"]}}}
   end
 
-  defp validate_creation_title(_title, _req_id),
+  defp validate_creation_title(_title),
     do: {:error, {:validation_error, %{title: ["can't be blank"]}}}
 
   defp creation_source(title, markdown) do
