@@ -777,12 +777,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                %{
                  "id" => ^fact_id,
                  "revision_id" => ^fact_revision,
-                 "content_source" => "legacy"
+                 "content_source" => "dedicated"
                } = fact
              ] = data["facts"]
 
       refute Map.has_key?(fact, "cases")
-      refute Map.has_key?(fact, "title")
       refute Map.has_key?(fact, "document_id")
 
       result =
@@ -953,12 +952,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{
              "revision_id" => ^legacy_rev,
              "status" => "confirmed",
-             "content_source" => "legacy",
-             "statement" => "Mixed legacy statement"
+             "content_source" => "dedicated",
+             "markdown" => "Mixed legacy statement"
            } = by_id[legacy_fact]
 
-    refute Map.has_key?(by_id[legacy_fact], "title")
-    refute Map.has_key?(by_id[legacy_fact], "markdown")
+    refute Map.has_key?(by_id[legacy_fact], "document_id")
 
     # With D (both tool and resource template), case-show / rinto://case/{id} exposes pending-only peers
     for {token, reader} <- [
@@ -2264,7 +2262,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert {:ok, _} = Labels.bind(:document, archived.id, {:id, label_id})
     assert {:ok, _} = Labels.bind(:document, artifact.id, {:id, label_id})
     assert {:ok, _} = Documents.archive_document(archived)
-    artifact |> Ecto.Changeset.change(requirement_id: insert(:requirement).id) |> Repo.update!()
+
+    artifact
+    |> Ecto.Changeset.change(
+      requirement_id: insert(:requirement).id,
+      status: :draft,
+      kind: :general,
+      locked: nil
+    )
+    |> Repo.update!()
 
     assert [] == Documents.list_library_label_candidates()
 
@@ -2932,7 +2938,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              web(base, method, path, payload)
   end
 
-  test "draft book document reads require the exact grant and matching parent", %{base: base} do
+  test "draft book document reads require the exact grant and matching parent", %{
+    base: base,
+    current_actor: human
+  } do
     {:ok, book} = Reviews.create_review(%{title: "Draft book"})
     {:ok, other_book} = Reviews.create_review(%{title: "Other draft book"})
 
@@ -2945,11 +2954,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     document_id = document.id
 
     assert {:ok, %{version: 2}} =
-             Reviews.update_document(book_id, document_id, %{
-               title: title,
-               markdown: markdown,
-               base_version: 1
-             })
+             Reviews.DraftBook.update(
+               {:web, human.id, RintoPMO.Actors.actor_token_generation()},
+               book_id,
+               document_id,
+               %{
+                 "title" => title,
+                 "markdown" => markdown,
+                 "base_version" => 1
+               }
+             )
 
     agent = insert(:multica_agent)
     {_id, reader} = seed_grant(agent, [@draft_book_show_grant])
@@ -3446,11 +3460,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         expected =
           value(call(base, tools, type <> "-show", Map.put(args, :include_revisions, true)))
 
+        body_key = if full?, do: "markdown", else: "summary"
+
         assert %{
                  "revisions" => [
                    %{
                      "revision_id" => ^pending,
-                     "statement" => "Not current",
+                     ^body_key => "Not current",
                      "status" => "pending",
                      "classification" => "current_pending"
                    }
@@ -3569,12 +3585,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           assert resource_error(base, tool_token, uri) == {-31_000, "Resource unavailable"}
         end
 
-        assert %{"revision_id" => ^current, "statement" => "Current"} = expected
+        assert %{"revision_id" => ^current, "content_source" => "dedicated"} = expected
         if type == "habit", do: assert(expected["content_seq"] == 2)
 
         if full? do
           assert %{
-                   "evidence" => "Current evidence",
+                   "markdown" => "Current\n\nCurrent evidence",
                    "labels" => [%{"id" => ^label_id}],
                    "actor_id" => ^author,
                    "registered_at" => registered_at,
@@ -3589,12 +3605,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           for time <- [registered_at, proposed_at, reviewed_at],
               do: assert({:ok, _, 0} = DateTime.from_iso8601(time))
         else
-          assert [%{"id" => ^label_id}] = expected["labels"]
+          assert %{"summary" => "Current\nCurrent evidence", "labels" => [%{"id" => ^label_id}]} =
+                   expected
 
           for field <- ~w(evidence registered_at registered_via proposed_at reviewed_by),
               do: refute(Map.has_key?(expected, field))
-
-          refute JSON.encode!(expected) =~ "evidence"
         end
 
         if history? do
@@ -3610,8 +3625,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
           if full? do
             assert [pending_view, current_view, original_view] = revisions
             assert pending_view["reviewed_by"] == nil
-            assert current_view["evidence"] == "Current evidence"
-            assert original_view["evidence"] == "Original evidence"
+            assert current_view["markdown"] == "Current\n\nCurrent evidence"
+            assert original_view["markdown"] == "Original\n\nOriginal evidence"
             assert original_view["reviewed_by"] == reviewer
           end
         else
@@ -3782,10 +3797,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     revision =
       insert(:document_revision,
-        title: "Published",
-        document: build(:document, requirement_id: requirement.id)
+        document:
+          build(:document,
+            requirement_id: requirement.id,
+            status: :draft,
+            kind: :general,
+            locked: nil
+          )
       )
 
+    insert(:document_block, revision: revision, role: :title, position: 0, content: "Published")
     doc = revision.document_id
     assert {:ok, _} = Documents.formalize_document(revision.document)
     {_, writer} = seed_grant(agent, ["tool:document-update_content"])
@@ -3796,6 +3817,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                  document_id: doc,
                  base_revision_id: revision.id,
                  title: "Proposed",
+                 working_copy_id: nil,
+                 working_copy_version: 0,
                  scope: "requirement",
                  scope_binding_id: revision.document.scope_binding_id,
                  expected_requirement_id: requirement.id
@@ -6240,8 +6263,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     requirement = insert(:requirement)
 
     revision =
-      insert(:document_revision, document: build(:document, requirement_id: requirement.id))
+      insert(:document_revision,
+        document:
+          build(:document,
+            requirement_id: requirement.id,
+            status: :draft,
+            kind: :general,
+            locked: nil
+          )
+      )
 
+    insert(:document_block, revision: revision, role: :title, position: 0, content: "Initial")
     id = revision.document_id
     base = ctx.base
 
@@ -6275,7 +6307,16 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              value(call(base, read_token, "document-get_content", %{"document_id" => id}))
 
     assert {:ok, _} = Documents.formalize_document(Documents.get_document!(id))
-    edit = %{args | "base_revision_id" => head, "title" => "Candidate"}
+
+    edit =
+      Map.merge(args, %{
+        "base_revision_id" => head,
+        "title" => "Candidate",
+        "intent" => "proposal_only",
+        "expected_mode" => "manual",
+        "working_copy_id" => nil,
+        "working_copy_version" => 0
+      })
 
     assert %{body: %{"error" => %{"code" => -32_602}}} =
              call(base, token, "document-update_content", Map.put(edit, "actor_id", reader.id))
@@ -6290,11 +6331,19 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert author == holder.id
 
+    assert tool_error(
+             call(base, read_token, "document-get_content", %{
+               "document_id" => id,
+               "working_copy" => true
+             })
+           ) =~ "403 (forbidden)"
+
     assert %{"working_copies" => [%{"title" => "Candidate", "actor_id" => ^author}]} =
              value(
-               call(base, read_token, "document-get_content", %{
+               call(base, token, "document-get_content", %{
                  "document_id" => id,
-                 "working_copy" => true
+                 "working_copy" => true,
+                 "actor_id" => "me"
                })
              )
 
@@ -6305,17 +6354,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     canonical = "rinto://document/#{id}"
 
     for uri <- [canonical, @release_origin <> "/documents/#{id}"] do
-      assert resource_value(base, resource_token, uri, canonical) == %{
-               "id" => id,
-               "revision_id" => head,
+      assert %{
+               "id" => ^id,
+               "revision_id" => ^head,
                "title" => "Draft revision",
                "labels_status" => "not_applicable",
                "markdown" => ""
-             }
+             } = resource_value(base, resource_token, uri, canonical)
     end
 
     assert Repo.get!(DocumentRevision, head).is_latest
-    assert Repo.aggregate(DocumentRevision, :count) == 2
+    assert Repo.aggregate(from(r in DocumentRevision, where: r.document_id == ^id), :count) == 2
 
     assert rejection(call(base, token, "document-commit", args)) ==
              rejection(call(base, token, "unregistered_tool"))
@@ -6337,7 +6386,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert names(mcp(base, human_token, "tools/list")) == ["document-create_annotation"]
     assert names(mcp(base, agent_token, "tools/list")) == ["document-reply_annotation"]
 
-    note = %{"document_id" => revision.document_id, "body" => "Human note"}
+    note = %{
+      "document_id" => revision.document_id,
+      "revision_id" => revision.id,
+      "body" => "Human note"
+    }
+
     unavailable = rejection(call(base, human_token, "unregistered_tool"))
     assert rejection(call(base, agent_token, "document-create_annotation", note)) == unavailable
     assert Repo.aggregate(Annotation, :count) == 0
@@ -6353,7 +6407,13 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     annotation = Repo.one!(Annotation)
     assert annotation_report =~ annotation.id
     assert annotation.actor_id == human.id
-    reply = %{note | "body" => "Agent reply"} |> Map.put("annotation_id", annotation.id)
+
+    reply = %{
+      "document_id" => revision.document_id,
+      "annotation_id" => annotation.id,
+      "body" => "Agent reply"
+    }
+
     assert rejection(call(base, human_token, "document-reply_annotation", reply)) == unavailable
     assert Repo.aggregate(AnnotationReply, :count) == 0
 
@@ -6475,14 +6535,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     issue = UUIDv7.generate()
     assert {:ok, _} = Requirements.bind_requirement_issue(requirement.id, issue, "test-workspace")
     assert {:ok, tracking} = Tracking.summary(requirement.id)
+    assert {:ok, loaded_req} = Requirements.read_requirement(requirement.id)
 
     requirement_detail =
-      requirement
-      |> Map.take(~w(id parent_id title description priority status status_sequence archived_at)a)
+      loaded_req
+      |> Map.take(
+        ~w(id parent_id title description priority status status_sequence archived_at content_source body_revision_id)a
+      )
       |> Map.merge(%{
-        content_source: :legacy,
-        body_revision_id: nil,
-        blocks: [],
+        blocks: loaded_req.body_blocks,
         tracking: tracking,
         labels: [],
         multica_issues: [%{issue_id: issue, url: nil}]
@@ -6497,10 +6558,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              })
 
     assert {:ok, draft} =
-             Reviews.update_document(
+             Reviews.DraftBook.update(
+               {:web, human.id, RintoPMO.Actors.actor_token_generation()},
                book.id,
                draft.id,
-               %{title: "New draft", markdown: "Private draft body", base_version: draft.version}
+               %{
+                 "title" => "New draft",
+                 "markdown" => "Private draft body",
+                 "base_version" => draft.version
+               }
              )
 
     assert {:ok, _} =
@@ -6517,18 +6583,53 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       |> Map.put(:documents, [Map.take(draft, [:id, :title, :version])])
 
     doc = insert(:document)
-    original = insert(:document_revision, document: doc, title: "Original")
+    original = insert(:document_revision, document: doc)
+
+    insert(:document_block,
+      revision: original,
+      actor: human,
+      role: :title,
+      position: 0,
+      content: "Original"
+    )
+
     document = doc.id
     # Mirror Documents.next_revision_id/1: same-millisecond random UUIDs can
     # otherwise sort the current fixture before its parent.
     next_id = UUIDv7.generate(UUIDv7.timestamp(original.id) + 1)
-    current = insert_revision_after(original, id: next_id, document: doc, title: "Published")
-    block = insert(:document_block, revision: current, actor: human, content: "First block")
-    insert(:document_block, revision: current, actor: human, content: "Second block", position: 1)
+    current = insert_revision_after(original, id: next_id, document: doc)
+
+    title_block =
+      insert(:document_block,
+        revision: current,
+        actor: human,
+        role: :title,
+        position: 0,
+        content: "Published"
+      )
+
+    block =
+      insert(:document_block,
+        revision: current,
+        actor: human,
+        role: :body,
+        content: "First block\n\n",
+        position: 1
+      )
+
+    second_block =
+      insert(:document_block,
+        revision: current,
+        actor: human,
+        role: :body,
+        content: "Second block",
+        position: 2
+      )
 
     note =
       insert(:annotation,
         document: doc,
+        revision: current,
         actor: human,
         block_id: block.block_id,
         selected_text: "First"
@@ -6551,10 +6652,30 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       {"document", document, "/documents/#{document}",
        %{
          id: document,
+         document_id: document,
          title: "Published",
          revision_id: current.id,
+         current_revision_id: current.id,
+         parent_id: original.id,
+         scope: "native",
+         scope_binding_id: doc.scope_binding_id,
+         content_format: "blocks_v2",
+         category_id: nil,
+         creator_id: human.id,
+         locked: false,
+         publish_mode: "direct",
          labels: [],
-         markdown: "First block\n\nSecond block"
+         markdown: "First block\n\nSecond block",
+         blocks:
+           Enum.map([title_block, block, second_block], fn b ->
+             %{
+               block_id: b.block_id,
+               position: b.position,
+               role: Atom.to_string(b.role),
+               content: b.content,
+               actor_id: b.actor_id
+             }
+           end)
        }},
       {"block", block.block_id, "/documents/#{document}?block=#{block.block_id}",
        %{
