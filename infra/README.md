@@ -45,7 +45,7 @@ docker compose -p "${PMO_SANDBOX_PROJECT:-pmo-sandbox}" -f infra/minio/compose.y
 
 #### 1. Build image and compile dependencies
 
-The image configures shared `MIX_HOME=/opt/mix` and `HEX_HOME=/opt/hex`, supporting `root` (`0:0`) or any `UID:GID` via `PMO_BACKEND_USER` (exporting it once keeps Step 1, 2, and 3 on the same owner; unset in Compose defaults to `0:0`). `prepare.sh` works on real development worktrees (existing `.env`, `.env.dev`, or `config/*.secret.exs` are allowed), runs idempotently by default (`cold` clears `deps`/`_build` contents first; `PMO_CHECK_LOCKED=1` enables `--check-locked`), and smoke-tests `erlexec` and `MDEx`.
+The image configures shared `MIX_HOME=/opt/mix` and `HEX_HOME=/opt/hex`, supporting `root` (`0:0`) or any `UID:GID` via `PMO_BACKEND_USER` (exporting it once keeps Step 1, 2, and 3 on the same owner; unset in Compose defaults to `0:0`). `prepare.sh` works on real development worktrees (existing `.env`, `.env.dev`, or `config/*.secret.exs` are allowed), runs idempotently by default (`cold` clears `deps`/`_build` contents first), and smoke-tests `erlexec` and `MDEx`. Because `prepare.sh` runs `mix deps.get` by default with a writable `/app` mount, branch changes to `mix.exs` may update the worktree `mix.lock`; pass `-e PMO_CHECK_LOCKED=1` (`PMO_CHECK_LOCKED=1`) to enforce `--check-locked` instead.
 
 ```sh
 export PMO_BACKEND_USER="${PMO_BACKEND_USER:-$(id -u):$(id -g)}"
@@ -75,7 +75,7 @@ docker compose -p "${PMO_SANDBOX_PROJECT:-pmo-sandbox}" -f infra/sandbox/compose
   - `config/runtime.exs`: `RINTO_S3_ENDPOINT` (e.g. `http://minio:9000`), `RINTO_S3_BUCKET`, `RINTO_S3_REGION` (`= MINIO_SITE_REGION`), `RINTO_S3_ACCESS_KEY_ID`, `RINTO_S3_SECRET_ACCESS_KEY`.
 - **Optional (with defaults) & frontend pairing**:
   - Defaults: `MIX_ENV` (`dev`), `PORT` (`4000`), `SHELL` (`/bin/sh`), `RINTO_S3_PROVIDER` (`custom`), `RINTO_S3_BUCKET_ADDRESSING` (`path`, or `virtual` for `aliyun`), `RINTO_S3_ENDPOINT_MODE` (`service`), `RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS` (`600`), `RINTO_ATTACHMENT_BIND_TTL_SECONDS` (`86400`, `>=` upload TTL).
-  - Pairing & auth: `RINTO_S3_DOWNLOAD_ENDPOINT` (defaults to `RINTO_S3_ENDPOINT`; set to frontend `S3_ORIGIN` to sign browser `PUT`/`GET`), `RINTO_TOKEN` (optional at boot, required for authenticated REST/WS; matches frontend `API_TOKEN`), `RINTO_FRONTEND_ORIGIN` (optional in `dev`, required in `prod`; HTTPS origin without path, matches frontend `WEB_ORIGIN`).
+  - Pairing & auth: `RINTO_S3_DOWNLOAD_ENDPOINT` (defaults to `RINTO_S3_ENDPOINT`; set to frontend `S3_ORIGIN` to sign browser `PUT`/`GET`), `RINTO_TOKEN` (optional at boot, required for authenticated REST/WS; matches frontend `API_TOKEN`), `RINTO_FRONTEND_ORIGIN` (optional in `dev`, required in `prod`; when non-empty, requires an `https://` origin without a path even in `dev` to match an HTTPS frontend `WEB_ORIGIN`—leave blank for local `http://` pairing).
 
 ```sh
 docker compose -p "${PMO_SANDBOX_PROJECT:-pmo-sandbox}" -f infra/sandbox/compose.yaml \
