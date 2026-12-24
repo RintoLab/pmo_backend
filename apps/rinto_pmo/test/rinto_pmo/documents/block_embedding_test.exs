@@ -2,8 +2,7 @@ defmodule RintoPMO.Documents.BlockEmbeddingTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.Documents
-  alias RintoPMO.Documents.DocumentBlock
-  alias RintoPMO.Documents.DocumentRevision
+  alias RintoPMO.Documents.{ChunkIndexState, DocumentBlock, DocumentRevision}
 
   defp vector, do: Pgvector.new(List.duplicate(0.1, 1024))
 
@@ -18,19 +17,15 @@ defmodule RintoPMO.Documents.BlockEmbeddingTest do
     {revision, DocumentBlock |> where([b], b.revision_id == ^revision.id) |> Repo.all()}
   end
 
-  defp embed_all!(document) do
-    {revision, _blocks} = latest_blocks(document)
-
-    DocumentBlock
-    |> where([b], b.revision_id == ^revision.id)
-    |> Repo.update_all(set: [embedding: vector()])
-  end
-
   defp document_with(markdown) do
+    req = insert(:requirement)
+
     {:ok, document} =
       Documents.create_document(%{
         title: "上线流程",
         actor_id: insert(:actor).id,
+        requirement_id: req.id,
+        kind: :general,
         markdown: markdown
       })
 
@@ -48,36 +43,27 @@ defmodule RintoPMO.Documents.BlockEmbeddingTest do
     revision
   end
 
-  # The claim the whole design rests on: a revision writes a new row for every
-  # block, and a vector must survive that for the blocks nobody touched.
-  test "a block whose content is unchanged carries its vector onto the new row" do
+  test "blocks_v2 revisions stage chunk index state instead of carrying legacy block embeddings" do
     actor = insert(:actor)
     document = document_with("## 改的那块\n\n原内容\n\n## 没改的那块\n\n别动我")
-    embed_all!(document)
+    {_rev1, before} = latest_blocks(document)
+    edited = Enum.find(before, &(&1.role == :body and &1.content =~ "改的那块"))
 
-    {_revision, before} = latest_blocks(document)
-    edited = Enum.find(before, &(&1.content == "## 改的那块\n\n原内容"))
+    rev2 =
+      commit(document, actor, [
+        %{op: "update", block_id: edited.block_id, actor_id: actor.id, content: "## 改的那块\n\n改过的"}
+      ])
 
-    commit(document, actor, [
-      %{op: "update", block_id: edited.block_id, actor_id: actor.id, content: "## 改的那块\n\n改过的"}
-    ])
-
-    {_revision, after_commit} = latest_blocks(document)
-    by_content = Map.new(after_commit, &{&1.content, &1})
-
-    assert is_nil(by_content["## 改的那块\n\n改过的"].embedding),
-           "an edited block kept a vector made from text it no longer holds"
-
-    assert by_content["## 没改的那块\n\n别动我"].embedding,
-           "an untouched block was sent back for re-embedding"
+    {_rev2, after_commit} = latest_blocks(document)
+    assert Enum.all?(after_commit, &is_nil(&1.embedding))
+    assert Repo.exists?(from s in ChunkIndexState, where: s.revision_id == ^rev2.id)
   end
 
   test "a block added by a revision starts with no vector" do
     actor = insert(:actor)
     document = document_with("## 一\n\n甲")
-    embed_all!(document)
-
-    {_revision, [first]} = latest_blocks(document)
+    {_revision, blocks} = latest_blocks(document)
+    first = Enum.find(blocks, &(&1.role == :body))
 
     commit(document, actor, [
       %{
@@ -88,19 +74,14 @@ defmodule RintoPMO.Documents.BlockEmbeddingTest do
       }
     ])
 
-    {_revision, blocks} = latest_blocks(document)
-    added = Enum.find(blocks, &(&1.content =~ "二"))
-
+    {_revision, updated_blocks} = latest_blocks(document)
+    added = Enum.find(updated_blocks, &(&1.content =~ "二"))
     assert is_nil(added.embedding)
   end
 
-  # Exactly one snapshot of a block carries a vector: history is not searched,
-  # and four kilobytes a row to answer nothing is not worth keeping.
-  test "the superseded revision's rows give theirs up" do
+  test "superseded and current blocks_v2 revisions hold no legacy block embeddings" do
     actor = insert(:actor)
     document = document_with("## 一\n\n甲")
-    embed_all!(document)
-
     {previous, _blocks} = latest_blocks(document)
     commit(document, actor, [])
 
@@ -113,23 +94,21 @@ defmodule RintoPMO.Documents.BlockEmbeddingTest do
     assert Enum.all?(superseded, &is_nil(&1.embedding))
   end
 
-  test "a document's first revision has no vectors to inherit" do
+  test "a document's first revision has title + body blocks and no legacy vectors" do
     document = document_with("## 一\n\n甲\n\n## 二\n\n乙")
+    {revision, blocks} = latest_blocks(document)
 
-    {_revision, blocks} = latest_blocks(document)
-
-    assert length(blocks) == 2
+    assert length(Enum.filter(blocks, &(&1.role == :body))) == 2
     assert Enum.all?(blocks, &is_nil(&1.embedding))
+    assert Repo.exists?(from s in ChunkIndexState, where: s.revision_id == ^revision.id)
   end
 
-  # Nothing a caller sends can put a vector on a block: they are written by the
-  # worker that computes them and inherited by the write path, never cast.
-  test "a caller cannot set one" do
+  test "a caller cannot set a legacy embedding through changeset" do
     document = document_with("## 一\n\n甲")
-    {_revision, [block]} = latest_blocks(document)
+    {_revision, blocks} = latest_blocks(document)
+    block = Enum.find(blocks, &(&1.role == :body))
 
     changeset = DocumentBlock.changeset(block, %{content: "改了", embedding: vector()})
-
     refute Map.has_key?(changeset.changes, :embedding)
   end
 end

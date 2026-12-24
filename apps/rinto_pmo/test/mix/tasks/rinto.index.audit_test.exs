@@ -6,6 +6,7 @@ defmodule Mix.Tasks.Rinto.Index.AuditTest do
 
   alias Mix.Tasks.Rinto.Index.Audit
   alias RintoPMO.AIMock
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState}
 
   setup :verify_on_exit!
 
@@ -42,13 +43,29 @@ defmodule Mix.Tasks.Rinto.Index.AuditTest do
 
   defp block_with(content) do
     document = insert(:document)
-    revision = insert(:document_revision, document: document, title: "试验文档")
+    revision = insert(:document_revision, document: document)
+    insert(:document_block, revision: revision, role: :title, position: 0, content: "试验文档")
 
-    insert(:document_block,
-      revision: revision,
-      content: content,
+    block =
+      insert(:document_block, revision: revision, role: :body, position: 1, content: content)
+
+    profile = ChunkIndex.profile()
+
+    Repo.insert!(%ChunkIndexState{
+      revision_id: revision.id,
+      index_profile: profile,
+      state: :ready
+    })
+
+    Repo.insert!(%Chunk{
+      document_id: document.id,
+      revision_id: revision.id,
+      document_block_id: block.id,
+      start_byte: 0,
+      end_byte: byte_size(content),
+      index_profile: profile,
       embedding: Pgvector.new(List.duplicate(0.1, 1024))
-    )
+    })
   end
 
   defp run(argv) do
