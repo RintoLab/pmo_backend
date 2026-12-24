@@ -33,19 +33,9 @@ defmodule RintoPMOWeb.V1.DocumentRevisionController do
     CommitController.publication_action(conn, Map.put(outer, "commits", [entry]))
   end
 
-  def commit(conn, %{"document_id" => document_id} = params) do
-    document = get_document!(document_id)
-
-    attrs =
-      params
-      |> Map.delete("document_id")
-      |> Map.put("actor_id", ActorToken.current_actor!(conn).id)
-
-    with :ok <- Guard.unwrap_error(Documents.reject_resolution_command(attrs)),
-         {:ok, publication} <- Utils.module(:documents).commit_scoped_legacy(document, attrs) do
-      conn
-      |> put_status(:created)
-      |> render(:published, publication: publication)
+  def commit(_conn, %{"document_id" => _} = params) do
+    with :ok <- Guard.unwrap_error(Documents.reject_resolution_command(params)) do
+      {:error, :validation_error, %{action: ["use publication preview and confirmation"]}}
     end
   end
 

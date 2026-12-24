@@ -141,14 +141,9 @@ defmodule RintoPMO.Documents.NativeDrafts do
   end
 
   def live(repo, document, head) do
-    query = from c in WorkingCopy, where: c.document_id == ^document.id, order_by: c.actor_id
+    copies =
+      repo.all(from c in WorkingCopy, where: c.document_id == ^document.id, order_by: c.actor_id)
 
-    query =
-      if document.content_format == :legacy,
-        do: where(query, [c], c.base_revision_id == ^head.id),
-        else: query
-
-    copies = repo.all(query)
     base = published_body(document, head)
 
     Enum.reduce_while(copies, {:ok, []}, fn copy, {:ok, acc} ->
@@ -170,23 +165,7 @@ defmodule RintoPMO.Documents.NativeDrafts do
     end
   end
 
-  def published_body(%{content_format: :legacy}, head),
-    do: Map.put(WorkingDiff.body(head), "title_actor_id", head.creator_id)
-
   def published_body(_document, head), do: draft_body(head.blocks)
-
-  defp recover_body(
-         %{content_format: :legacy},
-         %{body: %{"title" => title, "blocks" => blocks}, pending: pending} = copy,
-         _head
-       )
-       when is_binary(title) and is_list(blocks) and is_list(pending) do
-    if body_valid?(blocks, pending),
-      do: {:ok, Map.put_new(copy.body, "title_actor_id", copy.actor_id), pending},
-      else: conflict(copy)
-  end
-
-  defp recover_body(%{content_format: :legacy}, copy, _head), do: conflict(copy)
 
   defp recover_body(_document, copy, head) do
     with {:ok, entries, pending} <- recover(copy, head), do: {:ok, draft_body(entries), pending}

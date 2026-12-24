@@ -62,7 +62,7 @@ defmodule RintoPMO.Embeddings.Worker do
 
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Annotations.AnnotationReply
-  alias RintoPMO.Documents.{Document, DocumentBlock, Revisions}
+  alias RintoPMO.Documents.{Document, DocumentBlock}
   alias RintoPMO.Embeddings
   alias RintoPMO.Knowledge.{FactIndex, HabitIndex}
   alias RintoPMO.Repo
@@ -199,17 +199,7 @@ defmodule RintoPMO.Embeddings.Worker do
   # historical snapshot would look like outstanding work and be embedded again
   # on every pass, forever.
   defp current_only(query, DocumentBlock) do
-    query
-    |> join(:inner, [row], revision in subquery(Revisions.latest()),
-      on: revision.id == row.revision_id
-    )
-    |> join(:inner, [_row, revision], document in Document,
-      on: document.id == revision.document_id
-    )
-    |> where(
-      [row, _revision, document],
-      is_nil(row.role) and document.is_native and document.content_format == :legacy
-    )
+    where(query, [_row], false)
   end
 
   defp current_only(query, Annotation) do

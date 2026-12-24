@@ -11,7 +11,6 @@ defmodule RintoPMO.Documents.Scope do
   def ownership(%Document{is_native: false}), do: :dedicated
   def ownership(%Document{requirement_id: id}) when not is_nil(id), do: :requirement
   def ownership(%Document{content_format: :blocks_v2}), do: :native
-  def ownership(%Document{}), do: :legacy
 
   @doc "Fetch a real visible parent and its published head in the caller's transaction."
   def locked_head(repo, id, lock) do
@@ -110,12 +109,8 @@ defmodule RintoPMO.Documents.Scope do
   def effective_mode(%Document{}), do: :read_only
 
   @doc false
-  def verify_transfer_binding(%Document{} = document, attrs) do
-    case ownership(document) do
-      :legacy -> binding(document, attrs, "native", ["expected_requirement_id"])
-      _ -> verify_binding(document, attrs)
-    end
-  end
+  def verify_transfer_binding(%Document{} = document, attrs),
+    do: verify_binding(document, attrs)
 
   def verify_binding(%Document{} = document, attrs) do
     case ownership(document) do
@@ -124,9 +119,6 @@ defmodule RintoPMO.Documents.Scope do
 
       :requirement ->
         binding(document, attrs, "requirement", ["expected_requirement_id"])
-
-      :legacy ->
-        with :ok <- require_binding_keys(attrs, []), do: {:error, {:document_read_only, %{}}}
 
       :dedicated ->
         {:error, {:not_found, %{}}}

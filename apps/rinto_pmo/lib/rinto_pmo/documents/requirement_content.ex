@@ -26,12 +26,6 @@ defmodule RintoPMO.Documents.RequirementContent do
       else: :ok
   end
 
-  defp allowed_fields(:manual, :legacy, attrs) do
-    if Map.has_key?(attrs, "working_copy_id"),
-      do: invalid(:working_copy_id, "a legacy requirement draft does not use a copy ID"),
-      else: :ok
-  end
-
   defp allowed_fields(_mode, _format, _attrs), do: :ok
 
   defp verify_title(%{"title" => title}) when is_binary(title) do

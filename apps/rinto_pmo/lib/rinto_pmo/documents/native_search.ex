@@ -96,18 +96,12 @@ defmodule RintoPMO.Documents.NativeSearch do
 
   defp collections("annotation", heads, _opts), do: profiled([notes(heads), replies(heads)])
 
-  defp collections(_type, heads, opts) do
+  defp collections(_type, heads, _opts) do
     profile = ChunkIndex.profile()
     chunks = chunk_collection(heads, profile)
     groups = Enum.map([:title, :body], fn role -> where(chunks, [block: b], b.role == ^role) end)
     states = chunk_states(heads, profile)
-
-    if opts[:requirement_id] do
-      {legacy, legacy_states} = profiled([legacy_blocks(heads)])
-      {groups ++ legacy, states ++ legacy_states}
-    else
-      {groups, states}
-    end
+    {groups, states}
   end
 
   # Completeness, recall and post-rerank hydration all start from the same
@@ -197,28 +191,6 @@ defmodule RintoPMO.Documents.NativeSearch do
         block_id: b.block_id,
         start_byte: c.start_byte,
         end_byte: c.end_byte,
-        text: b.content
-      }
-  end
-
-  # Legacy requirement vectors keep their original recall bucket. Cosine
-  # ordering never mixes legacy and Chunk vectors; only the reranker compares
-  # the source passages gathered independently from the permitted current heads.
-  defp legacy_blocks(heads) do
-    from b in DocumentBlock,
-      as: :hit,
-      join: doc in subquery(heads),
-      on: doc.revision_id == b.revision_id,
-      where: doc.content_format == :legacy and fragment("btrim(?) <> ''", b.content),
-      select: %{
-        id: b.id,
-        document_id: doc.id,
-        revision_id: doc.revision_id,
-        title: doc.title,
-        archived: doc.archived,
-        block_id: b.block_id,
-        start_byte: 0,
-        end_byte: fragment("octet_length(?)", b.content),
         text: b.content
       }
   end

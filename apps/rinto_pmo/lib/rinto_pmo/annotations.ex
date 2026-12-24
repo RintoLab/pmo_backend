@@ -145,10 +145,6 @@ defmodule RintoPMO.Annotations do
     |> Guard.unwrap_error()
   end
 
-  defp anchored_annotation(document, attrs, :legacy) do
-    {%Annotation{document_id: document.id}, anchor(attrs, document, attr(attrs, :block_id, nil))}
-  end
-
   defp anchored_annotation(document, attrs, target) do
     attrs =
       attrs
@@ -262,16 +258,6 @@ defmodule RintoPMO.Annotations do
     end)
   end
 
-  # Both key shapes, because a controller hands this string keys and everything
-  # inside hands it atoms.
-  defp attr(attrs, key, default) do
-    cond do
-      Map.has_key?(attrs, key) -> Map.get(attrs, key)
-      Map.has_key?(attrs, Atom.to_string(key)) -> Map.get(attrs, Atom.to_string(key))
-      true -> default
-    end
-  end
-
   # Written back in whichever style the map is already in. Mixing them is not a
   # near miss -- `Ecto.Changeset.cast/3` refuses a map carrying both.
   defp put_attr(attrs, key, value) do
@@ -375,53 +361,6 @@ defmodule RintoPMO.Annotations do
   defp index_reply(result, _repo), do: result
 
   defp content_of(attrs), do: Map.get(attrs, :content) || Map.get(attrs, "content")
-
-  # A block id the model invented, or one that has gone since it read the
-  # document, leaves the note unanchored rather than throwing it away. The text
-  # still names what it is about, and an opinion with no pin in the margin is
-  # the shape this system already has for one about the whole document.
-  defp anchor(attrs, %Document{} = document, block_id) when is_binary(block_id) do
-    case blocks_of(document) do
-      # Nobody looked. A caller holding a document whose blocks were never
-      # loaded has told us nothing about whether this anchor is good, and
-      # treating silence as "the block is gone" would drop anchors that are
-      # perfectly fine. Every path that cares loads them --
-      # `RintoPMO.Documents.get_document!/1` preloads the latest revision's
-      # blocks, and the controller every write comes through goes through it.
-      :unloaded -> attrs
-      blocks -> place_on(attrs, blocks, block_id)
-    end
-  end
-
-  defp anchor(attrs, _document, _block_id), do: attrs
-
-  defp place_on(attrs, blocks, block_id) do
-    case Enum.find(blocks, &(&1.block_id == block_id)) do
-      # Dropped rather than kept: an id pointing at no block anchors the note to
-      # nothing while claiming otherwise, and every reader of `block_id` would
-      # have to defend against it.
-      nil ->
-        attrs |> drop_attr(:block_id) |> drop_attr(:block_text)
-
-      block ->
-        attrs
-        |> put_attr(:block_id, block.block_id)
-        |> snapshot(block)
-    end
-  end
-
-  # Filled, never overwritten. A client that captured the text as somebody
-  # highlighted a phrase holds the snapshot that matches its `selected_text`;
-  # replacing it with what the block says now would leave the two describing
-  # different revisions.
-  defp snapshot(attrs, block) do
-    if attr(attrs, :block_text, nil),
-      do: attrs,
-      else: put_attr(attrs, :block_text, block.content)
-  end
-
-  defp blocks_of(%Document{latest_revision: %{blocks: blocks}}) when is_list(blocks), do: blocks
-  defp blocks_of(_not_loaded), do: :unloaded
 
   defp drop_attr(attrs, key), do: Map.drop(attrs, [key, Atom.to_string(key)])
 
