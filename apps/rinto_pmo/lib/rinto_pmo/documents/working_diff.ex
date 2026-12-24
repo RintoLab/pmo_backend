@@ -3,6 +3,10 @@ defmodule RintoPMO.Documents.WorkingDiff do
 
   alias RintoPMO.Documents.BlockOps
 
+  def body(%{blocks: [%{role: :title, content: title} | body_blocks]}) do
+    %{"title" => title, "blocks" => Enum.map(body_blocks, &block_view/1)}
+  end
+
   def body(revision) do
     %{"title" => revision.title, "blocks" => Enum.map(revision.blocks, &block_view/1)}
   end
