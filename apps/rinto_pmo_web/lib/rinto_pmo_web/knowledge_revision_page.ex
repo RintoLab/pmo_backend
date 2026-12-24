@@ -10,11 +10,19 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
   @max_inline_bytes 24_576
 
   def history(scope, type, id, args) do
+    include_content_ref = match?({:rest, _}, scope)
+
     with {:ok, record} <- RevisionReads.record(type, id),
          binding = {scope, type, record.id, :history},
          stamp = RevisionReads.fingerprint(record),
          {:ok, position} <- decode(args[:cursor], binding, stamp, nil),
-         {:ok, result, next} <- RevisionReads.directory(record, Map.put(args, :after, position)),
+         {:ok, result, next} <-
+           RevisionReads.directory(
+             record,
+             args
+             |> Map.put(:after, position)
+             |> Map.put(:include_content_ref, include_content_ref)
+           ),
          :ok <- RevisionReads.unchanged(record) do
       {:ok, Map.put(result, :next_cursor, encode(binding, stamp, next))}
     end
@@ -23,7 +31,7 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
   def exact({:rest, {:web, actor_id, _generation}}, type, id, rid, %{include_cases: true}) do
     Snapshot.read(fn ->
       with {:ok, record} <- RevisionReads.record(type, id),
-           {:ok, header, snapshot} <- RevisionReads.exact(record, rid),
+           {:ok, header, snapshot} <- RevisionReads.exact(record, rid, include_content_ref: true),
            actor = Actors.get_actor!(actor_id),
            {:ok, cases} <- CaseDetails.web_revision_cases(actor, record),
            :ok <- RevisionReads.unchanged(record) do
@@ -43,8 +51,11 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
   def exact(_scope, _type, _id, _rid, %{include_cases: true}), do: {:error, :bad_request}
 
   def exact(scope, type, id, rid, selectors) do
+    include_content_ref = match?({:rest, _}, scope)
+
     with {:ok, record} <- RevisionReads.record(type, id),
-         {:ok, header, snapshot} <- RevisionReads.exact(record, rid),
+         {:ok, header, snapshot} <-
+           RevisionReads.exact(record, rid, include_content_ref: include_content_ref),
          binding = {scope, type, record.id, header.revision_id, :content},
          {:ok, value} <- exact_view(header, snapshot, record, selectors, binding),
          :ok <- RevisionReads.unchanged(record) do

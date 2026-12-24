@@ -9,16 +9,19 @@ defmodule RintoPMOWeb.V1.WorksetJSON do
     do: %{data: Map.put(summary(workset), :documents, Enum.map(documents, &document_summary/1))}
 
   defdelegate summary(workset), to: ReviewJSON
-  defdelegate revision_summary(revision), to: ReviewJSON
-  defdelegate revision(revision), to: ReviewJSON
+  def revision_summary(revision, opts \\ []), do: ReviewJSON.revision_summary(revision, opts)
+  def revision(revision, opts \\ []), do: ReviewJSON.revision(revision, opts)
 
   def document_summary(document) do
     {id, summary} = document |> ReviewJSON.document_summary() |> Map.pop(:review_id)
     Map.put(summary, :workset_id, id)
   end
 
-  def document(%{result: "committed"} = receipt), do: receipt
+  def document(receipt, opts \\ [])
+  def document(%{result: "committed"} = receipt, _opts), do: receipt
 
-  def document(document),
-    do: Map.merge(document_summary(document), ReviewJSON.content_data(document))
+  def document(document, opts) do
+    {id, view} = document |> ReviewJSON.document(opts) |> Map.pop(:review_id)
+    Map.put(view, :workset_id, id)
+  end
 end

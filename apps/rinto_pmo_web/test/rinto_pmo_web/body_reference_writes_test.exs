@@ -373,7 +373,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     assert %{
              "data" => %{
                "id" => book_doc,
-               "revision_id" => book_rev,
+               "revision_id" => _book_rev,
                "blocks" => [_, %{"block_id" => book_block} | _]
              }
            } =
@@ -381,7 +381,14 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> post(book_docs, %{title: "Discuss", markdown: "Anchor body"})
              |> json_response(201)
 
-    book_notes = "#{book_docs}/#{book_doc}/revisions/#{book_rev}/annotations"
+    assert %{
+             "data" => %{
+               "content_document_id" => book_content_doc,
+               "document_revision_id" => book_phys_rev
+             }
+           } = t.web |> get("#{book_docs}/#{book_doc}") |> json_response(200)
+
+    book_notes = "/api/v1/documents/#{book_content_doc}/revisions/#{book_phys_rev}/annotations"
     notes_before = Repo.aggregate(Annotation, :count)
 
     assert %{"error" => "unresolvable_references"} =
@@ -396,7 +403,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> post(book_notes, %{block_id: book_block, content: "bad\0note"})
              |> json_response(422)
 
-    assert %{"data" => %{"annotation_id" => book_root, "content" => ^expected}} =
+    assert %{"data" => %{"id" => book_root, "content" => ^expected}} =
              t.web
              |> post(book_notes, %{block_id: book_block, content: t.stable_body})
              |> json_response(201)
@@ -477,11 +484,13 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     assert %{
              "data" => %{
                "title" => "Renamed without read grant",
-               "description" => ^expected
+               "description" => ^expected,
+               "content_document_id" => req_content_doc,
+               "document_revision_id" => ^req_rev2
              }
            } = t.web |> get("/api/v1/requirements/#{req_id}") |> json_response(200)
 
-    req_notes = "/api/v1/requirements/#{req_id}/body/revisions/#{req_rev2}/annotations"
+    req_notes = "/api/v1/documents/#{req_content_doc}/revisions/#{req_rev2}/annotations"
     notes_before = Repo.aggregate(Annotation, :count)
 
     assert %{"error" => "unresolvable_references"} =
@@ -496,7 +505,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> post(req_notes, %{block_id: req_block, content: "bad\0req"})
              |> json_response(422)
 
-    assert %{"data" => %{"annotation_id" => req_root, "content" => ^expected}} =
+    assert %{"data" => %{"id" => req_root, "content" => ^expected}} =
              t.web
              |> post(req_notes, %{block_id: req_block, content: t.stable_body})
              |> json_response(201)
@@ -577,12 +586,14 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
     assert %{
              "data" => %{
+               "content_document_id" => fact_content_doc,
+               "document_revision_id" => fact_phys_rev,
                "blocks" => [_, %{"block_id" => fact_block, "content" => ^edited}]
              }
            } =
              t.web |> get("/api/v1/facts/#{fact_id}/revisions/#{fact_r2}") |> json_response(200)
 
-    fact_notes = "/api/v1/facts/#{fact_id}/revisions/#{fact_r2}/annotations"
+    fact_notes = "/api/v1/documents/#{fact_content_doc}/revisions/#{fact_phys_rev}/annotations"
     notes_before = Repo.aggregate(Annotation, :count)
 
     assert %{"error" => "unresolvable_references"} =
@@ -597,7 +608,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              |> post(fact_notes, %{block_id: fact_block, content: "bad\0fact"})
              |> json_response(422)
 
-    assert %{"data" => %{"annotation_id" => fact_root, "content" => ^expected}} =
+    assert %{"data" => %{"id" => fact_root, "content" => ^expected}} =
              t.web
              |> post(fact_notes, %{block_id: fact_block, content: t.stable_body})
              |> json_response(201)

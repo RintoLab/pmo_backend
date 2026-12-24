@@ -198,6 +198,8 @@ defmodule RintoPMO.Reviews.DraftBook do
           select: %{
             id: r.id,
             document_id: r.document_id,
+            content_document_id: r.content_document_id,
+            document_revision_id: r.document_revision_id,
             version: r.version,
             inserted_at: r.inserted_at,
             title: coalesce(r.title, t.content)

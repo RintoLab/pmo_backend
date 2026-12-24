@@ -1,7 +1,10 @@
 defmodule RintoPMOWeb.MCP.RequirementBodyTools do
   @moduledoc false
 
-  alias RintoPMO.Requirements.{Discussion, History}
+  alias RintoPMO.Documents.RevisionDiscussion
+  alias RintoPMO.Repo
+  alias RintoPMO.Requirements.{Body, History, Requirement}
+  alias RintoPMO.Reviews.Authority
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
   def tools do
@@ -87,34 +90,122 @@ defmodule RintoPMOWeb.MCP.RequirementBodyTools do
     do: Reply.run(fn -> History.exact(Caller.requirement_caller(ctx), id, rid) end)
 
   defp list_annotations(args, ctx) do
+    caller = Caller.requirement_caller(ctx)
+    body_rev_id = args["body_revision_id"]
+
     Reply.run(fn ->
-      case Discussion.list(Caller.requirement_caller(ctx), target(args), args["annotation_id"]) do
-        {:ok, notes} when is_list(notes) -> {:ok, %{annotations: notes}}
-        result -> result
+      with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, args["id"], body_rev_id) do
+        case args["annotation_id"] do
+          nil ->
+            with {:ok, notes} <- RevisionDiscussion.list_annotations(caller, doc_id, rev_id) do
+              {:ok, %{annotations: Enum.map(notes, &project_note(&1, body_rev_id))}}
+            end
+
+          aid ->
+            with {:ok, note} <- RevisionDiscussion.get_annotation(caller, doc_id, rev_id, aid) do
+              {:ok, project_note(note, body_rev_id)}
+            end
+        end
       end
     end)
   end
 
-  defp create_annotation(args, ctx),
-    do:
-      Reply.run(fn ->
-        Discussion.create(
-          Caller.requirement_caller(ctx),
-          target(args),
-          Map.drop(args, ~w(id body_revision_id))
-        )
-      end)
+  defp create_annotation(args, ctx) do
+    caller = Caller.requirement_caller(ctx)
+    body_rev_id = args["body_revision_id"]
 
-  defp reply_annotation(args, ctx),
-    do:
-      Reply.run(fn ->
-        Discussion.reply(
-          Caller.requirement_caller(ctx),
-          target(args),
-          args["annotation_id"],
-          Map.take(args, ["content"])
-        )
-      end)
+    Reply.run(fn ->
+      with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, args["id"], body_rev_id) do
+        case RevisionDiscussion.create_annotation(
+               caller,
+               doc_id,
+               rev_id,
+               Map.drop(args, ~w(id body_revision_id)),
+               error_mode: :mcp
+             ) do
+          {:ok, :committed} -> {:ok, %{result: "committed"}}
+          {:ok, note} -> {:ok, project_note(note, body_rev_id)}
+          error -> error
+        end
+      end
+    end)
+  end
 
-  defp target(args), do: {args["id"], args["body_revision_id"]}
+  defp reply_annotation(args, ctx) do
+    caller = Caller.requirement_caller(ctx)
+    body_rev_id = args["body_revision_id"]
+    aid = args["annotation_id"]
+
+    Reply.run(fn ->
+      with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, args["id"], body_rev_id) do
+        case RevisionDiscussion.create_reply(
+               caller,
+               doc_id,
+               rev_id,
+               aid,
+               Map.take(args, ["content"]),
+               error_mode: :mcp
+             ) do
+          {:ok, :committed} -> {:ok, %{result: "committed"}}
+          {:ok, reply} -> {:ok, project_reply(reply, aid, body_rev_id)}
+          error -> error
+        end
+      end
+    end)
+  end
+
+  defp resolve_requirement_body(caller, req_id, body_rev_id) do
+    with {:ok, auth} <- Authority.read(caller),
+         true <-
+           Authority.allowed?(auth, Body.history_grant()) or
+             Authority.allowed?(auth, Body.current_grant()) or {:error, :forbidden},
+         {:ok, id} <- cast_uuid(req_id),
+         %Requirement{} = req <- Repo.get(Requirement, id) do
+      cond do
+        req.content_source == :legacy -> {:error, :legacy_content_not_connected}
+        is_binary(req.document_id) -> {:ok, {req.document_id, body_rev_id}}
+        true -> {:error, :content_integrity_error}
+      end
+    else
+      nil -> {:error, :not_found}
+      error -> error
+    end
+  end
+
+  defp cast_uuid(id) when is_binary(id) and byte_size(id) == 36 do
+    case UUIDv7.cast(id) do
+      {:ok, uuid} -> {:ok, uuid}
+      :error -> {:error, :not_found}
+    end
+  end
+
+  defp cast_uuid(_), do: {:error, :not_found}
+
+  defp project_note(root, body_rev_id) do
+    root
+    |> Map.take([
+      :actor_id,
+      :inserted_at,
+      :content,
+      :block_id,
+      :selection,
+      :selected_text,
+      :confirmed_at
+    ])
+    |> Map.merge(%{
+      annotation_id: root.id,
+      body_revision_id: body_rev_id,
+      replies: Enum.map(root.replies || [], &project_reply(&1, root.id, body_rev_id))
+    })
+  end
+
+  defp project_reply(reply, root_id, body_rev_id) do
+    reply
+    |> Map.take([:actor_id, :inserted_at, :position, :content])
+    |> Map.merge(%{
+      reply_id: reply.id,
+      annotation_id: root_id,
+      body_revision_id: body_rev_id
+    })
+  end
 end

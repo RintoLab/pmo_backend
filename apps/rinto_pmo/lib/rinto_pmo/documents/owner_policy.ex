@@ -205,7 +205,7 @@ defmodule RintoPMO.Documents.OwnerPolicy do
         {:ok, receipt}
 
       {:ok, {outcome, receipt, _kind}} when outcome in [:changed, :unchanged] ->
-        if post_commit_annotation_readable?(caller, document_id, revision_id) do
+        if post_commit_visible?(caller, document_id, revision_id, action, error_mode) do
           {:ok, receipt}
         else
           if outcome == :changed,
@@ -605,7 +605,20 @@ defmodule RintoPMO.Documents.OwnerPolicy do
 
   defp domain_archive_error(_kind, _doc, _parent), do: :ok
 
-  defp post_commit_annotation_readable?(caller, document_id, revision_id) do
+  defp post_commit_visible?(caller, document_id, revision_id, action, :mcp)
+       when action in [:create_annotation, :create_reply] do
+    with {:ok, auth} <- Authority.read(caller),
+         {:ok, owner} <- resolve_owner(Repo, document_id),
+         {:ok, target} <- resolve_revision(Repo, owner, revision_id),
+         :ok <- check_version_visibility(auth, owner, target),
+         :ok <- check_write_action(auth, owner, action) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp post_commit_visible?(caller, document_id, revision_id, _action, _error_mode) do
     match?({:ok, _}, authorize_read(caller, document_id, revision_id, :get_annotation))
   end
 

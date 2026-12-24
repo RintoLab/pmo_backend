@@ -3,7 +3,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyUploadController do
   import Ecto.Query
 
   alias RintoPMO.{Attachments, Repo}
-  alias RintoPMO.Requirements.{Body, Discussion, Lifecycle, Requirement}
+  alias RintoPMO.Requirements.{Body, Lifecycle, Requirement}
   alias RintoPMO.Reviews.Authority
   alias RintoPMOWeb.Plugs.ActorToken
 
@@ -49,9 +49,6 @@ defmodule RintoPMOWeb.V1.RequirementBodyUploadController do
     end
   end
 
-  defp writable_target(repo, auth, req, {:discussion, rid, root}),
-    do: Discussion.check_attachment_upload(repo, auth, req, rid, root)
-
   defp input(%{"content_type" => type, "target" => raw} = params) when is_binary(type) do
     filename = Map.get(params, "filename", "")
 
@@ -70,15 +67,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyUploadController do
     with {:ok, base} <- cast(id), do: {:ok, {:edit, base}}
   end
 
-  defp target(%{"body_revision_id" => id} = map) do
-    with {:ok, rid} <- cast(id), {:ok, root} <- root(map), do: {:ok, {:discussion, rid, root}}
-  end
-
   defp target(_), do: invalid()
-
-  defp root(map) when map_size(map) == 1, do: {:ok, nil}
-  defp root(%{"annotation_id" => id} = map) when map_size(map) == 2, do: cast(id)
-  defp root(_), do: invalid()
 
   defp cast(<<_::binary-size(36)>> = id) do
     case Ecto.UUID.cast(id) do

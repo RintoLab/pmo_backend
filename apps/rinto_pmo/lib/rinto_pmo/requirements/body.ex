@@ -122,6 +122,8 @@ defmodule RintoPMO.Requirements.Body do
             order_by: [desc: v.id],
             select: %{
               body_revision_id: v.id,
+              content_document_id: v.document_id,
+              document_revision_id: v.id,
               parent_body_revision_id: v.parent_id,
               creator_id: v.creator_id,
               inserted_at: v.inserted_at,
@@ -272,12 +274,25 @@ defmodule RintoPMO.Requirements.Body do
     ])
     |> Map.merge(%{current: body.current?, blocks: blocks(body)})
     |> maybe_parent(body, opts)
+    |> maybe_content_ref(body, opts)
   end
 
   defp maybe_parent(value, body, opts) do
     if opts[:with_parent],
       do: Map.put(value, :parent_body_revision_id, body.parent_body_revision_id),
       else: value
+  end
+
+  defp maybe_content_ref(value, body, opts) do
+    if Keyword.get(opts, :include_content_ref, false) and is_binary(body.document_id) and
+         is_binary(body.body_revision_id) do
+      Map.merge(value, %{
+        content_document_id: body.document_id,
+        document_revision_id: body.body_revision_id
+      })
+    else
+      value
+    end
   end
 
   defp blocks(body),

@@ -125,10 +125,17 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
     req = create_body(%{title: "Discussion", description: "甲🙂通过，乙🙂通过"})
     r1 = req["body_revision_id"]
     assert [_, %{"block_id" => block}] = req["blocks"]
-    version = path(req["id"]) <> "/body/revisions/"
+
+    %{"data" => %{"content_document_id" => doc_id, "document_revision_id" => ^r1}} =
+      web() |> get(path(req["id"])) |> json_response(200)
+
+    legacy_notes = path(req["id"]) <> "/body/revisions/" <> r1 <> "/annotations"
+    assert %{"error" => "not_found"} = web() |> get(legacy_notes) |> json_response(404)
+
+    version = "/api/v1/documents/#{doc_id}/revisions/"
     notes = version <> r1 <> "/annotations"
 
-    assert %{"data" => %{"annotation_id" => root, "body_revision_id" => ^r1}} =
+    assert %{"data" => %{"id" => root, "revision_id" => ^r1}} =
              web()
              |> post(notes, %{
                content: "Second occurrence",
@@ -144,7 +151,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
 
     assert json_response(get(web(), version <> r2 <> "/annotations/" <> root), 404)
 
-    assert %{"data" => %{"body_revision_id" => ^r1}} =
+    assert %{"data" => %{"annotation_id" => ^root}} =
              web()
              |> post(notes <> "/" <> root <> "/replies", %{content: "Reply to this exact version"})
              |> json_response(201)

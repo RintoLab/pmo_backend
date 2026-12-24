@@ -2,11 +2,8 @@ defmodule RintoPMOWeb.V1.RevisionDiscussionController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Documents.RevisionDiscussion
-  alias RintoPMO.Knowledge.Discussion, as: KnowledgeDiscussion
-  alias RintoPMO.Requirements.Discussion, as: RequirementDiscussion
-  alias RintoPMO.Reviews.Discussion, as: DraftBookDiscussion
   alias RintoPMOWeb.DraftBookAttachment
-  alias RintoPMOWeb.MCP.{Caller, Servers.All}
+  alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.{AnnotationFilter, AnnotationJSON, AnnotationReplyJSON}
 
@@ -240,7 +237,7 @@ defmodule RintoPMOWeb.V1.RevisionDiscussionController do
 
         with {:ok, where, root, reply, key} <-
                DraftBookAttachment.open(auth.credential_id, ticket),
-             {:ok, file, bytes} <- download_mcp_target(ctx, where, root, reply, key) do
+             {:ok, file, bytes} <- DraftBookAttachment.download(ctx, where, root, reply, key) do
           DraftBookAttachment.send_bytes(conn, file, bytes)
         end
 
@@ -250,30 +247,6 @@ defmodule RintoPMOWeb.V1.RevisionDiscussionController do
       _ ->
         {:error, :unauthorized}
     end
-  end
-
-  defp download_mcp_target(ctx, {:physical, doc_id, rev_id}, root, reply, key) do
-    RevisionDiscussion.download_attachment(
-      Caller.requirement_caller(ctx),
-      doc_id,
-      rev_id,
-      root,
-      reply,
-      key
-    )
-  end
-
-  defp download_mcp_target(ctx, {:requirement, id, rid}, root, reply, key) do
-    RequirementDiscussion.download(Caller.requirement_caller(ctx), {id, rid}, root, reply, key)
-  end
-
-  defp download_mcp_target(ctx, {type, _, _} = target, root, reply, key)
-       when type in [:fact, :habit] do
-    KnowledgeDiscussion.download(Caller.requirement_caller(ctx), target, root, reply, key)
-  end
-
-  defp download_mcp_target(ctx, target, root, reply, key) do
-    DraftBookDiscussion.download(Caller.draft_book_caller(ctx), target, root, reply, key)
   end
 
   defp caller(conn), do: ActorToken.draft_book_caller(conn)

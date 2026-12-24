@@ -64,29 +64,41 @@ defmodule RintoPMOWeb.DraftBookContentPage do
   defp read(entry, parent_field, scope, book, item, cursor) do
     with {:ok, generation} <- authorized(scope) do
       binding = {entry, scope, generation, book, item}
-      result = packet(parent_field, book, item, cursor, binding)
+      result = packet(entry, parent_field, book, item, cursor, binding)
 
       with :ok <- still_authorized(scope, generation), do: result
     end
   end
 
-  defp packet(parent_field, book, item, cursor, binding) do
+  defp packet(entry, parent_field, book, item, cursor, binding) do
     with {:ok, revision} <- Reviews.current_revision(book, item),
          {:ok, position} <- position(cursor, binding, revision.id),
          {fragments, next} <- fragment(revision, position),
          :ok <- still_current(book, item, revision.version) do
-      {:ok,
-       %{
-         parent_field => book,
-         :id => item,
-         :revision_id => revision.id,
-         :version => revision.version,
-         :content_source => revision.content_source,
-         :creator_id => revision.creator_id,
-         :inserted_at => revision.inserted_at,
-         :fragments => fragments,
-         :next_cursor => cursor_for(next, binding, revision.id)
-       }}
+      payload = %{
+        parent_field => book,
+        :id => item,
+        :revision_id => revision.id,
+        :version => revision.version,
+        :content_source => revision.content_source,
+        :creator_id => revision.creator_id,
+        :inserted_at => revision.inserted_at,
+        :fragments => fragments,
+        :next_cursor => cursor_for(next, binding, revision.id)
+      }
+
+      payload =
+        if entry in [:worksets, :reviews] and is_binary(revision.content_document_id) and
+             is_binary(revision.document_revision_id) do
+          Map.merge(payload, %{
+            content_document_id: revision.content_document_id,
+            document_revision_id: revision.document_revision_id
+          })
+        else
+          payload
+        end
+
+      {:ok, payload}
     end
   end
 

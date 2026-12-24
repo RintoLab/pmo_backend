@@ -34,6 +34,7 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
         body_revision_id: requirement.body_revision_id,
         blocks: requirement.body_blocks || []
       })
+      |> with_content_ref(requirement, assigns[:include_content_ref])
       |> with_result(assigns[:result])
       |> Map.put(:documents, Enum.map(documents, &DocumentJSON.summary/1))
       |> Map.put(:multica_issues, issue_references(issues))
@@ -42,6 +43,16 @@ defmodule RintoPMOWeb.V1.RequirementJSON do
       data: if(assigns[:include_schedule], do: schedule_intent(result, requirement), else: result)
     }
   end
+
+  defp with_content_ref(row, requirement, true)
+       when is_binary(requirement.document_id) and is_binary(requirement.body_revision_id) do
+    Map.merge(row, %{
+      content_document_id: requirement.document_id,
+      document_revision_id: requirement.body_revision_id
+    })
+  end
+
+  defp with_content_ref(row, _requirement, _), do: row
 
   defp with_result(row, nil), do: row
   defp with_result(row, result), do: Map.put(row, :result, result)

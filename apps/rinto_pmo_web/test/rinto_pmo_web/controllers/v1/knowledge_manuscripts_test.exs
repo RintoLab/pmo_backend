@@ -120,16 +120,28 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
              |> get("/api/v1/business-search?" <> URI.encode_query(q: "期限", sources: "fact"))
              |> json_response(200)
 
-    assert %{"data" => %{"blocks" => [_, %{"block_id" => logical}]}} =
+    assert %{
+             "data" => %{
+               "content_document_id" => fact_doc_id,
+               "document_revision_id" => version_c_phys,
+               "blocks" => [_, %{"block_id" => logical}]
+             }
+           } =
              c.conn |> get(path <> "/#{version_c}") |> json_response(200)
 
-    notes = path <> "/#{version_c}/annotations"
+    assert %{"data" => %{"document_revision_id" => a_phys}} =
+             c.conn |> get(path <> "/#{a}") |> json_response(200)
+
+    assert %{"error" => "not_found"} =
+             c.conn |> get(path <> "/#{version_c}/annotations") |> json_response(404)
+
+    notes = "/api/v1/documents/#{fact_doc_id}/revisions/#{version_c_phys}/annotations"
 
     assert %{
              "data" => %{
                "selected_text" => "甲🙂",
-               "annotation_id" => root,
-               "revision_id" => ^version_c
+               "id" => root,
+               "revision_id" => ^version_c_phys
              }
            } =
              c.conn
@@ -144,7 +156,9 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
              c.conn |> post(notes <> "/#{root}/replies", %{content: "收到"}) |> json_response(201)
 
     assert %{"error" => "not_found"} =
-             c.conn |> get(path <> "/#{a}/annotations/#{root}") |> json_response(404)
+             c.conn
+             |> get("/api/v1/documents/#{fact_doc_id}/revisions/#{a_phys}/annotations/#{root}")
+             |> json_response(404)
 
     assert %{current_revision_id: ^a, pending_revision_id: ^version_c} = Repo.get!(Fact, id)
     assert Repo.aggregate(FactRevision, :count) == 3
@@ -274,19 +288,32 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
     {:ok, %{"id" => id, "revision_id" => revision}} =
       register(c, :fact, "", "No attachment here", "attachment")
 
-    exact = "/api/v1/facts/#{id}/revisions/#{revision}"
+    assert %{
+             "data" => %{
+               "content_document_id" => fact_doc_id,
+               "document_revision_id" => phys_rev_id
+             }
+           } =
+             c.conn |> get("/api/v1/facts/#{id}/revisions/#{revision}") |> json_response(200)
+
+    exact = "/api/v1/documents/#{fact_doc_id}/revisions/#{phys_rev_id}"
     thread = exact <> "/annotations"
     link = "[download](rinto://attachment/#{file.id})"
 
-    assert %{"data" => %{"annotation_id" => root}} =
+    assert %{"data" => %{"id" => root}} =
              c.conn |> post(thread, %{content: "Root without attachment"}) |> json_response(201)
 
-    assert %{"data" => %{"reply_id" => reply}} =
+    assert %{"data" => %{"id" => reply}} =
              c.conn |> post(thread <> "/#{root}/replies", %{content: link}) |> json_response(201)
 
     suffix = "/attachments/#{file.id}/content"
 
-    for wrong <- [exact, thread <> "/#{root}", String.replace(exact, "/facts/", "/habits/")] do
+    for wrong <- [
+          exact,
+          thread <> "/#{root}",
+          "/api/v1/facts/#{id}/revisions/#{revision}",
+          "/api/v1/habits/#{id}/revisions/#{revision}"
+        ] do
       assert %{"error" => "not_found"} = c.conn |> get(wrong <> suffix) |> json_response(404)
     end
 

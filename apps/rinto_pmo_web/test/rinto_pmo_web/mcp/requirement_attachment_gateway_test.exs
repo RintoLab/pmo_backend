@@ -79,8 +79,24 @@ defmodule RintoPMOWeb.MCP.RequirementAttachmentGatewayTest do
     assert response(download(token, path), 200) == bytes
     assert get_resp_header(download(token, path), "cache-control") == ["no-store"]
 
-    assert response(get(authenticate(build_conn()), reply_path(target, pending.res_key)), 200) ==
-             bytes
+    assert response(
+             get(authenticate(build_conn()), legacy_reply_path(target, pending.res_key)),
+             404
+           )
+
+    %{"content_document_id" => doc_id, "document_revision_id" => doc_rev_id} =
+      authenticate(build_conn())
+      |> get("/api/v1/requirements/#{target["id"]}")
+      |> json_response(200)
+      |> Map.fetch!("data")
+
+    assert response(
+             get(
+               authenticate(build_conn()),
+               unified_reply_path(doc_id, doc_rev_id, target, pending.res_key)
+             ),
+             200
+           ) == bytes
 
     assert :ok = MCPCredentials.revoke(c.human_actor, credential.id)
     assert response(download(token, path), 401)
@@ -114,11 +130,15 @@ defmodule RintoPMOWeb.MCP.RequirementAttachmentGatewayTest do
     }
   end
 
-  defp reply_path(target, key) do
+  defp legacy_reply_path(target, key) do
     %{"id" => id, "body_revision_id" => rev, "annotation_id" => root, "reply_id" => reply} =
       target
 
     "/api/v1/requirements/#{id}/body/revisions/#{rev}/annotations/#{root}/replies/#{reply}/attachments/#{key}/content"
+  end
+
+  defp unified_reply_path(doc_id, rev, %{"annotation_id" => root, "reply_id" => reply}, key) do
+    "/api/v1/documents/#{doc_id}/revisions/#{rev}/annotations/#{root}/replies/#{reply}/attachments/#{key}/content"
   end
 
   defp object(conn, key, bytes, copied) do

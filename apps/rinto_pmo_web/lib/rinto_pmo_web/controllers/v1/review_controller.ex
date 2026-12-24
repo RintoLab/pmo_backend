@@ -49,7 +49,7 @@ defmodule RintoPMOWeb.V1.ReviewController do
       :inline ->
         with {:ok, item} <-
                DraftBook.read_document(ActorToken.draft_book_caller(conn), id, document_id),
-             do: json(conn, %{data: ReviewJSON.document(item)})
+             do: json(conn, %{data: ReviewJSON.document(item, include_content_ref: true)})
 
       {:ok, page} ->
         json(conn, %{data: page})
@@ -77,7 +77,9 @@ defmodule RintoPMOWeb.V1.ReviewController do
     with :ok <- DraftBookContentPage.reject_history_paging(conn),
          {:ok, versions} <-
            DraftBook.revisions(ActorToken.draft_book_caller(conn), id, document_id) do
-      json(conn, %{data: Enum.map(versions, &ReviewJSON.revision_summary/1)})
+      json(conn, %{
+        data: Enum.map(versions, &ReviewJSON.revision_summary(&1, include_content_ref: true))
+      })
     end
   end
 
@@ -90,7 +92,9 @@ defmodule RintoPMOWeb.V1.ReviewController do
              document_id,
              revision_id
            ) do
-      json(conn, %{data: Map.put(ReviewJSON.revision(version), :review_id, id)})
+      json(conn, %{
+        data: Map.put(ReviewJSON.revision(version, include_content_ref: true), :review_id, id)
+      })
     end
   end
 

@@ -1,7 +1,9 @@
 defmodule RintoPMOWeb.MCP.KnowledgeDiscussionTools do
   @moduledoc false
 
-  alias RintoPMO.Knowledge.Discussion
+  alias RintoPMO.Documents.RevisionDiscussion
+  alias RintoPMO.Knowledge.{Content, RevisionReads}
+  alias RintoPMO.Reviews.Authority
   alias RintoPMOWeb.KnowledgeAPI
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
 
@@ -59,15 +61,25 @@ defmodule RintoPMOWeb.MCP.KnowledgeDiscussionTools do
   end
 
   defp list(type, args, ctx) do
+    caller = Caller.requirement_caller(ctx)
+    rid = args["revision_id"]
+
     Reply.run(fn ->
       result =
-        case Discussion.list(
-               Caller.requirement_caller(ctx),
-               target(type, args),
-               args["annotation_id"]
-             ) do
-          {:ok, notes} when is_list(notes) -> {:ok, %{annotations: notes}}
-          other -> other
+        with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid) do
+          case args["annotation_id"] do
+            nil ->
+              with {:ok, notes} <-
+                     RevisionDiscussion.list_annotations(caller, doc_id, phys_rev_id) do
+                {:ok, %{annotations: Enum.map(notes, &project_note(&1, rid))}}
+              end
+
+            aid ->
+              with {:ok, note} <-
+                     RevisionDiscussion.get_annotation(caller, doc_id, phys_rev_id, aid) do
+                {:ok, project_note(note, rid)}
+              end
+          end
         end
 
       KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
@@ -77,25 +89,82 @@ defmodule RintoPMOWeb.MCP.KnowledgeDiscussionTools do
   end
 
   defp create(type, args, ctx) do
+    caller = Caller.requirement_caller(ctx)
+    rid = args["revision_id"]
+
     Reply.run(fn ->
-      Discussion.create(
-        Caller.requirement_caller(ctx),
-        target(type, args),
-        Map.drop(args, ~w(id revision_id))
-      )
+      with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid) do
+        case RevisionDiscussion.create_annotation(
+               caller,
+               doc_id,
+               phys_rev_id,
+               Map.drop(args, ~w(id revision_id)),
+               error_mode: :mcp
+             ) do
+          {:ok, :committed} -> {:ok, %{result: "committed"}}
+          {:ok, note} -> {:ok, project_note(note, rid)}
+          error -> error
+        end
+      end
     end)
   end
 
   defp reply(type, args, ctx) do
+    caller = Caller.requirement_caller(ctx)
+    rid = args["revision_id"]
+
     Reply.run(fn ->
-      Discussion.reply(
-        Caller.requirement_caller(ctx),
-        target(type, args),
-        args["annotation_id"],
-        Map.take(args, ["content"])
-      )
+      with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid) do
+        case RevisionDiscussion.create_reply(
+               caller,
+               doc_id,
+               phys_rev_id,
+               args["annotation_id"],
+               Map.take(args, ["content"]),
+               error_mode: :mcp
+             ) do
+          {:ok, :committed} -> {:ok, %{result: "committed"}}
+          {:ok, reply} -> {:ok, project_reply(reply, rid)}
+          error -> error
+        end
+      end
     end)
   end
 
-  defp target(type, args), do: {type, args["id"], args["revision_id"]}
+  defp resolve_revision(caller, type, id, rid) do
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- Content.grant(auth, type),
+         {:ok, record} <- RevisionReads.record(type, id),
+         {:ok, _header, snapshot} <- RevisionReads.exact(record, rid) do
+      if snapshot.physical do
+        {:ok, {snapshot.physical.document_id, snapshot.physical.id}}
+      else
+        {:error, :legacy_content_not_connected}
+      end
+    end
+  end
+
+  defp project_note(root, rid) do
+    root
+    |> Map.take([
+      :actor_id,
+      :inserted_at,
+      :content,
+      :block_id,
+      :selection,
+      :selected_text,
+      :confirmed_at
+    ])
+    |> Map.merge(%{
+      annotation_id: root.id,
+      revision_id: rid,
+      replies: Enum.map(root.replies || [], &project_reply(&1, rid))
+    })
+  end
+
+  defp project_reply(reply, rid) do
+    reply
+    |> Map.take([:actor_id, :inserted_at, :position, :content, :annotation_id])
+    |> Map.merge(%{reply_id: reply.id, revision_id: rid})
+  end
 end

@@ -79,22 +79,34 @@ defmodule RintoPMOWeb.RequirementContentPage do
     with {:ok, _} <- Authority.read(caller), do: {:ok, generation}
   end
 
-  defp page(binding, id, cursor) do
+  defp page({scope, _generation, _req_id} = binding, id, cursor) do
     with {:ok, body} <- read_current(id),
          snapshot = snapshot(body),
          {:ok, position} <- position(cursor, binding, snapshot),
          {fragments, next} <- DraftBookContentPage.fragment_parts(parts(body), position),
          :ok <- current?(id, snapshot) do
-      {:ok,
-       %{
-         id: id,
-         body_revision_id: body.body_revision_id,
-         content_source: body.content_source,
-         creator_id: body.creator_id,
-         inserted_at: body.inserted_at,
-         fragments: fragments,
-         next_cursor: continuation(binding, snapshot, next)
-       }}
+      payload = %{
+        id: id,
+        body_revision_id: body.body_revision_id,
+        content_source: body.content_source,
+        creator_id: body.creator_id,
+        inserted_at: body.inserted_at,
+        fragments: fragments,
+        next_cursor: continuation(binding, snapshot, next)
+      }
+
+      payload =
+        if match?({:rest, _}, scope) and is_binary(body.document_id) and
+             is_binary(body.body_revision_id) do
+          Map.merge(payload, %{
+            content_document_id: body.document_id,
+            document_revision_id: body.body_revision_id
+          })
+        else
+          payload
+        end
+
+      {:ok, payload}
     end
   end
 

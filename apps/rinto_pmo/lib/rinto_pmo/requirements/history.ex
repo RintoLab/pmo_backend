@@ -16,16 +16,23 @@ defmodule RintoPMO.Requirements.History do
   def exact(caller, id, rid) do
     read(caller, Body.history_grant(), id, fn req ->
       with {:ok, revision} <- Body.resolve(Repo, req, {:revision, rid}) do
-        {:ok, Body.public(revision, with_parent: web?(caller))}
+        {:ok, Body.public(revision, with_parent: web?(caller), include_content_ref: web?(caller))}
       end
     end)
   end
 
   # REST has installation-owner full read access to each exact version of the
   # same requirement. Body.directory/2 and resolve/3 scope through its binding.
-  # The MCP directory-only capability never receives the parent relation.
+  # The MCP directory-only capability never receives the parent relation or
+  # physical document identifiers.
   defp directory_view({:web, _, _}, rows), do: rows
-  defp directory_view(_, rows), do: Enum.map(rows, &Map.delete(&1, :parent_body_revision_id))
+
+  defp directory_view(_, rows),
+    do:
+      Enum.map(
+        rows,
+        &Map.drop(&1, [:parent_body_revision_id, :content_document_id, :document_revision_id])
+      )
 
   defp web?({:web, _, _}), do: true
   defp web?(_), do: false

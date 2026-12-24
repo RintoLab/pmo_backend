@@ -27,14 +27,11 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
        c do
     item = draft(c.conn, c.path)
     exact = %{"document_id" => item["id"], "revision_id" => item["revision_id"]}
-    root = root(c.conn, c.path, item)
     {input_schema, response_schema} = openapi()
 
     for target <- [
           %{},
-          %{"document_id" => item["id"], "base_version" => 1},
-          exact,
-          Map.put(exact, "annotation_id", root["annotation_id"])
+          %{"document_id" => item["id"], "base_version" => 1}
         ] do
       params = request(target)
       assert {:ok, _} = JSV.validate(params, input_schema)
@@ -47,7 +44,10 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
       refute Repo.get(Attachment, id)
     end
 
-    assert Repo.aggregate(Upload, :count) == 4
+    # Retired discussion upload target is rejected on worksets upload endpoint
+    assert_error(c.conn, c.path, request(exact), 422, "validation_error")
+
+    assert Repo.aggregate(Upload, :count) == 2
     refute Repo.exists?(Attachment)
   end
 
@@ -73,28 +73,20 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
     refute Repo.exists?(Upload)
   end
 
-  test "rejects wrong parent, wrong revision and roots outside the exact revision without issuing",
+  test "rejects wrong parent, stale base_version, and retired discussion targets without issuing",
        c do
     item = draft(c.conn, c.path)
-    older_root = root(c.conn, c.path, item)
-    older = exact_path(c.path, item)
     {:ok, second_book} = Reviews.create_review(%{title: "Other book"})
     second_path = ~p"/api/v1/worksets/#{second_book.id}"
-    unrelated = draft(c.conn, second_path)
-    unrelated_root = root(c.conn, second_path, unrelated)
-    current = advance(c.conn, c.path, item)
-    current_root = root(c.conn, c.path, current)
+    _current = advance(c.conn, c.path, item)
 
-    exact = %{"document_id" => item["id"], "revision_id" => item["revision_id"]}
-
-    for {path, target} <- [
-          {second_path, %{"document_id" => item["id"], "base_version" => 2}},
-          {second_path, exact},
-          {c.path, Map.put(exact, "revision_id", unrelated["revision_id"])},
-          {c.path, Map.put(exact, "annotation_id", unrelated_root["annotation_id"])},
-          {c.path, Map.put(exact, "annotation_id", current_root["annotation_id"])}
-        ],
-        do: assert_error(c.conn, path, request(target), 404, "not_found")
+    assert_error(
+      c.conn,
+      second_path,
+      request(%{"document_id" => item["id"], "base_version" => 2}),
+      404,
+      "not_found"
+    )
 
     assert_error(
       c.conn,
@@ -104,38 +96,23 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
       "stale_review_document"
     )
 
-    closed_path = older <> "/annotations/" <> older_root["annotation_id"] <> "/confirm"
-
-    assert %{"data" => %{"confirmed_at" => confirmed}} =
-             c.conn |> post(closed_path, %{}) |> json_response(200)
-
-    assert is_binary(confirmed)
-    reply = Map.put(exact, "annotation_id", older_root["annotation_id"])
-    assert_error(c.conn, c.path, request(reply), 409, "draft_book_discussion_closed")
+    exact = %{"document_id" => item["id"], "revision_id" => item["revision_id"]}
+    assert_error(c.conn, c.path, request(exact), 422, "validation_error")
     refute Repo.exists?(Upload)
-    # An extant historical revision is not a mismatch; its root composer is writable.
-    assert %{"data" => _} = c.conn |> sign(c.path, request(exact)) |> json_response(201)
   end
 
   test "rejects all writes to archived books and does not route legacy edits via general binding",
        c do
     {:ok, legacy} = LegacyDraftFixture.create(c.book.id, %{title: "Legacy", markdown: "Old body"})
-    {:ok, legacy_version} = Reviews.current_revision(c.book.id, legacy.id)
     edit = %{"document_id" => legacy.id, "base_version" => 1}
-    note = %{"document_id" => legacy.id, "revision_id" => legacy_version.id}
     assert_error(c.conn, c.path, request(edit), 422, "draft_book_attachment_unsupported")
-    assert_error(c.conn, c.path, request(note), 422, "draft_book_discussion_unsupported")
 
     item = draft(c.conn, c.path)
-    root = root(c.conn, c.path, item)
-    target = %{"document_id" => item["id"], "revision_id" => item["revision_id"]}
     assert {:ok, _} = Reviews.set_archived(c.book.id, true)
 
     for t <- [
           %{},
-          %{"document_id" => item["id"], "base_version" => 1},
-          target,
-          Map.put(target, "annotation_id", root["annotation_id"])
+          %{"document_id" => item["id"], "base_version" => 1}
         ] do
       assert_error(c.conn, c.path, request(t), 409, "review_archived")
     end
@@ -183,23 +160,26 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
     assert is_nil(Repo.get(Attachment, id))
     stub_stored_object(grant["res_key"])
     item = draft(c.conn, c.path, attachment_link(grant))
-    path = exact_path(c.path, item)
+    path = unified_path(c.conn, c.path, item)
     assert_download(c.conn, path, grant, id)
 
-    root = root(c.conn, c.path, item)
+    root = root(c.conn, path)
 
-    target = %{
-      "document_id" => item["id"],
-      "revision_id" => item["revision_id"],
-      "annotation_id" => root["annotation_id"]
-    }
+    grant =
+      c.conn
+      |> post(path <> "/attachments/uploads", %{
+        "content_type" => "text/plain",
+        "filename" => "test.txt",
+        "annotation_id" => root["id"]
+      })
+      |> json_response(201)
+      |> Map.fetch!("data")
 
-    grant = sign(c.conn, c.path, request(target)) |> json_response(201) |> Map.fetch!("data")
     id = assert_staged(grant, c.current_actor.id)
     stub_stored_object(grant["res_key"])
-    thread = path <> "/annotations/" <> root["annotation_id"]
+    thread = path <> "/annotations/" <> root["id"]
 
-    assert %{"data" => %{"reply_id" => reply}} =
+    assert %{"data" => %{"id" => reply}} =
              c.conn
              |> post(thread <> "/replies", %{content: attachment_link(grant)})
              |> json_response(201)
@@ -248,7 +228,7 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
              c.conn |> get(case_path <> "/deletion-impact") |> json_response(200)
 
     assert c.conn |> delete(case_path <> "?expected_impact=" <> impact) |> response(204) == ""
-    assert_download(c.conn, exact_path(c.path, item), grant, id)
+    assert_download(c.conn, unified_path(c.conn, c.path, item), grant, id)
   end
 
   defp request(target),
@@ -304,17 +284,25 @@ defmodule RintoPMOWeb.V1.DraftBookUploadTest do
     updated
   end
 
-  defp root(conn, path, item) do
+  defp root(conn, unified) do
     assert %{"data" => root} =
              conn
-             |> post(exact_path(path, item) <> "/annotations", %{content: "Thread"})
+             |> post(unified <> "/annotations", %{content: "Thread"})
              |> json_response(201)
 
     root
   end
 
-  defp exact_path(path, item),
-    do: path <> "/documents/" <> item["id"] <> "/revisions/" <> item["revision_id"]
+  defp unified_path(conn, path, item) do
+    assert %{
+             "data" => %{
+               "content_document_id" => doc_id,
+               "document_revision_id" => rev_id
+             }
+           } = conn |> get(path <> "/documents/" <> item["id"]) |> json_response(200)
+
+    "/api/v1/documents/#{doc_id}/revisions/#{rev_id}"
+  end
 
   defp content_path(position, grant),
     do: position <> "/attachments/" <> grant["res_key"] <> "/content"

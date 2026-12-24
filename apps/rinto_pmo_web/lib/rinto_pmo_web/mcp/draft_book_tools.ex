@@ -1,8 +1,9 @@
 defmodule RintoPMOWeb.MCP.DraftBookTools do
   @moduledoc "The public draft book tools over the existing workset contexts."
 
-  alias RintoPMO.{Reviews, WorksetPrototypes}
-  alias RintoPMO.Reviews.{Discussion, DraftBook}
+  alias RintoPMO.{Repo, Reviews, WorksetPrototypes}
+  alias RintoPMO.Documents.RevisionDiscussion
+  alias RintoPMO.Reviews.{Authority, DocumentRevision, DraftBook}
   alias RintoPMOWeb.DraftBookContentPage
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
   alias RintoPMOWeb.V1.{ReviewFilter, WorksetJSON}
@@ -190,7 +191,9 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
           args["document_id"]
         )
       end,
-      &%{revisions: &1}
+      fn rows ->
+        %{revisions: Enum.map(rows, &Map.drop(&1, [:content_document_id, :document_revision_id]))}
+      end
     )
   end
 
@@ -204,43 +207,126 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   end
 
   defp list_annotations(args, ctx) do
+    caller = Caller.draft_book_caller(ctx)
+    {_book, _item, business_rev_id} = target = revision_target(args)
+
     version_reply(
       fn ->
-        Discussion.list(
-          Caller.draft_book_caller(ctx),
-          revision_target(args),
-          args["annotation_id"]
-        )
+        with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target) do
+          case args["annotation_id"] do
+            nil ->
+              with {:ok, notes} <-
+                     RevisionDiscussion.list_annotations(caller, doc_id, phys_rev_id) do
+                {:ok, %{annotations: Enum.map(notes, &project_note(&1, business_rev_id))}}
+              end
+
+            aid ->
+              with {:ok, note} <-
+                     RevisionDiscussion.get_annotation(caller, doc_id, phys_rev_id, aid) do
+                {:ok, project_note(note, business_rev_id)}
+              end
+          end
+        end
       end,
-      fn value -> if is_list(value), do: %{annotations: value}, else: value end
+      & &1
     )
   end
 
   defp create_annotation(args, ctx) do
+    caller = Caller.draft_book_caller(ctx)
+    {_book, _item, business_rev_id} = target = revision_target(args)
+
     version_reply(
       fn ->
-        Discussion.create(
-          Caller.draft_book_caller(ctx),
-          revision_target(args),
-          Map.take(args, ~w(content block_id selection))
-        )
+        with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target) do
+          case RevisionDiscussion.create_annotation(
+                 caller,
+                 doc_id,
+                 phys_rev_id,
+                 Map.take(args, ~w(content block_id selection)),
+                 error_mode: :mcp
+               ) do
+            {:ok, :committed} -> {:ok, %{result: "committed"}}
+            {:ok, note} -> {:ok, project_note(note, business_rev_id)}
+            error -> error
+          end
+        end
       end,
       & &1
     )
   end
 
   defp reply_annotation(args, ctx) do
+    caller = Caller.draft_book_caller(ctx)
+    {_book, _item, business_rev_id} = target = revision_target(args)
+    aid = args["annotation_id"]
+
     version_reply(
       fn ->
-        Discussion.reply(
-          Caller.draft_book_caller(ctx),
-          revision_target(args),
-          args["annotation_id"],
-          Map.take(args, ["content"])
-        )
+        with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target) do
+          case RevisionDiscussion.create_reply(
+                 caller,
+                 doc_id,
+                 phys_rev_id,
+                 aid,
+                 Map.take(args, ["content"]),
+                 error_mode: :mcp
+               ) do
+            {:ok, :committed} -> {:ok, %{result: "committed"}}
+            {:ok, reply} -> {:ok, project_reply(reply, aid, business_rev_id)}
+            error -> error
+          end
+        end
       end,
       & &1
     )
+  end
+
+  defp resolve_draft_book_revision(caller, {book_id, item_id, rev_id}) do
+    with {:ok, auth} <- Authority.read(caller),
+         true <- DraftBook.read_version?(auth, true) or {:error, :forbidden},
+         {:ok, item} <- DraftBook.fetch_item(Repo, book_id, item_id),
+         %DocumentRevision{} = rev <-
+           Repo.get_by(DocumentRevision, document_id: item.id, id: rev_id),
+         true <-
+           DraftBook.read_version?(auth, rev.version == item.version) or {:error, :not_found},
+         true <- item.content_source == :dedicated or {:error, :draft_book_discussion_unsupported},
+         true <-
+           (is_binary(rev.content_document_id) and is_binary(rev.document_revision_id)) or
+             {:error, :content_integrity_error} do
+      {:ok, {rev.content_document_id, rev.document_revision_id}}
+    else
+      nil -> {:error, :not_found}
+      error -> error
+    end
+  end
+
+  defp project_note(root, business_rev_id) do
+    root
+    |> Map.take([
+      :actor_id,
+      :inserted_at,
+      :content,
+      :block_id,
+      :selection,
+      :selected_text,
+      :confirmed_at
+    ])
+    |> Map.merge(%{
+      annotation_id: root.id,
+      revision_id: business_rev_id,
+      replies: Enum.map(root.replies || [], &project_reply(&1, root.id, business_rev_id))
+    })
+  end
+
+  defp project_reply(reply, root_id, business_rev_id) do
+    reply
+    |> Map.take([:actor_id, :inserted_at, :position, :content])
+    |> Map.merge(%{
+      reply_id: reply.id,
+      annotation_id: root_id,
+      revision_id: business_rev_id
+    })
   end
 
   defp version_reply(operation, summarize) do

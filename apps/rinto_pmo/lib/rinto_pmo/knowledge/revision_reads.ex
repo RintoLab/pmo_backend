@@ -28,10 +28,10 @@ defmodule RintoPMO.Knowledge.RevisionReads do
     end
   end
 
-  def exact(record, id) do
+  def exact(record, id, opts \\ []) do
     with {:ok, id} <- cast(id),
          {:ok, snapshot} <- Content.fetch(Repo, record, id) do
-      header = header(record, snapshot.revision)
+      header = header(record, snapshot.revision, opts)
       {:ok, header, snapshot}
     end
   end
@@ -48,14 +48,14 @@ defmodule RintoPMO.Knowledge.RevisionReads do
     )
   end
 
-  def directory(record, %{content_seq: seq}) when is_integer(seq) do
+  def directory(record, %{content_seq: seq} = opts) when is_integer(seq) do
     if record.type == :habit do
       query =
         from r in by_record(record), where: r.habit_content_seq == ^seq and r.status == :confirmed
 
       case Repo.one(query) do
         nil -> {:error, :not_found}
-        revision -> {:ok, directory_view(record, [revision]), nil}
+        revision -> {:ok, directory_view(record, [revision], opts), nil}
       end
     else
       {:error, :bad_request}
@@ -68,7 +68,7 @@ defmodule RintoPMO.Knowledge.RevisionReads do
     rows = Repo.all(from r in query, order_by: [desc: r.id], limit: @directory_limit + 1)
     {visible, excess} = Enum.split(rows, @directory_limit)
     next = if excess != [], do: List.last(visible).id
-    {:ok, directory_view(record, visible), next}
+    {:ok, directory_view(record, visible, opts), next}
   end
 
   def fingerprint(record) do
@@ -84,18 +84,20 @@ defmodule RintoPMO.Knowledge.RevisionReads do
     end
   end
 
-  defp directory_view(record, rows) do
+  defp directory_view(record, rows, opts) do
+    header_opts = [include_content_ref: Map.get(opts, :include_content_ref, false)]
+
     %{
       type: record.type,
       id: record.id,
       content_source: record.content_source,
       current_revision_id: record.current_revision_id,
       pending_revision_id: record.pending_revision_id,
-      revisions: Enum.map(rows, &header(record, &1))
+      revisions: Enum.map(rows, &header(record, &1, header_opts))
     }
   end
 
-  defp header(record, revision) do
+  defp header(record, revision, opts) do
     data = %{
       type: record.type,
       id: record.id,
@@ -108,9 +110,20 @@ defmodule RintoPMO.Knowledge.RevisionReads do
       proposed_by: revision.proposed_via["actor_id"]
     }
 
-    if record.type == :habit,
-      do: Map.put(data, :content_seq, revision.habit_content_seq),
-      else: data
+    data =
+      if record.type == :habit,
+        do: Map.put(data, :content_seq, revision.habit_content_seq),
+        else: data
+
+    if Keyword.get(opts, :include_content_ref, false) and is_binary(revision.content_document_id) and
+         is_binary(revision.document_revision_id) do
+      Map.merge(data, %{
+        content_document_id: revision.content_document_id,
+        document_revision_id: revision.document_revision_id
+      })
+    else
+      data
+    end
   end
 
   defp by_record(record), do: from(r in FactRevision, where: r.fact_id == ^record.id)

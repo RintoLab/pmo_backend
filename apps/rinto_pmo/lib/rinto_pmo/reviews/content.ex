@@ -68,6 +68,7 @@ defmodule RintoPMO.Reviews.Content do
       | title: revision.title,
         markdown: revision.markdown,
         revision_id: revision.id,
+        document_revision_id: revision.document_revision_id,
         creator_id: revision.creator_id,
         blocks: revision.blocks
     }

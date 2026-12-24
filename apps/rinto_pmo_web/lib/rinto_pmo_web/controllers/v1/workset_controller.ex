@@ -49,7 +49,7 @@ defmodule RintoPMOWeb.V1.WorksetController do
       :inline ->
         with {:ok, item} <-
                DraftBook.read_document(ActorToken.draft_book_caller(conn), id, document_id),
-             do: json(conn, %{data: WorksetJSON.document(item)})
+             do: json(conn, %{data: WorksetJSON.document(item, include_content_ref: true)})
 
       {:ok, page} ->
         json(conn, %{data: page})
@@ -77,7 +77,9 @@ defmodule RintoPMOWeb.V1.WorksetController do
     with :ok <- DraftBookContentPage.reject_history_paging(conn),
          {:ok, versions} <-
            DraftBook.revisions(ActorToken.draft_book_caller(conn), id, document_id) do
-      json(conn, %{data: Enum.map(versions, &WorksetJSON.revision_summary/1)})
+      json(conn, %{
+        data: Enum.map(versions, &WorksetJSON.revision_summary(&1, include_content_ref: true))
+      })
     end
   end
 
@@ -90,7 +92,9 @@ defmodule RintoPMOWeb.V1.WorksetController do
              document_id,
              revision_id
            ) do
-      json(conn, %{data: Map.put(WorksetJSON.revision(version), :workset_id, id)})
+      json(conn, %{
+        data: Map.put(WorksetJSON.revision(version, include_content_ref: true), :workset_id, id)
+      })
     end
   end
 
