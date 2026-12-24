@@ -45,11 +45,12 @@ docker compose -p "${PMO_SANDBOX_PROJECT:-pmo-sandbox}" -f infra/minio/compose.y
 
 #### 1. Build image and compile dependencies
 
-The image configures shared `MIX_HOME=/opt/mix` and `HEX_HOME=/opt/hex`, supporting `root` (`0:0`) or any `--user "$(id -u):$(id -g)"` (`PMO_BACKEND_USER`) so bind-mounted `deps` and `_build` keep caller ownership. `prepare.sh` works on real development worktrees (existing `.env`, `.env.dev`, or `config/*.secret.exs` are allowed), runs idempotently by default (`cold` clears `deps`/`_build` contents first; `PMO_CHECK_LOCKED=1` enables `--check-locked`), and smoke-tests `erlexec` and `MDEx`.
+The image configures shared `MIX_HOME=/opt/mix` and `HEX_HOME=/opt/hex`, supporting `root` (`0:0`) or any `UID:GID` via `PMO_BACKEND_USER` (exporting it once keeps Step 1, 2, and 3 on the same owner; unset in Compose defaults to `0:0`). `prepare.sh` works on real development worktrees (existing `.env`, `.env.dev`, or `config/*.secret.exs` are allowed), runs idempotently by default (`cold` clears `deps`/`_build` contents first; `PMO_CHECK_LOCKED=1` enables `--check-locked`), and smoke-tests `erlexec` and `MDEx`.
 
 ```sh
+export PMO_BACKEND_USER="${PMO_BACKEND_USER:-$(id -u):$(id -g)}"
 docker build --platform linux/amd64 -t "$PMO_BACKEND_IMAGE" infra/sandbox
-docker run --rm --user "$(id -u):$(id -g)" \
+docker run --rm --user "$PMO_BACKEND_USER" \
   --mount "type=bind,src=$PMO_BACKEND_WORKTREE,dst=/app" \
   --mount "type=bind,src=$PMO_BACKEND_DEPS,dst=/app/deps" \
   --mount "type=bind,src=$PMO_BACKEND_BUILD,dst=/app/_build" \
