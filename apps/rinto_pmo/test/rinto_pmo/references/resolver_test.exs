@@ -15,8 +15,15 @@ defmodule RintoPMO.References.ResolverTest do
   # A document's title lives on its latest revision, so a document only really
   # exists here once it has one.
   defp document_with(title, opts \\ []) do
-    document = insert(:document, archived_at: Keyword.get(opts, :archived_at))
-    revision = insert(:document_revision, document: document, title: title)
+    req = if Keyword.get(opts, :with_requirement, false), do: insert(:requirement), else: nil
+
+    attrs =
+      [archived_at: Keyword.get(opts, :archived_at)] ++
+        if(req, do: [requirement: req], else: [])
+
+    document = insert(:document, attrs)
+    revision = insert(:document_revision, document: document)
+    insert(:document_block, revision: revision, role: :title, position: 0, content: title)
     {document, revision}
   end
 
@@ -119,8 +126,9 @@ defmodule RintoPMO.References.ResolverTest do
     end
 
     test "document takes its title from the latest revision" do
-      {document, first} = document_with("旧标题")
-      insert_revision_after(first, document: document, title: "新标题")
+      {document, first} = document_with("旧标题", with_requirement: true)
+      second = insert_revision_after(first, document: document)
+      insert(:document_block, revision: second, role: :title, position: 0, content: "新标题")
 
       assert %{state: :ok, title: "新标题", subtitle: "draft"} =
                resolve_one(uri("document", document.id))

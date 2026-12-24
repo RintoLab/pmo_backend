@@ -22,7 +22,11 @@ defmodule RintoPMO.SearchTest do
 
     for document <- [public, scoped] do
       {:ok, _} =
-        Annotations.create_annotation(document, %{actor_id: insert(:actor).id, content: "Note"})
+        Annotations.create_annotation(document, %{
+          actor_id: insert(:multica_agent).id,
+          revision_id: document.latest_revision.id,
+          content: "Note"
+        })
     end
 
     embed_everything()
@@ -152,7 +156,11 @@ defmodule RintoPMO.SearchTest do
       actor = insert(:actor)
 
       {:ok, annotation} =
-        Annotations.create_annotation(document, %{actor_id: actor.id, content: "这里要改"})
+        Annotations.create_annotation(document, %{
+          actor_id: actor.id,
+          revision_id: document.latest_revision.id,
+          content: "这里要改"
+        })
 
       {:ok, _reply} =
         Annotations.create_reply(annotation, %{actor_id: actor.id, content: "改成 systemd 那句"})

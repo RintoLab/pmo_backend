@@ -323,6 +323,7 @@ defmodule RintoPMO.Search do
     DocumentBlock
     |> document_profile()
     |> where([row], not is_nil(row.embedding))
+    |> maybe_body_blocks(answering_as)
     |> join(:inner, [row], revision in subquery(Revisions.latest()),
       on: revision.id == row.revision_id
     )
@@ -330,15 +331,20 @@ defmodule RintoPMO.Search do
       as: :document,
       on: document.id == revision.document_id
     )
+    |> join(:left, [_row, revision], title_block in DocumentBlock,
+      on:
+        title_block.revision_id == revision.id and title_block.role == :title and
+          title_block.position == 0
+    )
     |> Scope.apply(opts)
     |> archived(opts)
     |> order_by([row], asc: fragment("? <=> ?", row.embedding, ^vector))
     |> limit(^recall_limit(opts))
-    |> select([row, revision, document], %{
+    |> select([row, revision, document, title_block], %{
       block_id: row.block_id,
       text: row.content,
       document_id: revision.document_id,
-      document_title: revision.title,
+      document_title: coalesce(title_block.content, revision.title),
       archived: not is_nil(document.archived_at),
       distance: fragment("? <=> ?", row.embedding, ^vector)
     })
@@ -414,10 +420,21 @@ defmodule RintoPMO.Search do
     end)
   end
 
+  defp maybe_body_blocks(query, "block"), do: where(query, [row], row.role == :body)
+  defp maybe_body_blocks(query, _answering_as), do: query
+
   defp document_titles(document_ids) do
     Revisions.latest()
     |> where([revision], revision.document_id in ^Enum.uniq(document_ids))
-    |> select([revision], {revision.document_id, revision.title})
+    |> join(:left, [revision], title_block in DocumentBlock,
+      on:
+        title_block.revision_id == revision.id and title_block.role == :title and
+          title_block.position == 0
+    )
+    |> select(
+      [revision, title_block],
+      {revision.document_id, coalesce(title_block.content, revision.title)}
+    )
     |> Repo.all()
     |> Map.new()
   end
