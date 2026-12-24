@@ -1541,143 +1541,6 @@ paths:
         "409": {description: Changed knowledge snapshot or revision conflict}
         "422": {$ref: '#/components/responses/KnowledgeValidationError'}
         "503": {description: Required Case content could not be read.}
-  /facts/{id}/revisions/{rid}/annotations:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-    get:
-      summary: List discussions on the selected knowledge revision
-      responses:
-        "200": {description: Data envelope containing the revision's discussions}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-    post:
-      summary: Create a discussion on the exact revision
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [content]
-              properties:
-                content: {type: string}
-                block_id: {type: string, format: uuid}
-                selection:
-                  type: object
-                  required: [start, end, quote]
-                  properties: {start: {type: integer, minimum: 0}, end: {type: integer, minimum: 1}, quote: {type: string}}
-      responses:
-        "201": {description: Data envelope containing the created discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /facts/{id}/revisions/{rid}/annotations/{aid}:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-    get:
-      summary: Read one discussion at the exact knowledge revision
-      responses:
-        "200": {description: Data envelope containing the discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /facts/{id}/revisions/{rid}/annotations/{aid}/replies:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-    post:
-      summary: Reply to a discussion on the exact revision
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [content], properties: {content: {type: string}}}
-      responses:
-        "201": {description: Data envelope containing the reply}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /facts/{id}/revisions/{rid}/annotations/{aid}/confirm:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-    post:
-      summary: Close a discussion, not a knowledge approval
-      responses:
-        "200": {description: Data envelope containing the updated discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-    delete:
-      summary: Reopen a discussion
-      responses:
-        "200": {description: Data envelope containing the updated discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /facts/{id}/revisions/{rid}/attachments/{attachment_id}/content:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: attachment_id, required: true, schema: {type: string}}
-    get:
-      summary: Download a referenced attachment from this exact location
-      responses:
-        "200": {description: Authenticated bytes with no-store}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /facts/{id}/revisions/{rid}/annotations/{aid}/attachments/{attachment_id}/content:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: attachment_id, required: true, schema: {type: string}}
-    get:
-      summary: Download a referenced attachment from this exact location
-      responses:
-        "200": {description: Authenticated bytes with no-store}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /facts/{id}/revisions/{rid}/annotations/{aid}/replies/{reply_id}/attachments/{attachment_id}/content:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: reply_id, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: attachment_id, required: true, schema: {type: string}}
-    get:
-      summary: Download a referenced attachment from this exact location
-      responses:
-        "200": {description: Authenticated bytes with no-store}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
   /habits/{id}/revisions:
     parameters:
       - {$ref: '#/components/parameters/KnowledgeRecordId'}
@@ -1763,143 +1626,6 @@ paths:
         "409": {description: Changed knowledge snapshot or revision conflict}
         "422": {$ref: '#/components/responses/KnowledgeValidationError'}
         "503": {description: Required Case content could not be read.}
-  /habits/{id}/revisions/{rid}/annotations:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-    get:
-      summary: List discussions on the selected knowledge revision
-      responses:
-        "200": {description: Data envelope containing the revision's discussions}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-    post:
-      summary: Create a discussion on the exact revision
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [content]
-              properties:
-                content: {type: string}
-                block_id: {type: string, format: uuid}
-                selection:
-                  type: object
-                  required: [start, end, quote]
-                  properties: {start: {type: integer, minimum: 0}, end: {type: integer, minimum: 1}, quote: {type: string}}
-      responses:
-        "201": {description: Data envelope containing the created discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /habits/{id}/revisions/{rid}/annotations/{aid}:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-    get:
-      summary: Read one discussion at the exact knowledge revision
-      responses:
-        "200": {description: Data envelope containing the discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /habits/{id}/revisions/{rid}/annotations/{aid}/replies:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-    post:
-      summary: Reply to a discussion on the exact revision
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [content], properties: {content: {type: string}}}
-      responses:
-        "201": {description: Data envelope containing the reply}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /habits/{id}/revisions/{rid}/annotations/{aid}/confirm:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-    post:
-      summary: Close a discussion, not a knowledge approval
-      responses:
-        "200": {description: Data envelope containing the updated discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-    delete:
-      summary: Reopen a discussion
-      responses:
-        "200": {description: Data envelope containing the updated discussion}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /habits/{id}/revisions/{rid}/attachments/{attachment_id}/content:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: attachment_id, required: true, schema: {type: string}}
-    get:
-      summary: Download a referenced attachment from this exact location
-      responses:
-        "200": {description: Authenticated bytes with no-store}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /habits/{id}/revisions/{rid}/annotations/{aid}/attachments/{attachment_id}/content:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: attachment_id, required: true, schema: {type: string}}
-    get:
-      summary: Download a referenced attachment from this exact location
-      responses:
-        "200": {description: Authenticated bytes with no-store}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
-  /habits/{id}/revisions/{rid}/annotations/{aid}/replies/{reply_id}/attachments/{attachment_id}/content:
-    parameters:
-      - {$ref: '#/components/parameters/KnowledgeRecordId'}
-      - {in: path, name: rid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: aid, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: reply_id, required: true, schema: {type: string, format: uuid}}
-      - {in: path, name: attachment_id, required: true, schema: {type: string}}
-    get:
-      summary: Download a referenced attachment from this exact location
-      responses:
-        "200": {description: Authenticated bytes with no-store}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {description: Changed knowledge snapshot or revision conflict}
-        "422": {$ref: '#/components/responses/KnowledgeValidationError'}
   /knowledge-library:
     get:
       tags: ["Knowledge Library"]
@@ -2609,457 +2335,6 @@ paths:
         "503":
           description: "storage_unavailable; no grant issued."
           content: {application/json: {schema: {$ref: "#/components/schemas/APIError"}}}
-  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: revision_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      summary: "List exact-version root discussions"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DraftBookDiscussionList"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-    post:
-      summary: "Create a root discussion"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DraftBookDiscussionInput"
-      responses:
-        "201":
-          description: "Success"
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DraftBookDiscussionWrite"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-        "409":
-          description: "Archived book or ended discussion; no mutation."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: revision_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: annotation_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      summary: "Read an exact-version discussion"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DraftBookDiscussion"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: revision_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: annotation_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      summary: "Reply to an open discussion"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DraftBookReplyInput"
-      responses:
-        "201":
-          description: "Success"
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DraftBookReplyWrite"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-        "409":
-          description: "Archived book or ended discussion; no mutation."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/confirm":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: revision_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: annotation_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      summary: "End discussion"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DraftBookDiscussionWrite"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-        "409":
-          description: "Archived book or ended discussion; no mutation."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-    delete:
-      summary: "Reopen discussion"
-      responses:
-        "200":
-          description: "Success"
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DraftBookDiscussionWrite"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-        "409":
-          description: "Archived book or ended discussion; no mutation."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIError"
-  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/attachments/{attachment_id}/content":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: revision_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: attachment_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      summary: "Download an attachment referenced at this exact position"
-      responses:
-        "200":
-          description: "Authorized object bytes; the response is no-store."
-          headers:
-            cache-control:
-              schema:
-                type: string
-                enum: ["no-store"]
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-            image/*:
-              schema:
-                type: string
-                format: binary
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/attachments/{attachment_id}/content":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: revision_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: annotation_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: attachment_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      summary: "Download an attachment referenced at this exact position"
-      responses:
-        "200":
-          description: "Authorized object bytes; the response is no-store."
-          headers:
-            cache-control:
-              schema:
-                type: string
-                enum: ["no-store"]
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-            image/*:
-              schema:
-                type: string
-                format: binary
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  "/worksets/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies/{reply_id}/attachments/{attachment_id}/content":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: revision_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: annotation_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: reply_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: attachment_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      summary: "Download an attachment referenced at this exact position"
-      responses:
-        "200":
-          description: "Authorized object bytes; the response is no-store."
-          headers:
-            cache-control:
-              schema:
-                type: string
-                enum: ["no-store"]
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-            image/*:
-              schema:
-                type: string
-                format: binary
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "422":
-          $ref: "#/components/responses/ValidationError"
-  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations":
-    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations"
-  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}":
-    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}"
-  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies":
-    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1replies"
-  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/confirm":
-    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1confirm"
-  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/attachments/{attachment_id}/content":
-    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1attachments~1{attachment_id}~1content"
-  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/attachments/{attachment_id}/content":
-    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1attachments~1{attachment_id}~1content"
-  "/reviews/{id}/documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies/{reply_id}/attachments/{attachment_id}/content":
-    $ref: "#/paths/~1worksets~1{id}~1documents~1{document_id}~1revisions~1{revision_id}~1annotations~1{annotation_id}~1replies~1{reply_id}~1attachments~1{attachment_id}~1content"
   "/mcp/attachment-download/{ticket}":
     servers:
       - url: "/"
@@ -4669,189 +3944,6 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
         "422": {$ref: "#/components/responses/ValidationError"}
-  "/requirements/{id}/body/revisions/{rid}/annotations":
-    parameters:
-      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
-    get:
-      tags: [Requirements]
-      summary: List exact-version discussions
-      responses:
-        "200":
-          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    type: array
-                    items: {$ref: "#/components/schemas/RequirementBodyAnnotation"}
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "422": {$ref: "#/components/responses/ValidationError"}
-    post:
-      tags: [Requirements]
-      summary: Start an exact-version discussion
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: "#/components/schemas/RequirementBodyAnnotationInput"}
-      responses:
-        "201":
-          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementBodyAnnotation"
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "422": {$ref: "#/components/responses/ValidationError"}
-  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}":
-    parameters:
-      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
-    get:
-      tags: [Requirements]
-      summary: Read an exact-version discussion
-      responses:
-        "200":
-          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementBodyAnnotation"
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "422": {$ref: "#/components/responses/ValidationError"}
-  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/replies":
-    parameters:
-      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
-    post:
-      tags: [Requirements]
-      summary: Reply on the exact version
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: "#/components/schemas/RequirementBodyReplyInput"}
-      responses:
-        "201":
-          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementBodyReply"
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "422": {$ref: "#/components/responses/ValidationError"}
-  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/confirm":
-    parameters:
-      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
-    post:
-      tags: [Requirements]
-      summary: End the exact-version discussion
-      responses:
-        "200":
-          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementBodyAnnotation"
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "422": {$ref: "#/components/responses/ValidationError"}
-    delete:
-      tags: [Requirements]
-      summary: Reopen the exact-version discussion
-      responses:
-        "200":
-          description: Authorized discussion result or a minimal committed receipt if access was revoked after a write.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data]
-                properties:
-                  data:
-                    $ref: "#/components/schemas/RequirementBodyAnnotation"
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-        "422": {$ref: "#/components/responses/ValidationError"}
-  "/requirements/{id}/body/revisions/{rid}/attachments/{attachment_id}/content":
-    parameters:
-      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: attachment_id, in: path, required: true, schema: {type: string}}
-    get:
-      tags: [Requirements]
-      summary: Read a requirement body attachment at the exact authorized position
-      responses:
-        "200":
-          description: No-store binary content; no public signed URL.
-          content:
-            application/octet-stream:
-              schema: {type: string, format: binary}
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/attachments/{attachment_id}/content":
-    parameters:
-      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: attachment_id, in: path, required: true, schema: {type: string}}
-    get:
-      tags: [Requirements]
-      summary: Read a requirement body attachment at the exact authorized position
-      responses:
-        "200":
-          description: No-store binary content; no public signed URL.
-          content:
-            application/octet-stream:
-              schema: {type: string, format: binary}
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
-  "/requirements/{id}/body/revisions/{rid}/annotations/{aid}/replies/{reply_id}/attachments/{attachment_id}/content":
-    parameters:
-      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: rid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: aid, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: reply_id, in: path, required: true, schema: {type: string, format: uuid}}
-      - {name: attachment_id, in: path, required: true, schema: {type: string}}
-    get:
-      tags: [Requirements]
-      summary: Read a requirement body attachment at the exact authorized position
-      responses:
-        "200":
-          description: No-store binary content; no public signed URL.
-          content:
-            application/octet-stream:
-              schema: {type: string, format: binary}
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {$ref: "#/components/responses/NotFound"}
   /requirements/{id}/body/attachments/uploads:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
@@ -5935,14 +5027,354 @@ paths:
     get:
       tags: [Documents]
       operationId: getDocumentRevision
-      summary: Get an immutable revision and its blocks
+      summary: Get an immutable revision and its blocks (native or bound dedicated owner; Cache-Control no-store)
       responses:
         "200":
-          description: Revision details
+          description: Revision details (with Cache-Control no-store)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DocumentRevisionResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          description: Content integrity error (multi-owner corruption)
+  /documents/{document_id}/revisions/{revision_id}/annotations:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+    get:
+      tags: [Annotations]
+      operationId: listRevisionAnnotations
+      summary: List non-proposal annotations (with replies preloaded) on an exact document revision
+      parameters:
+        - name: block_id
+          in: query
+          schema: {type: string}
+        - name: confirmed
+          in: query
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: Annotations on this revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnotationListResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Annotations]
+      operationId: createRevisionAnnotation
+      summary: Create an annotation anchored to an exact document revision, block, or UTF-8 byte selection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevisionAnnotationCreateInput"
+      responses:
+        "201":
+          description: Created annotation, or committed receipt if post-commit read access was lost
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnnotationResponse"
+                  - $ref: "#/components/schemas/CommittedReceiptResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owning business object is archived (document_read_only)
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+      - name: annotation_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [Annotations]
+      operationId: getRevisionAnnotation
+      summary: Get one non-proposal annotation with replies on an exact revision
+      responses:
+        "200":
+          description: Annotation detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnotationResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Annotations]
+      operationId: updateRevisionAnnotation
+      summary: Update annotation content (rebinds attachments; anchor immutable)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnotationUpdateInput"
+      responses:
+        "200":
+          description: Updated annotation or committed receipt
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnnotationResponse"
+                  - $ref: "#/components/schemas/CommittedReceiptResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+    delete:
+      tags: [Annotations]
+      operationId: deleteRevisionAnnotation
+      summary: Delete an annotation and its replies and attachment references
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+  /documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+      - name: annotation_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Annotations]
+      operationId: createRevisionAnnotationReply
+      summary: Reply to an annotation on an exact revision (allowed on both open and confirmed threads)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnotationReplyCreateInput"
+      responses:
+        "201":
+          description: Created reply or committed receipt
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnnotationReplyResponse"
+                  - $ref: "#/components/schemas/CommittedReceiptResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies/{reply_id}:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+      - name: annotation_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: reply_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    patch:
+      tags: [Annotations]
+      operationId: updateRevisionAnnotationReply
+      summary: Update a reply on an exact revision (rebinds attachments)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnotationReplyUpdateInput"
+      responses:
+        "200":
+          description: Updated reply or committed receipt
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnnotationReplyResponse"
+                  - $ref: "#/components/schemas/CommittedReceiptResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+    delete:
+      tags: [Annotations]
+      operationId: deleteRevisionAnnotationReply
+      summary: Delete a reply and its attachment references
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+  /documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/confirm:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+      - name: annotation_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [Annotations]
+      operationId: confirmRevisionAnnotation
+      summary: Confirm an annotation on an exact revision
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnnotationConfirmInput"
+      responses:
+        "200":
+          description: Confirmed annotation or committed receipt
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnnotationResponse"
+                  - $ref: "#/components/schemas/CommittedReceiptResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+    delete:
+      tags: [Annotations]
+      operationId: unconfirmRevisionAnnotation
+      summary: Reopen a confirmed annotation on an exact revision
+      responses:
+        "200":
+          description: Reopened annotation or committed receipt
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnnotationResponse"
+                  - $ref: "#/components/schemas/CommittedReceiptResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+  /documents/{document_id}/revisions/{revision_id}/attachments/uploads:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+    post:
+      tags: [Attachments]
+      operationId: prepareRevisionAttachmentUpload
+      summary: Prepare a direct attachment upload for a revision annotation or reply
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevisionAttachmentUploadInput"
+      responses:
+        "201":
+          description: Upload grant
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DraftBookUploadGrant"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Document or owner archived (document_read_only)
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /documents/{document_id}/revisions/{revision_id}/attachments/{attachment_id}/content:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+      - name: attachment_id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      tags: [Attachments]
+      operationId: downloadRevisionAttachment
+      summary: Download an attachment referenced in this exact revision body
+      responses:
+        "200":
+          description: Attachment bytes (Cache-Control no-store)
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/attachments/{attachment_id}/content:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+      - name: annotation_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: attachment_id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      tags: [Attachments]
+      operationId: downloadRevisionAnnotationAttachment
+      summary: Download an attachment referenced in this exact annotation
+      responses:
+        "200":
+          description: Attachment bytes (Cache-Control no-store)
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /documents/{document_id}/revisions/{revision_id}/annotations/{annotation_id}/replies/{reply_id}/attachments/{attachment_id}/content:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - $ref: "#/components/parameters/DocumentRevisionId"
+      - name: annotation_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: reply_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: attachment_id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      tags: [Attachments]
+      operationId: downloadRevisionReplyAttachment
+      summary: Download an attachment referenced in this exact reply
+      responses:
+        "200":
+          description: Attachment bytes (Cache-Control no-store)
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
         "404":
           $ref: "#/components/responses/NotFound"
   /documents/{document_id}/content:
@@ -6142,7 +5574,7 @@ paths:
                       current_revision_id: {type: string, format: uuid}
                       scope: {type: string, enum: [native, requirement]}
                       scope_binding_id: {type: string, format: uuid, nullable: true}
-                      content_format: {type: string, enum: [legacy, blocks_v2]}
+                      content_format: {type: string, enum: [blocks_v2]}
                       requirement_id: {type: string, format: uuid}
                       status: {type: string, enum: [draft, formal, applied]}
                       publish_mode: {type: string, enum: [direct, manual, read_only]}
@@ -9361,6 +8793,8 @@ components:
         - type: object
           required: [blocks]
           properties:
+            content_document_id: {type: string, format: uuid}
+            document_revision_id: {type: string, format: uuid}
             blocks: {type: array, items: {$ref: '#/components/schemas/CaseBlock'}}
     CaseBlock:
       type: object
@@ -9372,6 +8806,8 @@ components:
       type: object
       required: [id, revision_id, title, blocks]
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
         title: {type: string}
@@ -9394,6 +8830,8 @@ components:
       type: object
       required: [items, next_cursor]
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         items:
           type: array
           items:
@@ -9476,11 +8914,14 @@ components:
             revision_count: {type: integer}
             counts:
               type: object
-              required: [facts, habits, labels]
+              required: [facts, habits, labels, annotations, annotation_replies, attachment_references]
               properties:
                 facts: {type: integer}
                 habits: {type: integer}
                 labels: {type: integer}
+                annotations: {type: integer}
+                annotation_replies: {type: integer}
+                attachment_references: {type: integer}
             groups:
               type: object
               required: [facts, habits, labels]
@@ -9561,9 +9002,11 @@ components:
       type: object
       required: [type, id, content_source, revision_id, base_revision_id, classification]
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         type: {type: string, enum: [fact, habit]}
         id: {type: string, format: uuid}
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_source: {type: string, enum: [dedicated]}
         revision_id: {type: string, format: uuid}
         base_revision_id: {type: string, format: uuid, nullable: true}
         classification: {$ref: '#/components/schemas/KnowledgeRevisionClassification'}
@@ -9593,7 +9036,7 @@ components:
       properties:
         type: {type: string, enum: [fact, habit]}
         id: {type: string, format: uuid}
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_source: {type: string, enum: [dedicated]}
         current_revision_id: {type: string, format: uuid, nullable: true}
         pending_revision_id: {type: string, format: uuid, nullable: true}
         revisions: {type: array, items: {$ref: '#/components/schemas/KnowledgeRevisionSummary'}}
@@ -9604,7 +9047,7 @@ components:
       properties:
         type: {type: string, enum: [fact, habit]}
         id: {type: string, format: uuid}
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_source: {type: string, enum: [dedicated]}
         revision_id: {type: string, format: uuid}
         title: {type: string}
         content_seq: {type: integer, minimum: 1}
@@ -9616,7 +9059,7 @@ components:
       properties:
         type: {type: string, enum: [fact, habit]}
         id: {type: string, format: uuid}
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_source: {type: string, enum: [dedicated]}
         title: {type: string}
         current_revision_id: {type: string, format: uuid, nullable: true}
         pending_revision_id: {type: string, format: uuid, nullable: true}
@@ -9916,21 +9359,6 @@ components:
               properties:
                 document_id: {type: string, format: uuid}
                 base_version: {type: integer, minimum: 1}
-            - type: object
-              description: "Create a root discussion at this exact business revision."
-              additionalProperties: false
-              required: [document_id, revision_id]
-              properties:
-                document_id: {type: string, format: uuid}
-                revision_id: {type: string, format: uuid}
-            - type: object
-              description: "Reply to this open root at the exact business revision."
-              additionalProperties: false
-              required: [document_id, revision_id, annotation_id]
-              properties:
-                document_id: {type: string, format: uuid}
-                revision_id: {type: string, format: uuid}
-                annotation_id: {type: string, format: uuid}
     DraftBookUploadGrant:
       type: object
       additionalProperties: false
@@ -10123,6 +9551,8 @@ components:
         - required: ["workset_id"]
         - required: ["review_id"]
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         id:
           type: "string"
           format: "uuid"
@@ -10189,7 +9619,9 @@ components:
         - "updated_at"
         - "markdown"
       properties:
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
+        content_source: {type: string, enum: [dedicated]}
         creator_id: {type: string, format: uuid}
         blocks:
           type: array
@@ -10225,6 +9657,8 @@ components:
         - "version"
         - "inserted_at"
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         id:
           type: "string"
           format: "uuid"
@@ -10249,7 +9683,9 @@ components:
         - "inserted_at"
         - "markdown"
       properties:
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
+        content_source: {type: string, enum: [dedicated]}
         creator_id: {type: string, format: uuid}
         blocks:
           type: array
@@ -10470,7 +9906,9 @@ components:
         - "updated_at"
         - "markdown"
       properties:
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
+        content_source: {type: string, enum: [dedicated]}
         creator_id: {type: string, format: uuid}
         blocks:
           type: array
@@ -10506,6 +9944,8 @@ components:
         - "version"
         - "inserted_at"
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         id:
           type: "string"
           format: "uuid"
@@ -10530,7 +9970,9 @@ components:
         - "inserted_at"
         - "markdown"
       properties:
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
+        content_source: {type: string, enum: [dedicated]}
         creator_id: {type: string, format: uuid}
         blocks:
           type: array
@@ -11102,6 +10544,8 @@ components:
       type: object
       required: [body_revision_id, parent_body_revision_id, creator_id, inserted_at, current]
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         body_revision_id: {type: string, format: uuid}
         parent_body_revision_id:
           type: string
@@ -11117,6 +10561,8 @@ components:
         - type: object
           required: [id, content_source, title, description, blocks]
           properties:
+            content_document_id: {type: string, format: uuid}
+            document_revision_id: {type: string, format: uuid}
             id: {type: string, format: uuid}
             content_source: {type: string, enum: [dedicated]}
             title: {type: string}
@@ -11128,9 +10574,11 @@ components:
       type: object
       required: [id, content_source, body_revision_id, creator_id, inserted_at, fragments, next_cursor]
       properties:
+        content_document_id: {type: string, format: uuid}
+        document_revision_id: {type: string, format: uuid}
         id: {type: string, format: uuid}
         body_revision_id: {type: string, format: uuid, nullable: true}
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_source: {type: string, enum: [dedicated]}
         creator_id: {type: string, format: uuid, nullable: true}
         inserted_at: {type: string, format: date-time, nullable: true}
         fragments:
@@ -11208,12 +10656,6 @@ components:
               additionalProperties: false
               properties:
                 base_body_revision_id: {type: string, format: uuid}
-            - type: object
-              required: [body_revision_id]
-              additionalProperties: false
-              properties:
-                body_revision_id: {type: string, format: uuid}
-                annotation_id: {type: string, format: uuid}
     RequirementCommittedResponse:
       type: object
       required: [data]
@@ -11238,7 +10680,7 @@ components:
         id:
           type: string
           format: uuid
-        content_source: {type: string, enum: [legacy, dedicated]}
+        content_source: {type: string, enum: [dedicated]}
         body_revision_id: {type: string, format: uuid, nullable: true}
         blocks:
           type: array
@@ -11928,7 +11370,7 @@ components:
           items:
             $ref: "#/components/schemas/DocumentBlock"
         scope: {type: string, enum: [native, requirement]}
-        content_format: {type: string, enum: [legacy, blocks_v2]}
+        content_format: {type: string, enum: [blocks_v2]}
         scope_binding_id: {type: string, format: uuid, nullable: true}
         publish_mode: {type: string, enum: [direct, manual, read_only]}
         locked: {type: boolean}
@@ -11952,7 +11394,7 @@ components:
       description: Native omits kind, requirement_id and lifecycle status; requirement includes them and omits locked/category_id. Unbound legacy rows have no scope.
       properties:
         scope: {type: string, enum: [native, requirement]}
-        content_format: {type: string, enum: [legacy, blocks_v2]}
+        content_format: {type: string, enum: [blocks_v2]}
         scope_binding_id: {type: string, format: uuid, nullable: true}
         publish_mode: {type: string, enum: [direct, manual, read_only]}
         locked: {type: boolean}
@@ -12033,7 +11475,7 @@ components:
       description: Native omits kind, requirement_id and lifecycle status; requirement includes them and omits locked/category_id. Unbound legacy rows have no scope.
       properties:
         scope: {type: string, enum: [native, requirement]}
-        content_format: {type: string, enum: [legacy, blocks_v2]}
+        content_format: {type: string, enum: [blocks_v2]}
         scope_binding_id: {type: string, format: uuid, nullable: true}
         publish_mode: {type: string, enum: [direct, manual, read_only]}
         locked: {type: boolean}
@@ -13202,7 +12644,7 @@ components:
         scope_binding_id: {type: string, format: uuid, nullable: true}
         requirement_id: {type: string, format: uuid}
         locked: {type: boolean}
-        content_format: {type: string, enum: [legacy, blocks_v2]}
+        content_format: {type: string, enum: [blocks_v2]}
         publish_mode: {type: string, enum: [direct, manual, read_only]}
         action_permissions: {$ref: '#/components/schemas/DocumentActionPermissions'}
         creator_id: {type: string, format: uuid, nullable: true}
@@ -13225,7 +12667,7 @@ components:
         scope_binding_id: {type: string, format: uuid, nullable: true}
         requirement_id: {type: string, format: uuid}
         locked: {type: boolean}
-        content_format: {type: string, enum: [legacy, blocks_v2]}
+        content_format: {type: string, enum: [blocks_v2]}
         publish_mode: {type: string, enum: [direct, manual, read_only]}
         status: {type: string, enum: [draft, formal, applied]}
         current_revision_id: {type: string, format: uuid}
@@ -13741,7 +13183,7 @@ components:
               document_id: {type: string, format: uuid}
               scope: {type: string, enum: [native, requirement]}
               scope_binding_id: {type: string, format: uuid, nullable: true}
-              content_format: {type: string, enum: [legacy, blocks_v2]}
+              content_format: {type: string, enum: [blocks_v2]}
               locked: {type: boolean, description: Native only}
               status: {type: string, enum: [formal], description: Requirement only}
               requirement_id: {type: string, format: uuid, description: Requirement only}
@@ -14004,6 +13446,34 @@ components:
           items:
             $ref: "#/components/schemas/AnnotationSummary"
       additionalProperties: false
+    RevisionAnnotationCreateInput:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content: {type: string}
+        block_id: {type: string, format: uuid}
+        selection:
+          $ref: "#/components/schemas/AnnotationSelectionInput"
+    RevisionAttachmentUploadInput:
+      type: object
+      additionalProperties: false
+      required: [content_type]
+      properties:
+        content_type: {type: string, minLength: 1, maxLength: 255}
+        filename: {type: string, maxLength: 255}
+        annotation_id: {type: string, format: uuid}
+        reply_id: {type: string, format: uuid}
+    CommittedReceiptResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [result]
+          additionalProperties: false
+          properties:
+            result: {type: string, enum: [committed]}
     AnnotationReplyResponse:
       type: object
       required: [data]

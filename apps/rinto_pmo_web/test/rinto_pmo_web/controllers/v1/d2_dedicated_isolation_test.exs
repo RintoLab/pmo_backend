@@ -3,8 +3,20 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
 
   import Ecto.Query
 
-  alias RintoPMO.{Annotations, Documents, Links, Repo, Search}
+  alias RintoPMO.{
+    Actors,
+    Annotations,
+    Cases,
+    Documents,
+    Links,
+    Repo,
+    Requirements,
+    Reviews,
+    Search
+  }
+
   alias RintoPMO.Annotations.{Annotation, AnnotationReply}
+  alias RintoPMO.Cases.{Access, Case}
 
   alias RintoPMO.Documents.{
     ChangeSnapshot,
@@ -15,8 +27,11 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
   }
 
   alias RintoPMO.EventBus.Receipt
+  alias RintoPMO.Knowledge.{Fact, FactRevision}
   alias RintoPMO.Links.Link
   alias RintoPMO.References.Resolver
+  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
+  alias RintoPMO.Reviews.DocumentRevision, as: ReviewDocumentRevision
   alias RintoPMOWeb.MCP.ResourceDetails
 
   @secret "dedicated synthetic content"
@@ -99,7 +114,6 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
           "",
           "/content",
           "/revisions",
-          "/revisions/#{c.r.id}",
           "/proposals",
           "/proposals/#{c.p.id}",
           "/annotations",
@@ -107,6 +121,9 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
         ] do
       assert_error_sent :not_found, fn -> get(c.conn, c.base <> suffix) end
     end
+
+    # Unified exact revision endpoint also refuses orphan dedicated documents with JSON 404.
+    assert_404(c.conn, :get, c.base <> "/revisions/#{c.r.id}", %{})
 
     assert %{"error" => "not_found"} = c.conn |> get(c.base <> "/labels") |> json_response(404)
 
@@ -207,6 +224,127 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
     assert Links.rebuild(Repo)["document"] == 1
     refute Repo.exists?(from(l in Link, where: l.source_document_id == ^c.d.id))
     verify_note_search(c, ordinary, ordinary_block)
+  end
+
+  test "bound dedicated owners allow unified revision endpoints while staying isolated from native document surfaces",
+       c do
+    web_caller = {:web, c.current_actor.id, Actors.actor_token_generation()}
+
+    # 1. DraftBook
+    {:ok, book} = Reviews.create_review(%{"title" => "Bound Book"})
+
+    {:ok, draft} =
+      DraftBook.create(web_caller, book.id, %{"title" => "Bound Draft", "markdown" => "body"})
+
+    draft_item = Repo.get!(ReviewDocument, draft.id)
+    draft_rev = Repo.get_by!(ReviewDocumentRevision, document_id: draft_item.id, version: 1)
+
+    # 2. Fact & 3. Habit
+    knowledge_pairs =
+      for type <- [:fact, :habit] do
+        doc =
+          Repo.insert!(%Document{
+            is_native: false,
+            content_format: :blocks_v2,
+            status: nil,
+            kind: nil
+          })
+
+        rev =
+          Repo.insert!(%DocumentRevision{
+            document_id: doc.id,
+            creator_id: c.current_actor.id,
+            is_latest: true
+          })
+
+        Repo.insert!(%DocumentBlock{
+          revision_id: rev.id,
+          actor_id: c.current_actor.id,
+          block_id: UUIDv7.generate(),
+          role: :title,
+          position: 0,
+          content: "Bound #{type}"
+        })
+
+        Repo.insert!(%DocumentBlock{
+          revision_id: rev.id,
+          actor_id: c.current_actor.id,
+          block_id: UUIDv7.generate(),
+          role: :body,
+          position: 1,
+          content: "Body"
+        })
+
+        fact =
+          Repo.insert!(%Fact{
+            type: type,
+            content_source: :dedicated,
+            document_id: doc.id,
+            actor_id: c.current_actor.id,
+            registered_at: DateTime.utc_now(),
+            registered_via: %{"channel" => "web"}
+          })
+
+        Repo.insert!(%FactRevision{
+          fact_id: fact.id,
+          status: :confirmed,
+          content_document_id: doc.id,
+          document_revision_id: rev.id,
+          proposed_at: DateTime.utc_now(),
+          proposed_via: %{"channel" => "web"},
+          reviewed_at: DateTime.utc_now(),
+          reviewed_by: c.current_actor.id
+        })
+
+        {doc.id, rev.id}
+      end
+
+    # 4. Requirement body
+    {:ok, {req, _}} =
+      Requirements.create_requirement(web_caller, %{
+        "title" => "Bound Req",
+        "description" => "body"
+      })
+
+    # 5. Case
+    {:ok, created_case} =
+      Cases.Content.register(Access.web(c.current_actor), %{
+        "request_id" => UUIDv7.generate(),
+        "title" => "Bound Case",
+        "markdown" => "body"
+      })
+
+    case_record = Repo.get!(Case, created_case["id"])
+
+    bound_owners =
+      [
+        {draft_item.document_id, draft_rev.document_revision_id},
+        {req.document_id, req.body_revision_id},
+        {case_record.document_id, created_case["revision_id"]}
+      ] ++ knowledge_pairs
+
+    for {doc_id, rev_id} <- bound_owners do
+      # Positive: unified revision read + annotations allowed with no-store
+      rev_conn = get(c.conn, "/api/v1/documents/#{doc_id}/revisions/#{rev_id}")
+      assert %{"data" => %{"id" => ^rev_id}} = json_response(rev_conn, 200)
+      assert get_resp_header(rev_conn, "cache-control") == ["no-store"]
+
+      assert %{"data" => []} =
+               c.conn
+               |> get("/api/v1/documents/#{doc_id}/revisions/#{rev_id}/annotations")
+               |> json_response(200)
+
+      # Negative: native document surfaces remain isolated (404)
+      for suffix <- ["", "/revisions", "/annotations"] do
+        assert_404(c.conn, :get, "/api/v1/documents/#{doc_id}#{suffix}", %{})
+      end
+    end
+
+    # Native directory never includes dedicated owners
+    assert %{"data" => []} = c.conn |> get("/api/v1/documents") |> json_response(200)
+
+    assert %{"data" => []} =
+             c.conn |> get("/api/v1/documents/library?scope=native") |> json_response(200)
   end
 
   defp verify_note_search(c, ordinary, block) do

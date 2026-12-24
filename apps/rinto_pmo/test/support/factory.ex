@@ -3,6 +3,8 @@ defmodule RintoPMO.Factory do
 
   use ExMachina.Ecto, repo: RintoPMO.Repo
 
+  import Ecto.Query
+
   alias RintoPMO.{Actors, Repo, Requirements}
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Annotations.Annotation
@@ -17,28 +19,79 @@ defmodule RintoPMO.Factory do
 
   defoverridable insert: 1, insert: 2
 
-  def insert(:requirement), do: insert(build(:requirement))
+  def insert(:requirement), do: insert(:requirement, %{})
 
-  def insert(%Requirement{content_source: :legacy} = row) do
-    # Historical fixtures predate the cutover. Only this test DB insert is
-    # exempt from the trigger; application writes still use the public command.
-    {:ok, inserted} =
-      Repo.transact(fn repo ->
-        repo.query!("SET LOCAL session_replication_role = replica")
-
-        try do
-          {:ok, repo.insert!(row, mode: :savepoint)}
-        after
-          repo.query!("SET LOCAL session_replication_role = origin")
-        end
-      end)
-
-    inserted
+  def insert(%Requirement{} = row) do
+    if is_binary(row.document_id) do
+      super(row)
+    else
+      insert(:requirement, Map.from_struct(row) |> Map.drop([:__meta__, :parent]))
+    end
   end
 
   def insert(record), do: super(record)
 
-  def insert(:requirement, attrs), do: insert(build(:requirement, attrs))
+  def insert(:requirement, attrs) when is_list(attrs), do: insert(:requirement, Map.new(attrs))
+
+  def insert(:requirement, attrs) when is_map(attrs) do
+    title = Map.get(attrs, :title) || sequence(:requirement_title, &"Requirement #{&1}")
+    description = Map.get(attrs, :description) || ""
+
+    actor =
+      Actors.get_owner() ||
+        Repo.one(from a in Actor, limit: 1) ||
+        super(:multica_agent, %{})
+
+    doc =
+      Repo.insert!(%Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    base =
+      %Requirement{
+        content_source: :dedicated,
+        document_id: doc.id,
+        title: nil,
+        description: nil
+      }
+      |> merge_attributes(Map.drop(attrs, [:title, :description, :content_source, :document_id]))
+      |> evaluate_lazy_attributes()
+
+    req = Repo.insert!(base)
+
+    rev =
+      Repo.insert!(%DocumentRevision{
+        document_id: doc.id,
+        creator_id: actor.id,
+        is_latest: true
+      })
+
+    Repo.insert!(%DocumentBlock{
+      revision_id: rev.id,
+      actor_id: actor.id,
+      block_id: UUIDv7.generate(),
+      role: :title,
+      position: 0,
+      content: title
+    })
+
+    if description != "" do
+      Repo.insert!(%DocumentBlock{
+        revision_id: rev.id,
+        actor_id: actor.id,
+        block_id: UUIDv7.generate(),
+        role: :body,
+        position: 1,
+        content: description
+      })
+    end
+
+    %{req | title: title, description: description, body_revision_id: rev.id}
+  end
+
   def insert(record, attrs), do: super(record, attrs)
 
   def create_requirement_fixture(attrs, actor_id \\ nil, :rest = _channel \\ :rest) do
@@ -62,7 +115,7 @@ defmodule RintoPMO.Factory do
     attrs =
       if Enum.any?(~w(title description), &Map.has_key?(attrs, &1)) do
         {:ok, current} = Requirements.read_requirement(req.id)
-        body_precondition(attrs, current)
+        Map.put(attrs, "base_body_revision_id", current.body_revision_id)
       else
         attrs
       end
@@ -77,16 +130,6 @@ defmodule RintoPMO.Factory do
     end
   end
 
-  defp body_precondition(attrs, %{content_source: :legacy} = req),
-    do:
-      Map.put(attrs, "expected_legacy_body", %{
-        "title" => req.title,
-        "description" => req.description
-      })
-
-  defp body_precondition(attrs, req),
-    do: Map.put(attrs, "base_body_revision_id", req.body_revision_id)
-
   def actor_factory do
     %Actor{
       kind: :human,
@@ -98,26 +141,67 @@ defmodule RintoPMO.Factory do
 
   def multica_agent_factory, do: %{actor_factory() | kind: :agent, source: :multica}
 
-  def document_factory do
-    %Document{}
+  def document_factory(attrs) do
+    req_bound? = Map.has_key?(attrs, :requirement_id) or Map.has_key?(attrs, :requirement)
+    is_native = Map.get(attrs, :is_native, true)
+
+    base =
+      cond do
+        not is_native ->
+          %Document{
+            is_native: false,
+            content_format: :blocks_v2,
+            scope_binding_id: nil,
+            locked: nil,
+            status: nil,
+            kind: nil
+          }
+
+        req_bound? ->
+          %Document{
+            is_native: true,
+            content_format: :blocks_v2,
+            scope_binding_id: UUIDv7.generate(),
+            locked: nil,
+            status: :draft,
+            kind: :general
+          }
+
+        true ->
+          %Document{
+            is_native: true,
+            content_format: :blocks_v2,
+            scope_binding_id: UUIDv7.generate(),
+            locked: false,
+            status: nil,
+            kind: nil
+          }
+      end
+
+    base
+    |> merge_attributes(attrs)
+    |> evaluate_lazy_attributes()
   end
 
-  def document_revision_factory do
+  def document_revision_factory(attrs) do
+    creator_id =
+      Map.get(attrs, :creator_id) ||
+        case Repo.one(from a in Actor, limit: 1, select: a.id) do
+          nil -> insert(:multica_agent).id
+          id -> id
+        end
+
     %DocumentRevision{
       document: build(:document),
-      title: sequence(:document_revision_title, &"Document #{&1}")
+      title: nil,
+      creator_id: creator_id
     }
+    |> merge_attributes(Map.drop(attrs, [:title]))
+    |> evaluate_lazy_attributes()
   end
 
   @doc """
   Inserts the revision that supersedes `parent`, demoting it on the way.
-
-  A document has exactly one current revision, and
-  `document_revisions_one_latest_per_document` enforces it, so a history built
-  by hand has to be built the way `RintoPMO.Documents.insert_revision/4` builds
-  one: the parent stops being the latest before its successor exists. Inserting
-  a second revision with `insert(:document_revision, document: document)`
-  raises, which is the constraint working rather than a test to route around.
   """
   def insert_revision_after(%DocumentRevision{} = parent, attrs \\ []) do
     parent
@@ -127,14 +211,20 @@ defmodule RintoPMO.Factory do
     insert(:document_revision, Keyword.put_new(attrs, :parent_id, parent.id))
   end
 
-  def document_block_factory do
+  def document_block_factory(attrs) do
+    role = Map.get(attrs, :role, :body)
+    default_pos = if role == :title, do: 0, else: 1
+
     %DocumentBlock{
       block_id: UUIDv7.generate(),
       revision: build(:document_revision),
       actor: build(:actor),
+      role: role,
       content: "## Section\n\nContent",
-      position: 0
+      position: default_pos
     }
+    |> merge_attributes(attrs)
+    |> evaluate_lazy_attributes()
   end
 
   def annotation_factory do
@@ -185,18 +275,25 @@ defmodule RintoPMO.Factory do
 
   def requirement_factory do
     %Requirement{
-      content_source: :legacy,
-      title: sequence(:requirement_title, &"Requirement #{&1}")
+      content_source: :dedicated
     }
   end
 
   # Task fixtures of one priority share a leaf requirement by default.
   # Tests for ownership boundaries pass an explicit requirement instead.
   def task_requirement(priority \\ 3) do
-    RintoPMO.Repo.get_by(Requirement,
-      title: "Task fixture requirement",
-      priority: priority
-    ) ||
+    existing =
+      Repo.one(
+        from r in Requirement,
+          join: v in DocumentRevision,
+          on: v.document_id == r.document_id and v.is_latest,
+          join: t in DocumentBlock,
+          on: t.revision_id == v.id and t.role == :title and t.position == 0,
+          where: t.content == "Task fixture requirement" and r.priority == ^priority,
+          limit: 1
+      )
+
+    existing ||
       insert(:requirement,
         title: "Task fixture requirement",
         priority: priority
