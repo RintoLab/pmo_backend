@@ -74,18 +74,21 @@ defmodule RintoPMO.Reviews.Content do
   end
 
   def prepare(title, markdown) do
-    case ContentBlocks.source(title, markdown) do
-      {:ok, source} -> check_canonical(markdown, source)
+    canonical = normalize_markdown(markdown)
+
+    case ContentBlocks.source(title, canonical) do
+      {:ok, source} -> {:ok, source}
       {:error, code, detail} -> {:error, {code, detail}}
     end
   end
 
-  defp check_canonical(markdown, source) do
-    case Web.normalize(markdown) do
-      ^markdown -> {:ok, source}
-      canonical -> {:error, {:content_preview_required, %{markdown: canonical}}}
-    end
+  defp normalize_markdown(markdown) when is_binary(markdown) do
+    if String.valid?(markdown) and :binary.match(markdown, <<0>>) == :nomatch,
+      do: Web.normalize(markdown),
+      else: markdown
   end
+
+  defp normalize_markdown(markdown), do: markdown
 
   def blocks(source, nil, actor_id), do: ContentBlocks.initialize(source, actor_id)
 

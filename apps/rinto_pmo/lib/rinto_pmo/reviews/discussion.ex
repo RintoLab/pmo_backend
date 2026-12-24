@@ -233,10 +233,7 @@ defmodule RintoPMO.Reviews.Discussion do
 
   defp prose(%{"content" => content} = attrs) when is_binary(content) do
     if String.valid?(content) and :binary.match(content, <<0>>) == :nomatch do
-      case Web.normalize(content) do
-        ^content -> {:ok, attrs}
-        normalized -> {:error, {:content_preview_required, %{content: normalized}}}
-      end
+      {:ok, %{attrs | "content" => Web.normalize(content)}}
     else
       {:error, {:validation_error, %{content: ["must be UTF-8 text without NUL"]}}}
     end
