@@ -39,7 +39,7 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
     insert(:document, requirement: child, kind: :task, status: :applied)
     other = insert(:requirement, status: :todo)
     insert(:document, requirement: other, kind: :spec, status: :formal)
-    insert(:document, kind: :task)
+    insert(:document)
 
     path = ~p"/api/v1/requirements"
     data = conn |> get(path) |> json_response(200) |> Map.fetch!("data")
@@ -310,10 +310,17 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
       end
 
     for requirement <- [child, sibling] do
-      {:ok, _} = Documents.create_document(%{requirement_id: requirement.id, title: "Other"})
+      {:ok, _} =
+        Documents.create_document(%{
+          requirement_id: requirement.id,
+          actor_id: actor.id,
+          title: "Other"
+        })
     end
 
-    {:ok, hidden} = Documents.create_document(%{requirement_id: root.id, title: "Archived"})
+    {:ok, hidden} =
+      Documents.create_document(%{requirement_id: root.id, actor_id: actor.id, title: "Archived"})
+
     {:ok, _} = Documents.archive_document(hidden)
 
     shown =
@@ -329,7 +336,11 @@ defmodule RintoPMOWeb.V1.RequirementControllerTest do
 
     document = hd(documents)
     body = conn |> get(~p"/api/v1/documents/#{document.id}") |> json_response(200)
-    assert hd(body["data"]["latest_revision"]["blocks"])["content"] =~ "Read separately"
+
+    assert Enum.find(body["data"]["latest_revision"]["blocks"], &(&1["role"] == "body"))[
+             "content"
+           ] =~ "Read separately"
+
     listed = conn |> get(~p"/api/v1/requirements") |> json_response(200)
     assert Enum.all?(listed["data"], &(not Map.has_key?(&1, "documents")))
   end

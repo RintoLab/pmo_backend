@@ -19,14 +19,14 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
       })
 
     base = doc.latest_revision.id
-    [block] = doc.latest_revision.blocks
+    [_title, block] = doc.latest_revision.blocks
     id = doc.id
     url = "/api/v1/documents/#{id}"
     owner = fn -> authenticate(build_conn()) end
 
     assert %{"data" => []} = json_response(get(owner.(), url <> "/proposals"), 200)
 
-    assert %{"error" => "proposal_publication_requires_formal"} =
+    assert %{"error" => "validation_error"} =
              json_response(
                post(owner.(), url <> "/commit", %{
                  "base_revision_id" => base,
@@ -35,7 +35,7 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
                  "expected_requirement_id" => doc.requirement_id,
                  "proposal_ids" => [UUIDv7.generate()]
                }),
-               409
+               422
              )
 
     assert %{
@@ -70,12 +70,16 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
       "scope" => "requirement",
       "scope_binding_id" => doc.scope_binding_id,
       "expected_requirement_id" => doc.requirement_id,
+      "expected_mode" => "manual",
+      "intent" => "proposal_only",
+      "working_copy_id" => nil,
+      "working_copy_version" => 0,
       "block_ops" => [
         %{"op" => "update", "block_id" => block.block_id, "content" => "Candidate text"}
       ]
     }
 
-    assert {:ok, %{outcome: :working_copy_saved, working_copy: %{"version" => 1}}} =
+    assert {:ok, %{outcome: :working_copy_saved, working_copy: %{version: 1}}} =
              call(FixtureServer, "document-update_content", args)
 
     assert {:ok,
@@ -133,27 +137,47 @@ defmodule RintoPMOWeb.V1.WorkingCopyControllerTest do
                "proposal_id" => diff,
                "body" => "Needs evidence",
                "side" => "after",
-               "selection" => %{"start" => 0, "end" => 9}
+               "selection" => %{"start" => 0, "end" => 9, "quote" => "Candidate"}
              })
 
     assert %{"data" => [%{"proposal_id" => ^diff, "selected_text" => "Candidate"}]} =
              json_response(get(owner.(), url <> "/annotations"), 200)
 
+    commit_entry = %{
+      "document_id" => id,
+      "scope" => "requirement",
+      "scope_binding_id" => doc.scope_binding_id,
+      "expected_requirement_id" => doc.requirement_id,
+      "expected_mode" => "manual",
+      "base_revision_id" => head,
+      "proposal_ids" => [title]
+    }
+
     assert %{
-             "data" => %{
-               "id" => next,
-               "title" => "Formal title",
-               "blocks" => [%{"content" => "Original"}]
-             },
-             "meta" => %{"accepted_proposal_ids" => [^title]}
+             "preview_match" => preview_match,
+             "previews" => [%{"expected_selection" => expected_selection}]
            } =
              json_response(
-               post(owner.(), url <> "/commit", %{
-                 "base_revision_id" => head,
-                 "scope" => "requirement",
-                 "scope_binding_id" => doc.scope_binding_id,
-                 "expected_requirement_id" => doc.requirement_id,
-                 "proposal_ids" => [title]
+               post(owner.(), "/api/v1/commits", %{
+                 "action" => "preview",
+                 "commits" => [commit_entry]
+               }),
+               200
+             )
+
+    assert %{
+             "publications" => [
+               %{
+                 "current_revision_id" => next,
+                 "accepted" => [^title]
+               }
+             ]
+           } =
+             json_response(
+               post(owner.(), "/api/v1/commits", %{
+                 "action" => "publish",
+                 "preview_match" => preview_match,
+                 "commits" => [Map.put(commit_entry, "expected_selection", expected_selection)]
                }),
                201
              )

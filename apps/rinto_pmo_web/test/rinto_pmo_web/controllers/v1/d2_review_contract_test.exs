@@ -355,7 +355,19 @@ defmodule RintoPMOWeb.V1.D2ReviewContractTest do
         markdown: "甲🙂甲🙂"
       })
 
-    [old] = legacy.latest_revision.blocks
+    [_title, old] = legacy.latest_revision.blocks
+
+    assert %{"error" => "validation_error"} =
+             post_json(
+               "/documents/#{legacy.id}/annotations",
+               %{
+                 "revision_id" => legacy.latest_revision.id,
+                 "block_id" => old.block_id,
+                 "selection" => Map.delete(range1, "quote"),
+                 "content" => "Missing quote rejected under blocks_v2"
+               },
+               422
+             )
 
     assert %{"data" => %{"selected_text" => "甲🙂"}} =
              post_json(
@@ -363,8 +375,8 @@ defmodule RintoPMOWeb.V1.D2ReviewContractTest do
                %{
                  "revision_id" => legacy.latest_revision.id,
                  "block_id" => old.block_id,
-                 "selection" => Map.delete(range1, "quote"),
-                 "content" => "Preserve old clients"
+                 "selection" => range1,
+                 "content" => "Exact quoted range accepted"
                },
                201
              )
