@@ -2,6 +2,8 @@ defmodule RintoPMO.Cases.Deletion do
   @moduledoc false
   use RintoPMO, :context
 
+  alias RintoPMO.Annotations.{Annotation, AnnotationReply}
+
   alias RintoPMO.Cases.{
     Access,
     Case,
@@ -19,14 +21,12 @@ defmodule RintoPMO.Cases.Deletion do
 
   @groups %{"facts" => :facts, "habits" => :habits, "labels" => :labels}
   @unexpected [
-    {"annotations", :document_id},
     {"tasks", :document_id},
     {"task_document_entries", :document_id},
     {"document_change_snapshots", :document_id},
     {"document_working_copies", :document_id},
     {"document_pending_resolutions", :document_id},
     {"document_labels", :document_id},
-    {"dedicated_attachment_references", :document_id},
     {"requirements", :document_id},
     {"facts", :document_id},
     {"fact_revisions", :content_document_id}
@@ -57,17 +57,25 @@ defmodule RintoPMO.Cases.Deletion do
   defp read_impact(id, attrs) do
     with %Case{} = record <- Repo.get(Case, id),
          {:ok, head} <- Content.head(record.document_id),
-         version = version(record, head),
+         discussion = discussion_counts(record.document_id),
+         version = version(record, head, discussion),
          :ok <- match_version(version, Map.get(attrs, "expected_impact", version)),
          {:ok, groups} <- collect_groups(id) do
-      impact_page(record, head, version, attrs, groups)
+      impact_page(record, head, version, attrs, groups, discussion)
     else
       nil -> {:error, :not_found}
       error -> error
     end
   end
 
-  defp impact_page(record, _head, version, %{"group" => group, "cursor" => cursor}, groups) do
+  defp impact_page(
+         record,
+         _head,
+         version,
+         %{"group" => group, "cursor" => cursor},
+         groups,
+         _discussion
+       ) do
     scope = Paging.fingerprint({:impact, version, group})
 
     with {:ok, [after_id]} <- Paging.cursor(cursor, scope),
@@ -82,8 +90,15 @@ defmodule RintoPMO.Cases.Deletion do
     end
   end
 
-  defp impact_page(record, head, version, _attrs, groups) do
-    counts = Map.new(groups, fn {k, items} -> {k, length(items)} end)
+  defp impact_page(record, head, version, _attrs, groups, {annotations, replies, attachment_refs}) do
+    counts =
+      groups
+      |> Map.new(fn {k, items} -> {k, length(items)} end)
+      |> Map.merge(%{
+        annotations: annotations,
+        annotation_replies: replies,
+        attachment_references: attachment_refs
+      })
 
     pages =
       Map.new(groups, fn {k, items} ->
@@ -217,8 +232,22 @@ defmodule RintoPMO.Cases.Deletion do
     with {:ok, record} <- Content.lock_case(id),
          {:ok, document} <- Content.lock_document(record),
          {:ok, head} <- Content.head(document.id),
-         :ok <- match_version(version(record, head), expected),
+         discussion = discussion_counts(document.id),
+         :ok <- match_version(version(record, head, discussion), expected),
          :ok <- assert_no_unexpected_owners(document.id) do
+      raw_doc_id = Ecto.UUID.dump!(document.id)
+
+      # Strict reverse FK order:
+      # 1. dedicated_attachment_references (RESTRICT on revisions/annotations/replies)
+      # 2. annotations (cascades annotation_replies & clears confirmed_by_revision_id)
+      # 3. revision_events & mark receipts
+      # 4. case record & dedicated document
+      Repo.delete_all(
+        from x in "dedicated_attachment_references", where: x.document_id == ^raw_doc_id
+      )
+
+      Repo.delete_all(from a in Annotation, where: a.document_id == ^document.id)
+
       # The parent_revision_id event FK is NO ACTION; remove only the
       # owned event closure before deleting the dedicated parent.
       revisions = from r in DocumentRevision, where: r.document_id == ^document.id, select: r.id
@@ -234,6 +263,31 @@ defmodule RintoPMO.Cases.Deletion do
     end
   end
 
+  defp discussion_counts(document_id) do
+    raw_doc_id = Ecto.UUID.dump!(document_id)
+
+    annotations =
+      Repo.aggregate(from(a in Annotation, where: a.document_id == ^document_id), :count)
+
+    replies =
+      Repo.aggregate(
+        from(r in AnnotationReply,
+          join: a in Annotation,
+          on: r.annotation_id == a.id,
+          where: a.document_id == ^document_id
+        ),
+        :count
+      )
+
+    attachment_refs =
+      Repo.aggregate(
+        from(x in "dedicated_attachment_references", where: x.document_id == ^raw_doc_id),
+        :count
+      )
+
+    {annotations, replies, attachment_refs}
+  end
+
   defp assert_no_unexpected_owners(document_id) do
     {_, raw} = Ecto.UUID.dump(document_id)
 
@@ -246,11 +300,11 @@ defmodule RintoPMO.Cases.Deletion do
     end
   end
 
-  defp version(record, head),
+  defp version(record, head, discussion),
     do:
       Paging.fingerprint(
         {record.id, head.id, record.pending_delete,
-         DateTime.to_unix(record.updated_at, :microsecond)}
+         DateTime.to_unix(record.updated_at, :microsecond), discussion}
       )
 
   defp validate_version(value) when is_binary(value) and byte_size(value) == 43 do
