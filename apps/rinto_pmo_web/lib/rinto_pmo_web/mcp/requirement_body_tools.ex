@@ -94,65 +94,60 @@ defmodule RintoPMOWeb.MCP.RequirementBodyTools do
     body_rev_id = args["body_revision_id"]
 
     Reply.run(fn ->
-      with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, args["id"], body_rev_id) do
-        case args["annotation_id"] do
-          nil ->
-            with {:ok, notes} <- RevisionDiscussion.list_annotations(caller, doc_id, rev_id) do
-              {:ok, %{annotations: Enum.map(notes, &project_note(&1, body_rev_id))}}
-            end
-
-          aid ->
-            with {:ok, note} <- RevisionDiscussion.get_annotation(caller, doc_id, rev_id, aid) do
-              {:ok, project_note(note, body_rev_id)}
-            end
-        end
-      end
+      do_list_annotations(caller, args["id"], body_rev_id, args["annotation_id"])
     end)
+  end
+
+  defp do_list_annotations(caller, req_id, body_rev_id, nil) do
+    with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, req_id, body_rev_id),
+         {:ok, notes} <- RevisionDiscussion.list_annotations(caller, doc_id, rev_id) do
+      {:ok, %{annotations: Enum.map(notes, &project_note(&1, body_rev_id))}}
+    end
+  end
+
+  defp do_list_annotations(caller, req_id, body_rev_id, aid) do
+    with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, req_id, body_rev_id),
+         {:ok, note} <- RevisionDiscussion.get_annotation(caller, doc_id, rev_id, aid) do
+      {:ok, project_note(note, body_rev_id)}
+    end
   end
 
   defp create_annotation(args, ctx) do
     caller = Caller.requirement_caller(ctx)
     body_rev_id = args["body_revision_id"]
+    attrs = Map.drop(args, ~w(id body_revision_id))
+    Reply.run(fn -> do_create_annotation(caller, args["id"], body_rev_id, attrs) end)
+  end
 
-    Reply.run(fn ->
-      with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, args["id"], body_rev_id) do
-        case RevisionDiscussion.create_annotation(
-               caller,
-               doc_id,
-               rev_id,
-               Map.drop(args, ~w(id body_revision_id)),
-               error_mode: :mcp
-             ) do
-          {:ok, :committed} -> {:ok, %{result: "committed"}}
-          {:ok, note} -> {:ok, project_note(note, body_rev_id)}
-          error -> error
-        end
-      end
-    end)
+  defp do_create_annotation(caller, req_id, body_rev_id, attrs) do
+    with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, req_id, body_rev_id) do
+      RevisionDiscussion.create_annotation(caller, doc_id, rev_id, attrs, error_mode: :mcp)
+      |> wrap_note_result(body_rev_id)
+    end
   end
 
   defp reply_annotation(args, ctx) do
     caller = Caller.requirement_caller(ctx)
     body_rev_id = args["body_revision_id"]
     aid = args["annotation_id"]
-
-    Reply.run(fn ->
-      with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, args["id"], body_rev_id) do
-        case RevisionDiscussion.create_reply(
-               caller,
-               doc_id,
-               rev_id,
-               aid,
-               Map.take(args, ["content"]),
-               error_mode: :mcp
-             ) do
-          {:ok, :committed} -> {:ok, %{result: "committed"}}
-          {:ok, reply} -> {:ok, project_reply(reply, aid, body_rev_id)}
-          error -> error
-        end
-      end
-    end)
+    attrs = Map.take(args, ["content"])
+    Reply.run(fn -> do_reply_annotation(caller, args["id"], body_rev_id, aid, attrs) end)
   end
+
+  defp do_reply_annotation(caller, req_id, body_rev_id, aid, attrs) do
+    with {:ok, {doc_id, rev_id}} <- resolve_requirement_body(caller, req_id, body_rev_id) do
+      RevisionDiscussion.create_reply(caller, doc_id, rev_id, aid, attrs, error_mode: :mcp)
+      |> wrap_reply_result(aid, body_rev_id)
+    end
+  end
+
+  defp wrap_note_result({:ok, :committed}, _rev_id), do: {:ok, %{result: "committed"}}
+  defp wrap_note_result({:ok, note}, rev_id), do: {:ok, project_note(note, rev_id)}
+  defp wrap_note_result(error, _rev_id), do: error
+
+  defp wrap_reply_result({:ok, :committed}, _aid, _rev_id), do: {:ok, %{result: "committed"}}
+  defp wrap_reply_result({:ok, reply}, aid, rev_id), do: {:ok, project_reply(reply, aid, rev_id)}
+  defp wrap_reply_result(error, _aid, _rev_id), do: error
 
   defp resolve_requirement_body(caller, req_id, body_rev_id) do
     with {:ok, auth} <- Authority.read(caller),

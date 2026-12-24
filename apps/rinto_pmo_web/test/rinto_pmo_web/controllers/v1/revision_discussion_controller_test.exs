@@ -1,9 +1,9 @@
 defmodule RintoPMOWeb.V1.RevisionDiscussionControllerTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.{Cases, Repo, Requirements, Reviews}
   alias RintoPMO.Annotations.Annotation
   alias RintoPMO.Attachments.{Key, Storage}
+  alias RintoPMO.{Cases, Repo, Requirements, Reviews}
   alias RintoPMO.Cases.{Access, Case}
 
   alias RintoPMO.Documents.{
@@ -15,8 +15,8 @@ defmodule RintoPMOWeb.V1.RevisionDiscussionControllerTest do
   }
 
   alias RintoPMO.Knowledge.{Fact, FactRevision}
-  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
   alias RintoPMO.Reviews.DocumentRevision, as: ReviewDocumentRevision
+  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
 
   defp web_caller(actor), do: {:web, actor.id, RintoPMO.Actors.actor_token_generation()}
 

@@ -4,8 +4,8 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
   import Ecto.Query
 
   alias Ecto.Changeset
-  alias RintoPMO.{Attachments, Links, References, Repo}
   alias RintoPMO.Annotations.{Anchor, Annotation, AnnotationReply}
+  alias RintoPMO.{Attachments, Links, References, Repo}
   alias RintoPMO.Attachments.{Attachment, Dedicated, Key}
   alias RintoPMO.Documents.{DocumentRevision, OwnerPolicy}
   alias RintoPMO.References.{Guard, Web}
@@ -80,26 +80,22 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
       document_id,
       revision_id,
       :update_annotation,
-      fn repo, ctx ->
-        with :ok <- check_fields(attrs, ["content"]),
-             {:ok, root} <-
-               fetch_annotation(
-                 repo,
-                 ctx.owner.document.id,
-                 ctx.revision.id,
-                 annotation_id,
-                 :lock
-               ),
-             {:ok, normalized} <- normalize_prose(attrs),
-             changes = Annotation.update_changeset(root, %{"content" => normalized["content"]}),
-             {:ok, updated} <- repo.update(changes),
-             :ok <- rebind_updated(repo, ctx, updated, nil, root.content, updated.content) do
-          outcome = if Changeset.changed?(changes, :content), do: :changed, else: :unchanged
-          {:ok, {outcome, repo.preload(updated, replies: ordered_replies_query())}}
-        end
-      end,
+      &do_update_annotation(&1, &2, annotation_id, attrs),
       opts
     )
+  end
+
+  defp do_update_annotation(repo, ctx, annotation_id, attrs) do
+    with :ok <- check_fields(attrs, ["content"]),
+         {:ok, root} <-
+           fetch_annotation(repo, ctx.owner.document.id, ctx.revision.id, annotation_id, :lock),
+         {:ok, normalized} <- normalize_prose(attrs),
+         changes = Annotation.update_changeset(root, %{"content" => normalized["content"]}),
+         {:ok, updated} <- repo.update(changes),
+         :ok <- rebind_updated(repo, ctx, updated, nil, root.content, updated.content) do
+      outcome = if Changeset.changed?(changes, :content), do: :changed, else: :unchanged
+      {:ok, {outcome, repo.preload(updated, replies: ordered_replies_query())}}
+    end
   end
 
   @spec delete_annotation(term(), binary(), binary(), binary(), keyword()) ::
@@ -110,34 +106,32 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
       document_id,
       revision_id,
       :delete_annotation,
-      fn repo, ctx ->
-        with {:ok, root} <-
-               fetch_annotation(
-                 repo,
-                 ctx.owner.document.id,
-                 ctx.revision.id,
-                 annotation_id,
-                 :lock
-               ) do
-          if OwnerPolicy.native_kind?(ctx.owner.kind) do
-            Links.purge_annotation(repo, root)
-          else
-            :ok =
-              Dedicated.delete_location(repo, %{
-                document_id: ctx.owner.document.id,
-                revision_id: ctx.revision.id,
-                annotation_id: root.id,
-                reply_id: nil
-              })
-          end
-
-          with {:ok, _} <- repo.delete(root) do
-            {:ok, {:changed, :deleted}}
-          end
-        end
-      end,
+      &do_delete_annotation(&1, &2, annotation_id),
       opts
     )
+  end
+
+  defp do_delete_annotation(repo, ctx, annotation_id) do
+    with {:ok, root} <-
+           fetch_annotation(repo, ctx.owner.document.id, ctx.revision.id, annotation_id, :lock),
+         :ok <- purge_annotation_refs(repo, ctx, root),
+         {:ok, _} <- repo.delete(root) do
+      {:ok, {:changed, :deleted}}
+    end
+  end
+
+  defp purge_annotation_refs(repo, ctx, root) do
+    if OwnerPolicy.native_kind?(ctx.owner.kind) do
+      Links.purge_annotation(repo, root)
+      :ok
+    else
+      Dedicated.delete_location(repo, %{
+        document_id: ctx.owner.document.id,
+        revision_id: ctx.revision.id,
+        annotation_id: root.id,
+        reply_id: nil
+      })
+    end
   end
 
   @spec create_reply(term(), binary(), binary(), binary(), map(), keyword()) ::
@@ -149,24 +143,20 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
       document_id,
       revision_id,
       :create_reply,
-      fn repo, ctx ->
-        with :ok <- check_fields(attrs, ["content"]),
-             {:ok, root} <-
-               fetch_annotation(
-                 repo,
-                 ctx.owner.document.id,
-                 ctx.revision.id,
-                 annotation_id,
-                 :lock
-               ),
-             {:ok, normalized} <- normalize_prose(attrs),
-             {:ok, reply} <- insert_reply(repo, ctx.auth.actor_id, root, normalized),
-             :ok <- bind_created(repo, ctx, root, reply, nil, reply.content) do
-          {:ok, {:changed, reply}}
-        end
-      end,
+      &do_create_reply(&1, &2, annotation_id, attrs),
       opts
     )
+  end
+
+  defp do_create_reply(repo, ctx, annotation_id, attrs) do
+    with :ok <- check_fields(attrs, ["content"]),
+         {:ok, root} <-
+           fetch_annotation(repo, ctx.owner.document.id, ctx.revision.id, annotation_id, :lock),
+         {:ok, normalized} <- normalize_prose(attrs),
+         {:ok, reply} <- insert_reply(repo, ctx.auth.actor_id, root, normalized),
+         :ok <- bind_created(repo, ctx, root, reply, nil, reply.content) do
+      {:ok, {:changed, reply}}
+    end
   end
 
   @spec update_reply(term(), binary(), binary(), binary(), binary(), map(), keyword()) ::
@@ -178,28 +168,23 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
       document_id,
       revision_id,
       :update_reply,
-      fn repo, ctx ->
-        with :ok <- check_fields(attrs, ["content"]),
-             {:ok, root} <-
-               fetch_annotation(
-                 repo,
-                 ctx.owner.document.id,
-                 ctx.revision.id,
-                 annotation_id,
-                 :lock
-               ),
-             {:ok, reply} <- fetch_reply(repo, root.id, reply_id),
-             {:ok, normalized} <- normalize_prose(attrs),
-             changes =
-               AnnotationReply.update_changeset(reply, %{"content" => normalized["content"]}),
-             {:ok, updated} <- repo.update(changes),
-             :ok <- rebind_updated(repo, ctx, root, updated, reply.content, updated.content) do
-          outcome = if Changeset.changed?(changes, :content), do: :changed, else: :unchanged
-          {:ok, {outcome, updated}}
-        end
-      end,
+      &do_update_reply(&1, &2, annotation_id, reply_id, attrs),
       opts
     )
+  end
+
+  defp do_update_reply(repo, ctx, annotation_id, reply_id, attrs) do
+    with :ok <- check_fields(attrs, ["content"]),
+         {:ok, root} <-
+           fetch_annotation(repo, ctx.owner.document.id, ctx.revision.id, annotation_id, :lock),
+         {:ok, reply} <- fetch_reply(repo, root.id, reply_id),
+         {:ok, normalized} <- normalize_prose(attrs),
+         changes = AnnotationReply.update_changeset(reply, %{"content" => normalized["content"]}),
+         {:ok, updated} <- repo.update(changes),
+         :ok <- rebind_updated(repo, ctx, root, updated, reply.content, updated.content) do
+      outcome = if Changeset.changed?(changes, :content), do: :changed, else: :unchanged
+      {:ok, {outcome, updated}}
+    end
   end
 
   @spec delete_reply(term(), binary(), binary(), binary(), binary(), keyword()) ::
@@ -210,35 +195,33 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
       document_id,
       revision_id,
       :delete_reply,
-      fn repo, ctx ->
-        with {:ok, root} <-
-               fetch_annotation(
-                 repo,
-                 ctx.owner.document.id,
-                 ctx.revision.id,
-                 annotation_id,
-                 :lock
-               ),
-             {:ok, reply} <- fetch_reply(repo, root.id, reply_id) do
-          if OwnerPolicy.native_kind?(ctx.owner.kind) do
-            Links.purge(repo, "annotation_reply", reply.id)
-          else
-            :ok =
-              Dedicated.delete_location(repo, %{
-                document_id: ctx.owner.document.id,
-                revision_id: ctx.revision.id,
-                annotation_id: root.id,
-                reply_id: reply.id
-              })
-          end
-
-          with {:ok, _} <- repo.delete(reply) do
-            {:ok, {:changed, :deleted}}
-          end
-        end
-      end,
+      &do_delete_reply(&1, &2, annotation_id, reply_id),
       opts
     )
+  end
+
+  defp do_delete_reply(repo, ctx, annotation_id, reply_id) do
+    with {:ok, root} <-
+           fetch_annotation(repo, ctx.owner.document.id, ctx.revision.id, annotation_id, :lock),
+         {:ok, reply} <- fetch_reply(repo, root.id, reply_id),
+         :ok <- purge_reply_refs(repo, ctx, root, reply),
+         {:ok, _} <- repo.delete(reply) do
+      {:ok, {:changed, :deleted}}
+    end
+  end
+
+  defp purge_reply_refs(repo, ctx, root, reply) do
+    if OwnerPolicy.native_kind?(ctx.owner.kind) do
+      Links.purge(repo, "annotation_reply", reply.id)
+      :ok
+    else
+      Dedicated.delete_location(repo, %{
+        document_id: ctx.owner.document.id,
+        revision_id: ctx.revision.id,
+        annotation_id: root.id,
+        reply_id: reply.id
+      })
+    end
   end
 
   @spec confirm_annotation(term(), binary(), binary(), binary(), map(), keyword()) ::
@@ -257,32 +240,23 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
       document_id,
       revision_id,
       :confirm_annotation,
-      fn repo, ctx ->
-        with :ok <- check_fields(attrs, ["confirmed_by_revision_id"]),
-             {:ok, root} <-
-               fetch_annotation(
-                 repo,
-                 ctx.owner.document.id,
-                 ctx.revision.id,
-                 annotation_id,
-                 :lock
-               ),
-             changes =
-               root
-               |> Annotation.confirm_changeset(attrs)
-               |> check_confirmation_revision(repo, ctx.owner.document.id),
-             {:ok, saved} <- repo.update(changes) do
-          outcome =
-            if Changeset.changed?(changes, :confirmed_at) or
-                 Changeset.changed?(changes, :confirmed_by_revision_id),
-               do: :changed,
-               else: :unchanged
-
-          {:ok, {outcome, repo.preload(saved, replies: ordered_replies_query())}}
-        end
-      end,
+      &do_confirm_annotation(&1, &2, annotation_id, attrs),
       opts
     )
+  end
+
+  defp do_confirm_annotation(repo, ctx, annotation_id, attrs) do
+    with :ok <- check_fields(attrs, ["confirmed_by_revision_id"]),
+         {:ok, root} <-
+           fetch_annotation(repo, ctx.owner.document.id, ctx.revision.id, annotation_id, :lock),
+         changes =
+           root
+           |> Annotation.confirm_changeset(attrs)
+           |> check_confirmation_revision(repo, ctx.owner.document.id),
+         {:ok, saved} <- repo.update(changes) do
+      {:ok,
+       {confirmation_outcome(changes), repo.preload(saved, replies: ordered_replies_query())}}
+    end
   end
 
   @spec unconfirm_annotation(term(), binary(), binary(), binary(), keyword()) ::
@@ -293,28 +267,26 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
       document_id,
       revision_id,
       :unconfirm_annotation,
-      fn repo, ctx ->
-        with {:ok, root} <-
-               fetch_annotation(
-                 repo,
-                 ctx.owner.document.id,
-                 ctx.revision.id,
-                 annotation_id,
-                 :lock
-               ),
-             changes = Annotation.unconfirm_changeset(root),
-             {:ok, saved} <- repo.update(changes) do
-          outcome =
-            if Changeset.changed?(changes, :confirmed_at) or
-                 Changeset.changed?(changes, :confirmed_by_revision_id),
-               do: :changed,
-               else: :unchanged
-
-          {:ok, {outcome, repo.preload(saved, replies: ordered_replies_query())}}
-        end
-      end,
+      &do_unconfirm_annotation(&1, &2, annotation_id),
       opts
     )
+  end
+
+  defp do_unconfirm_annotation(repo, ctx, annotation_id) do
+    with {:ok, root} <-
+           fetch_annotation(repo, ctx.owner.document.id, ctx.revision.id, annotation_id, :lock),
+         changes = Annotation.unconfirm_changeset(root),
+         {:ok, saved} <- repo.update(changes) do
+      {:ok,
+       {confirmation_outcome(changes), repo.preload(saved, replies: ordered_replies_query())}}
+    end
+  end
+
+  defp confirmation_outcome(changes) do
+    if Changeset.changed?(changes, :confirmed_at) or
+         Changeset.changed?(changes, :confirmed_by_revision_id),
+       do: :changed,
+       else: :unchanged
   end
 
   @spec prepare_upload(term(), binary(), binary(), map(), keyword()) ::
@@ -326,19 +298,21 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
         document_id,
         revision_id,
         :prepare_upload,
-        fn repo, ctx ->
-          with :ok <- verify_upload_target(repo, ctx, parsed.annotation_id, parsed.reply_id),
-               {:ok, grant} <-
-                 prepare_general_upload(%{
-                   actor_id: ctx.auth.actor_id,
-                   content_type: parsed.content_type,
-                   filename: parsed.filename
-                 }) do
-            {:ok, {:changed, grant}}
-          end
-        end,
+        &do_prepare_upload(&1, &2, parsed),
         opts
       )
+    end
+  end
+
+  defp do_prepare_upload(repo, ctx, parsed) do
+    with :ok <- verify_upload_target(repo, ctx, parsed.annotation_id, parsed.reply_id),
+         {:ok, grant} <-
+           prepare_general_upload(%{
+             actor_id: ctx.auth.actor_id,
+             content_type: parsed.content_type,
+             filename: parsed.filename
+           }) do
+      {:ok, {:changed, grant}}
     end
   end
 
@@ -411,24 +385,26 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
   defp filter_confirmed(query, _), do: query
 
   defp fetch_annotation(repo, document_id, revision_id, annotation_id, lock_mode \\ :none) do
-    with {:ok, aid} <- cast_uuid(annotation_id) do
-      query =
-        from(a in Annotation,
-          where:
-            a.document_id == ^document_id and
-              a.revision_id == ^revision_id and
-              a.id == ^aid and
-              is_nil(a.change_snapshot_id)
-        )
+    case cast_uuid(annotation_id) do
+      {:ok, aid} ->
+        query =
+          from(a in Annotation,
+            where:
+              a.document_id == ^document_id and
+                a.revision_id == ^revision_id and
+                a.id == ^aid and
+                is_nil(a.change_snapshot_id)
+          )
 
-      query = if lock_mode == :lock, do: lock(query, "FOR UPDATE"), else: query
+        query = if lock_mode == :lock, do: lock(query, "FOR UPDATE"), else: query
 
-      case repo.one(query) do
-        %Annotation{} = row -> {:ok, row}
-        nil -> {:error, :not_found}
-      end
-    else
-      _ -> {:error, :not_found}
+        case repo.one(query) do
+          %Annotation{} = row -> {:ok, row}
+          nil -> {:error, :not_found}
+        end
+
+      :error ->
+        {:error, :not_found}
     end
   end
 
@@ -473,13 +449,7 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
 
   defp bind_created(repo, ctx, root, reply, _old, new_content) do
     if OwnerPolicy.native_kind?(ctx.owner.kind) do
-      with :ok <- Guard.bind_and_check(repo, [new_content]) do
-        if is_nil(reply),
-          do: Links.sync_annotation(repo, root),
-          else: Links.sync_reply(repo, reply)
-
-        :ok
-      end
+      sync_native_refs(repo, [new_content], root, reply)
     else
       location = %{
         document_id: ctx.owner.document.id,
@@ -500,13 +470,7 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
 
   defp rebind_updated(repo, ctx, root, reply, old_content, new_content) do
     if OwnerPolicy.native_kind?(ctx.owner.kind) do
-      with :ok <- Guard.bind_and_check(repo, [{old_content, new_content}]) do
-        if is_nil(reply),
-          do: Links.sync_annotation(repo, root),
-          else: Links.sync_reply(repo, reply)
-
-        :ok
-      end
+      sync_native_refs(repo, [{old_content, new_content}], root, reply)
     else
       location = %{
         document_id: ctx.owner.document.id,
@@ -522,6 +486,13 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
         ctx.auth.actor_id,
         OwnerPolicy.origin_reader(repo, ctx.auth, ctx.owner)
       )
+    end
+  end
+
+  defp sync_native_refs(repo, entries, root, reply) do
+    with :ok <- Guard.bind_and_check(repo, entries) do
+      if is_nil(reply), do: Links.sync_annotation(repo, root), else: Links.sync_reply(repo, reply)
+      :ok
     end
   end
 
@@ -665,22 +636,23 @@ defmodule RintoPMO.Documents.RevisionDiscussion do
   end
 
   defp attachment_referenced_in_texts?(texts, attachment_id) do
-    Enum.any?(texts, fn text ->
-      case is_binary(text) and References.extract(text) do
-        {:ok, refs} ->
-          Enum.any?(refs, fn %{reference: ref} ->
-            ref.type == "attachment" and
-              case Key.parse(ref.key) do
-                {:ok, {^attachment_id, _ext}} -> true
-                _ -> false
-              end
-          end)
-
-        _ ->
-          false
-      end
-    end)
+    Enum.any?(texts, &text_references_attachment?(&1, attachment_id))
   end
+
+  defp text_references_attachment?(text, attachment_id) when is_binary(text) do
+    case References.extract(text) do
+      {:ok, refs} -> Enum.any?(refs, &ref_matches_attachment?(&1, attachment_id))
+      _ -> false
+    end
+  end
+
+  defp text_references_attachment?(_text, _attachment_id), do: false
+
+  defp ref_matches_attachment?(%{reference: %{type: "attachment", key: key}}, attachment_id) do
+    match?({:ok, {^attachment_id, _ext}}, Key.parse(key))
+  end
+
+  defp ref_matches_attachment?(_ref, _attachment_id), do: false
 
   defp verify_optional_reply(_repo, _aid, nil), do: {:ok, nil}
 

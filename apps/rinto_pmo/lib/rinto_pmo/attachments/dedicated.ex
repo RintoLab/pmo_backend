@@ -23,17 +23,19 @@ defmodule RintoPMO.Attachments.Dedicated do
 
     with :ok <- normalize_error(Guard.check_all(texts, ["attachment"])),
          {:ok, keys} <- Lifecycle.reference_keys(texts) do
-      case Enum.sort(keys) do
-        [] ->
-          prune_location(repo, location, [])
-          :ok
+      rebind_keys(repo, location, Enum.sort(keys), actor_id, can_read_origin?)
+    end
+  end
 
-        sorted ->
-          with :ok <- lock_and_bind(repo, location, sorted, actor_id, can_read_origin?) do
-            prune_location(repo, location, Enum.map(sorted, &Key.id/1))
-            :ok
-          end
-      end
+  defp rebind_keys(repo, location, [], _actor_id, _can_read_origin?) do
+    prune_location(repo, location, [])
+    :ok
+  end
+
+  defp rebind_keys(repo, location, sorted, actor_id, can_read_origin?) do
+    with :ok <- lock_and_bind(repo, location, sorted, actor_id, can_read_origin?) do
+      prune_location(repo, location, Enum.map(sorted, &Key.id/1))
+      :ok
     end
   end
 

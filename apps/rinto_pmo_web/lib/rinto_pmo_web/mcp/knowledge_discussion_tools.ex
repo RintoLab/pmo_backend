@@ -67,19 +67,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeDiscussionTools do
     Reply.run(fn ->
       result =
         with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid) do
-          case args["annotation_id"] do
-            nil ->
-              with {:ok, notes} <-
-                     RevisionDiscussion.list_annotations(caller, doc_id, phys_rev_id) do
-                {:ok, %{annotations: Enum.map(notes, &project_note(&1, rid))}}
-              end
-
-            aid ->
-              with {:ok, note} <-
-                     RevisionDiscussion.get_annotation(caller, doc_id, phys_rev_id, aid) do
-                {:ok, project_note(note, rid)}
-              end
-          end
+          fetch_knowledge_annotations(caller, doc_id, phys_rev_id, args["annotation_id"], rid)
         end
 
       KnowledgeAPI.within_budget(result, :knowledge_result_too_large,
@@ -88,34 +76,48 @@ defmodule RintoPMOWeb.MCP.KnowledgeDiscussionTools do
     end)
   end
 
+  defp fetch_knowledge_annotations(caller, doc_id, phys_rev_id, nil, rid) do
+    with {:ok, notes} <- RevisionDiscussion.list_annotations(caller, doc_id, phys_rev_id) do
+      {:ok, %{annotations: Enum.map(notes, &project_note(&1, rid))}}
+    end
+  end
+
+  defp fetch_knowledge_annotations(caller, doc_id, phys_rev_id, aid, rid) do
+    with {:ok, note} <- RevisionDiscussion.get_annotation(caller, doc_id, phys_rev_id, aid) do
+      {:ok, project_note(note, rid)}
+    end
+  end
+
   defp create(type, args, ctx) do
     caller = Caller.requirement_caller(ctx)
     rid = args["revision_id"]
 
     Reply.run(fn ->
-      with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid) do
-        case RevisionDiscussion.create_annotation(
+      with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid),
+           {:ok, result} <-
+             RevisionDiscussion.create_annotation(
                caller,
                doc_id,
                phys_rev_id,
                Map.drop(args, ~w(id revision_id)),
                error_mode: :mcp
              ) do
-          {:ok, :committed} -> {:ok, %{result: "committed"}}
-          {:ok, note} -> {:ok, project_note(note, rid)}
-          error -> error
-        end
+        {:ok, format_created_note(result, rid)}
       end
     end)
   end
+
+  defp format_created_note(:committed, _rid), do: %{result: "committed"}
+  defp format_created_note(note, rid), do: project_note(note, rid)
 
   defp reply(type, args, ctx) do
     caller = Caller.requirement_caller(ctx)
     rid = args["revision_id"]
 
     Reply.run(fn ->
-      with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid) do
-        case RevisionDiscussion.create_reply(
+      with {:ok, {doc_id, phys_rev_id}} <- resolve_revision(caller, type, args["id"], rid),
+           {:ok, result} <-
+             RevisionDiscussion.create_reply(
                caller,
                doc_id,
                phys_rev_id,
@@ -123,13 +125,13 @@ defmodule RintoPMOWeb.MCP.KnowledgeDiscussionTools do
                Map.take(args, ["content"]),
                error_mode: :mcp
              ) do
-          {:ok, :committed} -> {:ok, %{result: "committed"}}
-          {:ok, reply} -> {:ok, project_reply(reply, rid)}
-          error -> error
-        end
+        {:ok, format_created_reply(result, rid)}
       end
     end)
   end
+
+  defp format_created_reply(:committed, _rid), do: %{result: "committed"}
+  defp format_created_reply(reply, rid), do: project_reply(reply, rid)
 
   defp resolve_revision(caller, type, id, rid) do
     with {:ok, auth} <- Authority.read(caller),

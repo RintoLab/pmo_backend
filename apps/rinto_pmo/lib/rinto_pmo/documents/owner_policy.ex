@@ -73,16 +73,20 @@ defmodule RintoPMO.Documents.OwnerPolicy do
   def resolve_owner(repo, document_id) do
     with {:ok, id} <- cast_uuid(document_id),
          %Document{} = document <- repo.get(Document, id) do
-      if document.is_native do
-        kind = if is_nil(document.requirement_id), do: :native, else: :requirement_document
-        {:ok, %{kind: kind, document: document, parent: nil}}
-      else
-        resolve_dedicated_owner(repo, document)
-      end
+      classify_document_owner(repo, document)
     else
       _ -> {:error, :not_found}
     end
   end
+
+  defp classify_document_owner(_repo, %Document{is_native: true, requirement_id: nil} = doc),
+    do: {:ok, %{kind: :native, document: doc, parent: nil}}
+
+  defp classify_document_owner(_repo, %Document{is_native: true} = doc),
+    do: {:ok, %{kind: :requirement_document, document: doc, parent: nil}}
+
+  defp classify_document_owner(repo, %Document{is_native: false} = doc),
+    do: resolve_dedicated_owner(repo, doc)
 
   defp resolve_dedicated_owner(repo, %Document{id: id} = document) do
     raw_id = Ecto.UUID.dump!(id)
@@ -205,16 +209,26 @@ defmodule RintoPMO.Documents.OwnerPolicy do
         {:ok, receipt}
 
       {:ok, {outcome, receipt, _kind}} when outcome in [:changed, :unchanged] ->
-        if post_commit_visible?(caller, document_id, revision_id, action, error_mode) do
-          {:ok, receipt}
-        else
-          if outcome == :changed,
-            do: {:ok, :committed},
-            else: {:error, :forbidden}
-        end
+        finalize_write_receipt(
+          caller,
+          document_id,
+          revision_id,
+          action,
+          error_mode,
+          outcome,
+          receipt
+        )
 
       error ->
         error
+    end
+  end
+
+  defp finalize_write_receipt(caller, doc_id, rev_id, action, error_mode, outcome, receipt) do
+    cond do
+      post_commit_visible?(caller, doc_id, rev_id, action, error_mode) -> {:ok, receipt}
+      outcome == :changed -> {:ok, :committed}
+      true -> {:error, :forbidden}
     end
   end
 

@@ -14,8 +14,8 @@ defmodule RintoPMO.Documents.OwnerPolicyTest do
 
   alias RintoPMO.Knowledge.{Fact, FactRevision}
   alias RintoPMO.MCPCredentials.Grants
-  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
   alias RintoPMO.Reviews.DocumentRevision, as: ReviewDocumentRevision
+  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
 
   setup do
     human = insert(:human_profile)

@@ -30,8 +30,8 @@ defmodule RintoPMOWeb.V1.D2DedicatedIsolationTest do
   alias RintoPMO.Knowledge.{Fact, FactRevision}
   alias RintoPMO.Links.Link
   alias RintoPMO.References.Resolver
-  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
   alias RintoPMO.Reviews.DocumentRevision, as: ReviewDocumentRevision
+  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
   alias RintoPMOWeb.MCP.ResourceDetails
 
   @secret "dedicated synthetic content"

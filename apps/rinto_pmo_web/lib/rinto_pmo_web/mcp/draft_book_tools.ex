@@ -1,8 +1,8 @@
 defmodule RintoPMOWeb.MCP.DraftBookTools do
   @moduledoc "The public draft book tools over the existing workset contexts."
 
-  alias RintoPMO.{Repo, Reviews, WorksetPrototypes}
   alias RintoPMO.Documents.RevisionDiscussion
+  alias RintoPMO.{Repo, Reviews, WorksetPrototypes}
   alias RintoPMO.Reviews.{Authority, DocumentRevision, DraftBook}
   alias RintoPMOWeb.DraftBookContentPage
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
@@ -213,23 +213,29 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
     version_reply(
       fn ->
         with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target) do
-          case args["annotation_id"] do
-            nil ->
-              with {:ok, notes} <-
-                     RevisionDiscussion.list_annotations(caller, doc_id, phys_rev_id) do
-                {:ok, %{annotations: Enum.map(notes, &project_note(&1, business_rev_id))}}
-              end
-
-            aid ->
-              with {:ok, note} <-
-                     RevisionDiscussion.get_annotation(caller, doc_id, phys_rev_id, aid) do
-                {:ok, project_note(note, business_rev_id)}
-              end
-          end
+          fetch_draft_book_annotations(
+            caller,
+            doc_id,
+            phys_rev_id,
+            args["annotation_id"],
+            business_rev_id
+          )
         end
       end,
       & &1
     )
+  end
+
+  defp fetch_draft_book_annotations(caller, doc_id, phys_rev_id, nil, business_rev_id) do
+    with {:ok, notes} <- RevisionDiscussion.list_annotations(caller, doc_id, phys_rev_id) do
+      {:ok, %{annotations: Enum.map(notes, &project_note(&1, business_rev_id))}}
+    end
+  end
+
+  defp fetch_draft_book_annotations(caller, doc_id, phys_rev_id, aid, business_rev_id) do
+    with {:ok, note} <- RevisionDiscussion.get_annotation(caller, doc_id, phys_rev_id, aid) do
+      {:ok, project_note(note, business_rev_id)}
+    end
   end
 
   defp create_annotation(args, ctx) do
@@ -238,23 +244,24 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
 
     version_reply(
       fn ->
-        with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target) do
-          case RevisionDiscussion.create_annotation(
+        with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target),
+             {:ok, result} <-
+               RevisionDiscussion.create_annotation(
                  caller,
                  doc_id,
                  phys_rev_id,
                  Map.take(args, ~w(content block_id selection)),
                  error_mode: :mcp
                ) do
-            {:ok, :committed} -> {:ok, %{result: "committed"}}
-            {:ok, note} -> {:ok, project_note(note, business_rev_id)}
-            error -> error
-          end
+          {:ok, format_created_annotation(result, business_rev_id)}
         end
       end,
       & &1
     )
   end
+
+  defp format_created_annotation(:committed, _business_rev_id), do: %{result: "committed"}
+  defp format_created_annotation(note, business_rev_id), do: project_note(note, business_rev_id)
 
   defp reply_annotation(args, ctx) do
     caller = Caller.draft_book_caller(ctx)
@@ -263,8 +270,9 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
 
     version_reply(
       fn ->
-        with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target) do
-          case RevisionDiscussion.create_reply(
+        with {:ok, {doc_id, phys_rev_id}} <- resolve_draft_book_revision(caller, target),
+             {:ok, result} <-
+               RevisionDiscussion.create_reply(
                  caller,
                  doc_id,
                  phys_rev_id,
@@ -272,15 +280,17 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
                  Map.take(args, ["content"]),
                  error_mode: :mcp
                ) do
-            {:ok, :committed} -> {:ok, %{result: "committed"}}
-            {:ok, reply} -> {:ok, project_reply(reply, aid, business_rev_id)}
-            error -> error
-          end
+          {:ok, format_created_reply(result, aid, business_rev_id)}
         end
       end,
       & &1
     )
   end
+
+  defp format_created_reply(:committed, _aid, _business_rev_id), do: %{result: "committed"}
+
+  defp format_created_reply(reply, aid, business_rev_id),
+    do: project_reply(reply, aid, business_rev_id)
 
   defp resolve_draft_book_revision(caller, {book_id, item_id, rev_id}) do
     with {:ok, auth} <- Authority.read(caller),

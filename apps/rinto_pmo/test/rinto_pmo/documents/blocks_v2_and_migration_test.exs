@@ -37,7 +37,7 @@ defmodule RintoPMO.Documents.BlocksV2AndMigrationTest do
     assert rev.title == nil
     assert rev.creator_id == human.id
     assert [%{role: :title, position: 0, content: "Req Spec"} | body] = rev.blocks
-    assert length(body) >= 1
+    assert body != []
     assert Enum.all?(body, &(&1.role == :body))
   end
 
