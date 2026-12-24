@@ -1,20 +1,15 @@
-# Reference component. Verify the empty volume's owner and mode before first use.
+# Reference MinIO component.
 services:
   minio:
     image: cgr.dev/chainguard/minio:latest
     platform: linux/amd64
-    # The Chainguard image supplies /usr/bin/minio and the non-root UID 65532.
+    # The Chainguard image supplies /usr/bin/minio and runs as UID 65532.
     command: ["server", "/data"]
     env_file:
-      - path: "${PMO_MINIO_ENV_FILE:?set the path to the restricted MinIO env file}"
+      - path: "${PMO_MINIO_ENV_FILE:?set the path to the MinIO env file}"
         format: raw
     volumes:
-      - type: volume
-        source: minio-data
-        target: /data
-        volume:
-          # A new instance must not inherit image-side metadata under /data.
-          nocopy: true
+      - minio-data:/data
 
 volumes:
   minio-data:

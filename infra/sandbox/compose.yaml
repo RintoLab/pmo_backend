@@ -1,31 +1,23 @@
-# API runtime only. Prepare separately without this service's business env.
+# Reference Sandbox API component. Run prepare.sh before starting.
 services:
   api:
-    image: "${PMO_BACKEND_IMAGE:?set the instance-local API image tag used for preparation}"
-    pull_policy: never
+    image: "${PMO_BACKEND_IMAGE:?set the Sandbox API image tag}"
     build:
       context: .
       dockerfile: Dockerfile
     platform: linux/amd64
-    # Keep the image's fixed toolchain PATH and default CMD. One-offs may change cwd.
+    user: "${PMO_BACKEND_USER:-0:0}"
     working_dir: /app
     env_file:
-      - path: "${PMO_BACKEND_ENV_FILE:?set the path to the restricted API env file}"
+      - path: "${PMO_BACKEND_ENV_FILE:?set the path to the API env file}"
         format: raw
     volumes:
       - type: bind
         source: "${PMO_BACKEND_WORKTREE:?set the absolute backend worktree path}"
         target: /app
-        read_only: true
-        bind:
-          create_host_path: false
       - type: bind
         source: "${PMO_BACKEND_DEPS:?set the absolute prepared deps path}"
         target: /app/deps
-        bind:
-          create_host_path: false
       - type: bind
         source: "${PMO_BACKEND_BUILD:?set the absolute prepared build path}"
         target: /app/_build
-        bind:
-          create_host_path: false
