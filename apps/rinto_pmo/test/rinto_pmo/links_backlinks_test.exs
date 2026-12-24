@@ -59,7 +59,11 @@ defmodule RintoPMO.LinksBacklinksTest do
     document = document_citing("见 [甲](#{target})")
 
     {:ok, annotation} =
-      Annotations.create_annotation(document, %{actor_id: actor.id, content: "见 [乙](#{target})"})
+      Annotations.create_annotation(document, %{
+        actor_id: actor.id,
+        revision_id: document.latest_revision.id,
+        content: "见 [乙](#{target})"
+      })
 
     {:ok, _reply} =
       Annotations.create_reply(annotation, %{actor_id: actor.id, content: "见 [丙](#{target})"})

@@ -75,11 +75,14 @@ defmodule RintoPMO.LinksTest do
     test "a revision that drops the reference empties the index" do
       task = insert(:task)
       actor = insert(:actor)
+      req = insert(:requirement)
 
       {:ok, document} =
         Documents.create_document(%{
           title: "甲",
           actor_id: actor.id,
+          requirement_id: req.id,
+          kind: :general,
           markdown: "见 [x](#{uri("task", task.id)})"
         })
 
@@ -101,11 +104,14 @@ defmodule RintoPMO.LinksTest do
       first = insert(:task)
       second = insert(:task)
       actor = insert(:actor)
+      req = insert(:requirement)
 
       {:ok, document} =
         Documents.create_document(%{
           title: "甲",
           actor_id: actor.id,
+          requirement_id: req.id,
+          kind: :general,
           markdown: "见 [x](#{uri("task", first.id)})"
         })
 
@@ -148,13 +154,14 @@ defmodule RintoPMO.LinksTest do
   describe "annotations" do
     test "creating, updating, and deleting follow the body" do
       document = insert(:document)
-      insert(:document_revision, document: document)
+      rev = insert(:document_revision, document: document)
       first = insert(:task)
       second = insert(:task)
 
       {:ok, annotation} =
         Annotations.create_annotation(document, %{
           actor_id: insert(:actor).id,
+          revision_id: rev.id,
           content: "见 [x](#{uri("task", first.id)})"
         })
 

@@ -46,6 +46,7 @@ defmodule RintoPMO.LinksRebuildTest do
     {:ok, annotation} =
       Annotations.create_annotation(document, %{
         actor_id: actor.id,
+        revision_id: document.latest_revision.id,
         content: "这里要提 [那个任务](#{uri("task", target.id)})"
       })
 
@@ -125,6 +126,7 @@ defmodule RintoPMO.LinksRebuildTest do
 
   test "reads only the newest revision of a document" do
     actor = insert(:actor)
+    req = insert(:requirement)
     first = insert(:task)
     second = insert(:task)
 
@@ -132,6 +134,8 @@ defmodule RintoPMO.LinksRebuildTest do
       Documents.create_document(%{
         title: "甲",
         actor_id: actor.id,
+        requirement_id: req.id,
+        kind: :general,
         markdown: "见 [x](#{uri("task", first.id)})"
       })
 

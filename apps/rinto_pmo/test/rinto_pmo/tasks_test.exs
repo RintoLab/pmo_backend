@@ -741,10 +741,14 @@ defmodule RintoPMO.TasksTest do
     end
 
     test "refuses a document nobody has adopted" do
+      req = insert(:requirement)
+
       {:ok, draft} =
         Documents.create_document(%{
           title: "半成品",
           actor_id: insert(:actor).id,
+          requirement_id: req.id,
+          kind: :task,
           markdown: "## 一件活\n"
         })
 
