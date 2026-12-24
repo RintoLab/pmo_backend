@@ -175,6 +175,7 @@ defmodule RintoPMO.Requirements do
              |> Requirement.creation_changeset(attrs)
              |> put_parent(attrs)
              |> Ecto.Changeset.apply_action(:insert),
+           input = normalize_description(input, Map.has_key?(attrs, "description")),
            {:ok, d} <-
              repo.insert(%Document{
                is_native: false,
@@ -271,16 +272,10 @@ defmodule RintoPMO.Requirements do
          previous = Body.project_requirement(current, old),
          {:ok, input} <-
            Ecto.Changeset.apply_action(Requirement.changeset(previous, attrs), :update),
+         supplied_fields = Enum.filter(@text_fields, &Map.has_key?(attrs, &1)),
+         input = normalize_description(input, "description" in supplied_fields),
          {:ok, revision} <-
-           append_if_changed(
-             repo,
-             current,
-             d,
-             old,
-             input,
-             auth,
-             Enum.filter(@text_fields, &Map.has_key?(attrs, &1))
-           ),
+           append_if_changed(repo, current, d, old, input, auth, supplied_fields),
          changes = Ecto.Changeset.change(current, priority: input.priority),
          changes =
            if(revision == old.body_revision_id,
@@ -304,6 +299,15 @@ defmodule RintoPMO.Requirements do
     with {:ok, body} <- Body.append(repo, req, d, parent, input, auth, supplied?),
          do: {:ok, body.body_revision_id}
   end
+
+  defp normalize_description(%{description: description} = input, true)
+       when is_binary(description) do
+    if String.valid?(description) and :binary.match(description, <<0>>) == :nomatch,
+      do: %{input | description: Web.normalize(description)},
+      else: input
+  end
+
+  defp normalize_description(input, _supplied?), do: input
 
   defp legacy_precondition(
          current,

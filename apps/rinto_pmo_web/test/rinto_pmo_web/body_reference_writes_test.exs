@@ -1,11 +1,26 @@
 defmodule RintoPMOWeb.BodyReferenceWritesTest do
   use RintoPMOWeb.MCPHelpers, async: true
 
+  import Ecto.Query
   import RintoPMOWeb.MCPHelpers
 
-  alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock}
+  alias RintoPMO.{
+    Actors,
+    Annotations,
+    AnnotationsMock,
+    Documents,
+    DocumentsMock,
+    Repo,
+    Requirements
+  }
+
+  alias RintoPMO.Annotations.{Annotation, AnnotationReply}
+  alias RintoPMO.Documents.{DocumentRevision, RevisionEvent}
+  alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Facts, HabitManagement, Skills}
   alias RintoPMO.LegacyKnowledgeFixture
+  alias RintoPMO.Requirements.Requirement
+  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
   @origin "https://pmo.example.test:8443"
@@ -172,29 +187,37 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
                "description" => "Updated\n\n" <> t.stable_body
              })
 
-    assert %{"error" => "content_preview_required", "details" => %{"markdown" => ^expected}} =
-             t.web
-             |> post(path <> "/documents", %{title: "REST", markdown: t.stable_body})
-             |> json_response(422)
-
     create = %{"draft_book_id" => book, "title" => "MCP", "markdown" => t.current_body}
 
-    assert {:ok,
-            %FastestMCP.Tools.Result{
-              is_error: true,
-              structured_content: %{code: :content_preview_required, markdown: ^expected}
-            }} =
-             call(All, "draft_book-document_create", create)
-
-    assert %{"data" => []} = t.web |> get(path <> "/documents") |> json_response(200)
-
-    assert %{"data" => %{"id" => rest}} =
+    assert %{"data" => %{"id" => rest, "version" => 1, "markdown" => ^expected}} =
              t.web
-             |> post(path <> "/documents", %{title: "REST", markdown: expected})
+             |> post(path <> "/documents", %{title: "REST", markdown: t.stable_body})
              |> json_response(201)
 
-    assert {:ok, %{"id" => mcp}} =
-             call(All, "draft_book-document_create", %{create | "markdown" => expected})
+    assert {:ok, %{"id" => mcp, "version" => 1}} =
+             call(All, "draft_book-document_create", create)
+
+    revisions_before = Repo.aggregate(DocumentRevision, :count)
+    events_before = Repo.aggregate(RevisionEvent, :count)
+
+    assert {:ok, %{"id" => ^rest, "version" => 1, "result" => "unchanged"}} =
+             call(All, "draft_book-document_update", %{
+               "draft_book_id" => book,
+               "document_id" => rest,
+               "base_version" => 1,
+               "markdown" => t.current_body
+             })
+
+    assert %{"data" => %{"id" => ^mcp, "version" => 1, "result" => "unchanged"}} =
+             t.web
+             |> patch(path <> "/documents/#{mcp}", %{
+               base_version: 1,
+               markdown: t.stable_body
+             })
+             |> json_response(200)
+
+    assert Repo.aggregate(DocumentRevision, :count) == revisions_before
+    assert Repo.aggregate(RevisionEvent, :count) == events_before
 
     update = %{
       "draft_book_id" => book,
@@ -203,27 +226,14 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
       "markdown" => "Updated\n\n" <> t.current_body
     }
 
-    assert {:ok,
-            %FastestMCP.Tools.Result{
-              is_error: true,
-              structured_content: %{code: :content_preview_required, markdown: ^edited}
-            }} =
-             call(All, "draft_book-document_update", update)
+    assert {:ok, %{"version" => 2}} = call(All, "draft_book-document_update", update)
 
-    assert {:ok, %{"version" => 2}} =
-             call(All, "draft_book-document_update", %{update | "markdown" => edited})
-
-    assert %{"error" => "content_preview_required", "details" => %{"markdown" => ^edited}} =
+    assert %{"data" => %{"version" => 2, "markdown" => ^edited}} =
              t.web
              |> patch(path <> "/documents/#{mcp}", %{
                base_version: 1,
                markdown: "Updated\n\n" <> t.stable_body
              })
-             |> json_response(422)
-
-    assert %{"data" => %{"version" => 2}} =
-             t.web
-             |> patch(path <> "/documents/#{mcp}", %{base_version: 1, markdown: edited})
              |> json_response(200)
 
     for id <- [rest, mcp] do
@@ -245,11 +255,6 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     expected = t.expected
     stub(DocumentsMock, :list_documents, &Documents.list_documents/1)
 
-    assert %{"error" => "content_preview_required", "details" => %{"markdown" => ^expected}} =
-             t.web
-             |> post("/api/v1/requirements", %{title: "Parent", description: t.stable_body})
-             |> json_response(422)
-
     assert %{
              "data" => %{
                "id" => parent,
@@ -258,34 +263,358 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
              }
            } =
              t.web
-             |> post("/api/v1/requirements", %{title: "Parent", description: expected})
+             |> post("/api/v1/requirements", %{title: "Parent", description: t.stable_body})
              |> json_response(201)
 
     args = %{"parent_id" => parent, "title" => "Child", "description" => t.current_body}
-    assert refusal!(call(All, "requirement-create", args)) =~ "content_preview_required"
 
     assert {:ok, %{"id" => child, "body_revision_id" => child_base}} =
-             call(All, "requirement-create", %{args | "description" => expected})
+             call(All, "requirement-create", args)
+
+    revisions_before = Repo.aggregate(DocumentRevision, :count)
+
+    updated_events_before =
+      Repo.aggregate(from(r in Receipt, where: r.type == "requirement.updated"), :count)
 
     assert {:ok, %{"result" => "unchanged", "body_revision_id" => ^parent_base}} =
              call(All, "requirement-update", %{
                "id" => parent,
-               "description" => expected,
+               "description" => t.current_body,
                "base_body_revision_id" => parent_base
              })
 
-    assert %{"data" => %{"description" => ^expected}} =
+    assert %{
+             "data" => %{
+               "body_revision_id" => ^child_base,
+               "description" => ^expected
+             }
+           } =
              t.web
              |> patch("/api/v1/requirements/#{child}", %{
-               description: expected,
+               description: t.stable_body,
                base_body_revision_id: child_base
              })
              |> json_response(200)
+
+    assert Repo.aggregate(DocumentRevision, :count) == revisions_before
+
+    assert Repo.aggregate(from(r in Receipt, where: r.type == "requirement.updated"), :count) ==
+             updated_events_before
+
+    assert {:ok,
+            %{
+              "result" => "updated",
+              "priority" => 2,
+              "body_revision_id" => ^parent_base
+            }} =
+             call(All, "requirement-update", %{
+               "id" => parent,
+               "description" => t.current_body,
+               "priority" => 2,
+               "base_body_revision_id" => parent_base
+             })
+
+    assert Repo.aggregate(DocumentRevision, :count) == revisions_before
+
+    assert [%{payload: %{"changed_fields" => ["priority"]}}] =
+             Repo.all(
+               from(r in Receipt,
+                 where: r.type == "requirement.updated",
+                 order_by: [desc: r.id],
+                 limit: 1
+               )
+             )
 
     for id <- [parent, child] do
       assert %{"data" => %{"description" => ^expected}} =
                t.web |> get("/api/v1/requirements/#{id}") |> json_response(200)
     end
+  end
+
+  test "dedicated bodies and discussions normalize in one round, guard deleted links, and reject invalid UTF-8/NUL",
+       t do
+    expected = t.expected
+    edited = "Updated\n\n" <> expected
+    missing = "#{@origin}/r/block/#{UUIDv7.generate()}"
+    broken_body = "Missing [target](#{missing})"
+    web_caller = {:web, t.human_actor.id, Actors.actor_token_generation()}
+    stub(DocumentsMock, :list_documents, &Documents.list_documents/1)
+
+    # 1. DraftBook body: single-round Guard rollback + UTF-8/NUL guard + discussion normalize/rollback
+    assert %{"data" => %{"id" => book}} =
+             t.web |> post("/api/v1/worksets", %{title: "Guard book"}) |> json_response(201)
+
+    book_docs = "/api/v1/worksets/#{book}/documents"
+    docs_before = Repo.aggregate(ReviewDocument, :count)
+    revs_before = Repo.aggregate(DocumentRevision, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post(book_docs, %{title: "Broken", markdown: broken_body})
+             |> json_response(422)
+
+    assert refusal!(
+             call(All, "draft_book-document_create", %{
+               "draft_book_id" => book,
+               "title" => "Broken MCP",
+               "markdown" => broken_body
+             })
+           ) =~ "unresolvable_references"
+
+    assert Repo.aggregate(ReviewDocument, :count) == docs_before
+    assert Repo.aggregate(DocumentRevision, :count) == revs_before
+
+    assert {:error, :validation_error, %{markdown: ["must be UTF-8 text without NUL"]}} =
+             DraftBook.create(web_caller, book, %{title: "Bad", markdown: "bad\0text"})
+
+    assert {:error, :validation_error, %{markdown: ["must be UTF-8 text without NUL"]}} =
+             DraftBook.create(web_caller, book, %{title: "Bad", markdown: <<0xFF>>})
+
+    assert %{
+             "data" => %{
+               "id" => book_doc,
+               "revision_id" => book_rev,
+               "blocks" => [_, %{"block_id" => book_block} | _]
+             }
+           } =
+             t.web
+             |> post(book_docs, %{title: "Discuss", markdown: "Anchor body"})
+             |> json_response(201)
+
+    book_notes = "#{book_docs}/#{book_doc}/revisions/#{book_rev}/annotations"
+    notes_before = Repo.aggregate(Annotation, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post(book_notes, %{block_id: book_block, content: broken_body})
+             |> json_response(422)
+
+    assert Repo.aggregate(Annotation, :count) == notes_before
+
+    assert %{"error" => "validation_error"} =
+             t.web
+             |> post(book_notes, %{block_id: book_block, content: "bad\0note"})
+             |> json_response(422)
+
+    assert %{"data" => %{"annotation_id" => book_root, "content" => ^expected}} =
+             t.web
+             |> post(book_notes, %{block_id: book_block, content: t.stable_body})
+             |> json_response(201)
+
+    replies_before = Repo.aggregate(AnnotationReply, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post("#{book_notes}/#{book_root}/replies", %{content: broken_body})
+             |> json_response(422)
+
+    assert Repo.aggregate(AnnotationReply, :count) == replies_before
+
+    assert %{"data" => %{"content" => ^expected}} =
+             t.web
+             |> post("#{book_notes}/#{book_root}/replies", %{content: t.current_body})
+             |> json_response(201)
+
+    # 2. Requirement body: single-round Guard rollback, UTF-8/NUL guard, title-only isolation, discussion
+    reqs_before = Repo.aggregate(Requirement, :count)
+    revs_before = Repo.aggregate(DocumentRevision, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post("/api/v1/requirements", %{title: "Broken req", description: broken_body})
+             |> json_response(422)
+
+    assert refusal!(
+             call(All, "requirement-create", %{
+               "title" => "Broken MCP req",
+               "description" => broken_body
+             })
+           ) =~ "unresolvable_references"
+
+    assert Repo.aggregate(Requirement, :count) == reqs_before
+    assert Repo.aggregate(DocumentRevision, :count) == revs_before
+
+    assert {:error, :validation_error, %{description: ["must be UTF-8 text without NUL"]}} =
+             Requirements.create_requirement(web_caller, %{
+               "title" => "Bad",
+               "description" => "bad\0desc"
+             })
+
+    assert {:error, :validation_error, %{description: ["must be UTF-8 text without NUL"]}} =
+             Requirements.create_requirement(web_caller, %{
+               "title" => "Bad",
+               "description" => <<0xFF>>
+             })
+
+    assert %{
+             "data" => %{
+               "id" => req_id,
+               "body_revision_id" => req_rev,
+               "blocks" => [_, %{"block_id" => req_block} | _]
+             }
+           } =
+             t.web
+             |> post("/api/v1/requirements", %{title: "Req title", description: t.stable_body})
+             |> json_response(201)
+
+    {:ok, _cred, update_only_token} =
+      issue(t.human_actor, t.current_actor.id, ["tool:requirement_update"])
+
+    assert {:ok, %{"id" => ^req_id, "result" => "updated", "body_revision_id" => req_rev2}} =
+             call(
+               All,
+               "requirement-update",
+               %{
+                 "id" => req_id,
+                 "title" => "Renamed without read grant",
+                 "base_body_revision_id" => req_rev
+               },
+               %{"authorization" => "Bearer " <> update_only_token}
+             )
+
+    assert req_rev2 != req_rev
+
+    assert %{
+             "data" => %{
+               "title" => "Renamed without read grant",
+               "description" => ^expected
+             }
+           } = t.web |> get("/api/v1/requirements/#{req_id}") |> json_response(200)
+
+    req_notes = "/api/v1/requirements/#{req_id}/body/revisions/#{req_rev2}/annotations"
+    notes_before = Repo.aggregate(Annotation, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post(req_notes, %{block_id: req_block, content: broken_body})
+             |> json_response(422)
+
+    assert Repo.aggregate(Annotation, :count) == notes_before
+
+    assert %{"error" => "validation_error"} =
+             t.web
+             |> post(req_notes, %{block_id: req_block, content: "bad\0req"})
+             |> json_response(422)
+
+    assert %{"data" => %{"annotation_id" => req_root, "content" => ^expected}} =
+             t.web
+             |> post(req_notes, %{block_id: req_block, content: t.stable_body})
+             |> json_response(201)
+
+    replies_before = Repo.aggregate(AnnotationReply, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post("#{req_notes}/#{req_root}/replies", %{content: broken_body})
+             |> json_response(422)
+
+    assert Repo.aggregate(AnnotationReply, :count) == replies_before
+
+    assert %{"data" => %{"content" => ^expected}} =
+             t.web
+             |> post("#{req_notes}/#{req_root}/replies", %{content: t.current_body})
+             |> json_response(201)
+
+    # 3. Knowledge manuscripts (register/propose/replay/preview) & discussion
+    register_args = %{
+      "title" => "Normalized fact",
+      "markdown" => t.stable_body,
+      "request_id" => "fact-norm-1"
+    }
+
+    assert {:ok, %{"id" => fact_id, "revision_id" => fact_r1, "result" => "submitted"}} =
+             call(All, "fact-register", register_args)
+
+    assert {:ok, %{"id" => ^fact_id, "revision_id" => ^fact_r1, "result" => "replayed"}} =
+             call(All, "fact-register", register_args)
+
+    assert {:ok, %{"id" => ^fact_id, "revision_id" => ^fact_r1, "result" => "replayed"}} =
+             call(All, "fact-register", %{register_args | "markdown" => expected})
+
+    assert %{"status" => "confirmed"} =
+             t.web
+             |> post("/api/v1/facts/#{fact_id}/confirm", %{
+               revision_id: fact_r1,
+               expected_current_revision_id: nil
+             })
+             |> json_response(200)
+
+    assert %{
+             "data" => %{
+               "canonical" => %{"markdown" => ^edited},
+               "from_current" => %{"revision_id" => ^fact_r1}
+             }
+           } =
+             t.web
+             |> post("/api/v1/facts/#{fact_id}/revisions/preview", %{
+               base_revision_id: fact_r1,
+               expected_pending_revision_id: nil,
+               title: "Normalized fact",
+               markdown: "Updated\n\n" <> t.current_body,
+               request_id: "fact-preview-1"
+             })
+             |> json_response(200)
+
+    assert {:ok, %{"revision_id" => ^fact_r1, "result" => "unchanged"}} =
+             call(All, "fact-propose_correction", %{
+               "id" => fact_id,
+               "base_revision_id" => fact_r1,
+               "expected_pending_revision_id" => nil,
+               "title" => "Normalized fact",
+               "markdown" => t.current_body,
+               "request_id" => "fact-same-1"
+             })
+
+    assert {:ok, %{"revision_id" => fact_r2, "result" => "submitted"}} =
+             call(All, "fact-propose_correction", %{
+               "id" => fact_id,
+               "base_revision_id" => fact_r1,
+               "expected_pending_revision_id" => nil,
+               "title" => "Normalized fact",
+               "markdown" => "Updated\n\n" <> t.current_body,
+               "request_id" => "fact-upd-1"
+             })
+
+    assert %{
+             "data" => %{
+               "blocks" => [_, %{"block_id" => fact_block, "content" => ^edited}]
+             }
+           } =
+             t.web |> get("/api/v1/facts/#{fact_id}/revisions/#{fact_r2}") |> json_response(200)
+
+    fact_notes = "/api/v1/facts/#{fact_id}/revisions/#{fact_r2}/annotations"
+    notes_before = Repo.aggregate(Annotation, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post(fact_notes, %{block_id: fact_block, content: broken_body})
+             |> json_response(422)
+
+    assert Repo.aggregate(Annotation, :count) == notes_before
+
+    assert %{"error" => "validation_error"} =
+             t.web
+             |> post(fact_notes, %{block_id: fact_block, content: "bad\0fact"})
+             |> json_response(422)
+
+    assert %{"data" => %{"annotation_id" => fact_root, "content" => ^expected}} =
+             t.web
+             |> post(fact_notes, %{block_id: fact_block, content: t.stable_body})
+             |> json_response(201)
+
+    replies_before = Repo.aggregate(AnnotationReply, :count)
+
+    assert %{"error" => "unresolvable_references"} =
+             t.web
+             |> post("#{fact_notes}/#{fact_root}/replies", %{content: broken_body})
+             |> json_response(422)
+
+    assert Repo.aggregate(AnnotationReply, :count) == replies_before
+
+    assert %{"data" => %{"content" => ^expected}} =
+             t.web
+             |> post("#{fact_notes}/#{fact_root}/replies", %{content: t.current_body})
+             |> json_response(201)
   end
 
   test "annotation and reply writes normalize prose but not the captured selection", t do

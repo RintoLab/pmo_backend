@@ -24,8 +24,7 @@ defmodule RintoPMO.Knowledge.Manuscripts do
     with %{source: :multica} <- auth.actor,
          :ok <- agent_caller(caller),
          {:ok, input} <- parse(params, @text),
-         {:ok, canonical, source} <- prepare(input),
-         :ok <- canonical_required(input, canonical) do
+         {:ok, canonical, source} <- prepare(input) do
       audit = %{actor_id: auth.actor_id, channel: "mcp"}
 
       request(
@@ -54,8 +53,7 @@ defmodule RintoPMO.Knowledge.Manuscripts do
     with {:ok, record} <- find(repo, type, id, :locked),
          :ok <- Content.grant(auth, type),
          {:ok, input} <- parse(params, @proposal),
-         {:ok, canonical, source} <- prepare(input),
-         :ok <- canonical_required(input, canonical) do
+         {:ok, canonical, source} <- prepare(input) do
       fingerprint =
         Map.merge(Map.take(input, [:base_revision_id, :expected_pending_revision_id]), canonical)
 
@@ -123,11 +121,6 @@ defmodule RintoPMO.Knowledge.Manuscripts do
       error -> error
     end
   end
-
-  defp canonical_required(%{markdown: markdown}, %{markdown: markdown}), do: :ok
-
-  defp canonical_required(_, canonical),
-    do: {:error, {:content_preview_required, %{canonical: canonical}}}
 
   defp request(operation, scope, key, auth, fingerprint, write, visible?) do
     case Request.run_with_status(

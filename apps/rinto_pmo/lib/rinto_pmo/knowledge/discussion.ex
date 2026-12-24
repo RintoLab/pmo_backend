@@ -219,10 +219,7 @@ defmodule RintoPMO.Knowledge.Discussion do
         invalid_content()
 
       true ->
-        case Web.normalize(content) do
-          ^content -> {:ok, content}
-          canonical -> {:error, {:content_preview_required, %{content: canonical}}}
-        end
+        {:ok, Web.normalize(content)}
     end
   end
 
