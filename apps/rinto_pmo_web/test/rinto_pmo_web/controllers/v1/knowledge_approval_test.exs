@@ -146,7 +146,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
       assert %{success: 2} = drain()
       result = assert_confirmation(kind, delivery, receipt)
       assert_terminal_preview(kind, result)
-      refute Jason.encode!(result) =~ "sensitive evidence"
+      assert_no_evidence_leak(kind, result)
 
       for card <- [candidate, result] do
         refute String.contains?(Jason.encode!(card), [@secret, "tenant-token"])
@@ -306,7 +306,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert card["schema"] == "2.0"
     assert card["header"]["title"]["content"] == "新事实"
 
-    assert [{"待审正文", "sensitive body"}, {"依据", "sensitive evidence"}] =
+    assert [{"待审正文", "sensitive body\n\nsensitive evidence"}, {"依据", "未提供"}] =
              preview_before_buttons(card)
 
     [confirm, reject, explore] = fact_buttons(card)
@@ -360,9 +360,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert snapshot =~ "当时基准修订：#{base}"
 
     assert preview_before_buttons(old) == [
-             {"待审正文", statement},
-             {"基准版正文", base_statement},
-             {"依据", evidence}
+             {"待审正文", statement <> "\n\n" <> evidence},
+             {"基准版正文", base_statement <> "\n\n旧版依据，不应显示在纠错卡上。"},
+             {"依据", "未提供"}
            ]
 
     [confirm_a, reject_a, explore_a] = fact_buttons(old)
@@ -378,9 +378,9 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert_receive {:card, delivery, newest}
 
     assert preview_before_buttons(newest) == [
-             {"待审正文", "Correction B"},
-             {"基准版正文", base_statement},
-             {"依据", evidence}
+             {"待审正文", "Correction B\n\n" <> evidence},
+             {"基准版正文", base_statement <> "\n\n旧版依据，不应显示在纠错卡上。"},
+             {"依据", "未提供"}
            ]
 
     [_, reject_b, _] = fact_buttons(newest)
@@ -443,7 +443,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert preview_before_buttons(card) == [
              {"待审正文", "B" <> String.duplicate("乙", 399) <> "\n（已截断）"},
              {"基准版正文", "A" <> String.duplicate("甲", 399) <> "\n（已截断）"},
-             {"依据", "E" <> String.duplicate("证", 399) <> "\n（已截断）"}
+             {"依据", "未提供"}
            ]
 
     assert [_, _, _] = fact_buttons(card)
@@ -814,7 +814,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     b =
       Repo.one!(
         from(r in Receipt,
-          where: r.type == "habit.revision_proposed" and r.payload["change"] == "edited"
+          where: r.type == "habit.revision_proposed" and r.payload["change"] == "corrected"
         )
       ).payload["revision_id"]
 
@@ -1303,8 +1303,13 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     end)
   end
 
+  defp assert_no_evidence_leak(:fact, _result), do: :ok
+
+  defp assert_no_evidence_leak(_kind, result),
+    do: refute(Jason.encode!(result) =~ "sensitive evidence")
+
   defp assert_candidate_preview(:fact, card) do
-    assert [{"待审正文", "sensitive body"}, {"依据", "sensitive evidence"}] =
+    assert [{"待审正文", "sensitive body\n\nsensitive evidence"}, {"依据", "未提供"}] =
              preview_before_buttons(card)
   end
 

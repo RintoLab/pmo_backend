@@ -42,12 +42,13 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
              %{
                "fact_id" => ^id,
                "revision_id" => ^r1,
-               "evidence" => "First evidence",
+               "statement" => statement_r1,
                "proposed_by" => proposer,
                "reviewable" => true
              }
            ] = candidates()
 
+    assert statement_r1 =~ "First evidence"
     assert proposer == agent.id
 
     assert value(confirmer, "fact-confirm", confirmed) == decision(id, r1, "confirmed")
@@ -58,19 +59,21 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     essential = value(token, "fact-show", %{id: id})
 
-    assert essential == %{
+    assert %{
              "labels" => [],
-             "fact_id" => id,
-             "revision_id" => r1,
-             "subject" => "Subject",
-             "applies_to" => "Condition",
-             "statement" => "Original"
-           }
+             "fact_id" => ^id,
+             "revision_id" => ^r1,
+             "content_source" => "dedicated",
+             "title" => "Subject",
+             "summary" => summary
+           } = essential
 
+    assert summary =~ "Original"
     assert [Map.delete(essential, "labels")] == value(token, "fact-list")
     full = value(token, "fact-show", %{id: id, view: "full"})
-    assert Map.take(full, Map.keys(essential)) == essential
-    assert full["evidence"] == "First evidence"
+    assert full["fact_id"] == id
+    assert full["revision_id"] == r1
+    assert full["markdown"] =~ "First evidence"
     assert full["reviewed_by"] == agent.id
     assert [^full] = value(token, "fact-list", %{view: "full"})
 
@@ -79,11 +82,12 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert [
              %{
                "revision_id" => ^r2,
-               "statement" => "Original",
-               "evidence" => "Additional evidence"
+               "statement" => statement_r2
              }
            ] =
              candidates()
+
+    assert statement_r2 =~ "Original" and statement_r2 =~ "Additional evidence"
 
     assert ^full = value(token, "fact-show", %{id: id, view: "full"})
 
@@ -248,8 +252,7 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
 
     assert %{
              "revision_id" => ^c,
-             "evidence" => nil,
-             "applies_to" => nil,
+             "content_source" => "dedicated",
              "revisions" => [
                %{
                  "revision_id" => ^d,
@@ -269,12 +272,14 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
                %{"revision_id" => ^b, "classification" => "superseded"},
                %{
                  "revision_id" => ^a,
-                 "evidence" => "Evidence",
+                 "markdown" => a_markdown,
                  "classification" => "historical_confirmed"
                }
              ]
            } =
              value(token, "fact-show", %{id: id, include_revisions: true, view: "full"})
+
+    assert a_markdown =~ "Evidence"
 
     assert %{"revisions" => history} =
              value(token, "fact-show", %{id: id, include_revisions: true})
@@ -341,14 +346,24 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
     assert refusal(token, "fact-list", Map.put(ids, :q, "semantic")) =~ "fact_index_updating"
 
     vector = [1.0 | List.duplicate(0.0, 1_023)]
+    phys_ar = Repo.get!(FactRevision, ar).document_revision_id
+    profile = RintoPMO.Documents.ChunkIndex.profile()
 
-    from(r in FactRevision, where: r.id == ^ar)
+    from(ch in RintoPMO.Documents.Chunk,
+      where: ch.revision_id == ^phys_ar and ch.index_profile == ^profile
+    )
     |> Repo.update_all(set: [embedding: Pgvector.new(vector)])
+
+    from(s in RintoPMO.Documents.ChunkIndexState,
+      where: s.revision_id == ^phys_ar and s.index_profile == ^profile
+    )
+    |> Repo.update_all(set: [state: :ready])
 
     expect(AIMock, :embed_query, fn "semantic" -> {:ok, vector} end)
 
-    expect(AIMock, :rerank, fn "semantic", ["Subject\n\nCondition\n\nBoth"] ->
-      {:ok, [%{index: 0, score: 0.9}]}
+    expect(AIMock, :rerank, fn "semantic", texts ->
+      assert Enum.any?(texts, &String.contains?(&1, "Both"))
+      {:ok, Enum.with_index(texts, fn _t, idx -> %{index: idx, score: 0.9} end)}
     end)
 
     assert [row] = value(token, "fact-list", Map.merge(ids, %{q: "semantic", limit: 1}))
@@ -419,10 +434,12 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
                %{
                  "revision_id" => ^revision,
                  "status" => "rejected",
-                 "statement" => "Only rejected"
+                 "summary" => summary_rejected
                }
              ]
            } = result = value(reader, "fact-show", %{id: id, include_revisions: true})
+
+    assert summary_rejected =~ "Only rejected"
 
     refute Map.has_key?(result, "statement")
     refute Map.has_key?(result, "current_revision_id")
