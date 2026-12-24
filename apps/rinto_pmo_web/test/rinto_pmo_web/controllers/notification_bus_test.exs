@@ -1515,7 +1515,8 @@ defmodule RintoPMOWeb.NotificationBusTest do
     hook = register(%{channel: "webhook", name: "Relay", destination_url: receiver()})
     bot = register(%{channel: "feishu", bot_id: bot("A").id})
     rule([hook, bot], ["document.created", "document.published"])
-    attrs = %{title: "Draft", actor_id: actor.id, kind: :general}
+    req = insert(:requirement)
+    attrs = %{title: "Draft", actor_id: actor.id, kind: :general, requirement_id: req.id}
     {:ok, empty} = Documents.create_document(attrs)
     {:ok, doc} = Documents.create_document(Map.put(attrs, :markdown, "## One\n\nText"))
     drain()

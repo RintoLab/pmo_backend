@@ -199,8 +199,13 @@ defmodule RintoPMOWeb.V1.ChatControllerTest do
 
   test "chat pins a composer reference before forwarding and rejects expired pasted links",
        %{conn: conn, current_actor: actor} do
-    document = insert(:document, status: :formal)
+    req = insert(:requirement)
+
+    document =
+      insert(:document, requirement_id: req.id, status: :formal, kind: :general, locked: nil)
+
     base = insert(:document_revision, document: document)
+    insert(:document_block, revision: base, role: :title, position: 0, content: "Original")
 
     assert {:ok, %{outcome: :working_copy_saved}} =
              Documents.update_content(document, actor, %{
