@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.{Annotations, AnnotationsMock, Documents, DocumentsMock}
-  alias RintoPMO.Knowledge.{Facts, HabitManagement, Skills}
+  alias RintoPMO.Knowledge.{Facts, HabitManagement}
   alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMOWeb.MCP.FixtureServer, as: All
 
@@ -129,29 +129,6 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
     assert {:ok, %{body: ^updated, reference: ^raw_url, content_seq: 2}} =
              HabitManagement.show(id, :latest)
-  end
-
-  test "Skill uses the stored body for artifact identity on submit and update", t do
-    audit = %{actor_id: t.current_actor.id, channel: "mcp"}
-    expected = t.expected
-    raw_update = "Updated\n\n" <> t.current_body
-    expected_update = "Updated\n\n" <> expected
-    body = %{name: "Checks", body: t.stable_body, sources: []}
-
-    assert {:ok, %{"skill_id" => id}} =
-             Skills.submit(Map.put(body, :request_id, "skill"), audit)
-
-    assert {:ok, %{"skill_id" => ^id}} =
-             Skills.submit(Map.merge(body, %{request_id: "same", body: t.current_body}), audit)
-
-    assert {:ok, %{body: ^expected}} =
-             Skills.show(id, true)
-
-    body = Map.merge(body, %{id: id, expected_content_seq: 1, body: raw_update})
-    assert {:ok, %{content_seq: 2}} = Skills.update(body, audit)
-
-    assert {:ok, %{body: ^expected_update}} =
-             Skills.show(id, true)
   end
 
   test "draft-book snapshots have the same Markdown whether saved through REST or MCP", t do

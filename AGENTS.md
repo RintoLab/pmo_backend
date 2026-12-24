@@ -13,9 +13,6 @@ This is a web application written using the Phoenix web framework.
   templates granted to the current credential. See the [publication guide](deploy/mcp-publication.md)
   for active document and requirement operations. Task operations are not published
   via MCP; use the existing Web or authenticated REST workflows when authorized.
-- Keep `skills/<bundle>/<skill>/SKILL.md` and its historical `MCP.md` companion
-  together. The retired `guide` tool no longer embeds or serves these files; do
-  not use the archived examples as MCP call instructions.
 - Every repository task must extend mise's `development` task template. It sources
   `.env.dev` with Bash; that file first sources `.env`, then sets development
   overrides. Copy `.env.dev.example` to `.env.dev` when setting up a checkout.

@@ -33,7 +33,6 @@ defmodule RintoPMO.EventBus do
   @knowledge_types ~w(
     habit.revision_proposed habit.revision_decided habit.updated habit.exploration_requested
     fact.revision_proposed fact.revision_decided fact.updated fact.exploration_requested
-    skill.created skill.updated skill.source_review_needed
   )
 
   @resource_exploration_types ~w(fact.resource_exploration_requested habit.resource_exploration_requested)

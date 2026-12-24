@@ -10,16 +10,14 @@ defmodule RintoPMO.Knowledge.Labels do
     FactLabel,
     HabitLabel,
     Label,
-    Request,
-    Skill,
-    SkillLabel
+    Request
   }
 
   alias RintoPMO.Properties.Property
   alias RintoPMO.Requirements.{Lifecycle, Requirement, RequirementLabel, Tree}
   alias RintoPMO.Reviews.Authority
 
-  @type target :: :fact | :habit | :skill | :requirement | :document
+  @type target :: :fact | :habit | :requirement | :document
 
   @type label :: %{
           id: String.t(),
@@ -189,7 +187,6 @@ defmodule RintoPMO.Knowledge.Labels do
   @doc false
   def binding_schema(:fact), do: {FactLabel, :fact_id}
   def binding_schema(:habit), do: {HabitLabel, :habit_id}
-  def binding_schema(:skill), do: {SkillLabel, :skill_id}
   def binding_schema(:requirement), do: {RequirementLabel, :requirement_id}
   def binding_schema(:document), do: {DocumentLabel, :document_id}
 
@@ -199,7 +196,6 @@ defmodule RintoPMO.Knowledge.Labels do
   end
 
   defp resource_query(:requirement, id), do: from(r in Requirement, where: r.id == ^id)
-  defp resource_query(:skill, id), do: from(s in Skill, where: s.id == ^id)
   defp resource_query(type, id), do: from(r in Fact.of_type(type), where: r.id == ^id)
 
   defp lock_resource(:requirement, id) do
@@ -244,11 +240,6 @@ defmodule RintoPMO.Knowledge.Labels do
       "revision_id" => row.current_revision_id
     }
   end
-
-  defp binding_version(%Skill{current_revision_id: id}) when is_binary(id),
-    do: %{"revision_id" => id}
-
-  defp binding_version(%Skill{} = row), do: %{"content_seq" => row.content_seq}
 
   defp by_name_value(query), do: order_by(query, [l], [l.name, l.position, l.value, l.id])
 end

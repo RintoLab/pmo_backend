@@ -53,9 +53,8 @@
 | `proposal` | `/documents/D/proposals/U` | 一项精确差异或快照，不固定或采纳 |
 | `fact` | `/facts?fact=U` | 默认生效 Fact |
 | `habit` | `/habits/U` | 默认生效 Habit |
-| `skill` | `/skills/U` | 默认当前 Skill，含来源 |
 
-前六类也接受 `/r/<type>/U`。`U` 是目标，`D` 必须匹配实际所属文档。Fact、Habit、Skill 的两种地址都接受 `include_revisions=true`：它选择是否返回修订历史（含顺序与状态）。仅 Fact/Habit 接受 `view=full`：它选择与对应 `*-show` 相同的完整字段，包括直接标签、登记信息及当前或历史修订各自的证据与提议/审核信息。可同时传两项，顺序不限；不传则沿用默认读取。没有生效版时，单独请求 `view=full` 也不可读；请求历史可读到候选修订，但不会把它作为生效版返回。
+前六类也接受 `/r/<type>/U`。`U` 是目标，`D` 必须匹配实际所属文档。Fact、Habit 的两种地址都接受 `include_revisions=true`：它选择是否返回修订历史（含顺序与状态），并接受 `view=full`：它选择与对应 `*-show` 相同的完整字段，包括直接标签、登记信息及当前或历史修订各自的证据与提议/审核信息。可同时传两项，顺序不限；不传则沿用默认读取。没有生效版时，单独请求 `view=full` 也不可读；请求历史可读到候选修订，但不会把它作为生效版返回。
 
 例如，将下列 URI 作为 `resources/read` 的 `params.uri`（`U` 换成实际 UUID，HTTPS 使用配置的本站源）：
 
@@ -74,9 +73,9 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 ### 过渡、切换与回退（尚未切换）
 
-1. 在隔离环境为每个消费方验证其 MCP 客户端支持 Resources、当前/历史调用、两种地址和撤权。直接调用者、Agent 指令、自动化脚本及工具列表缓存均需盘点；`skill-prepare` 说明如何用独立获权的历史资源核对精确修订，过渡期间仍可使用已授权的 `fact-show` / `habit-show`。旧 `habit-lifecycle` 指南仅作为历史材料，不是迁移路径。服务端仓库无法确认外部消费方已切换。
+1. 在隔离环境为每个消费方验证其 MCP 客户端支持 Resources、当前/历史调用、两种地址和撤权。直接调用者、Agent 指令、自动化脚本及工具列表缓存均需盘点；过渡期间仍可使用已授权的 `fact-show` / `habit-show`。旧 `habit-lifecycle` 指南仅作为历史材料，不是迁移路径。服务端仓库无法确认外部消费方已切换。
 2. 调用方尚无该类型模板授权时，由凭据管理者经审批显式添加，过渡期保留必要的旧 tool grant。更换读取方法，将历史参数及 Fact/Habit 的完整视图参数迁入 URI，不新增 RPC 业务参数。
-3. 三个知识类 `show` 本次均保留。Fact、Habit 退役前分别通过完整性验收并取得实际调用方迁移确认；Skill 无需 `view=full`，其等价读取仍须调用方确认迁移。条件齐备并获批后，再逐项移除对应发布身份、注册及专用 MCP 适配，保留各领域读取实现及其他工具。重启后验证遗留 grant 不能发现或调用旧名且资源仍可读，再由管理者按需回收旧 grant。**保留 `document-show` 与 `document-get_content` 各自的范围**：文档 Resource 不是版本/工作副本索引，也不读历史。
+3. 两个知识类 `show` 本次均保留。Fact、Habit 退役前分别通过完整性验收并取得实际调用方迁移确认。条件齐备并获批后，再逐项移除对应发布身份、注册及专用 MCP 适配，保留各领域读取实现及其他工具。重启后验证遗留 grant 不能发现或调用旧名且资源仍可读，再由管理者按需回收旧 grant。**保留 `document-show` 与 `document-get_content` 各自的范围**：文档 Resource 不是版本/工作副本索引，也不读历史。
 4. 切换测试不通过则停止清退，消费方继续使用仍有效的旧入口。清退后回退需恢复相应定义与发布条目、重启并让消费方重新发现；已经回收的旧 grant 由管理者单独审批恢复。若只回退 Resources 发布，则撤回相应模板发布条目即可拒绝两种地址，不改凭据库、不恢复隐藏工具或关闭认证。
 
 ## RINTO-221 习惯修订
@@ -111,10 +110,6 @@ ID 使用 UUID。不存在、已归档或属于需求的文档不可操作；绑
 ## RINTO-138 / RINTO-241 草稿本
 
 当前发布十个 [`draft_book-*` 工具](mcp-draft-books.md)：五个本级操作、两个文档写入、一个只读文档详情和两个独立原型写入。RINTO-138 的七项既有操作自 RINTO-262 起使用与协议名相同的授权键签发；存量凭据中的历史授权键由管理员手工清理。原型工具分别使用同名授权键。RINTO-241 新增 `draft_book-show_document`，使用独立授权 `tool:draft_book-show_document`，只读取指定草稿本中文档的当前正文与版本。没有恢复任何旧协议名，也没有新增资源或 Prompt。
-
-## RINTO-147 / RINTO-243 技能修订与导出
-
-发布六个 `skill-*` 工具和独立授权的只读 Prompt `skill-prepare`，见 [Skill 修订、导出与迁移](mcp-skill-revisions.md)。新增的只读 `skill-export` 使用独立显式授权 `tool:skill-export`；既有 `skill-show` 或资源模板授权均不授予导出。只撤回 `tool:skill-export` 的发布清单项并重启即可下线导出，无需迁移。旧 Skill、Habit 与 review 入口不随本组恢复。
 
 ## RINTO-143 计划分析（试行）
 
@@ -248,12 +243,6 @@ RINTO-135 发布以下两项附件工具；两项均须独立授权。
 实现：`knowledge_tools.ex`、`habit_prompts.ex`。包括 Prompt `review_habit_candidates`。
 
 `habit_archive`、`habit_confirm`、`habit_label_bind`、`habit_label_list`、`habit_label_unbind`、`habit_list`、`habit_register`、`habit_search`、`habit_show`、`habit_skill_read`、`habit_update`
-
-### 技能 · skill
-
-实现：`knowledge_tools.ex`、`habit_prompts.ex`。包括 Prompt `skill-prepare`。
-
-`skill_confirm`、`skill_label_bind`、`skill_label_list`、`skill_label_unbind`、`skill_list`、`skill_review_source`、`skill_show`、`skill_submit`、`skill_update`
 
 ### 事实 · fact
 

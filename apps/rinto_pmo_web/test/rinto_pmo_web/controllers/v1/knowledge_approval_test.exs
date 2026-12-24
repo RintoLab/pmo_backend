@@ -25,9 +25,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     Facts,
     HabitManagement,
     Habits,
-    Labels,
-    SkillRevisions,
-    Skills
+    Labels
   }
 
   alias RintoPMO.LegacyKnowledgeFixture
@@ -72,7 +70,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     {:ok, %{id: target}} = Targets.register(%{"channel" => "feishu", "bot_id" => bot.id})
 
     events =
-      ~w(habit.revision_proposed habit.updated fact.revision_proposed fact.updated skill.created skill.updated)
+      ~w(habit.revision_proposed habit.updated fact.revision_proposed fact.updated)
 
     for event <- events, do: assert(%{type: event, source: "pmo"} in Routing.events())
 
@@ -87,7 +85,7 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     %{bot: bot, sidecar: sidecar, target_id: target}
   end
 
-  for type <- [:habit, :fact, :skill] do
+  for type <- [:habit, :fact] do
     @type_under_test type
     test "#{type}: real bus delivery and exact, receipt-backed confirmation",
          %{bot: bot} = context do
@@ -207,80 +205,74 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              |> json_response(409)
   end
 
-  test "ordinary Skill updates send a detail link without approval controls or body", %{
-    current_actor: actor
-  } do
-    assert {:ok, %{id: id}} =
-             SkillRevisions.create(
-               %{name: "对账助手", summary: "核对月末余额", body: "正文专用标记"},
-               mcp_audit(actor)
-             )
+  test "removed skill events reject card rendering and legacy skill_confirm callbacks degrade cleanly",
+       %{bot: bot, target_id: target_id} do
+    id = UUIDv7.generate()
 
-    assert %{success: 2} = drain()
-    assert_receive {:card, _, card}
-    assert [name, summary, button] = card["body"]["elements"]
-    assert name["text"]["content"] == "对账助手"
-    assert summary["text"]["content"] == "核对月末余额"
-    assert button["text"]["content"] == "查看详情"
-    assert [%{"type" => "open_url", "default_url" => url}] = button["behaviors"]
-    assert url == "https://pmo.example.test:8443/skills/#{id}"
-    refute String.contains?(Jason.encode!(card), ["callback", "正文专用标记", "revision_created"])
-  end
+    for type <- ~w(skill.created skill.updated skill.source_review_needed) do
+      event = %{
+        type: type,
+        payload: %{
+          "resource_id" => id,
+          "change" => "created",
+          "confirmation" => %{"expected_content_seq" => 1}
+        }
+      }
 
-  test "an absent Skill rejects delivery without posting a fallback card" do
-    payload = %{"resource_id" => UUIDv7.generate(), "change" => "revision_created"}
+      assert {:error, :unknown_type} = KnowledgeCard.render(event, Ecto.UUID.generate())
+      assert :none = KnowledgeCard.action(event)
+    end
+
+    {:ok, _} =
+      Routing.create(%{
+        "name" => "Skill stored rule",
+        "target_ids" => [target_id],
+        "events" => ["document.created"],
+        "enabled" => true
+      })
+
+    Repo.update_all(
+      from(r in RintoPMO.EventBus.Rule, where: r.type == "document.created"),
+      set: [type: "skill.updated"]
+    )
+
+    payload = %{"resource_id" => id, "change" => "revision_created"}
+    event_id = Ecto.UUID.generate()
 
     assert {:ok, :recorded} =
              Repo.transact(fn ->
-               :ok = EventBus.record_knowledge(Ecto.UUID.generate(), "skill.updated", payload)
+               :ok = EventBus.record_knowledge(event_id, "fact.updated", payload)
                {:ok, :recorded}
              end)
+
+    receipt = Repo.get_by!(Receipt, event_id: event_id)
+    Repo.update!(Ecto.Changeset.change(receipt, type: "skill.updated"))
 
     drain()
     assert %Delivery{outcome: "failed", reason: "rejected"} = Repo.one!(Delivery)
     refute_received {:card, _, _}
-  end
 
-  test "clicking a delivered skill card after an edit does not approve its replacement",
-       context do
-    port = start_listener(context)
-    id = register(:skill, context.current_actor)
-    drain()
-    assert_receive {:card, delivery, card}
+    delivery = Repo.one!(Delivery)
+    Repo.update!(Ecto.Changeset.change(delivery, outcome: "succeeded", attempts: 1))
 
-    assert {:ok, %{content_seq: 2, approved: false}} =
-             Skills.update(
-               %{
-                 id: id,
-                 name: "name",
-                 body: "v2",
-                 sources: [],
-                 expected_content_seq: 1
-               },
-               mcp_audit(context.current_actor)
-             )
+    Repo.update_all(
+      from(a in RintoPMO.EventBus.Attempt, where: a.delivery_id == ^delivery.id),
+      set: [state: "succeeded", detail: %{"message_id" => message(delivery.id)}]
+    )
 
-    assert %{"type" => "warning", "content" => "此版本无法确认，请刷新知识库后重新核对。"} =
-             click(port, message(delivery), action(card))
+    button = %{
+      "kind" => "knowledge_confirm",
+      "operation" => "skill_confirm",
+      "delivery_id" => delivery.id,
+      "params" => %{"id" => receipt.payload["resource_id"], "expected_content_seq" => 1}
+    }
 
-    assert %{"detail" => %{"approved" => false, "content_seq" => 2}} =
-             get(authenticate(build_conn()), "/api/v1/knowledge-library?tab=skill&id=#{id}")
-             |> json_response(200)
-
-    assert Repo.aggregate(Receipt, :count) == 2
-
-    assert %{success: 2} = drain()
-    assert_receive {:card, edited_delivery, edited}
-    button = action(edited)
-    assert %{"operation" => "skill_confirm", "params" => %{"expected_content_seq" => 2}} = button
-
-    assert %{"type" => "success"} = click(port, message(edited_delivery), button)
-    assert %{success: 2} = drain()
-    assert_receive {:card, _, confirmed}
-    assert [name, link] = confirmed["body"]["elements"]
-    assert name["text"]["content"] == "name"
-    assert [%{"type" => "open_url"}] = link["behaviors"]
-    refute action(confirmed)
+    assert %{"type" => "error", "content" => "无法核验此卡片操作，请查看修订状态。"} =
+             KnowledgeApproval.handle(bot.id, %{
+               "message_id" => message(delivery.id),
+               "value" => button
+             })
+             |> Map.new(fn {k, v} -> {to_string(k), v} end)
   end
 
   defp start_listener(%{bot: bot, sidecar: sidecar}) do
@@ -1019,12 +1011,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     refute_received {:card, _, _}
   end
 
-  defp assert_confirmation(:skill, _delivery, _receipt) do
-    assert_receive {:card, _, result}
-    refute action(result)
-    result
-  end
-
   defp assert_confirmation(kind, delivery, receipt) do
     original = message(delivery)
     assert_receive {:patch, ^original, result}
@@ -1127,9 +1113,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   defp fact_request_count(:fact), do: 2
   defp fact_request_count(:habit), do: 0
 
-  defp assert_terminal_preview(:skill, result),
-    do: refute(Jason.encode!(result) =~ "sensitive body")
-
   defp assert_terminal_preview(_kind, result),
     do: assert(Jason.encode!(result) =~ "sensitive body")
 
@@ -1146,8 +1129,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
              "待审批"
            ])
   end
-
-  defp assert_next_approval(:skill, _id, _receipt, _delivery, _button, _socket, _actor), do: :ok
 
   defp assert_next_approval(kind, id, receipt, a_delivery, a_button, socket, actor) do
     a = receipt.payload["revision_id"]
@@ -1224,21 +1205,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     id
   end
 
-  defp register(:skill, actor) do
-    assert {:ok, %{"skill_id" => id}} =
-             Skills.submit(
-               %{
-                 name: "name",
-                 body: "sensitive body",
-                 sources: [],
-                 request_id: "skill"
-               },
-               mcp_audit(actor)
-             )
-
-    id
-  end
-
   defp register(:fact, _actor), do: register(:fact)
 
   defp mcp_audit(actor), do: %{actor_id: actor.id, channel: "mcp"}
@@ -1287,7 +1253,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   end
 
   defp drain, do: Oban.drain_queue(queue: :default, with_recursion: true)
-  defp get_created(:skill), do: Repo.get_by!(Receipt, type: "skill.created")
 
   defp get_created(kind) do
     Repo.one!(
@@ -1311,10 +1276,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
   defp assert_candidate_preview(:habit, card) do
     assert Jason.encode!(card) =~ "未指定"
     assert Jason.encode!(card) =~ "sensitive body"
-  end
-
-  defp assert_candidate_preview(:skill, card) do
-    refute String.contains?(Jason.encode!(card), ["sensitive body", "sensitive evidence"])
   end
 
   defp preview_before_buttons(%{"body" => %{"elements" => elements}}) do
@@ -1438,8 +1399,6 @@ defmodule RintoPMOWeb.V1.KnowledgeApprovalTest do
     assert {:ok, historic} = KnowledgeCard.render(receipt, delivery)
     historic |> Jason.encode!() |> Jason.decode!() |> action()
   end
-
-  defp confirmation_button(:skill, card, _receipt, _delivery), do: action(card)
 
   defp message(delivery), do: "msg-" <> delivery
   defp timestamp, do: System.system_time(:second) |> Integer.to_string()

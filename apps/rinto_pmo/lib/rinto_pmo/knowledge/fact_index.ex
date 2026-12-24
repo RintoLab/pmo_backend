@@ -126,9 +126,6 @@ defmodule RintoPMO.Knowledge.FactIndex do
     end
   end
 
-  def temporary_skill(label_id, query),
-    do: effective(label_id) |> SemanticRead.markdown(query, :fact)
-
   def list_effective(label_id, query) do
     fields = [:id, :version, :subject, :applies_to, :statement]
 

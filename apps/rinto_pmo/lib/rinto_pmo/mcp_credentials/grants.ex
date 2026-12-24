@@ -6,7 +6,10 @@ defmodule RintoPMO.MCPCredentials.Grants do
 
   @mapping_version "r8.7"
   @retired ~w(tool:document-list_labels tool:document-list_label_candidates tool:reference-resolve
-              tool:fact-list_candidates tool:habit-list_candidates)
+              tool:fact-list_candidates tool:habit-list_candidates
+              tool:skill-list tool:skill-show tool:skill-create tool:skill-export
+              tool:skill-bind_label tool:skill-unbind_label
+              resource_template:rinto://skill/{id} prompt:prepare_skill)
   @legacy Map.new(
             ~w(list create update archive restore document_create document_update),
             &{"tool:workset_" <> &1, "tool:draft_book-" <> &1}
@@ -63,11 +66,6 @@ defmodule RintoPMO.MCPCredentials.Grants do
      ~w(tool:case-register tool:case-update tool:case-link_fact tool:case-unlink_fact tool:case-link_habit tool:case-unlink_habit)},
     {"case", "bind", ~w(tool:case-bind_label tool:case-unbind_label)},
     {"case", "special", ~w(tool:case-void tool:case-unvoid)},
-    {"skill", "read",
-     ~w(tool:skill-list tool:skill-show resource_template:rinto://skill/{id} prompt:prepare_skill)},
-    {"skill", "write", ~w(tool:skill-create)},
-    {"skill", "bind", ~w(tool:skill-bind_label tool:skill-unbind_label)},
-    {"skill", "special", ~w(tool:skill-export)},
     {"label", "read", ~w(tool:label-list)},
     {"property", "read", ~w(tool:property-list)},
     {"property", "write", ~w(tool:property-write)},

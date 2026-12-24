@@ -3,7 +3,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
 
   alias RintoPMO.AIMock
   alias RintoPMO.EventBus.Receipt
-  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits, Labels, Skill, Skills}
+  alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits, Labels}
   alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Properties
 
@@ -11,19 +11,11 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
     %{audit: %{actor_id: insert(:multica_agent).id, channel: "mcp"}}
   end
 
-  test "a lowercase rename follows all five edges without reopening closed resources", %{
+  test "a lowercase rename follows all four edges without reopening closed resources", %{
     audit: audit
   } do
     {fact, _} = register(Facts, audit)
     {habit, _} = register(Habits, audit)
-
-    skill =
-      Repo.insert!(%Skill{
-        actor_id: audit.actor_id,
-        recorded_at: DateTime.utc_now(),
-        recorded_via: %{}
-      })
-
     req = insert(:requirement)
     doc = insert(:document)
 
@@ -33,7 +25,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
                audit
              )
 
-    targets = [fact: fact, habit: habit, skill: skill.id]
+    targets = [fact: fact, habit: habit]
 
     for {type, target} <- targets, _ <- 1..2 do
       assert {:ok, %{id: ^id, name: "platform", value: "web"}} =
@@ -198,23 +190,10 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
     assert {:ok, [%{habit_id: ^habit, revision_id: ^hr}]} = Habits.search(%{q: "mixed"})
   end
 
-  test "a pending or rejected preference never displaces the confirmed body or moves Skill provenance",
+  test "a pending or rejected preference never displaces the confirmed body and confirmation emits no skill receipts",
        %{audit: audit} do
     {id, r1} = register(Habits, audit)
     assert {:ok, _} = confirm(Habits, id, r1, nil, audit)
-
-    assert {:ok, %{"skill_id" => skill}} =
-             Skills.submit(
-               %{
-                 name: "Skill",
-                 body: "Check boundaries",
-                 request_id: "skill",
-                 sources: [%{habit_id: id, content_seq: 1, fully_covered: true}]
-               },
-               audit
-             )
-
-    assert {:ok, _} = Skills.confirm(%{id: skill, expected_content_seq: 1}, audit)
 
     r2 = propose(id, r1, "beta", "New preference", audit)
 
@@ -228,10 +207,6 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
     assert {:ok, [%{revision_id: ^r1}]} = Habits.list()
     assert {:ok, [%{revision_id: ^r2}]} = Habits.list_candidates(%{status: "rejected"})
     assert {:ok, []} = Facts.list_candidates(%{status: "rejected"})
-
-    assert {:ok,
-            %{approved: true, sources: [%{habit_id: ^id, content_seq: 1, review_needed: false}]}} =
-             Skills.show(skill, false)
 
     refute Repo.exists?(from r in Receipt, where: r.type == "skill.source_review_needed")
 
@@ -252,23 +227,8 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
             }} =
              Habits.show(%{id: id, include_revisions: true})
 
-    assert {:ok,
-            %{
-              approved: true,
-              sources: [
-                %{habit_id: ^id, content_seq: 1, latest_content_seq: 3, review_needed: true}
-              ]
-            }} = Skills.show(skill, false)
-
-    assert [%{payload: %{"resource_id" => ^skill, "habit_id" => ^id, "habit_content_seq" => 3}}] =
-             Repo.all(from r in Receipt, where: r.type == "skill.source_review_needed")
-
     assert {:ok, %{status: "already_confirmed"}} = confirm(Habits, id, r3, r1, audit)
-
-    assert Repo.aggregate(
-             from(r in Receipt, where: r.type == "skill.source_review_needed"),
-             :count
-           ) == 1
+    refute Repo.exists?(from r in Receipt, where: r.type == "skill.source_review_needed")
   end
 
   test "a Habit that was never approved is absent from effective reads but has a rejected revision",

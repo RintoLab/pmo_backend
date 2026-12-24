@@ -15,7 +15,6 @@ COPY apps/rinto_pmo_web/mix.exs apps/rinto_pmo_web/mix.exs
 COPY config/ config/
 RUN mix deps.get --only prod --check-locked && mix deps.compile
 COPY apps/ apps/
-COPY skills/ skills/
 COPY --from=listener /listener/node_modules apps/rinto_pmo/priv/notify/node_modules
 RUN mix compile --warnings-as-errors && mix release pmo_backend
 

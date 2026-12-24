@@ -25,7 +25,6 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     document-list_categories document-list_revisions document-search document-set_category
     link-convert business-search
     label-list property-list property-write
-    skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label
     fact-list fact-show fact-list_annotations fact-register fact-propose_correction
     fact-confirm fact-reject fact-bind_label fact-unbind_label
     habit-list habit-show habit-list_annotations habit-register habit-propose_correction

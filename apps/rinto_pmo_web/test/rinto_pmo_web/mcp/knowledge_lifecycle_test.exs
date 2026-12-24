@@ -12,9 +12,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     FactIndex,
     Facts,
     HabitManagement,
-    Habits,
-    Skill,
-    Skills
+    Habits
   }
 
   alias RintoPMO.LegacyKnowledgeFixture
@@ -196,17 +194,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:error, :not_found} = Habits.show(%{id: id})
   end
 
-  test "source revision confirmation prompts only one review: it does not invalidate the approved skill",
+  test "habit confirmation and archiving work without skill provenance",
        %{current_actor: agent} do
     audit = audit(agent)
     h = register_habit(agent, "source", "Check A")
     assert {:ok, _} = HabitManagement.confirm(seq(h, 1), audit)
-    attrs = %{name: "Verification", body: "Check A then B", sources: [source(h, 1)]}
-    input = Map.put(attrs, :request_id, "S1")
-    assert {:ok, %{"skill_id" => s}} = Skills.submit(input, audit)
-    assert {:ok, %{"skill_id" => ^s}} = Skills.submit(input, audit)
-    assert [] = Skills.list(nil, false)
-    assert {:ok, %{status: "confirmed"}} = Skills.confirm(seq(s, 1), audit)
 
     assert {:ok, %{content_seq: 2, archived: false}} =
              LegacyKnowledgeFixture.update(
@@ -215,31 +207,13 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
                audit
              )
 
-    refute Enum.any?(receipts(s), &(&1.type == "skill.source_review_needed"))
-
     assert {:ok, %{status: "confirmed", archived: false}} =
              HabitManagement.confirm(seq(h, 2), audit)
 
     assert {:ok, %{status: "already_confirmed"}} = HabitManagement.confirm(seq(h, 2), audit)
+    refute Repo.exists?(from(r in Receipt, where: r.type == "skill.source_review_needed"))
 
-    assert [%{payload: %{"habit_id" => ^h, "habit_content_seq" => 2}}] =
-             Enum.filter(receipts(s), &(&1.type == "skill.source_review_needed"))
-
-    assert {:ok,
-            %{
-              approved: true,
-              content_seq: 1,
-              body: "Check A then B",
-              sources: [%{review_needed: true}]
-            }} =
-             Skills.show(s, false)
-
-    review = Map.merge(seq(s, 1), %{habit_id: h, habit_content_seq: 2})
-    assert {:ok, %{approved: true, content_seq: 1}} = Skills.review_source(review, audit)
-    assert {:ok, %{sources: [%{review_needed: false}]}} = Skills.show(s, false)
-
-    assert {:ok, [%{archived: true}]} =
-             HabitManagement.archive(%{ids: [h], skill_id: s}, audit)
+    assert {:ok, [%{archived: true}]} = HabitManagement.archive(%{ids: [h]}, audit)
 
     assert {:error, :habit_archived} =
              LegacyKnowledgeFixture.update(
@@ -247,15 +221,6 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
                Map.put(seq(h, 2), :body, "Cannot edit"),
                audit
              )
-
-    updated =
-      Map.merge(seq(s, 1), %{attrs | body: "Check A, B and C", sources: [source(h, 2)]})
-
-    assert {:ok, %{approved: false, content_seq: 2}} = Skills.update(updated, audit)
-    assert [] = Skills.list(nil, false)
-    assert {:error, {:knowledge_content_conflict, 2}} = Skills.confirm(seq(s, 1), audit)
-    refute Repo.get!(Skill, s).approved_at
-    assert {:ok, %{status: "confirmed"}} = Skills.confirm(seq(s, 2), audit)
   end
 
   test "fact display and complete prompt use the approved revision despite a pending correction",
@@ -312,9 +277,6 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, [%{id: ^other}]} = Facts.management_list(filter(label, false, false))
     assert {:ok, [%{id: ^archived}]} = Facts.management_list(filter(label, false, true))
 
-    assert {:ok, %{markdown: "System behavior\n\ncurrent statement", count: 1}} =
-             FactIndex.temporary_skill(label, nil)
-
     expected = %{
       id: id,
       revision_id: revision,
@@ -334,7 +296,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, %{"id" => ^label}} =
              Facts.bind_label(id, {:id, label}, Map.put(audit(agent), :request_id, "bind-once"))
 
-    assert {:ok, %{markdown: "", count: 0}} = FactIndex.temporary_skill(label, nil)
+    assert {:ok, []} = FactIndex.list_effective(label, nil)
 
     assert call(All, "label-list", %{}) == {:ok, %{"topic" => %{"release" => label}}}
     assert Enum.count(receipts(id), &(&1.payload["change"] == "label_bound")) == 1
@@ -421,9 +383,6 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
   end
 
   defp seq(id, version), do: %{id: id, expected_content_seq: version}
-
-  defp source(habit, version),
-    do: %{habit_id: habit, content_seq: version, fully_covered: true}
 
   defp filter(label, confirmed, archived),
     do: %{label_id: label, confirmed: confirmed, archived: archived}

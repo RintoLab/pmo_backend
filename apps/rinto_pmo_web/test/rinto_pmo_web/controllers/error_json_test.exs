@@ -202,8 +202,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
       {409, "The content has changed. Read the current version and retry.",
        %{current_content_seq: 2}},
     knowledge_agent_required: {403, "Creation requires an eligible agent's MCP credential.", %{}},
-    skill_artifact_conflict:
-      {409, "The artifact is already registered with different sources.", %{}},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly.", %{}},
     request_id_conflict: {409, "This request ID is already used with different parameters.", %{}},
     requirement_version_conflict:
@@ -222,17 +220,9 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     fact_archived: {409, "The fact has been archived.", %{}},
     habit_archived: {409, "The habit has been archived.", %{}},
     habit_revision_conflict: {409, "The habit no longer has the expected current revision.", %{}},
-    skill_revision_conflict:
-      {409, "The skill no longer has the expected current revision.",
-       %{current_revision_id: "rev-2"}},
-    skill_source_conflict:
-      {409, "The skill's source versions or confirmed coverage do not match.", %{}},
     knowledge_result_too_large:
       {422, "The complete result exceeds the transfer budget. Narrow the filters.",
        %{required_bytes: 70_000, available_bytes: 65_536}},
-    skill_too_large:
-      {422, "The complete temporary skill exceeds the transfer budget.",
-       %{required_bytes: 96, available_bytes: 64}},
     internal_server_error: {500, "An internal server error occurred.", %{}},
     ai_not_configured:
       {503, "The server was started without RINTO_AI_TOKEN, so it cannot search.", %{}},
