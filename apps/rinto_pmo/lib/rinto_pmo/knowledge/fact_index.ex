@@ -74,24 +74,55 @@ defmodule RintoPMO.Knowledge.FactIndex do
   end
 
   defp effective(label_id) do
+    profile = ChunkIndex.profile()
+
     visible_library(label_id)
-    |> select([revision, fact], %{
+    |> join(:left, [r, _f], t in DocumentBlock,
+      on: t.revision_id == r.document_revision_id and t.role == :title and t.position == 0
+    )
+    |> join(:left, [r, _f], body in subquery(effective_body_subquery()),
+      on: body.revision_id == r.document_revision_id
+    )
+    |> join(:left, [r, _f], chunk in subquery(ready_chunk_subquery(profile)),
+      on: chunk.revision_id == r.document_revision_id
+    )
+    |> select([revision, fact, t, body, chunk], %{
       id: fact.id,
       version: revision.id,
       confirmed_at: revision.reviewed_at,
-      embedding: revision.embedding,
-      subject: revision.subject,
-      applies_to: revision.applies_to,
-      statement: revision.statement,
+      embedding: chunk.embedding,
+      subject: coalesce(t.content, ""),
+      applies_to: fragment("NULL::text"),
+      statement: coalesce(body.body, ""),
       text:
         fragment(
-          "concat_ws(E'\\n\\n', ?, CASE WHEN btrim(?) <> '' THEN ? END, ?)",
-          revision.subject,
-          revision.applies_to,
-          revision.applies_to,
-          revision.statement
+          "concat_ws(E'\\n\\n', NULLIF(btrim(?), ''), NULLIF(?, ''))",
+          t.content,
+          body.body
         )
     })
+  end
+
+  @doc false
+  def effective_body_subquery do
+    from b in DocumentBlock,
+      where: b.role == :body,
+      group_by: b.revision_id,
+      select: %{
+        revision_id: b.revision_id,
+        body: fragment("string_agg(?, '' ORDER BY ?)", b.content, b.position)
+      }
+  end
+
+  @doc false
+  def ready_chunk_subquery(profile \\ ChunkIndex.profile()) do
+    from c in Chunk,
+      join: s in ChunkIndexState,
+      on: s.revision_id == c.revision_id and s.index_profile == c.index_profile,
+      where: c.index_profile == ^profile and s.state == :ready and not is_nil(c.embedding),
+      distinct: [asc: c.revision_id],
+      order_by: [asc: c.revision_id, asc: c.id],
+      select: %{revision_id: c.revision_id, embedding: c.embedding}
   end
 
   defp visible_library(nil), do: current(:fact)

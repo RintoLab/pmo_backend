@@ -51,7 +51,9 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
   test "historical Fact snapshots preserve the normalized text the original writer stored",
        t do
     first = t.expected
-    second = "Revised\n\n" <> t.expected
+    first_full = first <> "\n\n" <> first
+    second = "Revised\n\n" <> first
+    second_full = second <> "\n\n" <> second
 
     assert {:ok, %{"fact_id" => id, "pending_revision_id" => revision}} =
              LegacyKnowledgeFixture.register(
@@ -65,7 +67,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
                legacy_audit()
              )
 
-    assert {:ok, %{current: nil, pending: [%{statement: ^first, evidence: ^first}]}} =
+    assert {:ok, %{current: nil, pending: [%{statement: ^first_full}]}} =
              Facts.management_show(%{id: id})
 
     assert %{"status" => "confirmed"} =
@@ -89,8 +91,8 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
 
     assert {:ok,
             %{
-              current: %{id: ^revision, statement: ^first},
-              pending: [%{id: ^next, statement: ^second, evidence: ^second}]
+              current: %{id: ^revision, statement: ^first_full},
+              pending: [%{id: ^next, statement: ^second_full}]
             }} = Facts.management_show(%{id: id})
 
     equivalent = %{
@@ -638,18 +640,31 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     stub(AnnotationsMock, :update_reply, &Annotations.update_reply/2)
 
     expected = t.expected
-    raw = t.stable
     revised = "Revised\n\n" <> expected
+    rev_id = t.doc.latest_revision.id
+    [_title, body_block] = t.doc.latest_revision.blocks
     annotations = "/api/v1/documents/#{t.doc.id}/annotations"
 
-    assert %{"data" => %{"id" => id, "content" => ^expected, "selected_text" => ^raw}} =
+    assert %{
+             "data" => %{
+               "id" => id,
+               "content" => ^expected,
+               "selected_text" => "The exact block"
+             }
+           } =
              t.web
-             |> post(annotations, %{content: t.stable_body, selected_text: raw})
+             |> post(annotations, %{
+               revision_id: rev_id,
+               block_id: body_block.block_id,
+               content: t.stable_body,
+               selection: %{start: 0, end: 15, quote: "The exact block"}
+             })
              |> json_response(201)
 
     assert {:ok, report} =
              call(All, "document-create_annotation", %{
                "document_id" => t.doc.id,
+               "revision_id" => rev_id,
                "body" => t.current_body
              })
 
@@ -685,7 +700,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
     assert %{
              "data" => %{
                "content" => ^revised,
-               "selected_text" => ^raw,
+               "selected_text" => "The exact block",
                "replies" => [
                  %{"id" => ^mcp_reply, "content" => ^expected},
                  %{"id" => ^rest_reply, "content" => ^revised}

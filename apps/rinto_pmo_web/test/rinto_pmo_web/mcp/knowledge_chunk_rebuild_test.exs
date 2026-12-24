@@ -51,7 +51,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeChunkRebuildTest do
     profile = ChunkIndex.profile()
     refute profile == old_profile
     assert nil == group(current_version, profile)
-    expect(AIMock, :embed_query, 3, fn "approved" -> {:ok, vector()} end)
+    expect(AIMock, :embed_query, 1, fn "approved" -> {:ok, vector()} end)
     assert refusal!(semantic(type)) =~ "#{type}_index_updating"
     assert {:ok, %{count: 0, next: nil}} = ChunkIndex.rebuild_batch()
     assert group(current_version, profile) == nil

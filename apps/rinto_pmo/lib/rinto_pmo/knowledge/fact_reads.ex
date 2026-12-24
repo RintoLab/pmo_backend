@@ -119,14 +119,20 @@ defmodule RintoPMO.Knowledge.FactReads do
     spec = {:default, {:enum, ~w(pending rejected)}, "pending"}
 
     with {:ok, %{status: status}} <- Input.parse(attrs, status: spec) do
-      candidates =
+      rows =
         revisions(type)
         |> by_candidate(status)
         |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
         |> Repo.all()
-        |> Enum.map(fn {fact, revision} -> candidate(fact, revision) end)
 
-      budget(candidates)
+      with {:ok, candidates} <-
+             Change.map_all(rows, fn {fact, revision} ->
+               with {:ok, hydrated} <- hydrate_dedicated(fact, revision) do
+                 {:ok, candidate(fact, hydrated)}
+               end
+             end) do
+        budget(candidates)
+      end
     end
   end
 
@@ -387,6 +393,12 @@ defmodule RintoPMO.Knowledge.FactReads do
 
     confirmed = revision.status == :confirmed
 
+    revision =
+      case hydrate_dedicated(fact, revision) do
+        {:ok, hydrated} -> hydrated
+        {:error, _} -> revision
+      end
+
     Map.take(revision, [:id | @fields] ++ @review)
     |> Map.merge(%{
       state: state,
@@ -394,5 +406,11 @@ defmodule RintoPMO.Knowledge.FactReads do
       confirmed_at: if(confirmed, do: revision.reviewed_at),
       confirmed_by: if(confirmed, do: revision.reviewed_by)
     })
+  end
+
+  defp hydrate_dedicated(fact, revision) do
+    with {:ok, source} <- Content.resolve(Repo, fact, revision) do
+      {:ok, %{revision | subject: source.title, statement: source.markdown}}
+    end
   end
 end

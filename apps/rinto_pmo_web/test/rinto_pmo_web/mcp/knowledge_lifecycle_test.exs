@@ -69,12 +69,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
              |> json_response(200)
 
     assert Enum.map(changes, &{&1["action"], &1["operator_id"]}) ==
-             [{"confirmed", other.id}, {"edited", other.id}]
+             [{"confirmed", other.id}, {"corrected", other.id}]
 
     assert Enum.map(Change.list(:habit, id), &{&1.action, &1.operator_id}) ==
-             [{"confirmed", other.id}, {"edited", other.id}, {"created", owner}]
+             [{"confirmed", other.id}, {"corrected", other.id}, {"created", owner}]
 
-    assert ["confirmed", "created", "edited"] ==
+    assert ["confirmed", "corrected", "created"] ==
              Enum.sort(Enum.map(receipts(id), & &1.payload["change"]))
   end
 
@@ -115,7 +115,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
 
     assert {:ok, _} = Habits.reject(%{id: id, revision_id: b}, audit)
 
-    assert {:error, {:knowledge_content_conflict, 2}} =
+    assert {:error, {:habit_revision_conflict, %{actual: 2}}} =
              LegacyKnowledgeFixture.update(
                HabitManagement,
                Map.put(seq(id, 1), :body, "B"),
@@ -136,15 +136,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
               %{
                 habit_id: ^id,
                 base_revision_id: ^a,
-                subject: "A title",
-                statement: "B",
-                applies_to: "A scope",
-                evidence: "A basis"
+                statement: "B"
               }
             ]} =
              Habits.list_candidates()
 
-    assert {:ok, %{revision_id: ^a, statement: "A"}} = Habits.show(%{id: id})
+    assert {:ok, %{revision_id: ^a, title: "A title"}} = Habits.show(%{id: id})
   end
 
   test "Habit management edit resubmits a rejected first revision without inheriting its fields",
@@ -178,15 +175,12 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
               %{
                 habit_id: ^id,
                 base_revision_id: nil,
-                statement: "Same body",
-                subject: "",
-                applies_to: nil,
-                evidence: nil
+                statement: "Same body"
               }
             ]} =
              Habits.list_candidates()
 
-    assert {:error, {:knowledge_content_conflict, 2}} =
+    assert {:error, {:habit_revision_conflict, %{actual: 2}}} =
              LegacyKnowledgeFixture.update(
                HabitManagement,
                Map.put(seq(id, 1), :body, "Stale"),
@@ -312,7 +306,11 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
     assert {:ok, [%{id: ^other}]} = Facts.management_list(filter(label, false, false))
     assert {:ok, [%{id: ^archived}]} = Facts.management_list(filter(label, false, true))
 
-    assert {:ok, %{markdown: "System behavior\n\ncurrent statement", count: 1}} =
+    assert {:ok,
+            %{
+              markdown: "System behavior\n\ncurrent statement\n\nprivate current evidence",
+              count: 1
+            }} =
              FactIndex.temporary_skill(label, nil)
 
     expected = %{
@@ -320,7 +318,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeLifecycleTest do
       revision_id: revision,
       subject: "System behavior",
       applies_to: nil,
-      statement: "current statement"
+      statement: "current statement\n\nprivate current evidence"
     }
 
     assert {:ok, [^expected]} = FactIndex.list_effective(label, nil)
