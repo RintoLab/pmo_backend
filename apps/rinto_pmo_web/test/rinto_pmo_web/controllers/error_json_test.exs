@@ -108,8 +108,6 @@ defmodule RintoPMOWeb.ErrorJSONTest do
     invalid_prototype_bundle:
       {422, "Send a nonempty files array with relative paths and base64 content.", %{}},
     unsupported_prototype_media_type: {415, "Upload prototype bundles as application/json.", %{}},
-    content_preview_required:
-      {422, "Review the normalized content before saving.", %{markdown: "normalized"}},
     draft_book_discussion_unsupported:
       {422, "This older draft does not support version-bound discussion.", %{}},
     draft_book_discussion_closed: {409, "Reopen this discussion before replying.", %{}},

@@ -78,7 +78,7 @@ defmodule RintoPMO.Reviews.DraftBook do
          {:ok, input} <-
            Changeset.apply_action(ReviewDocument.update_changeset(view, attrs), :update),
          {:ok, source} <- Content.prepare(input.title, input.markdown) do
-      if {input.title, input.markdown} == {current.title, current.markdown} do
+      if {source.title, IO.iodata_to_binary(source.body)} == {current.title, current.markdown} do
         {:ok, {:unchanged, mark_result(view, :unchanged), fn _ -> true end}}
       else
         edit(repo, auth, book, item, current, source)

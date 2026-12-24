@@ -91,7 +91,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
       tool(
         "document_create",
         &document_create/2,
-        "Save a Markdown draft directly in a draft book without creating a formal document or proposal. Returns its ID and version 1.",
+        "Save a Markdown draft directly in a draft book without creating a formal document or proposal. Returns its ID and version 1. Same-origin PMO links in markdown are normalized to rinto:// URIs on save.",
         fields,
         ~w(draft_book_id title)
       ),
@@ -112,7 +112,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
       tool(
         "document_update",
         &document_update/2,
-        "Update the title or replace the whole Markdown body, retaining history. Omitted fields are kept; empty Markdown clears the body. Only write against a known base version; on conflict, reconcile before retrying.",
+        "Update the title or replace the whole Markdown body, retaining history. Omitted fields are kept; empty Markdown clears the body. Only write against a known base version; on conflict, reconcile before retrying. Same-origin PMO links in markdown are normalized to rinto:// URIs on save.",
         Map.merge(fields, %{
           "document_id" => document_id,
           "base_version" => Schema.integer("The known current document version", minimum: 1)

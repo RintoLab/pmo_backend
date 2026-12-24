@@ -13,7 +13,6 @@ defmodule RintoPMO.Requirements.Body do
     DocumentRevision
   }
 
-  alias RintoPMO.References.Web
   alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Reviews.Content
 
@@ -141,7 +140,6 @@ defmodule RintoPMO.Requirements.Body do
 
   def append(repo, req, doc, parent, input, auth, supplied_fields \\ ~w(title description)) do
     with {:ok, source} <- ContentBlocks.source(input.title, input.description),
-         :ok <- canonical_description(input.description, "description" in supplied_fields),
          blocks = Content.blocks(source, parent && parent.blocks, auth.actor_id),
          event = if(parent, do: :direct, else: :create),
          {:ok, v} <-
@@ -178,17 +176,6 @@ defmodule RintoPMO.Requirements.Body do
     if "title" in fields and "description" in fields,
       do: error,
       else: {:error, {:unresolvable_references, %{}}}
-  end
-
-  # Never turn server-side text preserved by a title-only command into a
-  # normalization preview. A write credential need not have body read access.
-  defp canonical_description(_description, false), do: :ok
-
-  defp canonical_description(description, true) do
-    case Web.normalize(description) do
-      ^description -> :ok
-      canonical -> {:error, {:content_preview_required, %{markdown: canonical}}}
-    end
   end
 
   defp bind(repo, revision, parent, blocks, auth) do

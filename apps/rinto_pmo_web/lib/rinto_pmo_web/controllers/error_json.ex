@@ -120,7 +120,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     stale_review_document:
       {409, "The workset document has changed. Read the latest version before saving again."},
     review_archived: {409, "The workset is archived. Restore it before making changes."},
-    content_preview_required: {422, "Review the normalized content before saving."},
     draft_book_discussion_unsupported:
       {422, "This older draft does not support version-bound discussion."},
     draft_book_discussion_closed: {409, "Reopen this discussion before replying."},
