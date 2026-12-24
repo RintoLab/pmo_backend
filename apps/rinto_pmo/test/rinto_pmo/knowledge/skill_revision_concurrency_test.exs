@@ -287,9 +287,23 @@ defmodule RintoPMO.Knowledge.SkillRevisionConcurrencyTest do
           from j in Oban.Job, where: j.worker == "RintoPMO.Documents.ChunkIndexWorker"
         )
 
-        Repo.delete_all(
-          from r in Receipt, where: fragment("?->>'fact_id' = ANY(?)", r.payload, ^fact_ids)
-        )
+        {_, fact_jobs} =
+          Repo.delete_all(
+            from r in Receipt,
+              where:
+                fragment(
+                  "?->>'fact_id' = ANY(?) OR ?->>'habit_id' = ANY(?) OR ?->>'resource_id' = ANY(?)",
+                  r.payload,
+                  ^fact_ids,
+                  r.payload,
+                  ^fact_ids,
+                  r.payload,
+                  ^fact_ids
+                ),
+              select: r.job_id
+          )
+
+        Repo.delete_all(from j in Oban.Job, where: j.id in ^Enum.reject(fact_jobs, &is_nil/1))
 
         Repo.update_all(from(f in Fact, where: f.id in ^fact_ids),
           set: [current_revision_id: nil, pending_revision_id: nil]
