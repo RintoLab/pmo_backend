@@ -955,7 +955,7 @@ defmodule RintoPMO.Documents do
         Enum.map(parent_body, &{&1.block_id, &1.content}) ==
           Enum.map(body_entries, &{&1.block_id, &1.content})
 
-    if skip? and unchanged do
+    if skip? == true and unchanged do
       {:ok, :unchanged}
     else
       title_actor_id = if title == parent_title.content, do: parent_title.actor_id, else: actor.id

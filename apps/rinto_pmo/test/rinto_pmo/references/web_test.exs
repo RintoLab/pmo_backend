@@ -17,7 +17,7 @@ defmodule RintoPMO.References.WebTest do
         markdown: "Exact block"
       })
 
-    [target] = document.latest_revision.blocks
+    [_title, target] = document.latest_revision.blocks
     uri = "rinto://block/#{target.block_id}"
     current = "#{@origin}/documents/#{document.id}?block=#{target.block_id}"
     stable = "#{@origin}/r/block/#{target.block_id}"
@@ -29,9 +29,13 @@ defmodule RintoPMO.References.WebTest do
     %{actor: actor, uri: uri} = ctx
     stored = "## Section\n\n[标题](#{uri} \"tooltip\")"
 
+    req = insert(:requirement)
+
     {:ok, source} =
       Documents.create_document(%{
         actor_id: actor.id,
+        requirement_id: req.id,
+        kind: :general,
         title: "Source",
         markdown: String.replace(stored, uri, ctx.stable),
         change_summary: "See #{ctx.stable}"
@@ -39,7 +43,7 @@ defmodule RintoPMO.References.WebTest do
 
     summary = "See [#{uri}](#{uri})"
     assert source.latest_revision.change_summary == summary
-    [block] = source.latest_revision.blocks
+    [_title_block, block] = source.latest_revision.blocks
     assert block.content == stored
 
     for url <- [ctx.current, ctx.stable] do
@@ -64,7 +68,7 @@ defmodule RintoPMO.References.WebTest do
                ]
              })
 
-    assert [%{content: ^revised}] = revision.blocks
+    assert [%{role: :title}, %{role: :body, content: ^revised}] = revision.blocks
     assert revision.change_summary == summary
 
     assert {:ok, formal} = Documents.formalize_document(source)
@@ -220,7 +224,7 @@ defmodule RintoPMO.References.WebTest do
     {:ok, doc_b} =
       Documents.create_document(%{actor_id: actor.id, title: "B", markdown: "Block B"})
 
-    [block_a] = doc_a.latest_revision.blocks
+    [_title_a, block_a] = doc_a.latest_revision.blocks
     annotation_a = insert(:annotation, document: doc_a, content: "Note A")
 
     wrong_block_url = "#{@origin}/documents/#{doc_b.id}?block=#{block_a.block_id}"

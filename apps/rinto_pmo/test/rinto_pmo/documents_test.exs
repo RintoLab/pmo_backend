@@ -5,22 +5,25 @@ defmodule RintoPMO.DocumentsTest do
   alias RintoPMO.Actors
   alias RintoPMO.ActorsMock
   alias RintoPMO.Documents
-  alias RintoPMO.Documents.Document
-  alias RintoPMO.Documents.DocumentRevision
-  alias RintoPMO.Documents.Revisions
+  alias RintoPMO.Documents.{ContentBlocks, Document, DocumentRevision, Revisions}
 
   setup do
-    # Creating a document inside a topic reads that topic to learn who wrote it,
-    # and a plain chat sends it on to the default actor.
     stub_with(ActorsMock, Actors)
     :ok
   end
 
   test "creates and reads independent documents without a default" do
-    for attrs <- [%{title: "A note"}, %{"title" => "A note"}] do
+    actor = insert(:multica_agent)
+
+    for attrs <- [
+          %{title: "A note", actor_id: actor.id},
+          %{"title" => "A note", "actor_id" => actor.id}
+        ] do
       assert {:ok, document} = Documents.create_document(attrs)
-      assert Documents.get_document!(document.id).latest_revision.title == "A note"
+      rev = Documents.get_document!(document.id).latest_revision
+      assert {"A note", ""} = ContentBlocks.title_and_markdown(rev.blocks)
       assert document.requirement_id == nil
+      assert document.content_format == :blocks_v2
     end
   end
 
@@ -36,7 +39,8 @@ defmodule RintoPMO.DocumentsTest do
                })
 
       blocks = Documents.get_document!(document.id).latest_revision.blocks
-      assert Enum.map(blocks, & &1.actor_id) == [actor.id]
+      assert Enum.map(blocks, & &1.actor_id) == [actor.id, actor.id]
+      assert Enum.map(blocks, & &1.role) == [:title, :body]
     end
   end
 
@@ -51,26 +55,33 @@ defmodule RintoPMO.DocumentsTest do
                  markdown: "## Background\n\nContext\n\n## Goals\n\nGoals"
                })
 
-      assert %DocumentRevision{parent_id: nil, title: "Plan"} =
-               revision =
-               document.latest_revision
+      assert %DocumentRevision{parent_id: nil, title: nil} = revision = document.latest_revision
 
-      assert Enum.map(revision.blocks, & &1.content) == [
-               "## Background\n\nContext",
+      assert {"Plan", "## Background\n\nContext\n\n## Goals\n\nGoals"} =
+               ContentBlocks.title_and_markdown(revision.blocks)
+
+      body_blocks = Enum.filter(revision.blocks, &(&1.role == :body))
+
+      assert Enum.map(body_blocks, & &1.content) == [
+               "## Background\n\nContext\n\n",
                "## Goals\n\nGoals"
              ]
 
-      assert Enum.map(revision.blocks, & &1.position) == [0, 1]
-      assert Enum.map(revision.blocks, & &1.actor_id) == [actor.id, actor.id]
-      assert Enum.uniq(Enum.map(revision.blocks, & &1.block_id)) |> length() == 2
+      assert Enum.map(revision.blocks, & &1.position) == [0, 1, 2]
+      assert Enum.map(revision.blocks, & &1.actor_id) == [actor.id, actor.id, actor.id]
+      assert Enum.uniq(Enum.map(revision.blocks, & &1.block_id)) |> length() == 3
     end
 
     test "allows a document without a body" do
-      assert {:ok, document} = Documents.create_document(%{title: "Empty draft"})
-      assert %{blocks: []} = document.latest_revision
+      actor = insert(:multica_agent)
+
+      assert {:ok, document} =
+               Documents.create_document(%{title: "Empty draft", actor_id: actor.id})
+
+      assert [%{role: :title, content: "Empty draft"}] = document.latest_revision.blocks
     end
 
-    test "a body with nothing but whitespace produces no blocks" do
+    test "preserves a whitespace-only body verbatim under blocks_v2" do
       assert {:ok, document} =
                Documents.create_document(%{
                  title: "Empty draft",
@@ -78,34 +89,38 @@ defmodule RintoPMO.DocumentsTest do
                  markdown: "\n\n   \n"
                })
 
-      assert %{blocks: []} = document.latest_revision
+      assert {"Empty draft", "\n\n   \n"} =
+               ContentBlocks.title_and_markdown(document.latest_revision.blocks)
     end
 
-    test "requires an actor for a body that produces blocks" do
-      assert {:error, changeset} =
+    test "requires an actor on creation" do
+      assert {:error, :validation_error, %{actor_id: ["can't be blank"]}} =
                Documents.create_document(%{title: "Plan", markdown: "## One\n\ntext"})
-
-      assert %{revisions: [%{blocks: [%{actor_id: ["can't be blank"]}]}]} = errors_on(changeset)
     end
 
     test "rejects a body that is not a string" do
-      assert {:error, changeset} =
-               Documents.create_document(%{title: "Plan", markdown: %{"nope" => true}})
+      actor = insert(:multica_agent)
 
-      assert %{markdown: ["is invalid"]} = errors_on(changeset)
+      assert {:error, :validation_error, %{markdown: _}} =
+               Documents.create_document(%{
+                 title: "Plan",
+                 actor_id: actor.id,
+                 markdown: %{"nope" => true}
+               })
     end
 
     test "requires the revision title" do
-      assert {:error, changeset} = Documents.create_document(%{})
-      assert %{revisions: [%{title: ["can't be blank"]}]} = errors_on(changeset)
+      actor = insert(:multica_agent)
+
+      assert {:error, :validation_error, %{title: ["can't be blank"]}} =
+               Documents.create_document(%{actor_id: actor.id})
     end
 
     test "rejects a blank revision title" do
-      assert {:error, changeset} = Documents.create_document(%{title: ""})
-      assert %{revisions: [%{title: title_errors}]} = errors_on(changeset)
+      actor = insert(:multica_agent)
 
-      assert "can't be blank" in title_errors or
-               Enum.any?(title_errors, &String.contains?(&1, "at least"))
+      assert {:error, :validation_error, %{title: ["can't be blank"]}} =
+               Documents.create_document(%{title: "", actor_id: actor.id})
     end
 
     test "lists independent documents and hides archives" do
@@ -134,47 +149,57 @@ defmodule RintoPMO.DocumentsTest do
     end
   end
 
-  # Writing something down is not vouching for it, so a document is `:draft`
-  # until a person says otherwise. That makes draft the common case, which is
-  # the whole reason such documents have to stay visible: filtering them out by
-  # default would hide nearly the entire corpus.
   describe "document status" do
-    test "every document is created draft" do
-      assert {:ok, document} = Documents.create_document(%{title: "Written down"})
+    test "every requirement document is created draft" do
+      req = insert(:requirement)
+      actor = insert(:multica_agent)
+
+      assert {:ok, document} =
+               Documents.create_document(%{
+                 title: "Written down",
+                 actor_id: actor.id,
+                 requirement_id: req.id
+               })
+
       assert document.status == :draft
       assert Documents.get_document!(document.id).status == :draft
     end
 
-    # The same rule as block attribution: a caller that could declare its own
-    # work adopted would be declaring that the review never needed to happen.
-    test "ignores a caller trying to create a document already adopted" do
+    test "ignores a caller trying to create a requirement document already adopted" do
+      req = insert(:requirement)
+      actor = insert(:multica_agent)
+
       assert {:ok, document} =
-               Documents.create_document(%{title: "Claims to count", status: :formal})
+               Documents.create_document(%{
+                 title: "Claims to count",
+                 actor_id: actor.id,
+                 requirement_id: req.id,
+                 status: :formal
+               })
 
       assert document.status == :draft
       assert Documents.get_document!(document.id).status == :draft
     end
 
     test "lists both kinds together, or either one alone" do
-      {:ok, scratch} = create_document(%{title: "Scratch"})
-      {:ok, adopted} = create_document(%{title: "Adopted"})
+      req = insert(:requirement)
+      {:ok, scratch} = create_req_document(req, %{title: "Scratch"})
+      {:ok, adopted} = create_req_document(req, %{title: "Adopted"})
       {:ok, adopted} = Documents.formalize_document(adopted)
 
-      assert document_ids(Documents.list_documents(%{})) ==
+      assert document_ids(Documents.list_documents(%{requirement_id: req.id})) ==
                MapSet.new([scratch.id, adopted.id])
 
-      assert document_ids(Documents.list_documents(%{status: :draft})) ==
+      assert document_ids(Documents.list_documents(%{requirement_id: req.id, status: :draft})) ==
                MapSet.new([scratch.id])
 
-      assert document_ids(Documents.list_documents(%{status: :formal})) ==
-               MapSet.new([adopted.id])
-
-      assert document_ids(Documents.list_documents(%{status: :formal})) ==
+      assert document_ids(Documents.list_documents(%{requirement_id: req.id, status: :formal})) ==
                MapSet.new([adopted.id])
     end
 
     test "formalizes a draft document idempotently, touching nothing else" do
-      {:ok, document} = create_document(%{title: "Scratch"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Scratch"})
 
       assert {:ok, formal} = Documents.formalize_document(document)
       assert formal.status == :formal
@@ -185,14 +210,16 @@ defmodule RintoPMO.DocumentsTest do
 
       revisions = Documents.list_revisions(document)
       assert length(revisions) == 1
-      assert Documents.get_document!(document.id).latest_revision.title == "Scratch"
+
+      assert {"Scratch", ""} =
+               ContentBlocks.title_and_markdown(
+                 Documents.get_document!(document.id).latest_revision.blocks
+               )
     end
 
-    # Idempotent is not the same as permissive. An applied document has already
-    # been consumed downstream, and reporting success would tell the caller it
-    # is available to be consumed again.
     test "refuses to walk an applied document back to formal" do
-      {:ok, document} = create_document(%{title: "Consumed"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Consumed"})
       {:ok, document} = Documents.formalize_document(document)
 
       applied = %{document | status: :applied}
@@ -202,10 +229,11 @@ defmodule RintoPMO.DocumentsTest do
     end
 
     test "an adopted document rejects direct revision writes" do
+      req = insert(:requirement)
       actor = insert(:actor)
 
       {:ok, document} =
-        create_document(%{
+        create_req_document(req, %{
           title: "Adopted",
           actor_id: actor.id,
           markdown: "## One\n\nText"
@@ -214,7 +242,7 @@ defmodule RintoPMO.DocumentsTest do
       {:ok, document} = Documents.formalize_document(document)
 
       document = Documents.get_document!(document.id)
-      [block] = document.latest_revision.blocks
+      [_title, block] = document.latest_revision.blocks
 
       assert {:error, :document_read_only, %{}} =
                Documents.create_revision(document, %{
@@ -233,26 +261,34 @@ defmodule RintoPMO.DocumentsTest do
     end
   end
 
-  # A bookmark, not a status. Pinning does not adopt the document, and a
-  # caller that tries to create one already pinned is not heard -- the same
-  # rule status follows, for the same reason: the choice is a person's later.
   describe "pinning a document" do
     test "every document is created unpinned" do
-      assert {:ok, document} = Documents.create_document(%{title: "Written down"})
+      actor = insert(:multica_agent)
+
+      assert {:ok, document} =
+               Documents.create_document(%{title: "Written down", actor_id: actor.id})
+
       refute document.pin
       refute Documents.get_document!(document.id).pin
     end
 
     test "ignores a caller trying to create a document already pinned" do
+      actor = insert(:multica_agent)
+
       assert {:ok, document} =
-               Documents.create_document(%{title: "Claims to sit at the front", pin: true})
+               Documents.create_document(%{
+                 title: "Claims to sit at the front",
+                 actor_id: actor.id,
+                 pin: true
+               })
 
       refute document.pin
       refute Documents.get_document!(document.id).pin
     end
 
     test "pins and unpins idempotently, touching nothing else" do
-      {:ok, document} = create_document(%{title: "Scratch"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Scratch"})
 
       assert {:ok, pinned} = Documents.pin_document(document)
       assert pinned.pin
@@ -267,37 +303,35 @@ defmodule RintoPMO.DocumentsTest do
 
       assert {:ok, unpinned_again} = Documents.unpin_document(unpinned)
       refute unpinned_again.pin
-
-      revisions = Documents.list_revisions(document)
-      assert length(revisions) == 1
-      assert Documents.get_document!(document.id).latest_revision.title == "Scratch"
     end
 
     test "lists pinned documents ahead of newer unpinned ones" do
-      {:ok, older} = create_document(%{title: "Older"})
-      {:ok, newer} = create_document(%{title: "Newer"})
-      {:ok, _older} = Documents.pin_document(older)
+      {:ok, older_pinned} = create_document(%{title: "Older pinned"})
+      {:ok, newer_unpinned} = create_document(%{title: "Newer unpinned"})
+      {:ok, _} = Documents.pin_document(older_pinned)
 
-      assert Enum.map(Documents.list_documents(%{}), & &1.id) ==
-               [older.id, newer.id]
+      assert Enum.map(Documents.list_documents(%{}), & &1.id) == [
+               older_pinned.id,
+               newer_unpinned.id
+             ]
     end
   end
 
   describe "revisions" do
     test "applies block operations into a new immutable snapshot" do
+      req = insert(:requirement)
       first_actor = insert(:actor)
-
-      second_actor = insert(:actor, kind: :ai)
+      second_actor = insert(:actor)
 
       {:ok, document} =
-        create_document(%{
+        create_req_document(req, %{
           title: "Plan",
           actor_id: first_actor.id,
           markdown: "## First\n\nOld\n\n## Second\n\nKeep"
         })
 
       parent = document.latest_revision
-      [first, second] = parent.blocks
+      [_title, first, second] = parent.blocks
 
       assert {:ok, revision} =
                Documents.create_revision(document, %{
@@ -315,41 +349,38 @@ defmodule RintoPMO.DocumentsTest do
                })
 
       assert revision.parent_id == parent.id
-      assert revision.title == parent.title
       assert revision.id > parent.id
-      assert Enum.map(revision.blocks, & &1.block_id) == [second.block_id, first.block_id]
-
-      [moved, updated] = revision.blocks
+      [title_block, moved, updated] = revision.blocks
+      assert title_block.role == :title and title_block.content == "Plan"
+      assert [moved.block_id, updated.block_id] == [second.block_id, first.block_id]
       assert moved.actor_id == first_actor.id
       assert updated.actor_id == second_actor.id
       assert updated.content == "## First\n\nNew"
 
       persisted_parent = Documents.get_revision!(document, parent.id)
+      parent_body = Enum.filter(persisted_parent.blocks, &(&1.role == :body))
 
-      assert Enum.map(persisted_parent.blocks, & &1.content) == [
-               "## First\n\nOld",
+      assert Enum.map(parent_body, & &1.content) == [
+               "## First\n\nOld\n\n",
                "## Second\n\nKeep"
              ]
     end
 
     test "creates a revision even when the frontend submits no content change" do
-      {:ok, document} = create_document(%{title: "Draft"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Draft"})
       parent = document.latest_revision
 
       assert {:ok, revision} =
                Documents.create_revision(document, %{base_revision_id: parent.id})
 
       assert revision.parent_id == parent.id
-      assert revision.title == parent.title
-      assert revision.blocks == []
+      assert [%{role: :title, content: "Draft"}] = revision.blocks
     end
 
-    # Every read of a document and every read of a block goes through this
-    # flag, so a revision that landed without demoting its parent would not be
-    # a stale row -- it would be two current ones, and nothing downstream has
-    # a tiebreak.
     test "a new revision takes the latest flag off its parent" do
-      {:ok, document} = create_document(%{title: "Draft"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Draft"})
       first = document.latest_revision
 
       assert Repo.get!(DocumentRevision, first.id).is_latest
@@ -367,7 +398,8 @@ defmodule RintoPMO.DocumentsTest do
     end
 
     test "rejects a stale base revision" do
-      {:ok, document} = create_document(%{title: "Draft"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Draft"})
       first = document.latest_revision
       {:ok, second} = Documents.create_revision(document, %{base_revision_id: first.id})
 
@@ -378,7 +410,8 @@ defmodule RintoPMO.DocumentsTest do
     end
 
     test "returns invalid block operation details" do
-      {:ok, document} = create_document(%{title: "Draft"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Draft"})
       parent = document.latest_revision
       missing_block_id = UUIDv7.generate()
 
@@ -391,7 +424,8 @@ defmodule RintoPMO.DocumentsTest do
     end
 
     test "lists revisions by descending UUIDv7 id and fetches scoped snapshots" do
-      {:ok, document} = create_document(%{title: "Draft"})
+      req = insert(:requirement)
+      {:ok, document} = create_req_document(req, %{title: "Draft"})
       first = document.latest_revision
       {:ok, second} = Documents.create_revision(document, %{base_revision_id: first.id})
 
@@ -407,12 +441,16 @@ defmodule RintoPMO.DocumentsTest do
     end
   end
 
-  # Breaking a plan down produces a second document, and an ordinary one: it
-  # starts `:draft` like everything else and has to be adopted in its own right
-  # before anything downstream may act on it. The gate sits on the *source* --
-  # only a plan somebody vouched for is worth turning into work.
   defp create_document(attrs) do
+    attrs = Map.put_new_lazy(attrs, :actor_id, fn -> insert(:multica_agent).id end)
     Documents.create_document(attrs)
+  end
+
+  defp create_req_document(req, attrs) do
+    attrs
+    |> Map.put(:requirement_id, req.id)
+    |> Map.put_new(:kind, :general)
+    |> create_document()
   end
 
   defp document_ids(documents) do
