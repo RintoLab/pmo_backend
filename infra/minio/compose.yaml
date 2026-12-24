@@ -1,4 +1,4 @@
-# Reference component. Verify the empty volume's owner and mode before first use.
+# Reference MinIO component. Ensure /data is writable by UID 65532.
 services:
   minio:
     image: cgr.dev/chainguard/minio:latest

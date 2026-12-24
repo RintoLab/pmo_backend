@@ -1,4 +1,4 @@
-# API runtime only. Prepare separately without this service's business env.
+# Sandbox API runtime reference. Run prepare.sh separately before starting.
 services:
   api:
     image: "${PMO_BACKEND_IMAGE:?set the instance-local API image tag used for preparation}"
