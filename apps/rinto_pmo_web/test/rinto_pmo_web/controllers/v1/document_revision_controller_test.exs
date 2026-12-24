@@ -16,19 +16,16 @@ defmodule RintoPMOWeb.V1.DocumentRevisionControllerTest do
     refute Map.has_key?(data, "blocks")
   end
 
-  test "GET revisions/:revision_id shows ordered blocks", %{conn: conn} do
-    document = expect_document()
-    revision = document.latest_revision
+  test "GET revisions/:revision_id shows ordered blocks with cache-control: no-store", %{
+    conn: conn
+  } do
+    document = insert(:document)
+    revision = insert(:document_revision, document: document, title: "Draft")
     block = insert(:document_block, revision: revision)
-    revision = %{revision | blocks: [block]}
-
-    expect(DocumentsMock, :get_revision!, fn ^document, id ->
-      assert id == revision.id
-      revision
-    end)
 
     conn = get(conn, ~p"/api/v1/documents/#{document.id}/revisions/#{revision.id}")
 
+    assert "no-store" in get_resp_header(conn, "cache-control")
     assert %{"blocks" => [%{"block_id" => block_id}]} = json_response(conn, 200)["data"]
     assert block_id == block.block_id
   end

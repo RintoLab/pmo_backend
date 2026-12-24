@@ -77,7 +77,7 @@ defmodule RintoPMO.Annotations do
   @behaviour Behaviour
 
   @doc """
-  Lists annotations for a document without preloading replies.
+  Lists annotations for a document with replies preloaded in position order.
 
   Newest annotations first.
   """
@@ -87,6 +87,7 @@ defmodule RintoPMO.Annotations do
     |> Ecto.assoc(:annotations)
     |> filter_annotations(filter)
     |> order_by([annotation], desc: annotation.id)
+    |> preload(:replies)
     |> Repo.all()
   end
 

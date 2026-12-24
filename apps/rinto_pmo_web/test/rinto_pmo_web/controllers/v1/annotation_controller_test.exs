@@ -5,19 +5,19 @@ defmodule RintoPMOWeb.V1.AnnotationControllerTest do
   alias RintoPMO.AnnotationsMock
   alias RintoPMO.DocumentsMock
 
-  test "GET annotations lists summaries without replies", %{conn: conn} do
+  test "GET annotations lists annotations with preloaded replies", %{conn: conn} do
     document = expect_document()
     annotation = insert(:annotation, document: document, content: "Note")
     annotation_id = annotation.id
 
-    expect(AnnotationsMock, :list_annotations, fn ^document, %{} -> [annotation] end)
+    expect(AnnotationsMock, :list_annotations, fn ^document, %{} ->
+      [%{annotation | replies: []}]
+    end)
 
     conn = get(conn, ~p"/api/v1/documents/#{document.id}/annotations")
 
-    assert [%{"id" => ^annotation_id, "content" => "Note"} = data] =
+    assert [%{"id" => ^annotation_id, "content" => "Note", "replies" => []}] =
              json_response(conn, 200)["data"]
-
-    refute Map.has_key?(data, "replies")
   end
 
   test "GET annotations filters by block_id", %{conn: conn} do

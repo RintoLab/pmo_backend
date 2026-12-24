@@ -123,7 +123,51 @@ defmodule RintoPMOWeb.Router do
 
   scope "/mcp", RintoPMOWeb.V1 do
     pipe_through :no_store
-    get "/attachment-download/:ticket", DraftBookDiscussionController, :mcp_attachment, log: false
+    get "/attachment-download/:ticket", RevisionDiscussionController, :mcp_attachment, log: false
+  end
+
+  scope "/api/v1/documents/:document_id/revisions/:revision_id", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+
+    get "/", DocumentRevisionController, :show
+    get "/annotations", RevisionDiscussionController, :index
+    post "/annotations", RevisionDiscussionController, :create, log: false
+    get "/annotations/:annotation_id", RevisionDiscussionController, :show
+    patch "/annotations/:annotation_id", RevisionDiscussionController, :update, log: false
+    delete "/annotations/:annotation_id", RevisionDiscussionController, :delete, log: false
+
+    post "/annotations/:annotation_id/replies", RevisionDiscussionController, :create_reply,
+      log: false
+
+    patch "/annotations/:annotation_id/replies/:reply_id",
+          RevisionDiscussionController,
+          :update_reply,
+          log: false
+
+    delete "/annotations/:annotation_id/replies/:reply_id",
+           RevisionDiscussionController,
+           :delete_reply,
+           log: false
+
+    post "/annotations/:annotation_id/confirm", RevisionDiscussionController, :confirm, log: false
+
+    delete "/annotations/:annotation_id/confirm", RevisionDiscussionController, :unconfirm,
+      log: false
+
+    post "/attachments/uploads", RevisionDiscussionController, :prepare_upload, log: false
+
+    get "/attachments/:attachment_id/content", RevisionDiscussionController, :attachment,
+      log: false
+
+    get "/annotations/:annotation_id/attachments/:attachment_id/content",
+        RevisionDiscussionController,
+        :attachment,
+        log: false
+
+    get "/annotations/:annotation_id/replies/:reply_id/attachments/:attachment_id/content",
+        RevisionDiscussionController,
+        :attachment,
+        log: false
   end
 
   scope "/api/v1", RintoPMOWeb.V1 do
@@ -394,7 +438,7 @@ defmodule RintoPMOWeb.Router do
 
     resources "/documents", DocumentController, only: [:index, :show, :create, :delete] do
       resources "/revisions", DocumentRevisionController,
-        only: [:index, :show],
+        only: [:index],
         param: "revision_id"
 
       get "/content", DocumentContentController, :show

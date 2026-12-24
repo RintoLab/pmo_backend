@@ -2,6 +2,7 @@ defmodule RintoPMOWeb.V1.DocumentRevisionController do
   use RintoPMOWeb, :controller
 
   alias RintoPMO.Documents
+  alias RintoPMO.Documents.RevisionDiscussion
   alias RintoPMO.References.Guard
   alias RintoPMO.Utils
   alias RintoPMOWeb.Plugs.ActorToken
@@ -15,10 +16,14 @@ defmodule RintoPMOWeb.V1.DocumentRevisionController do
   end
 
   def show(conn, %{"document_id" => document_id, "revision_id" => revision_id}) do
-    document = get_document!(document_id)
-    revision = Utils.module(:documents).get_revision!(document, revision_id)
-
-    render(conn, :show, revision: revision, document: document)
+    with {:ok, %{document: document, revision: revision}} <-
+           RevisionDiscussion.read_revision(
+             ActorToken.draft_book_caller(conn),
+             document_id,
+             revision_id
+           ) do
+      render(conn, :show, revision: revision, document: document)
+    end
   end
 
   @doc "Publishes only the owner's selected formal net changes."
