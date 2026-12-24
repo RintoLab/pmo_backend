@@ -65,7 +65,7 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
   defp register_habit_body(attrs, audit) do
     fields = [
       body: {:nonblank, 8_192},
-      source: {:default, {:text, 255}, "manual"},
+      source: {:default, {:nullable, {:text, 255}}, "manual"},
       reference: {:default, {:nullable, {:text, 512}}, nil},
       request_id: @request_id
     ]
@@ -155,8 +155,8 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
   end
 
   defp do_propose_typed(repo, type, id, request_id, input, audit) do
-    with {:ok, auth} <- actor_auth(repo, audit),
-         {:ok, fact} <- lock_record(repo, type, id) do
+    with {:ok, fact} <- lock_record(repo, type, id),
+         {:ok, auth} <- any_actor_auth(repo, audit, fact.actor_id) do
       Request.run(
         "#{type}_propose_correction",
         @library_scope <> "/" <> id,
@@ -251,8 +251,8 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
   end
 
   defp do_edit_habit_body(repo, parsed, body, audit) do
-    with {:ok, auth} <- actor_auth(repo, audit),
-         {:ok, habit} <- lock_record(repo, :habit, parsed.id),
+    with {:ok, habit} <- lock_record(repo, :habit, parsed.id),
+         {:ok, auth} <- any_actor_auth(repo, audit, habit.actor_id),
          :ok <- active(habit),
          :ok <- check_seq(habit, parsed.expected_content_seq),
          {:ok, latest_snap} <- latest_habit_snapshot(repo, habit) do
@@ -296,8 +296,8 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
   end
 
   defp run_exploration_completion(repo, exploration, parsed, audit) do
-    with {:ok, auth} <- actor_auth(repo, audit),
-         {:ok, fact} <- lock_record(repo, :fact, exploration.fact_id) do
+    with {:ok, fact} <- lock_record(repo, :fact, exploration.fact_id),
+         {:ok, auth} <- any_actor_auth(repo, audit, fact.actor_id) do
       Request.run(
         "fact_exploration_complete",
         @library_scope <> "/" <> fact.id,
@@ -418,6 +418,15 @@ defmodule RintoPMO.LegacyKnowledgeFixture do
     else
       nil -> {:error, {:validation_error, %{actor_id: ["does not exist"]}}}
       error -> error
+    end
+  end
+
+  defp any_actor_auth(repo, audit, fallback_actor_id) do
+    actor_id = Map.get(audit, :actor_id) || Map.get(audit, "actor_id") || fallback_actor_id
+
+    case (actor_id && repo.get(Actor, actor_id)) || repo.get(Actor, fallback_actor_id) do
+      %Actor{} = actor -> {:ok, %{actor: actor, actor_id: actor.id, keys: :web}}
+      _ -> {:error, {:validation_error, %{actor_id: ["does not exist"]}}}
     end
   end
 

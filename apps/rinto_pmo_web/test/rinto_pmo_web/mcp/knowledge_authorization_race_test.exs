@@ -111,7 +111,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
     end)
 
     if stage == :rerank do
-      expect(AIMock, :rerank, fn "lease", ["Source\n\nprivate fixture"] ->
+      expect(AIMock, :rerank, fn "lease", ["private fixture"] ->
         pause(parent, :rerank)
         {:ok, [%{index: 0, score: 0.9}]}
       end)
@@ -222,9 +222,62 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
     now = DateTime.utc_now()
     seq = if type == :habit, do: 1
 
+    doc =
+      Repo.insert!(%RintoPMO.Documents.Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    phys =
+      Repo.insert!(%RintoPMO.Documents.DocumentRevision{
+        document_id: doc.id,
+        creator_id: actor
+      })
+
+    Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+      revision_id: phys.id,
+      block_id: UUIDv7.generate(),
+      position: 0,
+      role: :title,
+      content: "Source",
+      actor_id: actor
+    })
+
+    body_block =
+      Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+        revision_id: phys.id,
+        block_id: UUIDv7.generate(),
+        position: 1,
+        role: :body,
+        content: "private fixture",
+        actor_id: actor
+      })
+
+    profile = RintoPMO.Documents.ChunkIndex.profile()
+
+    Repo.insert!(%RintoPMO.Documents.ChunkIndexState{
+      revision_id: phys.id,
+      index_profile: profile,
+      state: :ready
+    })
+
+    Repo.insert!(%RintoPMO.Documents.Chunk{
+      document_id: doc.id,
+      revision_id: phys.id,
+      document_block_id: body_block.id,
+      start_byte: 0,
+      end_byte: byte_size("private fixture"),
+      index_profile: profile,
+      embedding: Pgvector.new(vector())
+    })
+
     record =
       Repo.insert!(%Fact{
         type: type,
+        content_source: :dedicated,
+        document_id: doc.id,
         habit_content_seq: seq,
         actor_id: actor,
         registered_at: now,
@@ -234,14 +287,13 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
     revision =
       Repo.insert!(%FactRevision{
         fact_id: record.id,
-        subject: "Source",
-        statement: "private fixture",
+        content_document_id: doc.id,
+        document_revision_id: phys.id,
         habit_content_seq: seq,
         proposed_at: now,
         proposed_via: %{},
         status: :confirmed,
-        reviewed_at: now,
-        embedding: Pgvector.new(vector())
+        reviewed_at: now
       })
 
     record |> Ecto.Changeset.change(current_revision_id: revision.id) |> Repo.update!()
@@ -255,9 +307,15 @@ defmodule RintoPMOWeb.MCP.KnowledgeAuthorizationRaceTest do
     Repo.delete_all(from(r in "knowledge_changes", where: r.resource_id == ^wire))
     {schema, fk} = Labels.binding_schema(c.type)
     Repo.delete_all(from(b in schema, where: field(b, ^fk) == ^c.id))
+    fact = Repo.get!(Fact, c.id)
     Repo.update_all(from(f in Fact, where: f.id == ^c.id), set: [current_revision_id: nil])
     Repo.delete_all(from(r in FactRevision, where: r.fact_id == ^c.id))
-    Repo.delete!(Repo.get!(Fact, c.id))
+    Repo.delete!(fact)
+
+    if fact.document_id do
+      Repo.delete_all(from(d in RintoPMO.Documents.Document, where: d.id == ^fact.document_id))
+    end
+
     label = Repo.delete!(Repo.get!(RintoPMO.Knowledge.Label, c.label.id))
     Repo.delete!(Repo.get!(Property, label.property_id))
     Repo.delete_all(from(g in Credential, where: g.id in ^[c.credential.id, c.other.id]))

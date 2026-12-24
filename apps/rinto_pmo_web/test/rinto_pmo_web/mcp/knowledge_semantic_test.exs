@@ -157,12 +157,69 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
 
   defp seed_snapshot(type, text, label, vec) do
     now = DateTime.utc_now()
+    actor = insert(:multica_agent)
+    title = if type == :habit, do: "", else: "Example"
+
+    doc =
+      Repo.insert!(%RintoPMO.Documents.Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    phys =
+      Repo.insert!(%RintoPMO.Documents.DocumentRevision{
+        document_id: doc.id,
+        creator_id: actor.id
+      })
+
+    Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+      revision_id: phys.id,
+      block_id: UUIDv7.generate(),
+      position: 0,
+      role: :title,
+      content: title,
+      actor_id: actor.id
+    })
+
+    body_block =
+      Repo.insert!(%RintoPMO.Documents.DocumentBlock{
+        revision_id: phys.id,
+        block_id: UUIDv7.generate(),
+        position: 1,
+        role: :body,
+        content: text,
+        actor_id: actor.id
+      })
+
+    profile = RintoPMO.Documents.ChunkIndex.profile()
+
+    Repo.insert!(%RintoPMO.Documents.ChunkIndexState{
+      revision_id: phys.id,
+      index_profile: profile,
+      state: if(vec, do: :ready, else: :building)
+    })
+
+    if vec do
+      Repo.insert!(%RintoPMO.Documents.Chunk{
+        document_id: doc.id,
+        revision_id: phys.id,
+        document_block_id: body_block.id,
+        start_byte: 0,
+        end_byte: byte_size(text),
+        index_profile: profile,
+        embedding: Pgvector.new(vec)
+      })
+    end
 
     fact =
       Repo.insert!(%Fact{
         type: type,
+        content_source: :dedicated,
+        document_id: doc.id,
         habit_content_seq: if(type == :habit, do: 1),
-        actor_id: insert(:multica_agent).id,
+        actor_id: actor.id,
         registered_at: now,
         registered_via: %{}
       })
@@ -170,14 +227,13 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     revision =
       Repo.insert!(%FactRevision{
         fact_id: fact.id,
-        subject: if(type == :habit, do: "", else: "Example"),
+        content_document_id: doc.id,
+        document_revision_id: phys.id,
         habit_content_seq: if(type == :habit, do: 1),
-        statement: text,
         proposed_at: now,
         proposed_via: %{},
         status: :confirmed,
-        reviewed_at: now,
-        embedding: pgvector(vec)
+        reviewed_at: now
       })
 
     case {type, label} do
@@ -189,7 +245,5 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     fact |> Ecto.Changeset.change(current_revision_id: revision.id) |> Repo.update!()
   end
 
-  defp pgvector(nil), do: nil
-  defp pgvector(vec), do: Pgvector.new(vec)
   defp vector(x \\ 1.0, y \\ 0.0), do: [x, y | List.duplicate(0.0, 1_022)]
 end

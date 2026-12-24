@@ -21,7 +21,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
 
     document = create_document(actor.id, "## Exact block\n\nThe block body")
     revision = document.latest_revision
-    [block] = revision.blocks
+    [_title, block] = revision.blocks
     annotation = insert(:annotation, document: document, content: "Exact annotation")
 
     proposal =
@@ -89,7 +89,7 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
         assert_body.(read!(ctx.server, input))
 
         source = create_document(ctx.human_actor.id, "[作者标签](#{input} \"提示\")")
-        assert [saved] = source.latest_revision.blocks
+        assert [_title, saved] = source.latest_revision.blocks
         assert saved.content == "[作者标签](#{uri} \"提示\")"
       end
 
@@ -132,8 +132,8 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
       ![img][r]
       """
 
-      source = create_document(ctx.human_actor.id, "Before revision")
-      [block] = source.latest_revision.blocks
+      source = create_req_document(ctx.human_actor.id, "Before revision")
+      [_title, block] = source.latest_revision.blocks
       block_id = block.block_id
       base_revision_id = source.latest_revision.id
 
@@ -282,10 +282,18 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     before_delete = call!(ctx.server, "link-convert", uri)
 
     assert {:ok, _} =
-             Documents.create_revision(ctx.document, %{
-               base_revision_id: revision.id,
-               block_ops: [%{op: :delete, block_id: block, actor_id: ctx.human_actor.id}]
-             })
+             RintoPMO.Documents.NativeDocuments.update_content(
+               ctx.document.id,
+               ctx.human_actor,
+               %{
+                 "scope" => "native",
+                 "scope_binding_id" => ctx.document.scope_binding_id,
+                 "base_revision_id" => revision.id,
+                 "expected_mode" => "direct",
+                 "intent" => "publish_now",
+                 "block_ops" => [%{"op" => "delete", "block_id" => block}]
+               }
+             )
 
     for input <- [uri, stable, page] do
       assert call!(ctx.server, "link-convert", input) == expected
@@ -447,6 +455,21 @@ defmodule RintoPMOWeb.MCP.ReferenceToolsTest do
     {:ok, document} =
       Documents.create_document(%{
         actor_id: actor,
+        title: "Reference specimen",
+        markdown: markdown
+      })
+
+    document
+  end
+
+  defp create_req_document(actor, markdown) do
+    req = insert(:requirement)
+
+    {:ok, document} =
+      Documents.create_document(%{
+        actor_id: actor,
+        requirement_id: req.id,
+        kind: :general,
         title: "Reference specimen",
         markdown: markdown
       })

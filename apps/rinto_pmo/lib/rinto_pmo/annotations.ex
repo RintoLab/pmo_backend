@@ -54,9 +54,9 @@ defmodule RintoPMO.Annotations do
     @callback list_annotations(Document.t(), filter()) :: [Annotation.t()]
     @callback get_annotation!(Document.t(), UUIDv7.t()) :: Annotation.t()
     @callback create_annotation(Document.t(), map()) ::
-                {:ok, Annotation.t()} | {:error, Ecto.Changeset.t()}
+                {:ok, Annotation.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback update_annotation(Annotation.t(), map()) ::
-                {:ok, Annotation.t()} | {:error, Ecto.Changeset.t()}
+                {:ok, Annotation.t()} | {:error, Ecto.Changeset.t()} | {:error, atom(), map()}
     @callback delete_annotation(Annotation.t()) ::
                 {:ok, Annotation.t()} | {:error, Ecto.Changeset.t()}
 

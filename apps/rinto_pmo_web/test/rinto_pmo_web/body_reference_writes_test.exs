@@ -33,7 +33,7 @@ defmodule RintoPMOWeb.BodyReferenceWritesTest do
         markdown: "The exact block B"
       })
 
-    [block] = doc.latest_revision.blocks
+    [_title, block] = doc.latest_revision.blocks
     stable = "#{@origin}/r/block/#{block.block_id}"
     current = "#{@origin}/documents/#{doc.id}?block=#{block.block_id}"
     uri = "rinto://block/#{block.block_id}"
