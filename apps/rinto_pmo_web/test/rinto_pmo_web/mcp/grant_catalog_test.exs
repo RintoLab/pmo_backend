@@ -14,8 +14,8 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
     cells = catalog.metadata.cells
     assert catalog.valid
     assert catalog.metadata.mapping_version == "r8.7"
-    assert length(cells) == 50
-    assert length(entries) == 110
+    assert length(cells) == 46
+    assert length(entries) == 102
 
     assert %{
              resource: "draft_book_history",
@@ -60,10 +60,10 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 22,
-             "write" => 14,
-             "bind" => 6,
-             "special" => 8
+             "read" => 21,
+             "write" => 13,
+             "bind" => 5,
+             "special" => 7
            }
 
     assert %{operation: "special", capability_keys: keys} =
@@ -71,6 +71,7 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
 
     assert Enum.sort(keys) == ~w(tool:case-unvoid tool:case-void)
     refute Enum.any?(entries, &(&1.key == "tool:case-delete"))
+    refute Enum.any?(cells, &(&1.resource == "skill"))
 
     key_counts =
       Enum.reduce(cells, %{}, fn cell, acc ->
@@ -83,10 +84,10 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
       end)
 
     assert key_counts == %{
-             "read" => 50,
-             "write" => 33,
-             "bind" => 11,
-             "special" => 16
+             "read" => 46,
+             "write" => 32,
+             "bind" => 9,
+             "special" => 15
            }
 
     assert Enum.find(cells, &(&1.resource == "reference")) == %{
@@ -164,6 +165,41 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
 
     if cell.resource != "reference" do
       refute "tool:link-convert" in target
+    end
+  end
+
+  test "retired skill capability keys project cleanly, preserve non-skill completion, and cannot be republished" do
+    retired_skill_keys = ~w(
+      tool:skill-list tool:skill-show tool:skill-create tool:skill-export
+      tool:skill-bind_label tool:skill-unbind_label
+      resource_template:rinto://skill/{id} prompt:prepare_skill
+    )
+
+    entries = Capabilities.catalog() |> Map.values() |> List.flatten()
+    catalog = Grants.catalog(entries)
+
+    row = %{
+      id: "id",
+      actor_id: "actor",
+      grant_revision: 1,
+      capability_keys: ["tool:fact-list" | retired_skill_keys]
+    }
+
+    base = Grants.project(row, catalog)
+    assert base.write_block == nil
+    assert base.unknown_capability_keys == []
+    assert base.capability_keys == ["tool:fact-list"]
+    assert base.retired_capability_keys == Enum.sort(retired_skill_keys)
+
+    completed = Grants.complete(base.capability_keys, catalog.metadata.cells)
+    assert completed == ~w(resource_template:rinto://fact/{id} tool:fact-list tool:fact-show)
+
+    [first | _] = entries
+
+    for key <- retired_skill_keys do
+      invalid = Grants.catalog([%{first | key: key} | entries])
+      refute invalid.valid
+      assert {:error, :catalog_changed} = Grants.validate(%{}, invalid)
     end
   end
 

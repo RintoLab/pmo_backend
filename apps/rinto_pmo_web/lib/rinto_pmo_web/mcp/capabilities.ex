@@ -172,9 +172,6 @@ defmodule RintoPMOWeb.MCP.Capabilities do
     do: Map.fetch!(@requirement_grants, name)
 
   # Protocol names can change without invalidating grants on existing credentials.
-  defp grant_key(%Prompt{name: "skill-prepare"}),
-    do: "prompt:prepare_skill"
-
   defp grant_key(%Prompt{name: "requirement-estimate"}),
     do: "prompt:planning-estimate_requirement"
 

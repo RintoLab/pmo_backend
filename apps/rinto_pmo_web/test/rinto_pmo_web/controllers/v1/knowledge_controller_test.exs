@@ -7,7 +7,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
   alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState, ChunkIndexWorker}
-  alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Labels, Skills}
+  alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Labels}
   alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
   alias RintoPMOWeb.KnowledgeAPI
@@ -65,12 +65,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     human_id = human.id
     %{"habit_id" => habit} = register_habit(agent, %{body: "规则", request_id: "http-confirm"})
     {fact, revision} = register_fact("http-confirm")
-    skill = submit_skill(agent, [], "Web confirmation")
 
     actions = [
       {"/api/v1/habits/#{habit}/confirm", %{expected_content_seq: 1}},
-      {fact_confirmation(fact), %{revision_id: revision, expected_current_revision_id: nil}},
-      {"/api/v1/skills/#{skill}/confirm", %{expected_content_seq: 1}}
+      {fact_confirmation(fact), %{revision_id: revision, expected_current_revision_id: nil}}
     ]
 
     invalid = put_req_header(build_conn(), "authorization", "Bearer invalid")
@@ -93,8 +91,17 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              %{"fact_id" => fact, "revision_id" => revision, "status" => "already_processed"}
 
     assert Repo.get!(FactRevision, revision).reviewed_by == human_id
+    assert {:ok, [%{id: ^habit, body: "规则"}]} = HabitManagement.list_effective(nil, nil)
+  end
 
-    assert %{"markdown" => "规则", "count" => 1, "byte_length" => 6} = skill()
+  test "removed skill REST endpoints return 404 and 422" do
+    id = UUIDv7.generate()
+
+    assert post(shared(), "/api/v1/skills/#{id}/confirm", %{expected_content_seq: 1}).status ==
+             404
+
+    assert %{"error" => "validation_error"} =
+             get(shared(), "/api/v1/knowledge-library?tab=skill") |> json_response(422)
   end
 
   test "live revision approval and new decisions do not depend on publishing MCP", %{
@@ -194,10 +201,12 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     confirm_habit(second)
     confirm_habit(first)
-    assert %{"markdown" => "second\nwith \"quotes\"\n\nfirst", "count" => 2} = skill()
+
+    assert {:ok, [%{id: ^second, body: "second\nwith \"quotes\""}, %{id: ^first, body: "first"}]} =
+             HabitManagement.list_effective(nil, nil)
 
     archive_habits(agent, [second])
-    assert %{"markdown" => "first", "count" => 1} = skill()
+    assert {:ok, [%{id: ^first, body: "first"}]} = HabitManagement.list_effective(nil, nil)
 
     assert {:ok, %{archived: true, body: "second\nwith \"quotes\""}} =
              HabitManagement.show(second)
@@ -206,7 +215,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              get(shared(), library("habit", id: second)) |> json_response(404)
 
     confirm_habit(second)
-    assert %{"markdown" => "first"} = skill()
+    assert {:ok, [%{id: ^first, body: "first"}]} = HabitManagement.list_effective(nil, nil)
   end
 
   test "Habit reads accept an exact encoded budget and never truncates subsequent results", %{
@@ -223,7 +232,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     budget = result |> Serializer.tool_result() |> JSON.encode_to_iodata!() |> IO.iodata_length()
 
     config = Application.fetch_env!(:rinto_pmo_web, KnowledgeAPI)
-    put_config(:rinto_pmo_web, KnowledgeAPI, Keyword.put(config, :skill_client_bytes, budget))
+    put_config(:rinto_pmo_web, KnowledgeAPI, Keyword.put(config, :knowledge_client_bytes, budget))
     assert {:ok, ^result} = call(All, "habit-list", %{})
 
     %{"habit_id" => overflow} = register_habit(agent, %{body: "x", request_id: "overflow"})
@@ -233,7 +242,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert error =~ "available_bytes: #{budget}"
   end
 
-  test "batch archiving requires approved, complete coverage and keeps provenance", %{
+  test "batch archiving works without skill provenance and habit detail omits skills", %{
     current_actor: agent
   } do
     %{"habit_id" => habit} =
@@ -243,34 +252,15 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     confirm_habit(habit)
     confirm_habit(other)
 
-    skill =
-      submit_skill(agent, [%{habit_id: habit, content_seq: 1, fully_covered: true}], "Coverage")
+    assert {:ok, [_, _]} = HabitManagement.list_effective(nil, nil)
+    assert [%{"id" => ^habit}] = archive_habits(agent, [habit])
+    assert {:ok, [%{id: ^other}]} = HabitManagement.list_effective(nil, nil)
 
-    assert ^skill =
-             submit_skill(
-               agent,
-               [%{habit_id: habit, content_seq: 1, fully_covered: true}],
-               "Coverage"
-             )
+    assert {:ok, %{reference: "source"} = detail} = HabitManagement.show(habit)
+    refute Map.has_key?(detail, :skills)
 
-    assert {:error, :skill_source_conflict} =
-             HabitManagement.archive(%{ids: [habit], skill_id: skill}, audit(agent))
-
-    assert %{"status" => "confirmed"} =
-             post(shared(), "/api/v1/skills/#{skill}/confirm", %{expected_content_seq: 1})
-             |> json_response(200)
-
-    assert {:error, :skill_source_conflict} =
-             HabitManagement.archive(%{ids: [habit, other], skill_id: skill}, audit(agent))
-
-    assert %{"count" => 2} = skill()
-    assert [%{"id" => ^habit}] = archive_habits(agent, [habit], skill)
-    assert %{"count" => 1} = skill()
-
-    assert %{"detail" => %{"approved" => true, "sources" => [%{"habit_id" => ^habit}]}} =
-             get(shared(), library("skill", id: skill)) |> json_response(200)
-
-    assert {:ok, %{skills: [%{id: ^skill}], reference: "source"}} = HabitManagement.show(habit)
+    assert {:ok, latest_detail} = HabitManagement.show(habit, :latest)
+    refute Map.has_key?(latest_detail, :skills)
 
     assert %{"error" => "not_found"} =
              get(shared(), library("habit", id: habit)) |> json_response(404)
@@ -656,15 +646,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     habit
   end
 
-  defp skill do
-    assert {:ok, result} = HabitManagement.temporary_skill(nil, nil)
-    stringify(result)
-  end
-
-  defp archive_habits(agent, ids, skill_id \\ nil) do
-    assert {:ok, rows} =
-             HabitManagement.archive(%{ids: Enum.uniq(ids), skill_id: skill_id}, audit(agent))
-
+  defp archive_habits(agent, ids) do
+    assert {:ok, rows} = HabitManagement.archive(%{ids: Enum.uniq(ids)}, audit(agent))
     stringify(rows)
   end
 
@@ -676,16 +659,6 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   defp confirm_habit(id) do
     post(shared(), "/api/v1/habits/#{id}/confirm", %{expected_content_seq: 1})
     |> json_response(200)
-  end
-
-  defp submit_skill(agent, sources, name) do
-    assert {:ok, %{"skill_id" => id}} =
-             Skills.submit(
-               %{name: name, body: "Confirm exact coverage", sources: sources, request_id: name},
-               audit(agent)
-             )
-
-    id
   end
 
   defp label(name, value) do

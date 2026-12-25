@@ -18,7 +18,7 @@ defmodule RintoPMO.Knowledge.Change do
 
   @doc "Appends a change and a routable receipt for the same committed operation."
   def record(type, id, action, version, audit, confirmation \\ nil)
-      when type in [:fact, :habit, :skill] do
+      when type in [:fact, :habit] do
     true = Repo.in_transaction?()
     event_id = Ecto.UUID.generate()
 
@@ -38,8 +38,7 @@ defmodule RintoPMO.Knowledge.Change do
       ])
 
     suffix = event_suffix(type, action)
-    payload = %{"resource_id" => id, "change" => action}
-    payload = if type in [:fact, :habit], do: Map.merge(version, payload), else: payload
+    payload = Map.merge(version, %{"resource_id" => id, "change" => action})
     payload = if confirmation, do: Map.put(payload, "confirmation", confirmation), else: payload
     EventBus.record_knowledge(event_id, "#{type}.#{suffix}", payload)
   end
@@ -52,7 +51,6 @@ defmodule RintoPMO.Knowledge.Change do
        when type in [:fact, :habit] and action in ["confirmed", "rejected"],
        do: "revision_decided"
 
-  defp event_suffix(:skill, "created"), do: "created"
   defp event_suffix(_type, "exploration_requested"), do: "exploration_requested"
   defp event_suffix(_type, _action), do: "updated"
 

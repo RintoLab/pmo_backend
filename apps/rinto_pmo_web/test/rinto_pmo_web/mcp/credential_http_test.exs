@@ -40,18 +40,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     WorkingCopy
   }
 
-  alias RintoPMO.EventBus.{KnowledgeCard, Receipt}
+  alias RintoPMO.EventBus.Receipt
 
   alias RintoPMO.Knowledge.{
     Facts,
     Habits,
-    Labels,
-    Skill,
-    SkillLabel,
-    SkillRevision,
-    SkillRevisionFile,
-    SkillRevisionSource,
-    Skills
+    Labels
   }
 
   alias RintoPMO.LegacyKnowledgeFixture
@@ -75,9 +69,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   alias RintoPMOWeb.V1.AnnotationJSON
 
   @management "/api/v1/mcp-tokens"
-  @resource_types ~w(annotation block case document draft_book fact habit proposal requirement skill)
+  @resource_types ~w(annotation block case document draft_book fact habit proposal requirement)
   @release_origin "https://pmo.example.test:8443"
-  @knowledge_show_grants ~w(tool:fact-show tool:habit-show tool:skill-show)
+  @knowledge_show_grants ~w(tool:fact-show tool:habit-show)
   @modern "2026-07-28"
   @legacy "2025-11-25"
   @image_limit 20_000_000
@@ -109,8 +103,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            document-list_categories document-set_category document-list_revisions document-search
                            document-get_proposal document-pin_proposal document-list_backlinks
                            document-list_annotations document-get_annotation document-create_annotation
-                           document-reply_annotation link-convert skill-create skill-list
-                           skill-show skill-export skill-bind_label skill-unbind_label planning-calibration business-search)
+                           document-reply_annotation link-convert planning-calibration business-search)
                    ])
   @draft_book_show "draft_book-show_document"
   @draft_book_show_grant "tool:#{@draft_book_show}"
@@ -398,260 +391,25 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     {credential["id"], token}
   end
 
-  @tag :tmp_dir
-  test "skill-export reads the current revision without modifying knowledge or receipts", %{
-    base: base,
-    tmp_dir: tmp_dir
-  } do
-    agent = insert(:multica_agent)
-    {_, token} = seed_grant(agent, ~w(tool:skill-create tool:skill-export tool:skill-bind_label))
-
-    {source_id, source_revision_id} =
-      skill_source(Facts, %{actor_id: agent.id, channel: "mcp"}, "Fact")
-
-    sources = [%{source_id: source_id, source_revision_id: source_revision_id}]
-
-    %{"id" => id, "revision_id" => r1} =
-      value(call(base, token, "skill-create", %{name: "old", summary: "old", body: "old"}))
-
-    skill = %{
-      skill_id: id,
-      base_revision_id: r1,
-      name: "current-skill",
-      summary: "当前版本",
-      body: "---\r\nOriginal header\r\n---\r\n正文  ",
-      sources: sources
-    }
-
-    assert %{"id" => ^id, "revision_id" => r2} =
-             value(call(base, token, "skill-create", skill))
-
-    {:ok, label} = RintoPMO.PropertyFixture.label("scope", "A")
-    value(call(base, token, "skill-bind_label", %{id: id, label_id: label.id}))
-
-    tables = [Skill, SkillRevision, SkillRevisionSource, SkillRevisionFile, SkillLabel, Receipt]
-    snapshot = fn -> Enum.map(tables, &MapSet.new(Repo.all(&1))) end
-    before = snapshot.()
-    expected_content = "---\nname: current-skill\ndescription: 当前版本\n---\n" <> skill.body
-
-    for format <- [%{}, %{format: "markdown"}] do
-      assert value(call(base, token, "skill-export", Map.put(format, :id, id))) == %{
-               "id" => id,
-               "revision_id" => r2,
-               "format" => "markdown",
-               "filename" => "SKILL.md",
-               "content" => expected_content
-             }
-    end
-
-    archive = value(call(base, token, "skill-export", %{id: id, format: "archive"}))
-    assert %{"content_base64" => base64} = archive
-
-    assert archive == %{
-             "id" => id,
-             "revision_id" => r2,
-             "format" => "archive",
-             "filename" => "skill.zip",
-             "content_base64" => base64
-           }
-
-    path = Path.join(tmp_dir, "skill.zip")
-    File.write!(path, Base.decode64!(base64))
-
-    assert {:ok, [{~c"SKILL.md", ^expected_content}]} =
-             :zip.extract(String.to_charlist(path), [:memory])
-
-    assert tool_error(call(base, token, "skill-export", %{id: r2})) =~ "(not_found)"
-    assert snapshot.() == before
-  end
-
-  test "skill-export requires its own grant and advertises a read-only schema", %{base: base} do
-    agent = insert(:multica_agent)
-    {_, export} = seed_grant(agent, ["tool:skill-export"])
-    {_, show} = seed_grant(agent, ["tool:skill-show"])
-    id = UUIDv7.generate()
-
-    assert names(mcp(base, show, "tools/list")) == ["skill-show"]
-
-    assert %{body: %{"result" => %{"tools" => [tool]}}} =
-             mcp(base, export, "tools/list")
-
-    assert %{
-             "name" => "skill-export",
-             "annotations" => %{"readOnlyHint" => true},
-             "inputSchema" => %{
-               "required" => ["id"],
-               "additionalProperties" => false,
-               "properties" => %{
-                 "id" => %{"type" => "string"},
-                 "format" => %{"enum" => ["archive", "markdown"], "default" => "markdown"}
-               }
-             }
-           } = tool
-
-    assert rejection(call(base, show, "skill-export", %{id: id})) ==
-             rejection(call(base, show, "unregistered_tool"))
-
-    assert rejection(call(base, export, "skill-show", %{id: id})) ==
-             rejection(call(base, export, "unregistered_tool"))
-
-    assert tool_error(call(base, export, "skill-export", %{id: id})) =~ "(not_found)"
-
-    {_, resource} = seed_grant(agent, [resource_grant("skill")])
-    assert discovered_templates(base, resource) == [resource_template("skill")]
-    assert names(mcp(base, resource, "tools/list")) == []
-
-    assert rejection(call(base, resource, "skill-export", %{id: id})) ==
-             rejection(call(base, resource, "unregistered_tool"))
-  end
-
-  test "withdrawing skill-export disables discovery and dispatch with a stored grant", %{
-    base: base
-  } do
-    {_, token} = seed_grant(insert(:multica_agent), ["tool:skill-export"])
-    id = UUIDv7.generate()
-    assert names(mcp(base, token, "tools/list")) == ["skill-export"]
-
-    hidden = release_fixture(["tool:skill-export"])
-    assert names(mcp(hidden, token, "tools/list")) == []
-
-    assert rejection(call(hidden, token, "skill-export", %{id: id})) ==
-             rejection(call(hidden, token, "unregistered_tool"))
-  end
-
-  test "skill-export preserves tool errors for invalid arguments", %{base: base} do
-    agent = insert(:multica_agent)
-    {_, token} = seed_grant(agent, ~w(tool:skill-create tool:skill-export))
-
-    %{"id" => id} =
-      value(call(base, token, "skill-create", %{name: "N", summary: "S", body: "正文\n\""}))
-
-    for args <- [
-          %{},
-          %{id: 1},
-          %{id: "invalid"},
-          %{id: id, format: nil},
-          %{id: id, format: "zip"}
-        ] do
-      assert tool_error(call(base, token, "skill-export", args)) =~ "(validation_error)"
-    end
-  end
-
-  test "Skill file snapshots survive old clients, replacement and clearing", %{base: base} do
-    grants = [
-      resource_grant("skill")
-      | ~w(tool:skill-create tool:skill-show tool:skill-list tool:skill-export)
-    ]
-
-    {_, token} = seed_grant(insert(:multica_agent), grants)
-
-    file = %{
-      "path" => "SKILL.md.bak/a",
-      "content" => "---\r\n[missing](rinto://attachment/#{UUIDv7.generate()})\r\n"
-    }
-
-    doc = %{"path" => "references/配置.md", "content" => "old"}
-    script = %{"path" => "scripts/cleanup.sh", "content" => "echo never-run\n"}
-    input = %{name: "Sample", summary: "Files", body: "Body"}
-    create = fn attrs -> value(call(base, token, "skill-create", Map.merge(input, attrs))) end
-
-    assert %{"id" => id, "revision_id" => r1} = create.(%{files: [doc, file]})
-
-    assert %{"revision_id" => r2} =
-             create.(%{skill_id: id, base_revision_id: r1, body: "updated"})
-
-    new = [Map.put(file, "content", ""), script]
-    assert %{"revision_id" => r3} = create.(%{skill_id: id, base_revision_id: r2, files: new})
-    assert [row] = value(call(base, token, "skill-list"))
-    assert Enum.sort(Map.keys(row)) == ~w(content_seq id name revision_id summary)
-
-    assert %{"revision_id" => ^r3, "content_base64" => zip} =
-             value(call(base, token, "skill-export", %{id: id, format: "archive"}))
-
-    assert {:ok,
-            [
-              {~c"SKILL.md", _},
-              {~c"SKILL.md.bak/a", ""},
-              {~c"scripts/cleanup.sh", "echo never-run\n"}
-            ]} =
-             :zip.extract(Base.decode64!(zip), [:memory])
-
-    assert %{"revision_id" => r4} = create.(%{skill_id: id, base_revision_id: r3, files: []})
-    detail = value(call(base, token, "skill-show", %{id: id, include_revisions: true}))
-    uri = "rinto://skill/#{id}?include_revisions=true"
-    assert resource_value(base, token, uri, uri) == detail
-    assert %{"revision_id" => ^r4, "files" => [], "revisions" => history} = detail
-
-    assert Enum.map(history, &{&1["revision_id"], &1["files"]}) ==
-             [{r4, []}, {r3, new}, {r2, [file, doc]}, {r1, [file, doc]}]
-  end
-
-  test "skill-create rejects malformed snapshots before committing any change", %{base: base} do
-    token = issue_tool(base, insert(:multica_agent), "skill-create")
-    file = %{path: "keep", content: "old"}
-    input = %{name: "Name", summary: "Summary", body: "OK", files: [file]}
-    %{"id" => id, "revision_id" => revision} = value(call(base, token, "skill-create", input))
-    snapshot = skill_snapshot()
-
-    for attrs <- [input, Map.merge(input, %{skill_id: id, base_revision_id: revision})] do
-      submit = fn changes -> call(base, token, "skill-create", Map.merge(attrs, changes)) end
-
-      for invalid <- [
-            nil,
-            "x",
-            [%{}],
-            [%{path: "a"}],
-            [%{content: ""}],
-            [Map.put(file, :mode, 1)]
-          ] do
-        assert {_, -32_602} = rejection(submit.(%{files: invalid}))
-      end
-
-      for path <- ["SKILL.md/a.txt", "Skill.Md/sub/a", "keep/a", "KEEP", "../a"] do
-        error = tool_error(submit.(%{files: [file, %{file | path: path}]}))
-        assert error =~ "422 (validation_error)"
-        assert error =~ "files"
-      end
-
-      for invalid <- [
-            %{files: [%{file | content: "a\0"}]},
-            %{body: " "},
-            %{body: "x\0"},
-            %{name: String.duplicate("n", 513)},
-            %{summary: String.duplicate("s", 2049)}
-          ] do
-        assert tool_error(submit.(invalid)) =~ "422 (validation_error)"
-      end
-
-      assert tool_error(submit.(%{body: "[missing](rinto://attachment/#{UUIDv7.generate()})"})) =~
-               "unresolvable_references"
-
-      bad = %{source_id: UUIDv7.generate(), source_revision_id: UUIDv7.generate()}
-      assert tool_error(submit.(%{sources: [bad]})) =~ "skill_source_conflict"
-      assert skill_snapshot() == snapshot
-    end
-  end
-
-  defp skill_snapshot do
-    import Ecto.Query, only: [from: 2]
-    tables = [Skill, SkillRevision, SkillRevisionSource, SkillRevisionFile, Receipt, Oban.Job]
-    changes = Repo.all(from(c in "knowledge_changes", select: c.id))
-    {Enum.map(tables, &MapSet.new(Repo.all(&1))), MapSet.new(changes)}
-  end
-
-  test "MCP entry limit rejects oversized JSON before skill-create", %{} do
+  test "MCP entry limit rejects oversized JSON before fact-register", %{} do
     base = listen({FixtureEndpoint, server: All, max_body_bytes: 1024})
-    token = issue_tool(base, insert(:multica_agent), "skill-create")
-    attrs = %{name: "Name", summary: "Summary", body: String.duplicate("x", 1025)}
-    before = skill_snapshot()
-    assert %{status: 413} = call(base, token, "skill-create", attrs)
-    assert skill_snapshot() == before
+    token = issue_tool(base, insert(:multica_agent), "fact-register")
+
+    attrs = %{
+      title: "Title",
+      markdown: String.duplicate("x", 1025),
+      request_id: UUIDv7.generate()
+    }
+
+    before = Repo.aggregate(Receipt, :count)
+    assert %{status: 413} = call(base, token, "fact-register", attrs)
+    assert Repo.aggregate(Receipt, :count) == before
   end
 
   test "large knowledge detail labels stay complete across both protocols", %{base: base} do
     actor = insert(:multica_agent)
     audit = %{actor_id: actor.id, channel: "mcp"}
-    {id, revision} = skill_source(Facts, audit, "unchanged")
+    {id, revision} = knowledge_source(Facts, audit, "unchanged")
     {_, token} = seed_grant(actor, ["tool:fact-show", resource_grant("fact")])
     uri = "rinto://fact/#{id}"
     sessions = [[version: @modern], resource_session(base, token)]
@@ -705,7 +463,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   test "document-backed Case editing and full one-layer reads use exact grants", %{base: base} do
     actor = insert(:multica_agent)
     audit = %{actor_id: actor.id, channel: "mcp"}
-    {fact_id, fact_revision} = skill_source(Facts, audit, "Case evidence target")
+    {fact_id, fact_revision} = knowledge_source(Facts, audit, "Case evidence target")
     markdown = String.duplicate("判🙂\"\n", 9000) <> "末尾"
 
     assert %{status: 201, body: %{"id" => id, "revision_id" => revision}} =
@@ -865,7 +623,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     refute dual_rev_a == dual_rev_b
 
     # Confirmed legacy Fact for mixed dedicated + legacy peer check
-    {legacy_fact, legacy_rev} = skill_source(Facts, audit, "Mixed legacy statement")
+    {legacy_fact, legacy_rev} = knowledge_source(Facts, audit, "Mixed legacy statement")
 
     assert %{status: 201, body: %{"id" => case_id}} =
              web(base, :post, "/api/v1/cases", %{
@@ -1124,8 +882,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     actor = insert(:multica_agent)
     audit = %{actor_id: actor.id, channel: "mcp"}
-    {fact_id, fact_revision} = skill_source(Facts, audit, "Short linked fact")
-    {habit_id, habit_revision} = skill_source(Habits, audit, "Short linked habit")
+    {fact_id, fact_revision} = knowledge_source(Facts, audit, "Short linked fact")
+    {habit_id, habit_revision} = knowledge_source(Habits, audit, "Short linked habit")
 
     unit = "字🙂\""
     size = 2_170_026
@@ -1494,38 +1252,25 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     )
   end
 
-  test "details, resources and Skill exports bypass list budgets", %{base: base} do
+  test "resources bypass list budgets while knowledge list limits enforce knowledge_*_bytes", %{
+    base: base
+  } do
     agent = insert(:multica_agent)
     audit = %{actor_id: agent.id, channel: "mcp"}
-    {fact, _} = skill_source(Facts, audit, "Fact")
-    {habit, _} = skill_source(Habits, audit, "Habit")
+    {fact, _} = knowledge_source(Facts, audit, "Fact")
+    {habit, _} = knowledge_source(Habits, audit, "Habit")
 
-    grants =
-      ~w(tool:skill-create tool:skill-show tool:skill-export tool:skill-list tool:fact-list tool:habit-list)
+    grants = ~w(tool:fact-list tool:habit-list)
+    {_, token} = seed_grant(agent, grants ++ Enum.map(~w(fact habit), &resource_grant/1))
 
-    {_, token} = seed_grant(agent, grants ++ Enum.map(~w(skill fact habit), &resource_grant/1))
-    body = String.duplicate("a", 20_480)
-    text = String.duplicate("\"\n", 40_000)
-    # Leave room for the legacy transport's 4 MiB serialized SSE replay event.
-    files =
-      for i <- 100..164,
-          do: %{
-            "path" => "#{i}",
-            "content" => if(i < 104, do: String.duplicate("x", 80_000), else: "")
-          }
-
-    input = %{name: "N", summary: "S", body: body, files: files}
-    %{"id" => id, "revision_id" => old} = value(call(base, token, "skill-create", input))
-    append = Map.merge(input, %{skill_id: id, base_revision_id: old, body: text})
-    %{"revision_id" => latest} = value(call(base, token, "skill-create", append))
     key = RintoPMOWeb.KnowledgeAPI
     budget = Application.fetch_env!(:rinto_pmo_web, key)
     on_exit(fn -> Application.put_env(:rinto_pmo_web, key, budget) end)
 
-    for limit <- [:skill_client_bytes, :skill_server_bytes] do
+    for limit <- [:knowledge_client_bytes, :knowledge_server_bytes] do
       Application.put_env(:rinto_pmo_web, key, Keyword.put(budget, limit, 1))
 
-      for tool <- ~w(skill-list fact-list habit-list) do
+      for tool <- ~w(fact-list habit-list) do
         assert tool_error(call(base, token, tool)) =~ "knowledge_result_too_large"
       end
 
@@ -1533,297 +1278,104 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         assert %{"revision_id" => _} = resource_value(base, token, uri, uri)
       end
     end
-
-    Application.put_env(:rinto_pmo_web, key, Keyword.put(budget, :skill_client_bytes, 1))
-
-    for opts <- [[version: @modern], legacy_session(base, token)] do
-      read = fn name, args ->
-        response = mcp(base, token, "tools/call", %{"name" => name, "arguments" => args}, opts)
-        value(%{response | body: rpc_body(response.body)})
-      end
-
-      current = read.("skill-show", %{id: id})
-      assert %{"body" => ^text, "revision_id" => ^latest, "files" => ^files} = current
-      uri = "rinto://skill/#{id}"
-      assert resource_value(base, token, uri, uri, opts) == current
-      detail = read.("skill-show", %{id: id, include_revisions: true})
-      history = uri <> "?include_revisions=true"
-      assert resource_value(base, token, history, history, opts) == detail
-
-      assert [%{"files" => ^files, "body" => ^text}, %{"files" => ^files, "body" => ^body}] =
-               detail["revisions"]
-
-      before = skill_snapshot()
-      markdown = "---\nname: \"N\"\ndescription: S\n---\n" <> text
-      assert %{"content" => ^markdown} = read.("skill-export", %{id: id})
-      assert %{"content_base64" => archive} = read.("skill-export", %{id: id, format: "archive"})
-
-      assert {:ok, [{~c"SKILL.md", ^markdown} | entries]} =
-               :zip.extract(Base.decode64!(archive), [:memory])
-
-      assert entries == Enum.map(files, &{String.to_charlist(&1["path"]), &1["content"]})
-      assert skill_snapshot() == before
-    end
   end
 
-  test "Skill discovery, exact-source revisions and stable label bindings over /mcp", %{
-    base: base
-  } do
+  test "retired Skill grants stay editable via management API and removed MCP Skill surface rejects cleanly",
+       %{base: base} do
     agent = insert(:multica_agent)
-    audit = %{actor_id: agent.id, channel: "mcp"}
 
-    names =
-      ~w(skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label)
+    retired_skill_keys =
+      Enum.sort(~w(
+        tool:skill-list tool:skill-show tool:skill-create tool:skill-export
+        tool:skill-bind_label tool:skill-unbind_label
+        resource_template:rinto://skill/{id} prompt:prepare_skill
+      ))
 
-    {_, token} = seed_grant(agent, Enum.map(names, &"tool:#{&1}"))
-    assert names(mcp(base, token, "tools/list")) == Enum.sort(names)
+    assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
+    assert catalog["mapping_version"] == "r8.7"
+    refute Enum.any?(catalog["cells"], &(&1["resource"] == "skill"))
+    refute Enum.any?(catalog["tools"], &String.contains?(&1["key"], "skill"))
+    refute Enum.any?(catalog["prompts"], &(&1["key"] == "prompt:prepare_skill"))
 
-    {fact, fr} = skill_source(Facts, audit, "original fact")
-    {habit, hr} = skill_source(Habits, audit, "original preference")
+    refute Enum.any?(
+             catalog["resource_templates"],
+             &(&1["key"] == "resource_template:rinto://skill/{id}")
+           )
 
-    sources = [
-      %{source_id: fact, source_revision_id: fr},
-      %{source_id: habit, source_revision_id: hr}
-    ]
+    {credential_id, token} = seed_grant(agent, ["tool:fact-list" | retired_skill_keys])
 
-    first = %{
-      name: "Shared name",
-      summary: "First summary",
-      body: "Original body",
-      sources: sources
+    assert %{status: 200, body: %{"tokens" => tokens}} = web(base, :get, @management)
+    listed = Enum.find(tokens, &(&1["id"] == credential_id))
+    assert listed["write_block"] == nil
+    assert listed["unknown_capability_keys"] == []
+    assert listed["capability_keys"] == ["tool:fact-list"]
+    assert listed["retired_capability_keys"] == retired_skill_keys
+
+    patch_body = %{
+      actor_id: agent.id,
+      intent: "replace",
+      catalog_version: catalog["catalog_version"],
+      grant_revision: listed["grant_revision"],
+      baseline: listed["baseline"],
+      capability_keys: ["tool:fact-list", "tool:habit-list"]
     }
 
-    broken = %{first | sources: [hd(sources), %{source_id: fact, source_revision_id: hr}]}
-    assert tool_error(call(base, token, "skill-create", broken)) =~ "skill_source_conflict"
-    assert Repo.aggregate(Skill, :count) == 0
-    assert Repo.aggregate(SkillRevision, :count) == 0
-    assert Repo.aggregate(SkillRevisionSource, :count) == 0
+    assert %{status: 200, body: %{"credential" => updated}} =
+             web(base, :patch, @management <> "/" <> credential_id, patch_body)
 
-    assert %{"id" => id, "revision_id" => r1, "content_seq" => 1} =
-             value(call(base, token, "skill-create", first))
+    assert updated["write_block"] == nil
+    assert updated["capability_keys"] == ["tool:fact-list", "tool:habit-list"]
+    assert updated["retired_capability_keys"] == retired_skill_keys
 
-    assert %{"revision_id" => ^r1, "body" => "Original body"} =
-             value(call(base, token, "skill-show", %{id: id}))
+    for bad_key <- retired_skill_keys do
+      assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+               web(base, :post, @management, %{
+                 actor_id: agent.id,
+                 catalog_version: catalog["catalog_version"],
+                 capability_keys: [bad_key]
+               })
 
-    assert %{"id" => other, "revision_id" => other_revision} =
-             value(call(base, token, "skill-create", first))
-
-    assert other != id
-    assert other_revision != r1
-
-    assert {:ok, %{"revision_id" => newer}} =
-             LegacyKnowledgeFixture.propose(
-               Facts,
-               %{
-                 id: fact,
-                 base_revision_id: fr,
-                 statement: "New fact",
-                 request_id: "skill-revise-fact"
-               },
-               audit
-             )
-
-    assert {:ok, _} =
-             Facts.confirm(
-               %{id: fact, revision_id: newer, expected_current_revision_id: fr},
-               audit
-             )
-
-    append = %{
-      skill_id: id,
-      base_revision_id: r1,
-      name: first.name,
-      summary: "New summary",
-      body: "New body",
-      sources: [%{source_id: fact, source_revision_id: newer}]
-    }
-
-    assert tool_error(
-             call(base, token, "skill-create", Map.put(append, :sources, broken.sources))
-           ) =~
-             "skill_source_conflict"
-
-    assert %{"id" => ^id, "revision_id" => r2, "content_seq" => 2} =
-             value(call(base, token, "skill-create", append))
-
-    assert tool_error(call(base, token, "skill-create", append)) =~ "skill_revision_conflict"
-    assert Repo.get!(Skill, id).current_revision_id == r2
-    assert Repo.aggregate(SkillRevision, :count) == 3
-    assert Repo.aggregate(SkillRevisionSource, :count) == 5
-
-    current = value(call(base, token, "skill-show", %{id: id}))
-
-    assert %{
-             "revision_id" => ^r2,
-             "body" => "New body",
-             "sources" => [%{"source_revision_id" => ^newer}]
-           } = current
-
-    refute Map.has_key?(current, "revisions")
-
-    assert %{
-             "revisions" => [
-               %{"revision_id" => ^r2},
-               %{"revision_id" => ^r1, "body" => "Original body", "sources" => history_sources}
-             ]
-           } = value(call(base, token, "skill-show", %{id: id, include_revisions: true}))
-
-    assert Enum.sort_by(history_sources, & &1["type"]) == [
-             %{"type" => "fact", "source_id" => fact, "source_revision_id" => fr},
-             %{"type" => "habit", "source_id" => habit, "source_revision_id" => hr}
-           ]
-
-    # Existing management reads still see the effective Skill; old confirmation
-    # cannot mutate its versioned content or mark it back into review.
-    assert {:ok, %{body: "New body", approved: true, approved_at: nil}} = Skills.show(id, true)
-    assert {:error, :not_found} = Skills.confirm(%{id: id, expected_content_seq: 2}, audit)
-
-    import Ecto.Query, only: [from: 2]
-
-    assert [_, _] =
-             receipts =
-             Repo.all(
-               from(r in Receipt, where: fragment("?->>'resource_id' = ?", r.payload, ^id))
-             )
-
-    for receipt <- receipts do
-      refute Map.has_key?(receipt.payload, "confirmation")
-      assert {:ok, card} = KnowledgeCard.render(receipt, "delivery")
-      assert [_, summary, button] = card.body.elements
-      assert summary.text.content == append.summary
-      assert [%{type: "open_url"}] = button.behaviors
-      refute String.contains?(Jason.encode!(card), ["knowledge_confirm", "callback"])
+      assert %{status: 422, body: %{"error" => "invalid_capability_keys"}} =
+               web(base, :patch, @management <> "/" <> credential_id, %{
+                 actor_id: agent.id,
+                 intent: "replace",
+                 catalog_version: catalog["catalog_version"],
+                 grant_revision: updated["grant_revision"],
+                 baseline: updated["baseline"],
+                 capability_keys: ["tool:fact-list", bad_key]
+               })
     end
-
-    assert {:ok, a} = RintoPMO.PropertyFixture.label("scope", "A")
-    assert {:ok, b} = RintoPMO.PropertyFixture.label("scope", "B")
-    catalog = Labels.list()
-
-    for {skill, label} <- [{id, a.id}, {id, a.id}, {id, b.id}, {other, a.id}] do
-      assert %{"id" => ^label} =
-               value(call(base, token, "skill-bind_label", %{id: skill, label_id: label}))
-    end
-
-    filters = %{label_ids: [a.id, b.id, a.id]}
-
-    assert [%{"id" => ^id, "revision_id" => ^r2, "summary" => "New summary"} = row] =
-             value(call(base, token, "skill-list", filters))
-
-    refute Map.has_key?(row, "body")
-
-    for filter <- [%{}, Map.put(filters, :label_match, "any")] do
-      rows = value(call(base, token, "skill-list", filter))
-      assert MapSet.new(rows, & &1["id"]) == MapSet.new([id, other])
-      assert length(rows) == 2
-      refute Enum.any?(rows, &Map.has_key?(&1, "body"))
-    end
-
-    link = %{id: id, label_id: b.id}
-    assert %{"unbound" => true} = value(call(base, token, "skill-unbind_label", link))
-    assert %{"unbound" => false} = value(call(base, token, "skill-unbind_label", link))
-    assert [] = value(call(base, token, "skill-list", filters))
-    assert Labels.list() == catalog
-
-    assert %{"revision_id" => ^r2, "labels" => [%{"id" => bound}]} =
-             value(call(base, token, "skill-show", %{id: id}))
-
-    assert bound == a.id
-    assert Repo.aggregate(SkillRevision, :count) == 3
-  end
-
-  test "skill-prepare is an independently issued text-only grant", %{base: base} do
-    agent = insert(:multica_agent)
-    audit = %{actor_id: agent.id, channel: "mcp"}
-    {fact, fr} = skill_source(Facts, audit, "private Fact fixture")
-    {habit, hr} = skill_source(Habits, audit, "private Habit fixture")
-    missing = UUIDv7.generate()
-
-    arguments = %{
-      "sources" =>
-        JSON.encode!([
-          %{source_id: fact, source_revision_id: fr},
-          %{source_id: habit, source_revision_id: hr},
-          %{source_id: fact, source_revision_id: missing}
-        ])
-    }
-
-    prompt = %{"name" => "skill-prepare", "arguments" => arguments}
-
-    assert %{status: 201, body: %{"token" => token, "credential" => %{"id" => token_id}}} =
-             web(base, :post, @management, %{
-               actor_id: agent.id,
-               capability_keys: ["prompt:prepare_skill"]
-             })
-
-    assert %{body: %{"result" => %{"capabilities" => capabilities}}} =
-             mcp(base, token, "server/discover")
-
-    assert Map.has_key?(capabilities, "prompts")
-    refute Map.has_key?(capabilities, "tools")
-    refute Map.has_key?(capabilities, "resources")
-    assert names(mcp(base, token, "tools/list")) == []
-
-    assert %{body: %{"result" => %{"prompts" => [%{"name" => "skill-prepare"}]}}} =
-             mcp(base, token, "prompts/list")
-
-    assert %{body: %{"result" => %{"messages" => [%{"content" => %{"text" => instructions}}]}}} =
-             mcp(base, token, "prompts/get", prompt)
-
-    for revision <- [fr, hr, missing], do: assert(instructions =~ revision)
-    assert instructions =~ "不能以当前版或其他版代替"
-    assert instructions =~ "不自动保存或打标"
-    assert instructions =~ "rinto://fact/{id}?include_revisions=true"
-    assert instructions =~ "rinto://habit/{id}?include_revisions=true"
-    assert instructions =~ "fact-show 或 habit-show"
-    refute instructions =~ "Habit 读取仍未开放"
-
-    for {type, id, revision} <- [{"fact", fact, fr}, {"habit", habit, hr}] do
-      uri = "rinto://#{type}/#{id}?include_revisions=true"
-      assert resource_error(base, token, uri) == {-31_000, "Resource unavailable"}
-      {_, reader} = seed_grant(agent, [resource_grant(type)])
-
-      assert %{"revisions" => [%{"revision_id" => ^revision}]} =
-               resource_value(base, reader, uri, uri)
-    end
-
-    refute instructions =~ "private Fact fixture"
-    refute instructions =~ "private Habit fixture"
-    assert Repo.aggregate(Skill, :count) == 0
 
     unavailable = rejection(call(base, token, "unregistered_tool"))
-    assert rejection(call(base, token, "fact-show", %{id: fact})) == unavailable
-    assert rejection(call(base, token, "habit_show", %{id: habit})) == unavailable
 
-    assert rejection(call(base, token, "skill-create", %{name: "N", summary: "S", body: "B"})) ==
-             unavailable
-
-    assert rejection(call(base, token, "skill-prepare", arguments)) == unavailable
-
-    hidden_names =
-      ~w(skill_confirm skill_label_bind skill_label_list skill_label_unbind skill_list
-                      skill_review_source skill_show skill_submit skill_update habit_show review_list)
-
-    {_, historical} =
-      seed_grant(agent, ["prompt:review_habit_candidates" | Enum.map(hidden_names, &"tool:#{&1}")])
-
-    {_, read_only} = seed_grant(agent, ["tool:skill-show"])
-    assert names(mcp(base, historical, "tools/list")) == []
-
-    for name <- hidden_names, do: assert(rejection(call(base, historical, name)) == unavailable)
-
-    for credential <- [historical, read_only] do
-      assert %{body: %{"result" => %{"prompts" => []}}} = mcp(base, credential, "prompts/list")
-
-      assert rejection(mcp(base, credential, "prompts/get", prompt)) ==
-               rejection(mcp(base, credential, "prompts/get", %{"name" => "unknown"}))
+    for tool <-
+          ~w(skill-create skill-list skill-show skill-export skill-bind_label skill-unbind_label) do
+      assert rejection(call(base, token, tool, %{})) == unavailable
     end
 
-    assert %{status: 204} = web(base, :delete, @management <> "/" <> token_id)
-    assert %{status: 401} = mcp(base, token, "prompts/get", prompt)
-    assert Repo.aggregate(Skill, :count) == 0
+    assert %{status: 200, body: %{"error" => %{"code" => -32_602}}} =
+             mcp(base, token, "prompts/get", %{"name" => "skill-prepare", "arguments" => %{}})
+
+    id = UUIDv7.generate()
+    {_, resource_token} = seed_grant(agent, [resource_grant("fact")])
+    opts = resource_session(base, resource_token)
+
+    assert resource_error(base, token, "rinto://skill/#{id}") == {-31_000, "Resource unavailable"}
+
+    assert resource_error(base, resource_token, "rinto://skill/#{id}", opts) ==
+             {-32_002, "Resource unavailable"}
+
+    for uri <- [
+          "rinto://skill/#{id}?include_revisions=true",
+          "rinto://skill/#{id}?view=full",
+          @release_origin <> "/skills/#{id}"
+        ] do
+      assert resource_error(base, resource_token, uri, opts) ==
+               {-32_602, "Invalid PMO resource URI"}
+    end
   end
 
-  defp skill_source(context, audit, statement) do
+  defp knowledge_source(context, audit, statement) do
     key = if context == Facts, do: "fact_id", else: "habit_id"
 
     assert {:ok, %{^key => id, "pending_revision_id" => revision}} =
@@ -3358,51 +2910,26 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     end
   end
 
-  test "Fact, Habit and Skill resources match current and revision tools, including pending-only visibility",
+  test "Fact and Habit resources match current and revision tools, including pending-only visibility",
        %{base: base, current_actor: human} do
     agent = insert(:multica_agent)
     audit = %{actor_id: agent.id, channel: "mcp"}
     {_old, tools} = seed_grant(agent, @knowledge_show_grants)
-    {credential, token} = seed_grant(agent, Enum.map(~w(fact habit skill), &resource_grant/1))
+    {credential, token} = seed_grant(agent, Enum.map(~w(fact habit), &resource_grant/1))
     opts = resource_session(base, token)
 
-    {fact, old_fact} = skill_source(Facts, audit, "Original Fact")
-    {habit, old_habit} = skill_source(Habits, audit, "Original Habit")
+    {fact, old_fact} = knowledge_source(Facts, audit, "Original Fact")
+    {habit, old_habit} = knowledge_source(Habits, audit, "Original Habit")
     fact_head = confirm_resource_revision(Facts, audit, fact, old_fact, "Current Fact")
     habit_head = confirm_resource_revision(Habits, audit, habit, old_habit, "Current Habit")
 
     pending_habit = pending_resource_revision(Habits, audit, habit, habit_head, "Pending Habit")
 
-    skill = %{
-      name: "Skill",
-      summary: "Summary",
-      body: "Earlier",
-      sources: [%{source_id: fact, source_revision_id: old_fact}]
-    }
-
-    skill_author = issue_tool(base, agent, "skill-create")
-    first = value(call(base, skill_author, "skill-create", skill))
-    skill_id = first["id"]
-    old_skill = first["revision_id"]
-
-    second =
-      value(
-        call(
-          base,
-          skill_author,
-          "skill-create",
-          %{skill | body: "Later", sources: [%{source_id: habit, source_revision_id: habit_head}]}
-          |> Map.merge(%{skill_id: skill_id, base_revision_id: old_skill})
-        )
-      )
-
-    skill_head = second["revision_id"]
-
-    for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}] do
+    for {type, id} <- [{"fact", fact}, {"habit", habit}] do
       {_, single} = seed_grant(agent, [resource_grant(type)])
       assert discovered_templates(base, single) == [resource_template(type)]
 
-      for {other, other_id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
+      for {other, other_id} <- [{"fact", fact}, {"habit", habit}],
           other != type,
           {history?, full?} <- knowledge_views(other),
           uri <- knowledge_uris(other, other_id, history?, full?) do
@@ -3417,8 +2944,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     for {type, id, ordered_revisions} <- [
           {"fact", fact, [fact_head, old_fact]},
-          {"habit", habit, [pending_habit, habit_head, old_habit]},
-          {"skill", skill_id, [skill_head, old_skill]}
+          {"habit", habit, [pending_habit, habit_head, old_habit]}
         ],
         history? <- [false, true] do
       arguments = if history?, do: %{id: id, include_revisions: true}, else: %{id: id}
@@ -3500,7 +3026,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 200} =
              web(base, :patch, @management <> "/" <> credential, %{capability_keys: []})
 
-    for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
+    for {type, id} <- [{"fact", fact}, {"habit", habit}],
         {history?, full?} <- knowledge_views(type),
         uri <- knowledge_uris(type, id, history?, full?) do
       assert resource_error(base, token, uri, opts) == {-32_002, "Resource unavailable"}
@@ -3508,7 +3034,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     assert :ok = MCPCredentials.revoke(human, credential)
 
-    for {type, id} <- [{"fact", fact}, {"habit", habit}, {"skill", skill_id}],
+    for {type, id} <- [{"fact", fact}, {"habit", habit}],
         {history?, full?} <- knowledge_views(type),
         uri <- knowledge_uris(type, id, history?, full?) do
       assert %{status: 401} = resource_read(base, token, uri, opts)
@@ -3671,24 +3197,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     unavailable = rejection(call(hidden, token, "unregistered_tool"))
     audit = %{actor_id: agent.id, channel: "mcp"}
-    {fact, _} = skill_source(Facts, audit, "Migrated Fact")
-    {habit, _} = skill_source(Habits, audit, "Migrated Habit")
-    author = issue_tool(base, agent, "skill-create")
-
-    %{"id" => skill} =
-      value(
-        call(base, author, "skill-create", %{
-          name: "Skill",
-          summary: "Summary",
-          body: "Migrated Skill"
-        })
-      )
+    {fact, _} = knowledge_source(Facts, audit, "Migrated Fact")
+    {habit, _} = knowledge_source(Habits, audit, "Migrated Habit")
 
     revision = insert(:document_revision)
     id = revision.document_id
     stub_with(RintoPMO.DocumentsMock, Documents)
 
-    for {type, entity} <- [{"fact", fact}, {"habit", habit}, {"skill", skill}] do
+    for {type, entity} <- [{"fact", fact}, {"habit", habit}] do
       assert rejection(call(hidden, token, type <> "-show", %{id: entity})) == unavailable
 
       for history? <- [false, true] do
@@ -3716,14 +3232,14 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert discovered_templates(hidden, token) == []
 
     assert names(mcp(hidden, token, "tools/list")) ==
-             ~w(document-show fact-show habit-show skill-show)
+             ~w(document-show fact-show habit-show)
 
     for {type, entity, pages, _} <- resource_fixtures(human),
         uri <- ["rinto://#{type}/#{entity}" | Enum.map(pages, &(@release_origin <> &1))] do
       assert resource_error(hidden, token, uri) == {-31_000, "Resource unavailable"}
     end
 
-    for {type, entity} <- [{"fact", fact}, {"habit", habit}, {"skill", skill}],
+    for {type, entity} <- [{"fact", fact}, {"habit", habit}],
         {history?, full?} <- knowledge_views(type),
         uri <- knowledge_uris(type, entity, history?, full?) do
       assert resource_error(hidden, token, uri) == {-31_000, "Resource unavailable"}
@@ -3926,7 +3442,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert Enum.sort(Enum.map(templates, & &1.uri_template)) ==
              Enum.map(@resource_types, &"rinto://#{&1}/{id}")
 
-    assert [%{name: @estimate_prompt, version: "1"}, %{name: "skill-prepare"}] =
+    assert [%{name: @estimate_prompt, version: "1"}] =
              Enum.sort_by(prompts, & &1.name)
 
     assert Enum.sort(Enum.map(tools, & &1.name)) == @all_published_names
@@ -3935,7 +3451,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     baseline_grants =
       Enum.map(@published_names -- [@download, @prepare], &"tool:#{&1}") ++
-        [@prepare_grant, @download_grant, @prompt_grant, "prompt:prepare_skill"]
+        [@prepare_grant, @download_grant, @prompt_grant]
 
     {_, baseline} = seed_grant(agent, baseline_grants)
 
@@ -5747,12 +5263,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
              "resources" => [],
              "resource_templates" => templates,
              "prompts" => [
-               %{"name" => @estimate_prompt, "key" => @prompt_grant, "kind" => "prompt"},
-               %{
-                 "name" => "skill-prepare",
-                 "key" => "prompt:prepare_skill",
-                 "kind" => "prompt"
-               }
+               %{"name" => @estimate_prompt, "key" => @prompt_grant, "kind" => "prompt"}
              ]
            } = catalog
 
@@ -6734,14 +6245,11 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
   defp knowledge_views(type) when type in ~w(fact habit),
     do: for(history? <- [false, true], full? <- [false, true], do: {history?, full?})
 
-  defp knowledge_views("skill"), do: [{false, false}, {true, false}]
-
   defp knowledge_uris(type, id, history?, full? \\ false) do
     page =
       case type do
         "fact" -> "/facts?fact=#{id}"
         "habit" -> "/habits/#{id}"
-        "skill" -> "/skills/#{id}"
       end
 
     for uri <- ["rinto://#{type}/#{id}", @release_origin <> page] do
@@ -6932,7 +6440,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
       assert catalog["mapping_version"] == "r8.7"
-      assert length(catalog["cells"]) == 50
+      assert length(catalog["cells"]) == 46
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -7090,7 +6598,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 50
+      assert length(gen1.metadata.cells) == 46
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -7098,7 +6606,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 49
+      assert length(gen2.metadata.cells) == 45
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -7138,7 +6646,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 50
+      assert length(gen3.metadata.cells) == 46
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

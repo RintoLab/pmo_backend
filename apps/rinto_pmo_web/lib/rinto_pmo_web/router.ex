@@ -160,7 +160,6 @@ defmodule RintoPMOWeb.Router do
     post "/habits/:id/revisions/preview", KnowledgeRevisionController, :habit_preview
     post "/facts/:id/explorations", KnowledgeController, :fact_request_exploration
     post "/facts/:id/exploration-requests", KnowledgeController, :fact_explore_resource
-    post "/skills/:id/confirm", KnowledgeController, :skill_confirm
 
     # Who the token says you are. This is the whole of "log in": there is no
     # session to establish, so a client resolves its identity once and keeps it.

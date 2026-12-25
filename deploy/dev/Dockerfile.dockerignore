@@ -18,13 +18,6 @@ apps/*/**
 !apps/*/lib/**
 !apps/*/priv/
 !apps/*/priv/**
-!skills/
-skills/**
-!skills/server/
-skills/server/**
-!skills/server/*/
-skills/server/*/**
-!skills/server/*/*.md
 **/.git
 **/.env*
 **/*.secret.exs

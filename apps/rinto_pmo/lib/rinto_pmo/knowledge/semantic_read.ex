@@ -12,12 +12,6 @@ defmodule RintoPMO.Knowledge.SemanticRead do
   @batch_size 50
   @ranking_fields [:id, :version, :text, :confirmed_at]
 
-  def markdown(candidates, query, kind) do
-    with {:ok, rows} <- match_all(candidates, query, kind, [:text]) do
-      rows |> Enum.map(& &1.text) |> assemble()
-    end
-  end
-
   def match_all(candidates, nil, _kind, fields) do
     rows = candidates |> projection(fields) |> order_by([c], [c.confirmed_at, c.id]) |> Repo.all()
     {:ok, Enum.map(rows, &Map.take(&1, fields))}
@@ -153,11 +147,6 @@ defmodule RintoPMO.Knowledge.SemanticRead do
   end
 
   def vector(_list), do: {:error, :invalid_embedding}
-
-  defp assemble(texts) do
-    markdown = Enum.join(texts, "\n\n")
-    {:ok, %{markdown: markdown, count: length(texts), byte_length: byte_size(markdown)}}
-  end
 
   defp updating(:habit), do: {:error, :habit_index_updating}
   defp updating(:fact), do: {:error, :fact_index_updating}

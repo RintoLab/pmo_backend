@@ -64,7 +64,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     knowledge_content_conflict:
       {409, "The content has changed. Read the current version and retry."},
     knowledge_agent_required: {403, "Creation requires an eligible agent's MCP credential."},
-    skill_artifact_conflict: {409, "The artifact is already registered with different sources."},
     admission_unavailable: {503, "The change could not be recorded. Try again shortly."},
     request_id_conflict: {409, "This request ID is already used with different parameters."},
     ineligible_exploration_actor: {422, "Select an active Multica agent for exploration."},
@@ -81,10 +80,6 @@ defmodule RintoPMOWeb.ErrorJSON do
     fact_archived: {409, "The fact has been archived."},
     habit_archived: {409, "The habit has been archived."},
     habit_revision_conflict: {409, "The habit no longer has the expected current revision."},
-    skill_revision_conflict: {409, "The skill no longer has the expected current revision."},
-    skill_source_conflict:
-      {409, "The skill's source versions or confirmed coverage do not match."},
-    skill_too_large: {422, "The complete temporary skill exceeds the transfer budget."},
     knowledge_result_too_large:
       {422, "The complete result exceeds the transfer budget. Narrow the filters."},
     task_not_yours: {403, "The task is assigned to someone else."},

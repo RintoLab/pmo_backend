@@ -22,10 +22,9 @@ defmodule RintoPMOWeb.MCP.Resources do
      "/documents/{document_id}/proposals/{id}"},
     {"fact", "Fact", "Current Fact.", "/facts?fact={id}"},
     {"habit", "Habit", "Current Habit.", "/habits/{id}"},
-    {"skill", "Skill", "Current Skill.", "/skills/{id}"},
     {"case", "Case", "Current case and authorized related knowledge.", "/cases/{id}"}
   ]
-  @knowledge ~w(fact habit skill)
+  @knowledge ~w(fact habit)
 
   def register(server) do
     Enum.reduce(@templates, server, fn {type, name, description, page}, acc ->
@@ -41,16 +40,10 @@ defmodule RintoPMOWeb.MCP.Resources do
   end
 
   defp describe(type, description, page) when type in @knowledge do
-    full_view =
-      if type in ~w(fact habit),
-        do:
-          " Includes direct labels. Use page=history with include_revisions=true, or page=content with view=full and the exact revision_id.",
-        else: ""
-
     description <>
       " Also accepts the configured PMO HTTPS page #{page}." <>
       " Add include_revisions=true to the URI query to include revision history." <>
-      full_view
+      " Includes direct labels. Use page=history with include_revisions=true, or page=content with view=full and the exact revision_id."
   end
 
   defp describe("case", description, page),

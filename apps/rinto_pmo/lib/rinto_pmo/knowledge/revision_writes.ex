@@ -12,8 +12,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
     FactReads,
     FactRevision,
     Input,
-    Request,
-    Skills
+    Request
   }
 
   alias RintoPMO.References.{Guard, Web}
@@ -375,17 +374,11 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
                Atom.to_string(status),
                version(fact, revision),
                audit
-             ),
-           :ok <- source_confirmation(fact, revision) do
+             ) do
         {:ok, review_result(fact, revision, false)}
       end
     end
   end
-
-  defp source_confirmation(%{type: :habit, id: id}, %{status: :confirmed, habit_content_seq: seq}),
-       do: Skills.source_confirmed(%{id: id, content_seq: seq})
-
-  defp source_confirmation(_fact, _revision), do: :ok
 
   defp review_result(fact, revision, replay) do
     status =
@@ -520,28 +513,21 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   defp exploration_target(fact, revision),
     do: reviewable(fact, revision, revision.base_revision_id)
 
-  def archive(type, %{ids: ids} = attrs, audit) do
+  def archive(type, %{ids: ids}, audit) do
     Repo.transact(fn ->
       facts =
         Repo.all(
           from f in Fact.of_type(type), where: f.id in ^ids, order_by: f.id, lock: "FOR UPDATE"
         )
 
-      with true <- length(facts) == length(ids),
-           :ok <- verify_coverage(type, facts, attrs) do
+      if length(facts) == length(ids) do
         now = DateTime.utc_now()
         Change.map_all(facts, &archive_fact(&1, now, audit))
       else
-        false -> {:error, :not_found}
-        error -> error
+        {:error, :not_found}
       end
     end)
   end
-
-  defp verify_coverage(:habit, facts, %{skill_id: id}) when not is_nil(id),
-    do: Skills.verify_archive(facts, id)
-
-  defp verify_coverage(_type, _facts, _attrs), do: :ok
 
   defp archive_fact(%{archived_at: nil} = fact, now, audit) do
     fact =

@@ -21,7 +21,7 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     Target
   }
 
-  alias RintoPMO.Knowledge.{Approval, Input, RevisionWrites, Skills}
+  alias RintoPMO.Knowledge.{Approval, Input, RevisionWrites}
   alias RintoPMO.Notify.Bot
 
   @fact_fields [id: :id, revision_id: :id, expected_current_revision_id: {:nullable, :id}]
@@ -59,9 +59,6 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
     audit = %{actor_id: nil, channel: "feishu_bot", channel_subject: bot_id}
 
     case legacy_target(original, value) do
-      {:ok, :skill_confirm, attrs} ->
-        result(:legacy, Skills.confirm(attrs, audit))
-
       {:ok, operation, _attrs} ->
         answer =
           card_decision(:legacy, locator, original.target_id, nil, fn verified ->
@@ -185,7 +182,7 @@ defmodule RintoPMO.EventBus.KnowledgeApproval do
   end
 
   defp fields(:fact_confirm), do: @fact_fields
-  defp fields(operation) when operation in [:habit_confirm, :skill_confirm], do: @sequence_fields
+  defp fields(:habit_confirm), do: @sequence_fields
 
   defp parse_target(params, fields) do
     # Read only the known keys, with no atom conversion of callback input.
