@@ -60,32 +60,48 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
              web() |> get("/api/v1/requirements?name=Original") |> json_response(200)
   end
 
-  test "old writes compare raw original values and only an authorized current reader can use them",
+  test "rejects legacy expected_legacy_body and enforces base_body_revision_id on dedicated edits",
        c do
-    req = insert(:requirement, title: "Legacy", description: "raw\r\n ")
-    id = req.id
-    base = %{"title" => req.title, "description" => req.description}
-    args = %{"id" => id, "title" => "After", "expected_legacy_body" => base}
-    write = input(c, ["tool:requirement_update"])
+    req = create_body(%{title: "Dedicated", description: "raw\r\n "})
+    id = req["id"]
+    rev = req["body_revision_id"]
+
+    legacy_args = %{
+      "id" => id,
+      "title" => "After",
+      "expected_legacy_body" => %{"title" => "Dedicated", "description" => "raw\r\n "}
+    }
+
+    args = %{"id" => id, "title" => "After", "base_body_revision_id" => rev}
+    read_only = input(c, [@template])
     write_and_read = input(c, ["tool:requirement_update", @template])
 
-    assert refusal!(call(FixtureServer, "requirement-update", args, write)) =~ "403"
+    assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+             call(FixtureServer, "requirement-update", legacy_args, write_and_read)
+
+    assert %{"error" => "validation_error"} =
+             web() |> patch(path(id), legacy_args) |> json_response(422)
+
+    assert {:error, %FastestMCP.Error{}} =
+             call(FixtureServer, "requirement-update", args, read_only)
 
     assert %{"error" => "validation_error"} =
              web() |> patch(path(id), %{description: "missing base"}) |> json_response(422)
 
-    stale = put_in(args["expected_legacy_body"]["description"], "raw\n")
+    stale = Map.put(args, "base_body_revision_id", UUIDv7.generate())
 
     assert refusal!(call(FixtureServer, "requirement-update", stale, write_and_read)) =~
              "stale_requirement_body"
 
-    assert {:ok, %{"id" => ^id, "result" => "updated"} = receipt} =
+    assert {:ok, %{"id" => ^id, "result" => "updated", "body_revision_id" => next_rev}} =
              call(FixtureServer, "requirement-update", args, write_and_read)
 
-    assert map_size(receipt) == 2
+    assert is_binary(next_rev) and next_rev != rev
 
-    assert %{"error" => "legacy_content_not_connected"} =
-             web() |> get(path(id) <> "/body/revisions") |> json_response(422)
+    assert %{"data" => revisions} =
+             web() |> get(path(id) <> "/body/revisions") |> json_response(200)
+
+    assert length(revisions) == 2
   end
 
   test "template-only readers can finish UTF-8 current pages, not history, and lose the old chain on a change",
@@ -125,10 +141,17 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
     req = create_body(%{title: "Discussion", description: "甲🙂通过，乙🙂通过"})
     r1 = req["body_revision_id"]
     assert [_, %{"block_id" => block}] = req["blocks"]
-    version = path(req["id"]) <> "/body/revisions/"
+
+    %{"data" => %{"content_document_id" => doc_id, "document_revision_id" => ^r1}} =
+      web() |> get(path(req["id"])) |> json_response(200)
+
+    legacy_notes = path(req["id"]) <> "/body/revisions/" <> r1 <> "/annotations"
+    assert %{"error" => "not_found"} = web() |> get(legacy_notes) |> json_response(404)
+
+    version = "/api/v1/documents/#{doc_id}/revisions/"
     notes = version <> r1 <> "/annotations"
 
-    assert %{"data" => %{"annotation_id" => root, "body_revision_id" => ^r1}} =
+    assert %{"data" => %{"id" => root, "revision_id" => ^r1}} =
              web()
              |> post(notes, %{
                content: "Second occurrence",
@@ -144,7 +167,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
 
     assert json_response(get(web(), version <> r2 <> "/annotations/" <> root), 404)
 
-    assert %{"data" => %{"body_revision_id" => ^r1}} =
+    assert %{"data" => %{"annotation_id" => ^root}} =
              web()
              |> post(notes <> "/" <> root <> "/replies", %{content: "Reply to this exact version"})
              |> json_response(201)
@@ -159,7 +182,8 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
       DraftBook.create(caller, book.id, %{title: "期限 book", markdown: "期限 once again"})
 
     req = create_body(%{title: "Requirement", description: "期限 body"})
-    _ignored = insert(:requirement, title: "期限 legacy")
+    ignored = insert(:requirement, title: "期限 archived", status: :cancelled)
+    {:ok, _} = RintoPMO.Requirements.archive_requirement(ignored)
 
     query =
       "/api/v1/business-search?" <>

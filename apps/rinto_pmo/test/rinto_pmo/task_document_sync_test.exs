@@ -230,7 +230,7 @@ defmodule RintoPMO.TaskDocumentSyncTest do
           %{status: :draft},
           %{status: :applied},
           %{archived_at: DateTime.utc_now()},
-          %{requirement_id: nil}
+          %{requirement_id: nil, status: nil, kind: nil, locked: false}
         ] do
       ctx.document |> Ecto.Changeset.change(attrs) |> Repo.update!()
 

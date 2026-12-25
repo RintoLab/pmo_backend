@@ -7,13 +7,13 @@ defmodule RintoPMO.DraftBookWriteConcurrencyTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.Actors
   alias RintoPMO.Actors.Actor
-  alias RintoPMO.Documents.{Document, DocumentRevision, RevisionEvent}
+  alias RintoPMO.Documents.{Document, DocumentRevision, RevisionDiscussion, RevisionEvent}
   alias RintoPMO.MCPCredentials
   alias RintoPMO.MCPCredentials.Credential
   alias RintoPMO.Repo
   alias RintoPMO.Reviews
-  alias RintoPMO.Reviews.{Discussion, DraftBook, ReviewDocument}
   alias RintoPMO.Reviews.DocumentRevision, as: BookRevision
+  alias RintoPMO.Reviews.{DraftBook, ReviewDocument}
 
   @create "tool:draft_book-document_create"
   @edit "tool:draft_book-document_update"
@@ -149,7 +149,6 @@ defmodule RintoPMO.DraftBookWriteConcurrencyTest do
   test "a changed grant can remove a discussion's necessary full-text right before it writes",
        c do
     initial = with_db(fn -> create(c) end)
-    target = {c.book.id, initial.id, initial.revision_id}
     parent = self()
 
     writer =
@@ -170,7 +169,14 @@ defmodule RintoPMO.DraftBookWriteConcurrencyTest do
             task =
               async(c, fn ->
                 send(parent, {:discussion_write, pg_pid()})
-                Discussion.create(c.first, target, %{"content" => "Must not be visible"})
+
+                RevisionDiscussion.create_annotation(
+                  c.first,
+                  initial.document_id,
+                  initial.document_revision_id,
+                  %{"content" => "Must not be visible"},
+                  error_mode: :mcp
+                )
               end)
 
             assert_receive {:discussion_write, waiting}, 3_000

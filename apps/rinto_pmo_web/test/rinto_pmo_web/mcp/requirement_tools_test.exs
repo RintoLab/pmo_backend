@@ -240,15 +240,17 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
   describe "requirement-update" do
     test "changes the fields it was given and leaves the rest" do
       requirement = insert(:requirement, title: "Old", priority: 3)
+      base_rev = Requirements.get_requirement!(requirement.id).body_revision_id
 
       assert {:ok, shown} =
                call(@server, "requirement-update", %{
                  "id" => requirement.id,
                  "title" => "New",
-                 "expected_legacy_body" => %{"title" => "Old", "description" => ""}
+                 "base_body_revision_id" => base_rev
                })
 
-      assert shown == %{"id" => requirement.id, "result" => "updated"}
+      assert %{"id" => id, "result" => "updated", "body_revision_id" => next_rev} = shown
+      assert id == requirement.id and is_binary(next_rev) and next_rev != base_rev
 
       assert {:error, %FastestMCP.Error{code: :invalid_params}} =
                call(@server, "requirement-update", %{

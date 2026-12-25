@@ -40,7 +40,7 @@ defmodule RintoPMOWeb.V1.RequirementController do
   defp inline(conn, id) do
     with {:ok, requirement} <- Requirements.read_requirement(id),
          {:ok, _} <- Authority.read(caller(conn)) do
-      render_requirement(conn, requirement)
+      render_requirement(conn, requirement, nil, true)
     end
   end
 
@@ -106,12 +106,13 @@ defmodule RintoPMOWeb.V1.RequirementController do
   defp render_write(conn, {requirement, receipt}),
     do: render_requirement(conn, requirement, receipt.result)
 
-  defp render_requirement(conn, requirement, result \\ nil) do
+  defp render_requirement(conn, requirement, result, include_content_ref \\ false) do
     documents = Documents.list_documents(%{requirement_id: requirement.id})
 
     render(conn, :show,
       requirement: requirement,
       include_schedule: true,
+      include_content_ref: include_content_ref,
       result: result,
       documents: documents,
       multica_issues: Requirements.list_multica_issues(requirement)

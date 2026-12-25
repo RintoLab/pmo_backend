@@ -12,7 +12,7 @@ defmodule RintoPMOWeb.V1.CaseController do
     respond(conn, fn access ->
       with :ok <- Input.keys(params, ["scope"]),
            :ok <- unique_query(conn, "scope") do
-        Reads.show(access, id, params["scope"])
+        Reads.show(access, id, params["scope"], include_content_ref: true)
       end
     end)
   end
@@ -21,11 +21,16 @@ defmodule RintoPMOWeb.V1.CaseController do
   def update(conn, %{"id" => id}), do: respond(conn, &Content.update(&1, id, conn.body_params))
 
   def revisions(conn, %{"id" => id}),
-    do: respond(conn, &Reads.revisions(&1, id, numeric_limit(conn.query_params)))
+    do:
+      respond(
+        conn,
+        &Reads.revisions(&1, id, numeric_limit(conn.query_params), include_content_ref: true)
+      )
 
   def revision(conn, %{"id" => id, "revision_id" => rid}) do
     respond(conn, fn _ ->
-      with :ok <- Input.keys(conn.query_params, []), do: Reads.revision(id, rid)
+      with :ok <- Input.keys(conn.query_params, []),
+           do: Reads.revision(id, rid, include_content_ref: true)
     end)
   end
 

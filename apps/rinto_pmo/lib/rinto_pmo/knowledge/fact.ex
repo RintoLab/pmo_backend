@@ -8,7 +8,7 @@ defmodule RintoPMO.Knowledge.Fact do
 
   schema "facts" do
     field :type, Ecto.Enum, values: [:fact, :habit], default: :fact
-    field :content_source, Ecto.Enum, values: [:legacy, :dedicated], default: :legacy
+    field :content_source, Ecto.Enum, values: [:dedicated], default: :dedicated
     field :document_id, UUIDv7
     field :habit_reference, :string
     field :habit_content_seq, :integer

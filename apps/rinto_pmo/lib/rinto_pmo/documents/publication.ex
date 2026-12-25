@@ -245,9 +245,8 @@ defmodule RintoPMO.Documents.Publication do
     }
   end
 
-  defp render_body(body, format) do
-    joiner = if format == :legacy, do: "\n\n", else: ""
-    %{title: body["title"], markdown: Enum.map_join(body["blocks"], joiner, & &1["content"])}
+  defp render_body(body, _format) do
+    %{title: body["title"], markdown: Enum.map_join(body["blocks"], "", & &1["content"])}
   end
 
   defp remaining(draft) do
@@ -286,9 +285,6 @@ defmodule RintoPMO.Documents.Publication do
 
   defp receipt_scope(document),
     do: %{scope: :requirement, requirement_id: document.requirement_id, status: document.status}
-
-  defp append(repo, actor, %{document: %{content_format: :legacy}} = plan),
-    do: Documents.append_legacy_publication(repo, plan.document, plan.head, actor, plan.body)
 
   defp append(repo, actor, plan) do
     entries = NativeDrafts.entries(plan.head.blocks, plan.body)

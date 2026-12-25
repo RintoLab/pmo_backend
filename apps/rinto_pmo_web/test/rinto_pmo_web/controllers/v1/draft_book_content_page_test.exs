@@ -20,7 +20,7 @@ defmodule RintoPMOWeb.V1.DraftBookContentPageTest do
              "id" => item,
              "revision_id" => revision,
              "version" => 1,
-             "content_source" => "legacy",
+             "content_source" => "dedicated",
              "next_cursor" => cursor
            } = first
 
@@ -40,7 +40,7 @@ defmodule RintoPMOWeb.V1.DraftBookContentPageTest do
     body = Enum.filter(parts, &(&1["role"] == "body"))
     assert reassemble(title) == "期限"
     assert reassemble(body) == c.markdown
-    refute Enum.any?(parts, &Map.has_key?(&1, "block_id"))
+    assert Enum.all?(parts, &is_binary(&1["block_id"]))
   end
 
   test "a valid current cursor cannot cross an alias or read history, and is discarded on head change",
@@ -64,10 +64,15 @@ defmodule RintoPMOWeb.V1.DraftBookContentPageTest do
              |> json_response(400)
 
     assert {:ok, _} =
-             Reviews.update_document(c.book.id, c.item.id, %{
-               base_version: 1,
-               markdown: "new head"
-             })
+             Reviews.DraftBook.update(
+               {:web, c.current_actor.id, RintoPMO.Actors.actor_token_generation()},
+               c.book.id,
+               c.item.id,
+               %{
+                 "base_version" => 1,
+                 "markdown" => "new head"
+               }
+             )
 
     assert %{"error" => "content_read_changed"} =
              failure =

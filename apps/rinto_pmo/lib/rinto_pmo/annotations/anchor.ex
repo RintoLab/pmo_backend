@@ -6,20 +6,11 @@ defmodule RintoPMO.Annotations.Anchor do
 
   def resolve(repo, document, attrs) do
     case {attrs["revision_id"], attrs["proposal_id"]} do
-      {nil, nil} -> legacy(document, attrs)
+      {nil, nil} -> invalid("Choose the exact revision or proposal")
       {id, nil} -> body(repo, document, id, attrs)
       {nil, id} -> change(repo, document, id, attrs)
       {_, _} -> invalid("Choose either a revision or a proposal")
     end
-  end
-
-  defp legacy(%{content_format: :blocks_v2}, _attrs),
-    do: invalid("Choose the exact revision or proposal")
-
-  defp legacy(_document, attrs) do
-    if not is_nil(attrs["selection"]) or not is_nil(attrs["side"]),
-      do: invalid("Choose a target for a selection or diff side"),
-      else: {:ok, :legacy}
   end
 
   defp body(repo, document, id, attrs) do
@@ -94,7 +85,7 @@ defmodule RintoPMO.Annotations.Anchor do
 
   defp selection(_text, nil, _format), do: {:ok, nil, nil}
 
-  defp selection(_text, range, :blocks_v2) when is_map(range) and not is_map_key(range, "quote"),
+  defp selection(_text, range, _format) when is_map(range) and not is_map_key(range, "quote"),
     do: invalid("Selection requires the exact quoted text")
 
   defp selection(text, %{"start" => start, "end" => finish} = range, _format)

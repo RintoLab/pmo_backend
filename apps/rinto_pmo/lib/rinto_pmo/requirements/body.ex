@@ -23,27 +23,6 @@ defmodule RintoPMO.Requirements.Body do
   def current_grant, do: @current
   def history_grant, do: @history
 
-  def resolve(_repo, %Requirement{content_source: :legacy, document_id: nil} = req, :current)
-      when is_binary(req.title) and is_binary(req.description) do
-    {:ok,
-     %{
-       id: req.id,
-       content_source: :legacy,
-       document_id: nil,
-       body_revision_id: nil,
-       parent_body_revision_id: nil,
-       title: req.title,
-       description: req.description,
-       blocks: [],
-       creator_id: nil,
-       inserted_at: nil,
-       current?: true
-     }}
-  end
-
-  def resolve(_repo, %Requirement{content_source: :legacy, document_id: nil}, {:revision, _}),
-    do: {:error, :legacy_content_not_connected}
-
   def resolve(repo, %Requirement{content_source: :dedicated, document_id: id} = req, selector)
       when is_binary(id) do
     with {:ok, d} <- document(repo, req),
@@ -108,9 +87,6 @@ defmodule RintoPMO.Requirements.Body do
 
   defp view(req, _), do: broken(req.id)
 
-  def directory(_repo, %Requirement{content_source: :legacy, document_id: nil}),
-    do: {:error, :legacy_content_not_connected}
-
   def directory(repo, %Requirement{content_source: :dedicated} = req) do
     with {:ok, d} <- document(repo, req) do
       rows =
@@ -122,6 +98,8 @@ defmodule RintoPMO.Requirements.Body do
             order_by: [desc: v.id],
             select: %{
               body_revision_id: v.id,
+              content_document_id: v.document_id,
+              document_revision_id: v.id,
               parent_body_revision_id: v.parent_id,
               creator_id: v.creator_id,
               inserted_at: v.inserted_at,
@@ -217,19 +195,11 @@ defmodule RintoPMO.Requirements.Body do
   def project_current(query) do
     from [r, requirement_body_revision: v, requirement_body_title: t] in query,
       select_merge: %{
-        title:
-          fragment(
-            "CASE WHEN ? = 'legacy' THEN ? ELSE ? END",
-            r.content_source,
-            r.title,
-            t.content
-          ),
+        title: t.content,
         body_revision_id: v.id,
         description:
           fragment(
-            "CASE WHEN ? = 'legacy' THEN ? ELSE (SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body') END",
-            r.content_source,
-            r.description,
+            "(SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
             v.id
           )
       }
@@ -240,11 +210,9 @@ defmodule RintoPMO.Requirements.Body do
   def match_name(query, name) do
     from [r, requirement_body_title: t] in query,
       where:
-        (r.content_source == :dedicated and is_nil(t.id)) or
+        is_nil(t.id) or
           fragment(
-            "strpos(lower(CASE WHEN ? = 'legacy' THEN ? ELSE ? END), lower(?)) > 0",
-            r.content_source,
-            r.title,
+            "strpos(lower(?), lower(?)) > 0",
             t.content,
             ^name
           )
@@ -272,12 +240,25 @@ defmodule RintoPMO.Requirements.Body do
     ])
     |> Map.merge(%{current: body.current?, blocks: blocks(body)})
     |> maybe_parent(body, opts)
+    |> maybe_content_ref(body, opts)
   end
 
   defp maybe_parent(value, body, opts) do
     if opts[:with_parent],
       do: Map.put(value, :parent_body_revision_id, body.parent_body_revision_id),
       else: value
+  end
+
+  defp maybe_content_ref(value, body, opts) do
+    if Keyword.get(opts, :include_content_ref, false) and is_binary(body.document_id) and
+         is_binary(body.body_revision_id) do
+      Map.merge(value, %{
+        content_document_id: body.document_id,
+        document_revision_id: body.body_revision_id
+      })
+    else
+      value
+    end
   end
 
   defp blocks(body),

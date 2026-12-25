@@ -1,10 +1,12 @@
 defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   use RintoPMOWeb.MCPHelpers, async: false
 
+  import Ecto.Query
   import RintoPMOWeb.MCPHelpers
 
   alias FastestMCP.Transport.Serializer
   alias RintoPMO.AIMock
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState, ChunkIndexWorker}
   alias RintoPMO.Knowledge.{FactIndex, FactRevision, Facts, HabitManagement, Labels}
   alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Repo
@@ -352,7 +354,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     confirm_fact(bound, a, nil)
     seed_vector(a, vector(2))
-    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
+    expect_search("who")
 
     assert [
              %{
@@ -362,8 +364,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              }
            ] = search("who", label)
 
-    assert %{"applies_to" => "release 0.8.5", "current" => %{"evidence" => "Initial evidence"}} =
-             fact(bound)
+    assert %{"current" => %{"statement" => current_statement}} = fact(bound)
+    assert current_statement =~ "release 0.8.5" and current_statement =~ "Initial evidence"
   end
 
   test "immutable fact candidates retain evidence and confirmation advances only the expected revision" do
@@ -393,8 +395,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     assert %{"pending" => pending} = fact(id)
     assert [%{"id" => ^c}] = pending
 
-    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
-    assert [%{"revision_id" => ^a, "statement" => "A"}] = search("who")
+    expect_search("who")
+    assert [%{"revision_id" => ^a, "statement" => a_text}] = search("who")
+    assert a_text =~ "A"
 
     assert %{
              "error" => "fact_revision_conflict",
@@ -429,16 +432,20 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              "pending" => [],
              "current" => %{
                "id" => ^c,
-               "statement" => "C",
-               "evidence" => "Proof for C",
+               "statement" => c_text,
                "index" => %{"state" => "pending"}
              },
              "history" => history
            } = fact(id)
 
+    assert c_text =~ "C" and c_text =~ "Proof for C"
+
     assert Enum.any?(
              history,
-             &match?(%{"id" => ^a, "evidence" => "Initial evidence", "state" => "historical"}, &1)
+             fn h ->
+               h["id"] == a and h["state"] == "historical" and
+                 h["statement"] =~ "Initial evidence"
+             end
            )
 
     assert Enum.any?(history, &match?(%{"id" => ^b, "state" => "stale"}, &1))
@@ -453,12 +460,8 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     seed_vector(a, vector(2))
     assert {:error, :fact_index_updating} = Facts.search(%{q: "who", limit: 10, label_id: nil})
 
-    expect(AIMock, :embed_documents, fn ["Merge approver\n\nrelease 0.8.5\n\nC"] ->
-      {:ok, [vector(1)]}
-    end)
-
-    assert :done = FactIndex.fill()
-    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nC"])
+    seed_vector(c, vector(1))
+    expect_search("who")
     assert [%{"revision_id" => ^c}] = search("who")
   end
 
@@ -471,7 +474,7 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
     b = correction(id, a, "B")
 
     assert {:error, :not_found} = Facts.archive(%{ids: [id, UUIDv7.generate()]}, audit(agent))
-    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
+    expect_search("who")
     assert [%{"revision_id" => ^a}] = search("who")
 
     actor = agent.id
@@ -493,58 +496,55 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              |> json_response(409)
   end
 
-  test "N5: a failed current index backs off, is visible, and can be retried directly" do
+  test "N5: a failed current chunk index surfaces ai_unavailable and recovers once filled" do
     {id, a} = register_fact("retry")
     confirm_fact(id, a, nil)
+    phys = Repo.get!(FactRevision, a).document_revision_id
+    profile = ChunkIndex.profile()
 
-    expect(AIMock, :embed_documents, fn [_text] -> {:error, :not_configured} end)
+    expect(AIMock, :embed_documents, fn _ -> {:error, :not_configured} end)
+
+    assert {:error, :not_configured} =
+             ChunkIndexWorker.perform(%Oban.Job{
+               args: %{"revision_id" => phys, "index_profile" => profile}
+             })
 
     assert {:error, :ai_unavailable, %{stage: :fact_embedding}} =
              Facts.search(%{q: "who", limit: 10, label_id: nil})
 
-    assert %{
-             "current" => %{
-               "index" => %{"state" => "failed", "failures" => 1, "retry_at" => time}
-             }
-           } =
-             fact(id)
-
-    assert {:ok, retry_at, 0} = DateTime.from_iso8601(time)
-    assert DateTime.diff(retry_at, DateTime.utc_now(), :second) in 28..30
     assert :empty = FactIndex.fill()
 
-    assert {:error, :ai_unavailable, %{stage: :fact_embedding}} =
-             Facts.search(%{q: "who", limit: 10, label_id: nil})
+    assert :ok =
+             ChunkIndex.fill(phys, profile, fn texts ->
+               {:ok, Enum.map(texts, fn _ -> vector(1) end)}
+             end)
 
-    assert {:ok, %{state: "pending"}} = Facts.retry_embedding(%{id: id, revision_id: a})
-
-    expect(AIMock, :embed_documents, fn [_text] -> {:ok, [vector(1)]} end)
-    expect_search("who", ["Merge approver\n\nrelease 0.8.5\n\nA"])
+    expect_search("who")
     assert [%{"revision_id" => ^a}] = search("who")
   end
 
-  test "fact retries double from 30 seconds and cap at 3600" do
+  test "retired legacy FactIndex.fill is a no-op while dedicated ChunkIndexWorker marks failed states" do
     {id, rev} = register_fact("retry-cap")
     confirm_fact(id, rev, nil)
+    phys = Repo.get!(FactRevision, rev).document_revision_id
+    profile = ChunkIndex.profile()
 
-    for {failures, delay} <- [{1, 60}, {7, 3_600}] do
-      Repo.get!(FactRevision, rev)
-      |> Ecto.Changeset.change(
-        embedding_failures: failures,
-        embedding_retry_at: DateTime.add(DateTime.utc_now(), -5)
-      )
-      |> Repo.update!()
+    assert :empty = FactIndex.fill()
+    expect(AIMock, :embed_documents, fn _ -> {:error, :not_configured} end)
 
-      expect(AIMock, :embed_documents, fn [_] -> {:error, :not_configured} end)
-      assert {:failed, :fact_embedding_unavailable} = FactIndex.fill()
-      index = Repo.get!(FactRevision, rev)
-      assert index.embedding_failures == failures + 1
+    assert {:error, :not_configured} =
+             ChunkIndexWorker.perform(%Oban.Job{
+               args: %{"revision_id" => phys, "index_profile" => profile}
+             })
 
-      assert DateTime.diff(index.embedding_retry_at, DateTime.utc_now(), :second) in (delay - 2)..delay
-    end
+    assert %{state: :failed} =
+             Repo.get_by!(ChunkIndexState,
+               revision_id: phys,
+               index_profile: profile
+             )
   end
 
-  test "fact search does not backfill a third row synchronously" do
+  test "fact search never backfills chunks synchronously and serves all ready rows once indexed" do
     revisions =
       for i <- 1..3 do
         {id, rev} = register_fact("sync-#{i}", "statement #{i}")
@@ -552,11 +552,9 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
         rev
       end
 
-    # No inference mock should be touched with three missing rows.
     assert {:error, :fact_index_updating} = Facts.search(%{q: "who", limit: 10, label_id: nil})
-    seed_vector(hd(revisions), vector(1))
+    Enum.each(revisions, &seed_vector(&1, vector(1)))
 
-    expect(AIMock, :embed_documents, 2, fn [_] -> {:ok, [vector(1)]} end)
     expect(AIMock, :embed_query, fn "who" -> {:ok, vector(1)} end)
 
     expect(AIMock, :rerank, fn "who", texts ->
@@ -568,21 +566,38 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
              Enum.sort(revisions)
   end
 
-  test "one failed revision does not prevent the worker from filling another" do
+  test "one failed revision does not prevent ChunkIndex from filling another" do
     {bad_id, bad} = register_fact("worker-failed", "Unembeddable")
     {good_id, good} = register_fact("worker-ready", "Usable")
     confirm_fact(bad_id, bad, nil)
     confirm_fact(good_id, good, nil)
+    profile = ChunkIndex.profile()
+    bad_phys = Repo.get!(FactRevision, bad).document_revision_id
+    good_phys = Repo.get!(FactRevision, good).document_revision_id
 
-    expect(AIMock, :embed_documents, 2, fn
-      ["Merge approver\n\nrelease 0.8.5\n\nUnembeddable"] -> {:error, :not_configured}
-      ["Merge approver\n\nrelease 0.8.5\n\nUsable"] -> {:ok, [vector(1)]}
-    end)
+    expect(AIMock, :embed_documents, fn _ -> {:error, :not_configured} end)
 
-    assert {:failed, :fact_embedding_unavailable} = FactIndex.fill()
-    assert %{"current" => %{"index" => %{"state" => "failed"}}} = fact(bad_id)
-    assert %{"current" => %{"index" => %{"state" => "ready"}}} = fact(good_id)
-    assert :empty = FactIndex.fill()
+    assert {:error, :not_configured} =
+             ChunkIndexWorker.perform(%Oban.Job{
+               args: %{"revision_id" => bad_phys, "index_profile" => profile}
+             })
+
+    assert :ok =
+             ChunkIndex.fill(good_phys, profile, fn texts ->
+               {:ok, Enum.map(texts, fn _ -> vector(1) end)}
+             end)
+
+    assert %{state: :failed} =
+             Repo.get_by!(ChunkIndexState,
+               revision_id: bad_phys,
+               index_profile: profile
+             )
+
+    assert %{state: :ready} =
+             Repo.get_by!(ChunkIndexState,
+               revision_id: good_phys,
+               index_profile: profile
+             )
   end
 
   test "revalidates candidate revisions after reranking" do
@@ -593,31 +608,27 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
     expect(AIMock, :embed_query, fn "who" -> {:ok, vector(1)} end)
 
-    expect(AIMock, :rerank, fn "who", ["Merge approver\n\nrelease 0.8.5\n\nA"] ->
+    expect(AIMock, :rerank, fn "who", texts ->
+      assert Enum.any?(texts, &String.contains?(&1, "A"))
       confirm_fact(id, b, a)
       seed_vector(b, vector(1))
-      {:ok, [%{index: 0, score: 1.0}]}
+      {:ok, Enum.with_index(texts, fn _, i -> %{index: i, score: 1.0} end)}
     end)
 
-    expect(AIMock, :rerank, fn "who", ["Merge approver\n\nrelease 0.8.5\n\nB"] ->
-      {:ok, [%{index: 0, score: 1.0}]}
+    expect(AIMock, :rerank, fn "who", texts ->
+      assert Enum.any?(texts, &String.contains?(&1, "B"))
+      {:ok, Enum.with_index(texts, fn _, i -> %{index: i, score: 1.0} end)}
     end)
 
-    assert [%{"revision_id" => ^b, "statement" => "B"}] = search("who")
+    assert [%{"revision_id" => ^b, "statement" => b_text}] = search("who")
+    assert b_text =~ "B"
   end
 
-  test "returns index updating when synchronous inference exceeds the request budget" do
+  test "returns index updating when dedicated chunks are not yet indexed" do
     {id, a} = register_fact("timeout")
     confirm_fact(id, a, nil)
 
     assert Keyword.fetch!(Application.fetch_env!(:rinto_pmo, FactIndex), :sync_ms) == 1_500
-
-    expect(AIMock, :embed_documents, fn [_text] ->
-      receive do
-        :finish_embedding -> {:ok, [vector(1)]}
-      end
-    end)
-
     assert {:error, :fact_index_updating} = Facts.search(%{q: "who", limit: 10, label_id: nil})
     assert %{"current" => %{"index" => %{"state" => "pending"}}} = fact(id)
   end
@@ -723,10 +734,10 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
 
   defp recycle_and_dispatch(method, path), do: dispatch(shared(), @endpoint, method, path)
 
-  defp expect_search(query, texts) do
+  defp expect_search(query) do
     expect(AIMock, :embed_query, fn ^query -> {:ok, vector(1)} end)
 
-    expect(AIMock, :rerank, fn ^query, ^texts ->
+    expect(AIMock, :rerank, fn ^query, texts ->
       {:ok, texts |> Enum.with_index() |> Enum.map(fn {_, i} -> %{index: i, score: 1.0} end)}
     end)
   end
@@ -734,9 +745,22 @@ defmodule RintoPMOWeb.V1.KnowledgeControllerTest do
   defp vector(first), do: [first * 1.0, 1.0 | List.duplicate(0.0, 1022)]
 
   defp seed_vector(revision, vector) do
-    Repo.get!(FactRevision, revision)
-    |> Ecto.Changeset.change(embedding: Pgvector.new(vector))
-    |> Repo.update!()
+    phys = Repo.get!(FactRevision, revision).document_revision_id
+    profile = ChunkIndex.profile()
+
+    Repo.update_all(
+      from(c in Chunk,
+        where: c.revision_id == ^phys and c.index_profile == ^profile
+      ),
+      set: [embedding: Pgvector.new(vector)]
+    )
+
+    Repo.update_all(
+      from(s in ChunkIndexState,
+        where: s.revision_id == ^phys and s.index_profile == ^profile
+      ),
+      set: [state: :ready]
+    )
   end
 
   defp shared, do: authenticate(build_conn())

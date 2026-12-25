@@ -3,6 +3,9 @@ defmodule RintoPMOWeb.V1.CaseControllerTest do
 
   import Ecto.Query
 
+  alias RintoPMO.Annotations.{Annotation, AnnotationReply}
+  alias RintoPMO.Cases.Case
+  alias RintoPMO.Documents.Document
   alias RintoPMO.Knowledge.{Facts, Habits, Manuscripts, RevisionWrites}
   alias RintoPMO.{LegacyKnowledgeFixture, Repo}
 
@@ -208,6 +211,85 @@ defmodule RintoPMOWeb.V1.CaseControllerTest do
 
     assert %{"error" => "case_content_unavailable"} =
              conn |> get("/api/v1/cases/#{case_id}/deletion-impact") |> json_response(503)
+  end
+
+  test "case hard deletion includes annotations, replies, and attachment references in impact and deletes cleanly",
+       %{conn: conn, current_actor: human} do
+    receipt = register_case_receipt(conn)
+    id = receipt["id"]
+    refute Map.has_key?(receipt, "content_document_id")
+    refute Map.has_key?(receipt, "document_revision_id")
+
+    detail = conn |> get("/api/v1/cases/#{id}") |> json_response(200)
+    doc_id = detail["content_document_id"]
+    rev_id = detail["document_revision_id"]
+    assert is_binary(doc_id) and rev_id == receipt["revision_id"]
+
+    # List & search never expose physical IDs
+    %{"items" => [listed]} = conn |> get("/api/v1/cases") |> json_response(200)
+    refute Map.has_key?(listed, "content_document_id")
+    refute Map.has_key?(listed, "document_revision_id")
+
+    # Create annotation with dedicated attachment + reply
+    file =
+      insert(:attachment,
+        actor: human,
+        provenance: :legacy_shared,
+        width: nil,
+        height: nil,
+        checksum: nil
+      )
+
+    notes = "/api/v1/documents/#{doc_id}/revisions/#{rev_id}/annotations"
+
+    %{"data" => %{"id" => ann_id}} =
+      conn
+      |> post(notes, %{content: "Note with [file](rinto://attachment/#{file.id})"})
+      |> json_response(201)
+
+    %{"data" => %{"id" => _reply1}} =
+      conn
+      |> post("#{notes}/#{ann_id}/replies", %{content: "First reply"})
+      |> json_response(201)
+
+    impact1 = conn |> get("/api/v1/cases/#{id}/deletion-impact") |> json_response(200)
+    refute Map.has_key?(impact1, "content_document_id")
+
+    assert %{
+             "annotations" => 1,
+             "annotation_replies" => 1,
+             "attachment_references" => 1
+           } = impact1["counts"]
+
+    # Adding another reply invalidates the previous impact_version
+    %{"data" => %{"id" => _reply2}} =
+      conn
+      |> post("#{notes}/#{ann_id}/replies", %{content: "Second reply"})
+      |> json_response(201)
+
+    assert %{"error" => "case_impact_changed"} =
+             conn
+             |> delete("/api/v1/cases/#{id}?expected_impact=#{impact1["impact_version"]}")
+             |> json_response(409)
+
+    impact2 = conn |> get("/api/v1/cases/#{id}/deletion-impact") |> json_response(200)
+    assert impact2["counts"]["annotation_replies"] == 2
+    assert impact2["impact_version"] != impact1["impact_version"]
+
+    assert conn
+           |> delete("/api/v1/cases/#{id}?expected_impact=#{impact2["impact_version"]}")
+           |> response(204) == ""
+
+    raw_doc_id = Ecto.UUID.dump!(doc_id)
+
+    refute Repo.exists?(
+             from(x in "dedicated_attachment_references", where: x.document_id == ^raw_doc_id)
+           )
+
+    refute Repo.exists?(from(a in Annotation, where: a.document_id == ^doc_id))
+    refute Repo.exists?(from(r in AnnotationReply, where: r.annotation_id == ^ann_id))
+    refute Repo.get(Case, id)
+    refute Repo.get(Document, doc_id)
   end
 
   defp create_dedicated_habit(human, agent, title, index) do

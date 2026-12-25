@@ -75,8 +75,7 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
     current_actor: current_actor
   } do
     document = insert(:document)
-    revision = insert(:document_revision, document: document, title: "Draft")
-    revision = %{revision | blocks: []}
+    revision = %{insert(:document_revision, document: document) | title: "Draft", blocks: []}
     document = %{document | latest_revision: revision}
     actor_id = current_actor.id
 
@@ -304,13 +303,15 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
       assert %{"latest_revision" => %{"title" => "Plan", "blocks" => blocks}} =
                json_response(conn, 201)["data"]
 
-      assert Enum.map(blocks, & &1["content"]) == [
-               "preamble",
-               "## Background\n\nContext",
+      body_blocks = Enum.filter(blocks, &(&1["role"] == "body"))
+
+      assert Enum.map(body_blocks, & &1["content"]) == [
+               "preamble\n\n",
+               "## Background\n\nContext\n\n",
                "### Detail\n\nMore"
              ]
 
-      assert Enum.map(blocks, & &1["position"]) == [0, 1, 2]
+      assert Enum.map(blocks, & &1["position"]) == [0, 1, 2, 3]
       assert Enum.all?(blocks, &(&1["actor_id"] == actor.id))
     end
 
@@ -333,14 +334,18 @@ defmodule RintoPMOWeb.V1.DocumentControllerTest do
         })
         |> json_response(201)
 
-      assert Enum.map(preview["data"]["blocks"], & &1["content"]) ==
-               Enum.map(created["data"]["latest_revision"]["blocks"], & &1["content"])
+      created_body =
+        created["data"]["latest_revision"]["blocks"]
+        |> Enum.filter(&(&1["role"] == "body"))
+        |> Enum.map(&String.trim(&1["content"]))
+
+      assert Enum.map(preview["data"]["blocks"], & &1["content"]) == created_body
     end
   end
 
   defp document_with_revision do
-    document = insert(:document)
-    revision = insert(:document_revision, document: document, title: "Plan")
-    %{document | latest_revision: %{revision | blocks: []}}
+    document = insert(:document, requirement: insert(:requirement))
+    revision = %{insert(:document_revision, document: document) | title: "Plan", blocks: []}
+    %{document | latest_revision: revision}
   end
 end

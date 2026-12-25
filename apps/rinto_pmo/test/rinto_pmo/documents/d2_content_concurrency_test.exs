@@ -150,6 +150,10 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
                    "scope_binding_id" => d.scope_binding_id,
                    "expected_requirement_id" => requirement.id,
                    "base_revision_id" => head.id,
+                   "expected_mode" => "manual",
+                   "intent" => "proposal_only",
+                   "working_copy_id" => nil,
+                   "working_copy_version" => 0,
                    "title" => "Draft only"
                  })
 
@@ -447,8 +451,18 @@ defmodule RintoPMO.Documents.D2ContentConcurrencyTest do
   defp clean_legacy(requirement, agent, doc) do
     Repo.delete_all(from t in PMOTask, where: t.requirement_id == ^requirement.id)
     Repo.delete_all(from s in ChangeSnapshot, where: s.document_id == ^doc.id)
-    clean(doc, [agent])
+    clean(doc, [])
+    req_doc_id = requirement.document_id
     Repo.delete!(requirement)
+
+    if req_doc_id do
+      case Repo.get(Document, req_doc_id) do
+        %Document{} = req_doc -> clean(req_doc, [])
+        nil -> :ok
+      end
+    end
+
+    Repo.delete!(agent)
   end
 
   defp seed do

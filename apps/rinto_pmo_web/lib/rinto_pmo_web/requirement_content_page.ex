@@ -79,22 +79,34 @@ defmodule RintoPMOWeb.RequirementContentPage do
     with {:ok, _} <- Authority.read(caller), do: {:ok, generation}
   end
 
-  defp page(binding, id, cursor) do
+  defp page({scope, _generation, _req_id} = binding, id, cursor) do
     with {:ok, body} <- read_current(id),
          snapshot = snapshot(body),
          {:ok, position} <- position(cursor, binding, snapshot),
          {fragments, next} <- DraftBookContentPage.fragment_parts(parts(body), position),
          :ok <- current?(id, snapshot) do
-      {:ok,
-       %{
-         id: id,
-         body_revision_id: body.body_revision_id,
-         content_source: body.content_source,
-         creator_id: body.creator_id,
-         inserted_at: body.inserted_at,
-         fragments: fragments,
-         next_cursor: continuation(binding, snapshot, next)
-       }}
+      payload = %{
+        id: id,
+        body_revision_id: body.body_revision_id,
+        content_source: body.content_source,
+        creator_id: body.creator_id,
+        inserted_at: body.inserted_at,
+        fragments: fragments,
+        next_cursor: continuation(binding, snapshot, next)
+      }
+
+      payload =
+        if match?({:rest, _}, scope) and is_binary(body.document_id) and
+             is_binary(body.body_revision_id) do
+          Map.merge(payload, %{
+            content_document_id: body.document_id,
+            document_revision_id: body.body_revision_id
+          })
+        else
+          payload
+        end
+
+      {:ok, payload}
     end
   end
 
@@ -113,13 +125,8 @@ defmodule RintoPMOWeb.RequirementContentPage do
 
   defp snapshot(%{content_source: :dedicated, body_revision_id: id}), do: {:dedicated, id}
 
-  defp snapshot(%{content_source: :legacy, title: title, description: text}),
-    do: {:legacy, :crypto.hash(:sha256, :erlang.term_to_binary({title, text}))}
-
   defp parts(%{content_source: :dedicated, blocks: blocks}),
     do: Enum.map(blocks, &{&1.role, &1.content, &1.block_id})
-
-  defp parts(body), do: [{:title, body.title, nil}, {:body, body.description, nil}]
 
   defp position(nil, _, _), do: {:ok, {0, 0}}
 

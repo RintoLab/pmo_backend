@@ -72,6 +72,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
       )
 
     packet = %{"commits" => confirmed, "preview_match" => preview.preview_match}
+    events_before = Repo.aggregate(RevisionEvent, :count)
 
     assert {:ok, %{publications: [independent, requirement]}} =
              Publication.publish(ctx.current_actor, packet)
@@ -82,7 +83,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     assert requirement.document_id == legacy.id and requirement.scope == :requirement and
              requirement.status == :formal
 
-    assert Repo.aggregate(RevisionEvent, :count) == 2
+    assert Repo.aggregate(RevisionEvent, :count) - events_before == 2
 
     published = Repo.get_by!(Receipt, type: "document.published")
     updated = Repo.get_by!(Receipt, type: "document.updated")
@@ -118,7 +119,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
 
     document = document(ctx)
     title = propose(document, :title, "Approved title")
-    [first, second, _third] = document.latest_revision.blocks
+    [_title, first, second, _third] = document.latest_revision.blocks
     taken = propose(document, first.block_id, "## Approved")
     left = propose(document, second.block_id, "## Unselected")
     assert Repo.aggregate(Delivery, :count) == 0
@@ -581,7 +582,11 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
              Documents.update_scoped_content(
                doc,
                actor,
-               Map.merge(input, %{"title" => "Selected legacy title", "working_copy_version" => 0})
+               Map.merge(input, %{
+                 "title" => "Selected legacy title",
+                 "working_copy_id" => nil,
+                 "working_copy_version" => 0
+               })
              )
 
     {doc, selected_entry(doc, actor, input)}
@@ -677,6 +682,7 @@ defmodule RintoPMOWeb.V1.PublishWebhookControllerTest do
     {:ok, document} =
       Documents.create_document(%{
         title: "Document",
+        requirement_id: insert(:requirement).id,
         actor_id: ctx.current_actor.id,
         markdown: "## Original One\n\n## Original Two\n\n## Original Three"
       })

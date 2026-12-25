@@ -2,6 +2,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
   use RintoPMO.DataCase, async: true
 
   alias RintoPMO.AIMock
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, ChunkIndexState}
   alias RintoPMO.EventBus.Receipt
   alias RintoPMO.Knowledge.{Change, Fact, FactRevision, Facts, Habits, Labels}
   alias RintoPMO.LegacyKnowledgeFixture
@@ -174,7 +175,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
     assert {:error, :habit_index_updating} = Habits.search(%{q: "mixed"})
     expect(AIMock, :embed_query, fn "mixed" -> {:ok, vector} end)
 
-    expect(AIMock, :rerank, fn "mixed", ["Record\n\nAn objective fact"] ->
+    expect(AIMock, :rerank, fn "mixed", ["An objective fact"] ->
       {:ok, [%{index: 0, score: 1.0}]}
     end)
 
@@ -183,7 +184,7 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
     embed(hr, vector)
     expect(AIMock, :embed_query, fn "mixed" -> {:ok, vector} end)
 
-    expect(AIMock, :rerank, fn "mixed", ["For test design\n\nA personal preference"] ->
+    expect(AIMock, :rerank, fn "mixed", ["A personal preference\n\nFor test design"] ->
       {:ok, [%{index: 0, score: 1.0}]}
     end)
 
@@ -198,7 +199,11 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
     r2 = propose(id, r1, "beta", "New preference", audit)
 
     assert {:ok,
-            %{revision_id: ^r1, statement: "A personal preference", applies_to: "For test design"}} =
+            %{
+              revision_id: ^r1,
+              content_source: :dedicated,
+              summary: "A personal preference\nFor test design"
+            }} =
              Habits.show(%{id: id})
 
     assert {:ok, %{status: "rejected", current_revision_id: ^r1}} =
@@ -217,8 +222,8 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
             %{
               revision_id: ^r3,
               content_seq: 3,
-              statement: "Confirmed replacement",
-              applies_to: nil,
+              content_source: :dedicated,
+              summary: "Confirmed replacement",
               revisions: [
                 %{revision_id: ^r3, content_seq: 3, classification: "current_confirmed"},
                 %{revision_id: ^r2, content_seq: 2, classification: "rejected"},
@@ -244,11 +249,16 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
               habit_id: ^id,
               current_revision_id: nil,
               revisions: [
-                %{revision_id: ^revision, status: "rejected", statement: "A personal preference"}
+                %{
+                  revision_id: ^revision,
+                  status: "rejected",
+                  content_source: :dedicated,
+                  summary: "A personal preference\nFor test design"
+                }
               ]
             } = result} = Habits.show(%{id: id, include_revisions: true})
 
-    refute Map.has_key?(result, :statement)
+    refute Map.has_key?(result, :summary)
   end
 
   test "explicit history does not present an archived approved revision as effective", %{
@@ -321,8 +331,21 @@ defmodule RintoPMO.Knowledge.TypedKnowledgeTest do
   end
 
   defp embed(revision, vector) do
-    Repo.get!(FactRevision, revision)
-    |> Ecto.Changeset.change(embedding: Pgvector.new(vector))
-    |> Repo.update!()
+    rev = Repo.get!(FactRevision, revision)
+    profile = ChunkIndex.profile()
+
+    Repo.update_all(
+      from(s in ChunkIndexState,
+        where: s.revision_id == ^rev.document_revision_id and s.index_profile == ^profile
+      ),
+      set: [state: :ready]
+    )
+
+    Repo.update_all(
+      from(c in Chunk,
+        where: c.revision_id == ^rev.document_revision_id and c.index_profile == ^profile
+      ),
+      set: [embedding: Pgvector.new(vector)]
+    )
   end
 end

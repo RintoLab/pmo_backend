@@ -9,7 +9,7 @@ defmodule RintoPMO.Reviews.DocumentRevision do
     belongs_to :document, RintoPMO.Reviews.ReviewDocument
     belongs_to :content_document, RintoPMO.Documents.Document
     belongs_to :document_revision, RintoPMO.Documents.DocumentRevision
-    field :content_source, Ecto.Enum, values: [:legacy, :dedicated], virtual: true
+    field :content_source, Ecto.Enum, values: [:dedicated], virtual: true
     field :creator_id, UUIDv7, virtual: true
     field :blocks, :any, virtual: true
     timestamps(updated_at: false)

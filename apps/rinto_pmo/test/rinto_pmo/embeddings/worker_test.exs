@@ -196,15 +196,13 @@ defmodule RintoPMO.Embeddings.WorkerTest do
         content: "## 一节\n\n内容"
       )
 
-      # One call per source that had rows, not one per row: block, task, the
-      # project the task brought with it, and the conversation.
-      expect(AIMock, :embed_documents, 2, fn texts ->
+      expect(AIMock, :embed_documents, 1, fn texts ->
         {:ok, Enum.map(texts, fn _ -> vector() end)}
       end)
 
       assert :ok = run()
 
-      assert Repo.one!(from row in DocumentBlock, select: count(row.embedding)) == 1
+      assert Repo.one!(from row in DocumentBlock, select: count(row.embedding)) == 0
       assert Repo.one!(from row in Task, select: count(row.embedding)) == 1
     end
   end

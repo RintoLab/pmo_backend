@@ -126,11 +126,19 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
         "description" => requirement.description
       })
 
-    assert %{"error" => "unresolvable_references"} =
+    assert %{"error" => "validation_error", "details" => %{"expected_legacy_body" => _}} =
              ctx.rest |> patch(~p"/api/v1/requirements/#{id}", legacy_edit) |> json_response(422)
 
-    assert refusal!(call(MCP, "requirement-update", Map.put(legacy_edit, "id", id))) =~
-             "422 (unresolvable_references)"
+    assert {:error, %FastestMCP.Error{code: :invalid_params}} =
+             call(MCP, "requirement-update", Map.put(legacy_edit, "id", id))
+
+    bad_ref_edit = body_command(attrs, id)
+
+    assert %{"error" => "validation_error", "details" => %{"attachments" => [_]}} =
+             ctx.rest |> patch(~p"/api/v1/requirements/#{id}", bad_ref_edit) |> json_response(422)
+
+    assert refusal!(call(MCP, "requirement-update", Map.put(bad_ref_edit, "id", id))) =~
+             "422 (validation_error)"
 
     stale = %{
       "command_id" => Ecto.UUID.generate(),
@@ -146,8 +154,11 @@ defmodule RintoPMOWeb.MCP.RequirementEventsTest do
     assert refusal!(call(MCP, "requirement-transition", Map.put(stale, "id", id))) =~
              "409 (requirement_version_conflict)"
 
-    assert [%{id: ^id, title: "Original", status_sequence: 1}] =
+    assert [%{id: ^id, status_sequence: 1}] =
              Repo.all(from(r in Requirement, where: r.id != ^ctx.parent_id))
+
+    assert %{id: ^id, title: "Original", status_sequence: 1} =
+             Requirements.get_requirement!(id)
 
     refute Repo.exists?(Receipt)
     refute Repo.exists?(Oban.Job)

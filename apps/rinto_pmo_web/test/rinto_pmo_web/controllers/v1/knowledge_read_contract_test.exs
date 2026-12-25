@@ -27,7 +27,7 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
       "id" => id,
       "content_seq" => 1,
       "revision_id" => approved,
-      "content_source" => "legacy",
+      "content_source" => "dedicated",
       "type" => "habit"
     }
 
@@ -54,12 +54,22 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
              ]
            } = data(path)
 
-    assert %{"statement" => "A approved", "content_seq" => 1} = data(path <> "/#{approved}")
+    assert %{
+             "blocks" => [_, %{"role" => "body", "content" => "A approved"}],
+             "content_seq" => 1
+           } = data(path <> "/#{approved}")
 
-    assert %{"statement" => "B rejected", "content_seq" => 2, "classification" => "rejected"} =
+    assert %{
+             "blocks" => [_, %{"role" => "body", "content" => "B rejected"}],
+             "content_seq" => 2,
+             "classification" => "rejected"
+           } =
              data(path <> "/#{candidate}")
 
-    assert %{"statement" => "C pending", "classification" => "current_pending"} =
+    assert %{
+             "blocks" => [_, %{"role" => "body", "content" => "C pending"}],
+             "classification" => "current_pending"
+           } =
              data(path <> "/#{pending}")
 
     assert %{"error" => "knowledge_content_conflict", "details" => details} =
@@ -102,13 +112,23 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
            } =
              library("tab=habit&projection=management")
 
-    assert %{"statement" => "Only rejected", "classification" => "rejected", "content_seq" => 1} =
+    assert %{
+             "blocks" => [_, %{"role" => "body", "content" => "Only rejected"}],
+             "classification" => "rejected",
+             "content_seq" => 1
+           } =
              data("/api/v1/habits/#{rejected_id}/revisions/#{rejected}")
 
-    assert %{"statement" => "Pending resubmission", "classification" => "current_pending"} =
+    assert %{
+             "blocks" => [_, %{"role" => "body", "content" => "Pending resubmission"}],
+             "classification" => "current_pending"
+           } =
              data("/api/v1/habits/#{pending_id}/revisions/#{pending}")
 
-    assert %{"statement" => "Old rejected", "classification" => "rejected"} =
+    assert %{
+             "blocks" => [_, %{"role" => "body", "content" => "Old rejected"}],
+             "classification" => "rejected"
+           } =
              data("/api/v1/habits/#{pending_id}/revisions/#{first}")
   end
 
@@ -131,7 +151,10 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
            } =
              data("/api/v1/facts/#{id}/revisions")
 
-    assert %{"statement" => "B", "classification" => "rejected"} =
+    assert %{
+             "blocks" => [_, %{"role" => "body", "content" => "B"}],
+             "classification" => "rejected"
+           } =
              data("/api/v1/facts/#{id}/revisions/#{revision}")
   end
 

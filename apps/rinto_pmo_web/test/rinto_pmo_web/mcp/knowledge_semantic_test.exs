@@ -1,16 +1,25 @@
 defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
   use RintoPMOWeb.MCPHelpers, async: false
 
+  import Ecto.Query
   import RintoPMOWeb.MCPHelpers
 
   alias RintoPMO.AIMock
+
+  alias RintoPMO.Documents.{
+    Chunk,
+    ChunkIndex,
+    ChunkIndexState,
+    Document,
+    DocumentBlock,
+    DocumentRevision
+  }
 
   alias RintoPMO.Knowledge.{
     Fact,
     FactIndex,
     FactLabel,
     FactRevision,
-    HabitIndex,
     HabitLabel,
     HabitManagement,
     Habits
@@ -55,10 +64,20 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     %{id: id} = stored(:habit, "current", nil, nil)
     assert {:error, :habit_index_updating} = HabitManagement.list_effective(nil, "check")
 
-    id
-    |> current_revision()
-    |> Ecto.Changeset.change(embedding: Pgvector.new(vector()))
-    |> Repo.update!()
+    phys_id = current_revision(id).document_revision_id
+    profile = ChunkIndex.profile()
+
+    Repo.update_all(
+      from(c in Chunk, where: c.revision_id == ^phys_id and c.index_profile == ^profile),
+      set: [embedding: Pgvector.new(vector())]
+    )
+
+    Repo.update_all(
+      from(s in ChunkIndexState,
+        where: s.revision_id == ^phys_id and s.index_profile == ^profile
+      ),
+      set: [state: :ready]
+    )
 
     expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
 
@@ -77,35 +96,50 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
   } do
     %{id: id} = stored(:habit, "H1", nil, nil)
     audit = %{actor_id: agent.id, channel: "mcp"}
+    profile = ChunkIndex.profile()
+    old_rev = current_revision(id)
 
-    expect(AIMock, :embed_documents, fn ["H1"] ->
-      current = current_revision(id).id
+    assert :ok =
+             ChunkIndex.fill(old_rev.document_revision_id, profile, fn texts ->
+               assert texts == ["H1"]
 
-      assert {:ok, %{"revision_id" => revision}} =
-               LegacyKnowledgeFixture.propose(
-                 Habits,
-                 %{id: id, base_revision_id: current, statement: "H2", request_id: "h2"},
-                 audit
-               )
+               assert {:ok, %{"revision_id" => revision}} =
+                        LegacyKnowledgeFixture.propose(
+                          Habits,
+                          %{
+                            id: id,
+                            base_revision_id: old_rev.id,
+                            statement: "H2",
+                            request_id: "h2"
+                          },
+                          audit
+                        )
 
-      assert {:ok, _} =
-               Habits.confirm(
-                 %{id: id, revision_id: revision, expected_current_revision_id: current},
-                 audit
-               )
+               assert {:ok, _} =
+                        Habits.confirm(
+                          %{
+                            id: id,
+                            revision_id: revision,
+                            expected_current_revision_id: old_rev.id
+                          },
+                          audit
+                        )
 
-      {:ok, [vector()]}
-    end)
+               {:ok, [vector()]}
+             end)
 
-    assert :done = HabitIndex.fill()
-    assert %{habit_content_seq: 2, embedding: nil} = current_revision(id)
+    new_rev = current_revision(id)
+    assert new_rev.habit_content_seq == 2
     assert refusal!(call(All, "habit-list", %{"q" => "check"})) =~ "habit_index_updating"
 
-    expect(AIMock, :embed_documents, fn ["H2"] -> {:ok, [vector()]} end)
-    assert :done = HabitIndex.fill()
+    assert :ok =
+             ChunkIndex.fill(new_rev.document_revision_id, profile, fn ["H2"] ->
+               {:ok, [vector()]}
+             end)
+
     expect_rank(1)
 
-    assert {:ok, [%{habit_id: ^id, content_seq: 2, statement: "H2"}]} =
+    assert {:ok, [%{habit_id: ^id, content_seq: 2, summary: "H2"}]} =
              call(All, "habit-list", %{"q" => "check"})
   end
 
@@ -142,12 +176,67 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
 
   defp seed_snapshot(type, text, label, vec) do
     now = DateTime.utc_now()
+    actor = insert(:multica_agent)
+    title = if type == :habit, do: "", else: "Example"
+
+    doc =
+      Repo.insert!(%Document{
+        is_native: false,
+        content_format: :blocks_v2,
+        status: nil,
+        kind: nil
+      })
+
+    phys =
+      Repo.insert!(%DocumentRevision{
+        document_id: doc.id,
+        creator_id: actor.id
+      })
+
+    Repo.insert!(%DocumentBlock{
+      revision_id: phys.id,
+      block_id: UUIDv7.generate(),
+      position: 0,
+      role: :title,
+      content: title,
+      actor_id: actor.id
+    })
+
+    body_block =
+      Repo.insert!(%DocumentBlock{
+        revision_id: phys.id,
+        block_id: UUIDv7.generate(),
+        position: 1,
+        role: :body,
+        content: text,
+        actor_id: actor.id
+      })
+
+    profile = ChunkIndex.profile()
+
+    Repo.insert!(%ChunkIndexState{
+      revision_id: phys.id,
+      index_profile: profile,
+      state: if(vec, do: :ready, else: :building)
+    })
+
+    Repo.insert!(%Chunk{
+      document_id: doc.id,
+      revision_id: phys.id,
+      document_block_id: body_block.id,
+      start_byte: 0,
+      end_byte: byte_size(text),
+      index_profile: profile,
+      embedding: if(vec, do: Pgvector.new(vec))
+    })
 
     fact =
       Repo.insert!(%Fact{
         type: type,
+        content_source: :dedicated,
+        document_id: doc.id,
         habit_content_seq: if(type == :habit, do: 1),
-        actor_id: insert(:multica_agent).id,
+        actor_id: actor.id,
         registered_at: now,
         registered_via: %{}
       })
@@ -155,14 +244,13 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     revision =
       Repo.insert!(%FactRevision{
         fact_id: fact.id,
-        subject: if(type == :habit, do: "", else: "Example"),
+        content_document_id: doc.id,
+        document_revision_id: phys.id,
         habit_content_seq: if(type == :habit, do: 1),
-        statement: text,
         proposed_at: now,
         proposed_via: %{},
         status: :confirmed,
-        reviewed_at: now,
-        embedding: pgvector(vec)
+        reviewed_at: now
       })
 
     case {type, label} do
@@ -174,7 +262,5 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
     fact |> Ecto.Changeset.change(current_revision_id: revision.id) |> Repo.update!()
   end
 
-  defp pgvector(nil), do: nil
-  defp pgvector(vec), do: Pgvector.new(vec)
   defp vector(x \\ 1.0, y \\ 0.0), do: [x, y | List.duplicate(0.0, 1_022)]
 end

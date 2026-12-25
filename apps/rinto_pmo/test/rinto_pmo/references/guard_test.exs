@@ -54,11 +54,16 @@ defmodule RintoPMO.References.GuardTest do
       assert {:error, :unresolvable_references, _} =
                Annotations.create_annotation(document, %{
                  actor_id: actor.id,
+                 revision_id: document.latest_revision.id,
                  content: "见 [x](#{absent()})"
                })
 
       {:ok, annotation} =
-        Annotations.create_annotation(document, %{actor_id: actor.id, content: "问题"})
+        Annotations.create_annotation(document, %{
+          actor_id: actor.id,
+          revision_id: document.latest_revision.id,
+          content: "问题"
+        })
 
       assert {:error, :unresolvable_references, _} =
                Annotations.create_reply(annotation, %{
@@ -74,8 +79,18 @@ defmodule RintoPMO.References.GuardTest do
 
     test "a revision, checked across every block it touches" do
       actor = insert(:actor)
-      document = document_with("## 一\n\n甲")
-      [block] = Repo.all(from b in RintoPMO.Documents.DocumentBlock, select: b)
+      req = insert(:requirement)
+
+      {:ok, document} =
+        Documents.create_document(%{
+          title: "上线流程",
+          actor_id: actor.id,
+          requirement_id: req.id,
+          kind: :general,
+          markdown: "## 一\n\n甲"
+        })
+
+      [_title, block] = document.latest_revision.blocks
 
       assert {:error, :unresolvable_references, _} =
                Documents.create_revision(document, %{

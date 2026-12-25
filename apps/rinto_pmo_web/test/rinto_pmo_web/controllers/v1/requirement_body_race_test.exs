@@ -85,24 +85,25 @@ defmodule RintoPMOWeb.V1.RequirementBodyRaceTest do
     end)
   end
 
-  test "with a request already authenticated, removing only the original template grant wins before any legacy edit or event" do
+  test "with a request already authenticated, removing the update grant wins before any edit or event" do
     supervisor = start_supervised!(Task.Supervisor)
 
-    {owner, agent, req, credential, token} =
+    {owner, agent, req, base_rev, credential, token} =
       db(fn ->
         owner = insert(:human_profile)
         agent = insert(:multica_agent)
-        req = insert(:requirement, title: "Original", description: "Legacy text")
+        req = insert(:requirement, title: "Original", description: "Dedicated text")
+        base_rev = RintoPMO.Requirements.get_requirement!(req.id).body_revision_id
         {:ok, credential, token} = MCPHelpers.issue(owner, agent.id, [@update, @template])
         {:ok, _other, _} = MCPHelpers.issue(owner, agent.id, [@update, @template])
-        {owner, agent, req, credential, token}
+        {owner, agent, req, base_rev, credential, token}
       end)
 
     on_exit(fn ->
       db(fn ->
         Repo.delete_all(from(c in Credential, where: c.actor_id == ^agent.id))
-        Repo.delete!(agent)
         cleanup(owner, req)
+        Repo.delete!(agent)
       end)
     end)
 
@@ -111,7 +112,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyRaceTest do
     args = %{
       "id" => req.id,
       "description" => "Must not be saved",
-      "expected_legacy_body" => %{"title" => req.title, "description" => req.description}
+      "base_body_revision_id" => base_rev
     }
 
     {:ok, contender} =
@@ -139,7 +140,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyRaceTest do
 
           assert {1, nil} =
                    Repo.update_all(from(c in Credential, where: c.id == ^credential.id),
-                     set: [capability_keys: [@update]],
+                     set: [capability_keys: [@template]],
                      inc: [grant_revision: 1]
                    )
 
@@ -150,7 +151,7 @@ defmodule RintoPMOWeb.V1.RequirementBodyRaceTest do
     assert MCPHelpers.refusal!(Task.await(contender, 5_000)) =~ "403 (forbidden)"
 
     db(fn ->
-      assert Repo.reload!(req).description == "Legacy text"
+      assert RintoPMO.Requirements.get_requirement!(req.id).description == "Dedicated text"
 
       refute Repo.exists?(
                from(e in Receipt, where: fragment("?->>'requirement_id'", e.payload) == ^req.id)

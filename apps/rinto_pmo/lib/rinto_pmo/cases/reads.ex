@@ -17,9 +17,9 @@ defmodule RintoPMO.Cases.Reads do
   alias RintoPMO.Documents.{ContentBlocks, DocumentBlock, DocumentRevision}
   alias RintoPMO.Knowledge.Label
 
-  def show(access, id, scope \\ nil) do
+  def show(access, id, scope \\ nil, opts \\ []) do
     with :ok <- check_scope(scope), {:ok, id} <- Input.id(id, :id) do
-      Snapshot.read(fn -> show_current(access, id, scope) end)
+      Snapshot.read(fn -> show_current(access, id, scope, opts) end)
     end
   end
 
@@ -27,21 +27,24 @@ defmodule RintoPMO.Cases.Reads do
   defp check_scope("content"), do: :ok
   defp check_scope(_), do: Input.invalid(:scope, "must be content or omitted")
 
-  defp show_current(access, id, scope) do
+  defp show_current(access, id, scope, opts) do
     with %Case{} = record <- Repo.get(Case, id),
          {:ok, head} <- Content.head(record.document_id) do
-      detail(access, record, head, scope)
+      detail(access, record, head, scope, opts)
     else
       nil -> {:error, :not_found}
       error -> error
     end
   end
 
-  defp detail(_, record, head, "content") do
-    {:ok, Map.put(summary(record, head), :blocks, blocks(head))}
+  defp detail(_, record, head, "content", opts) do
+    {:ok,
+     summary(record, head)
+     |> Map.put(:blocks, blocks(head))
+     |> maybe_content_ref(record.document_id, head.id, opts)}
   end
 
-  defp detail(access, record, head, nil) do
+  defp detail(access, record, head, nil, opts) do
     with {:ok, labels} <- labels(record.id),
          {:ok, facts} <- peers(access, record.id, :fact),
          {:ok, habits} <- peers(access, record.id, :habit) do
@@ -57,6 +60,7 @@ defmodule RintoPMO.Cases.Reads do
         })
         |> optional(:facts, facts)
         |> optional(:habits, habits)
+        |> maybe_content_ref(record.document_id, head.id, opts)
 
       {:ok, value}
     end
@@ -115,7 +119,7 @@ defmodule RintoPMO.Cases.Reads do
   defp linked_view?(access, type, %{only_pending: true}), do: Access.candidate?(access, type)
   defp linked_view?(_, _, _), do: true
 
-  def revisions(access, id, attrs) do
+  def revisions(access, id, attrs, opts \\ []) do
     scope = Paging.fingerprint({:case_revisions, access.actor.id, id})
 
     with {:ok, id} <- Input.id(id, :id),
@@ -123,7 +127,7 @@ defmodule RintoPMO.Cases.Reads do
          {:ok, limit} <- Paging.limit(attrs["limit"], 20),
          {:ok, cursor} <- Paging.cursor(attrs["cursor"], scope),
          {:ok, after_id} <- revision_cursor(cursor) do
-      Snapshot.read(fn -> revision_page(id, after_id, limit, scope) end)
+      Snapshot.read(fn -> revision_page(id, after_id, limit, scope, opts) end)
     end
   end
 
@@ -131,7 +135,7 @@ defmodule RintoPMO.Cases.Reads do
   defp revision_cursor([id]), do: Input.id(id, :cursor)
   defp revision_cursor(_), do: Paging.invalid_cursor()
 
-  defp revision_page(id, after_id, limit, scope) do
+  defp revision_page(id, after_id, limit, scope, opts) do
     with {:ok, document_id} <- document_id(id) do
       rows =
         from(r in DocumentRevision,
@@ -144,21 +148,29 @@ defmodule RintoPMO.Cases.Reads do
         |> Repo.all()
 
       {rows, cursor} = Paging.page(rows, limit, scope, &[&1.id])
-      {:ok, %{items: Enum.map(rows, &Map.put(&1, :revision_id, &1.id)), next_cursor: cursor}}
+
+      items =
+        Enum.map(rows, fn row ->
+          row
+          |> Map.put(:revision_id, row.id)
+          |> maybe_content_ref(document_id, row.id, opts)
+        end)
+
+      {:ok, %{items: items, next_cursor: cursor}}
     end
   end
 
   defp after_revision(q, nil), do: q
   defp after_revision(q, id), do: where(q, [r], r.id < ^id)
 
-  def revision(id, revision_id) do
+  def revision(id, revision_id, opts \\ []) do
     with {:ok, id} <- Input.id(id, :id),
          {:ok, revision_id} <- Input.id(revision_id, :revision_id) do
-      Snapshot.read(fn -> read_revision(id, revision_id) end)
+      Snapshot.read(fn -> read_revision(id, revision_id, opts) end)
     end
   end
 
-  defp read_revision(id, rid) do
+  defp read_revision(id, rid, opts) do
     with {:ok, document_id} <- document_id(id),
          %DocumentRevision{blocks: [%{role: :title, content: title} | _]} = revision <-
            Repo.one(
@@ -166,12 +178,20 @@ defmodule RintoPMO.Cases.Reads do
                where: r.id == ^rid and r.document_id == ^document_id,
                preload: [blocks: ^Content.ordered_blocks()]
            ) do
-      {:ok, %{id: id, revision_id: rid, title: title, blocks: blocks(revision)}}
+      {:ok,
+       %{id: id, revision_id: rid, title: title, blocks: blocks(revision)}
+       |> maybe_content_ref(document_id, rid, opts)}
     else
       nil -> {:error, :not_found}
       %DocumentRevision{} -> {:error, :case_content_unavailable}
       error -> error
     end
+  end
+
+  defp maybe_content_ref(view, document_id, revision_id, opts) do
+    if opts[:include_content_ref],
+      do: Map.merge(view, %{content_document_id: document_id, document_revision_id: revision_id}),
+      else: view
   end
 
   defp document_id(id) do

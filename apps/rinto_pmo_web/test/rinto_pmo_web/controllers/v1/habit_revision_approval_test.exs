@@ -70,7 +70,7 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     assert %{
              "classification" => "superseded",
              "reviewable" => false,
-             "evidence" => "Earlier evidence"
+             "body" => "Write the user-facing change first.\n\nEarlier evidence"
            } = read(conn, old)
 
     first_view = read(conn, initial)
@@ -89,9 +89,7 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
              "classification" => "current_pending",
              "reviewable" => true,
              "subject" => "Release notes",
-             "body" => "Write the user-facing change first.",
-             "applies_to" => "Desktop",
-             "evidence" => "New evidence",
+             "body" => "Write the user-facing change first.\n\nDesktop\n\nNew evidence",
              "snapshot_backfilled" => false
            } = selected
 
@@ -120,8 +118,12 @@ defmodule RintoPMOWeb.V1.HabitRevisionApprovalTest do
     refute Enum.any?(revisions, &Map.has_key?(&1, "reference"))
 
     assert %{"data" => snapshot} = conn |> get(target) |> json_response(200)
-    assert snapshot["statement"] == selected["body"]
-    assert snapshot["evidence"] == selected["evidence"]
+    assert [_, %{"role" => "body"} | _] = snapshot["blocks"]
+
+    body_text =
+      snapshot["blocks"] |> Enum.filter(&(&1["role"] == "body")) |> Enum.map_join(& &1["content"])
+
+    assert body_text == selected["body"]
 
     for {path, action, body} <- [
           {old, "confirm", %{expected_current_revision_id: first}},

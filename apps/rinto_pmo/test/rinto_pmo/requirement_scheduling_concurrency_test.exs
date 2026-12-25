@@ -29,10 +29,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
       end)
 
     on_exit(fn ->
-      db(fn ->
-        Repo.delete!(leaf)
-        Repo.delete!(root)
-      end)
+      db(fn -> cleanup_requirements([leaf, root]) end)
     end)
 
     caller = self()
@@ -90,10 +87,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
 
     on_exit(fn ->
       db(fn ->
-        Enum.each(leaves, fn row ->
-          Repo.delete!(row)
-        end)
-
+        cleanup_requirements(leaves)
         Calendar.delete_leave(friday)
       end)
     end)
@@ -244,8 +238,7 @@ defmodule RintoPMO.RequirementSchedulingConcurrencyTest do
 
         Repo.delete_all(from j in Oban.Job, where: j.id in ^jobs)
         Repo.delete_all(entries)
-        Repo.delete!(leaf)
-        Repo.delete!(root)
+        cleanup_requirements([leaf, root])
         Repo.delete!(actor)
       end)
     end)

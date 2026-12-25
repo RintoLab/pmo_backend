@@ -258,11 +258,11 @@ defmodule RintoPMO.Documents.D2ContentStorageTest do
     assert Repo.aggregate(RevisionEvent, :count) == 2
   end
 
-  test "scope and category constraints preserve legacy rows and reject invalid D2 structure", c do
-    legacy = insert(:document)
-    assert Repo.get!(Document, legacy.id).content_format == :legacy
-    refute Repo.get!(Document, legacy.id).locked
-    requirement = %{legacy | requirement_id: UUIDv7.generate()}
+  test "scope and category constraints enforce blocks_v2 and reject invalid D2 structure", c do
+    doc = insert(:document)
+    assert Repo.get!(Document, doc.id).content_format == :blocks_v2
+    refute Repo.get!(Document, doc.id).locked
+    requirement = %{doc | requirement_id: UUIDv7.generate(), scope_binding_id: nil}
 
     attrs = %{
       "scope" => "requirement",

@@ -79,80 +79,58 @@ defmodule RintoPMOWeb.Router do
     post "/uploads", DraftBookUploadController, :create, log: false
   end
 
-  scope "/api/v1/worksets/:id/documents/:document_id/revisions/:revision_id", RintoPMOWeb.V1 do
-    pipe_through [:no_store, :api]
-    get "/annotations", DraftBookDiscussionController, :list
-    post "/annotations", DraftBookDiscussionController, :create
-    get "/annotations/:annotation_id", DraftBookDiscussionController, :show
-    post "/annotations/:annotation_id/replies", DraftBookDiscussionController, :reply
-    post "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :confirm
-    delete "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :reopen
-
-    get "/attachments/:attachment_id/content", DraftBookDiscussionController, :attachment,
-      log: false
-
-    get "/annotations/:annotation_id/attachments/:attachment_id/content",
-        DraftBookDiscussionController,
-        :attachment, log: false
-
-    get "/annotations/:annotation_id/replies/:reply_id/attachments/:attachment_id/content",
-        DraftBookDiscussionController,
-        :attachment, log: false
-  end
-
-  scope "/api/v1/reviews/:id/documents/:document_id/revisions/:revision_id", RintoPMOWeb.V1 do
-    pipe_through [:no_store, :api]
-    get "/annotations", DraftBookDiscussionController, :list
-    post "/annotations", DraftBookDiscussionController, :create
-    get "/annotations/:annotation_id", DraftBookDiscussionController, :show
-    post "/annotations/:annotation_id/replies", DraftBookDiscussionController, :reply
-    post "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :confirm
-    delete "/annotations/:annotation_id/confirm", DraftBookDiscussionController, :reopen
-
-    get "/attachments/:attachment_id/content", DraftBookDiscussionController, :attachment,
-      log: false
-
-    get "/annotations/:annotation_id/attachments/:attachment_id/content",
-        DraftBookDiscussionController,
-        :attachment, log: false
-
-    get "/annotations/:annotation_id/replies/:reply_id/attachments/:attachment_id/content",
-        DraftBookDiscussionController,
-        :attachment, log: false
-  end
-
   scope "/mcp", RintoPMOWeb.V1 do
     pipe_through :no_store
-    get "/attachment-download/:ticket", DraftBookDiscussionController, :mcp_attachment, log: false
+    get "/attachment-download/:ticket", RevisionDiscussionController, :mcp_attachment, log: false
+  end
+
+  scope "/api/v1/documents/:document_id/revisions/:revision_id", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+
+    get "/", DocumentRevisionController, :show
+    get "/annotations", RevisionDiscussionController, :index
+    post "/annotations", RevisionDiscussionController, :create, log: false
+    get "/annotations/:annotation_id", RevisionDiscussionController, :show
+    patch "/annotations/:annotation_id", RevisionDiscussionController, :update, log: false
+    delete "/annotations/:annotation_id", RevisionDiscussionController, :delete, log: false
+
+    post "/annotations/:annotation_id/replies", RevisionDiscussionController, :create_reply,
+      log: false
+
+    patch "/annotations/:annotation_id/replies/:reply_id",
+          RevisionDiscussionController,
+          :update_reply,
+          log: false
+
+    delete "/annotations/:annotation_id/replies/:reply_id",
+           RevisionDiscussionController,
+           :delete_reply,
+           log: false
+
+    post "/annotations/:annotation_id/confirm", RevisionDiscussionController, :confirm, log: false
+
+    delete "/annotations/:annotation_id/confirm", RevisionDiscussionController, :unconfirm,
+      log: false
+
+    post "/attachments/uploads", RevisionDiscussionController, :prepare_upload, log: false
+
+    get "/attachments/:attachment_id/content", RevisionDiscussionController, :attachment,
+      log: false
+
+    get "/annotations/:annotation_id/attachments/:attachment_id/content",
+        RevisionDiscussionController,
+        :attachment,
+        log: false
+
+    get "/annotations/:annotation_id/replies/:reply_id/attachments/:attachment_id/content",
+        RevisionDiscussionController,
+        :attachment,
+        log: false
   end
 
   scope "/api/v1", RintoPMOWeb.V1 do
     pipe_through [:no_store, :api]
     get "/business-search", BusinessSearchController, :index
-  end
-
-  for {segment, type} <- [{"facts", :fact}, {"habits", :habit}] do
-    scope "/api/v1/#{segment}/:id/revisions/:rid", RintoPMOWeb.V1,
-      private: %{knowledge_type: type} do
-      pipe_through [:no_store, :api]
-      get "/annotations", KnowledgeDiscussionController, :index
-      post "/annotations", KnowledgeDiscussionController, :create
-      get "/annotations/:aid", KnowledgeDiscussionController, :show
-      post "/annotations/:aid/replies", KnowledgeDiscussionController, :reply
-      post "/annotations/:aid/confirm", KnowledgeDiscussionController, :close
-      delete "/annotations/:aid/confirm", KnowledgeDiscussionController, :reopen
-
-      get "/attachments/:attachment_id/content", KnowledgeDiscussionController, :download,
-        log: false
-
-      get "/annotations/:aid/attachments/:attachment_id/content",
-          KnowledgeDiscussionController,
-          :download, log: false
-
-      get "/annotations/:aid/replies/:reply_id/attachments/:attachment_id/content",
-          KnowledgeDiscussionController,
-          :download, log: false
-    end
   end
 
   scope "/api/v1", RintoPMOWeb.V1 do
@@ -315,24 +293,6 @@ defmodule RintoPMOWeb.Router do
     get "/requirements/:id/body/revisions", RequirementController, :revisions
     get "/requirements/:id/body/revisions/:rid", RequirementController, :revision
 
-    scope "/requirements/:id/body/revisions/:rid" do
-      get "/annotations", RequirementBodyDiscussionController, :index
-      post "/annotations", RequirementBodyDiscussionController, :create
-      get "/annotations/:aid", RequirementBodyDiscussionController, :show
-      post "/annotations/:aid/replies", RequirementBodyDiscussionController, :reply
-      post "/annotations/:aid/confirm", RequirementBodyDiscussionController, :confirm
-      delete "/annotations/:aid/confirm", RequirementBodyDiscussionController, :reopen
-      get "/attachments/:attachment_id/content", RequirementBodyDiscussionController, :attachment
-
-      get "/annotations/:aid/attachments/:attachment_id/content",
-          RequirementBodyDiscussionController,
-          :attachment
-
-      get "/annotations/:aid/replies/:reply_id/attachments/:attachment_id/content",
-          RequirementBodyDiscussionController,
-          :attachment
-    end
-
     get "/requirements/:id", RequirementController, :show
     patch "/requirements/:id", RequirementController, :update
 
@@ -393,7 +353,7 @@ defmodule RintoPMOWeb.Router do
 
     resources "/documents", DocumentController, only: [:index, :show, :create, :delete] do
       resources "/revisions", DocumentRevisionController,
-        only: [:index, :show],
+        only: [:index],
         param: "revision_id"
 
       get "/content", DocumentContentController, :show

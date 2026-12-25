@@ -6,6 +6,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Documents.ScopeTransfer
   alias RintoPMO.References
+  alias RintoPMO.Reviews.Authority
   alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.Caller
   alias RintoPMOWeb.MCP.Capabilities
@@ -332,7 +333,9 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
   defp annotate(args, ctx) do
     with {:ok, annotation} <- create_annotation(args, attribution(ctx)) do
-      {:ok, annotate_report(annotation, Map.has_key?(args, "block_id"))}
+      if still_authorized?(ctx, "tool:document-create_annotation"),
+        do: {:ok, annotate_report(annotation, Map.has_key?(args, "block_id"))},
+        else: {:ok, %{result: "committed"}}
     end
   end
 
@@ -358,9 +361,24 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
   defp reply(args, ctx, annotation_id) do
     with {:ok, reply} <- create_reply(args, attribution(ctx)) do
-      {:ok, "replied to #{annotation_id}  #{reply.id}"}
+      if still_authorized?(ctx, "tool:document-reply_annotation"),
+        do: {:ok, "replied to #{annotation_id}  #{reply.id}"},
+        else: {:ok, %{result: "committed"}}
     end
   end
+
+  defp still_authorized?(%{auth: %{credential_id: _}} = ctx, action) do
+    caller = Caller.requirement_caller(ctx)
+
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- Authority.need(auth, action) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp still_authorized?(_ctx, _action), do: true
 
   defp create_reply(args, attribution) do
     document = documents().get_document!(args["document_id"])

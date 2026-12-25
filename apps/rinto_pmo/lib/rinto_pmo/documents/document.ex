@@ -74,7 +74,7 @@ defmodule RintoPMO.Documents.Document do
   schema "documents" do
     field :archived_at, :utc_datetime_usec
     field :is_native, :boolean, default: true
-    field :content_format, Ecto.Enum, values: [:legacy, :blocks_v2], default: :legacy
+    field :content_format, Ecto.Enum, values: [:blocks_v2], default: :blocks_v2
     field :locked, :boolean
     field :scope_binding_id, UUIDv7
     belongs_to :category, Category
@@ -99,10 +99,26 @@ defmodule RintoPMO.Documents.Document do
 
   @doc false
   def creation_changeset(%__MODULE__{} = document, attrs) do
-    document
-    |> cast(nest_initial_revision(attrs), [:requirement_id, :kind])
-    |> classification_constraints()
-    |> cast_assoc(:revisions, with: &DocumentRevision.initial_changeset/2, required: true)
+    changeset =
+      document
+      |> cast(attrs, [:requirement_id, :kind])
+      |> classification_constraints()
+      |> put_change(:is_native, true)
+      |> put_change(:content_format, :blocks_v2)
+      |> put_change(:scope_binding_id, UUIDv7.generate())
+      |> put_change(:category_id, nil)
+
+    if is_nil(get_field(changeset, :requirement_id)) do
+      changeset
+      |> put_change(:locked, false)
+      |> put_change(:status, nil)
+      |> put_change(:kind, nil)
+    else
+      changeset
+      |> put_change(:locked, nil)
+      |> put_change(:status, :draft)
+      |> put_change(:kind, get_field(changeset, :kind) || :general)
+    end
   end
 
   @doc false
@@ -166,25 +182,4 @@ defmodule RintoPMO.Documents.Document do
   def unpin_changeset(%__MODULE__{pin: false} = document), do: change(document)
 
   def unpin_changeset(%__MODULE__{} = document), do: change(document, pin: false)
-
-  defp nest_initial_revision(attrs) when is_map(attrs) do
-    attrs = stringify_keys(attrs)
-
-    revision = %{
-      "title" => attrs["title"],
-      "change_summary" => attrs["change_summary"],
-      "blocks" => Map.get(attrs, "blocks", [])
-    }
-
-    attrs
-    |> Map.drop(["title", "change_summary", "blocks"])
-    |> Map.put("revisions", [revision])
-  end
-
-  defp stringify_keys(attrs) do
-    Map.new(attrs, fn
-      {key, value} when is_atom(key) -> {Atom.to_string(key), value}
-      {key, value} -> {key, value}
-    end)
-  end
 end

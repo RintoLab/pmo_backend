@@ -57,8 +57,7 @@ defmodule Mix.Tasks.Rinto.Index.Audit do
 
   import Ecto.Query
 
-  alias RintoPMO.Documents.DocumentBlock
-  alias RintoPMO.Documents.Revisions
+  alias RintoPMO.Documents.{Chunk, ChunkIndex, DocumentBlock, Revisions}
   alias RintoPMO.Repo
   alias RintoPMO.Utils
 
@@ -188,13 +187,18 @@ defmodule Mix.Tasks.Rinto.Index.Audit do
   end
 
   defp blocks do
-    DocumentBlock
-    # This audit probes legacy block vectors, never D2 Chunks or dedicated data.
-    |> where([block], not is_nil(block.embedding) and is_nil(block.role))
-    |> join(:inner, [block], revision in subquery(Revisions.ordinary_latest()),
-      on: revision.id == block.revision_id
+    profile = ChunkIndex.profile()
+
+    Chunk
+    |> where([chunk], chunk.index_profile == ^profile and not is_nil(chunk.embedding))
+    |> join(:inner, [chunk], revision in subquery(Revisions.ordinary_latest()),
+      on: revision.id == chunk.revision_id
     )
-    |> select([block], %{block_id: block.block_id, content: block.content})
+    |> join(:inner, [chunk], block in DocumentBlock,
+      on: block.id == chunk.document_block_id and block.revision_id == chunk.revision_id
+    )
+    |> distinct([_chunk, _revision, block], block.block_id)
+    |> select([_chunk, _revision, block], %{block_id: block.block_id, content: block.content})
     # `log: false` because this is a report someone reads: two query dumps
     # between the numbers and the table is noise in the middle of the answer.
     |> Repo.all(log: false)
@@ -206,7 +210,15 @@ defmodule Mix.Tasks.Rinto.Index.Audit do
     |> join(:inner, [block], revision in subquery(Revisions.ordinary_latest()),
       on: revision.id == block.revision_id
     )
-    |> select([block, revision], {block.block_id, revision.title, block.content})
+    |> join(:left, [_block, revision], title_block in DocumentBlock,
+      on:
+        title_block.revision_id == revision.id and title_block.role == :title and
+          title_block.position == 0
+    )
+    |> select(
+      [block, _revision, title_block],
+      {block.block_id, title_block.content, block.content}
+    )
     |> Repo.all(log: false)
     |> Map.new(fn {block_id, title, content} ->
       {block_id, "#{title} / #{content |> String.replace(~r/\s+/u, " ") |> String.slice(0, 40)}"}

@@ -34,18 +34,7 @@ defmodule RintoPMOWeb.V1.DraftBookUploadController do
     with {:ok, item} <- uuid(id), do: {:ok, {:edit, item, base}}
   end
 
-  defp target(%{"document_id" => id, "revision_id" => version} = target) do
-    with {:ok, item} <- uuid(id),
-         {:ok, revision} <- uuid(version),
-         {:ok, root} <- discussion_root(target),
-         do: {:ok, {:discussion, item, revision, root}}
-  end
-
   defp target(_), do: invalid_input()
-
-  defp discussion_root(target) when map_size(target) == 2, do: {:ok, nil}
-  defp discussion_root(%{"annotation_id" => id} = target) when map_size(target) == 3, do: uuid(id)
-  defp discussion_root(_), do: invalid_input()
 
   defp uuid(<<_::binary-size(36)>> = id) do
     case Ecto.UUID.cast(id) do

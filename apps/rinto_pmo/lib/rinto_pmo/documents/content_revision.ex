@@ -45,7 +45,7 @@ defmodule RintoPMO.Documents.ContentRevision do
 
   defp persist(repo, document, parent, blocks, actor_id, source, opts) do
     with :ok <- mark_parent_superseded(repo, document, parent),
-         {:ok, revision} <- insert_revision(repo, document, parent, actor_id, blocks),
+         {:ok, revision} <- insert_revision(repo, document, parent, actor_id, blocks, opts),
          :ok <- index_links(repo, document, revision),
          :ok <- stage_index(repo, document, revision, opts),
          :ok <- record_event(repo, document, revision, source) do
@@ -88,14 +88,18 @@ defmodule RintoPMO.Documents.ContentRevision do
 
   defp bind_for_append(repo, parent, blocks, actor_id, opts) do
     changed = changed_references(parent, blocks)
+    prose = summary_prose(Keyword.get(opts, :change_summary))
 
     with :ok <- check_references(repo, changed, opts) do
       case Keyword.fetch(opts, :resolution_attachments) do
         {:ok, snapshot} -> Guard.bind_resolution_and_check(repo, changed, actor_id, snapshot)
-        :error -> Guard.bind_and_check(repo, changed)
+        :error -> Guard.bind_and_check(repo, changed, prose)
       end
     end
   end
+
+  defp summary_prose(nil), do: []
+  defp summary_prose(summary), do: [summary]
 
   defp check_references(repo, changed, opts) do
     case Keyword.fetch(opts, :reference_check) do
@@ -139,7 +143,7 @@ defmodule RintoPMO.Documents.ContentRevision do
     end
   end
 
-  defp insert_revision(repo, document, parent, actor_id, blocks) do
+  defp insert_revision(repo, document, parent, actor_id, blocks, opts) do
     id = if parent, do: next_id(parent.id), else: UUIDv7.generate()
 
     snapshots =
@@ -153,7 +157,8 @@ defmodule RintoPMO.Documents.ContentRevision do
       id: id,
       document_id: document.id,
       parent_id: parent && parent.id,
-      creator_id: actor_id
+      creator_id: actor_id,
+      change_summary: Keyword.get(opts, :change_summary)
     }
     |> Ecto.Changeset.change()
     |> Ecto.Changeset.put_assoc(:blocks, snapshots)

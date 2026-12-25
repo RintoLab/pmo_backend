@@ -18,6 +18,92 @@ defmodule RintoPMO.Attachments.Dedicated do
     end
   end
 
+  def rebind(repo, location, texts, actor_id, can_read_origin?) do
+    true = repo.in_transaction?()
+
+    with :ok <- normalize_error(Guard.check_all(texts, ["attachment"])),
+         {:ok, keys} <- Lifecycle.reference_keys(texts) do
+      rebind_keys(repo, location, Enum.sort(keys), actor_id, can_read_origin?)
+    end
+  end
+
+  defp rebind_keys(repo, location, [], _actor_id, _can_read_origin?) do
+    prune_location(repo, location, [])
+    :ok
+  end
+
+  defp rebind_keys(repo, location, sorted, actor_id, can_read_origin?) do
+    with :ok <- lock_and_bind(repo, location, sorted, actor_id, can_read_origin?) do
+      prune_location(repo, location, Enum.map(sorted, &Key.id/1))
+      :ok
+    end
+  end
+
+  def delete_location(repo, %{
+        document_id: doc_id,
+        revision_id: rev_id,
+        annotation_id: aid,
+        reply_id: rid
+      }) do
+    true = repo.in_transaction?()
+
+    query =
+      from(x in "dedicated_attachment_references",
+        where:
+          x.document_id == type(^doc_id, UUIDv7) and
+            x.revision_id == type(^rev_id, UUIDv7)
+      )
+
+    query =
+      cond do
+        not is_nil(rid) and not is_nil(aid) ->
+          where(
+            query,
+            [x],
+            x.annotation_id == type(^aid, UUIDv7) and x.reply_id == type(^rid, UUIDv7)
+          )
+
+        not is_nil(aid) ->
+          where(query, [x], x.annotation_id == type(^aid, UUIDv7))
+
+        true ->
+          where(query, [x], is_nil(x.annotation_id) and is_nil(x.reply_id))
+      end
+
+    repo.delete_all(query)
+    :ok
+  end
+
+  defp prune_location(repo, location, keep_ids) do
+    query =
+      from(x in "dedicated_attachment_references",
+        where:
+          x.document_id == type(^location.document_id, UUIDv7) and
+            x.revision_id == type(^location.revision_id, UUIDv7)
+      )
+
+    query =
+      case location.annotation_id do
+        nil -> where(query, [x], is_nil(x.annotation_id))
+        aid -> where(query, [x], x.annotation_id == type(^aid, UUIDv7))
+      end
+
+    query =
+      case location.reply_id do
+        nil -> where(query, [x], is_nil(x.reply_id))
+        rid -> where(query, [x], x.reply_id == type(^rid, UUIDv7))
+      end
+
+    query =
+      case keep_ids do
+        [] -> query
+        ids -> where(query, [x], x.attachment_id not in type(^ids, {:array, UUIDv7}))
+      end
+
+    repo.delete_all(query)
+    :ok
+  end
+
   defp lock_and_bind(_repo, _location, [], _actor, _read?), do: :ok
 
   defp lock_and_bind(repo, location, keys, actor, read?) do
@@ -41,7 +127,11 @@ defmodule RintoPMO.Attachments.Dedicated do
       case resolve(repo, location, actor, bound[key], locked[key], read?) do
         {:ok, row} ->
           fields = Map.merge(location, %{id: UUIDv7.generate(), attachment_id: row.id})
-          repo.insert_all("dedicated_attachment_references", [dump_location(fields)])
+
+          repo.insert_all("dedicated_attachment_references", [dump_location(fields)],
+            on_conflict: :nothing
+          )
+
           {:cont, :ok}
 
         {:error, _} ->

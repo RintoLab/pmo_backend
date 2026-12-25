@@ -120,16 +120,28 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
              |> get("/api/v1/business-search?" <> URI.encode_query(q: "期限", sources: "fact"))
              |> json_response(200)
 
-    assert %{"data" => %{"blocks" => [_, %{"block_id" => logical}]}} =
+    assert %{
+             "data" => %{
+               "content_document_id" => fact_doc_id,
+               "document_revision_id" => version_c_phys,
+               "blocks" => [_, %{"block_id" => logical}]
+             }
+           } =
              c.conn |> get(path <> "/#{version_c}") |> json_response(200)
 
-    notes = path <> "/#{version_c}/annotations"
+    assert %{"data" => %{"document_revision_id" => a_phys}} =
+             c.conn |> get(path <> "/#{a}") |> json_response(200)
+
+    assert %{"error" => "not_found"} =
+             c.conn |> get(path <> "/#{version_c}/annotations") |> json_response(404)
+
+    notes = "/api/v1/documents/#{fact_doc_id}/revisions/#{version_c_phys}/annotations"
 
     assert %{
              "data" => %{
                "selected_text" => "甲🙂",
-               "annotation_id" => root,
-               "revision_id" => ^version_c
+               "id" => root,
+               "revision_id" => ^version_c_phys
              }
            } =
              c.conn
@@ -144,7 +156,9 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
              c.conn |> post(notes <> "/#{root}/replies", %{content: "收到"}) |> json_response(201)
 
     assert %{"error" => "not_found"} =
-             c.conn |> get(path <> "/#{a}/annotations/#{root}") |> json_response(404)
+             c.conn
+             |> get("/api/v1/documents/#{fact_doc_id}/revisions/#{a_phys}/annotations/#{root}")
+             |> json_response(404)
 
     assert %{current_revision_id: ^a, pending_revision_id: ^version_c} = Repo.get!(Fact, id)
     assert Repo.aggregate(FactRevision, :count) == 3
@@ -274,19 +288,32 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
     {:ok, %{"id" => id, "revision_id" => revision}} =
       register(c, :fact, "", "No attachment here", "attachment")
 
-    exact = "/api/v1/facts/#{id}/revisions/#{revision}"
+    assert %{
+             "data" => %{
+               "content_document_id" => fact_doc_id,
+               "document_revision_id" => phys_rev_id
+             }
+           } =
+             c.conn |> get("/api/v1/facts/#{id}/revisions/#{revision}") |> json_response(200)
+
+    exact = "/api/v1/documents/#{fact_doc_id}/revisions/#{phys_rev_id}"
     thread = exact <> "/annotations"
     link = "[download](rinto://attachment/#{file.id})"
 
-    assert %{"data" => %{"annotation_id" => root}} =
+    assert %{"data" => %{"id" => root}} =
              c.conn |> post(thread, %{content: "Root without attachment"}) |> json_response(201)
 
-    assert %{"data" => %{"reply_id" => reply}} =
+    assert %{"data" => %{"id" => reply}} =
              c.conn |> post(thread <> "/#{root}/replies", %{content: link}) |> json_response(201)
 
     suffix = "/attachments/#{file.id}/content"
 
-    for wrong <- [exact, thread <> "/#{root}", String.replace(exact, "/facts/", "/habits/")] do
+    for wrong <- [
+          exact,
+          thread <> "/#{root}",
+          "/api/v1/facts/#{id}/revisions/#{revision}",
+          "/api/v1/habits/#{id}/revisions/#{revision}"
+        ] do
       assert %{"error" => "not_found"} = c.conn |> get(wrong <> suffix) |> json_response(404)
     end
 
@@ -343,7 +370,7 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
              c.conn |> get(path <> "?content_seq=3") |> json_response(404)
   end
 
-  test "database cutover fences old binaries but still allows decisions on their original candidates",
+  test "database cutover fences legacy inserts and dedicated records support exploration and proposals",
        c do
     audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
 
@@ -357,14 +384,14 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
     insert_old =
       "INSERT INTO facts (id, type, actor_id, registered_at, registered_via) VALUES (gen_random_uuid(), 'fact', $1, now(), '{}')"
 
-    assert {:error, %Postgrex.Error{postgres: %{constraint: "facts_new_content_is_dedicated"}}} =
+    assert {:error, %Postgrex.Error{postgres: %{constraint: "facts_content_source_check"}}} =
              Repo.query(insert_old, [Ecto.UUID.dump!(audit.actor_id)], mode: :savepoint)
 
     insert_revision =
       "INSERT INTO fact_revisions (id, fact_id, subject, statement, proposed_at, proposed_via) VALUES (gen_random_uuid(), $1, 'old', 'write', now(), '{}')"
 
     assert {:error,
-            %Postgrex.Error{postgres: %{constraint: "fact_revisions_new_content_is_dedicated"}}} =
+            %Postgrex.Error{postgres: %{constraint: "fact_revisions_dedicated_content_required"}}} =
              Repo.query(insert_revision, [Ecto.UUID.dump!(id)], mode: :savepoint)
 
     assert {:ok, %{"exploration_request_id" => request}} =
@@ -379,73 +406,71 @@ defmodule RintoPMOWeb.V1.KnowledgeManuscriptsTest do
              )
 
     assert %{"status" => "confirmed"} = confirm(c, id, old, nil)
-    events = Repo.aggregate(Receipt, :count)
+    path = "/api/v1/facts/#{id}/revisions"
 
-    assert {:error, :legacy_content_not_connected} =
+    assert {:error, :validation_error, %{markdown: _}} =
              Facts.complete_exploration(
-               %{exploration_request_id: request, evidence: "Old adapter format"},
+               %{exploration_request_id: request, evidence: "Follow-up evidence"},
                audit
              )
 
-    assert Repo.aggregate(Receipt, :count) == events
-    path = "/api/v1/facts/#{id}/revisions"
-
-    assert %{"error" => "legacy_content_not_connected"} =
+    assert %{"data" => %{"revision_id" => completed_rev}} =
              c.conn
-             |> post(path, proposal(old, nil, "closed", "No fallback"))
-             |> json_response(422)
+             |> post(path, proposal(old, nil, "dedicated-proposal", "Updated body"))
+             |> json_response(201)
 
-    assert %{"data" => %{"statement" => "Frozen", "revision_id" => ^old}} =
+    assert %{"data" => %{"revision_id" => ^old, "blocks" => [_, %{"content" => "Frozen"}]}} =
              c.conn |> get(path <> "/#{old}") |> json_response(200)
 
-    assert %{current_revision_id: ^old, pending_revision_id: nil} = Repo.get!(Fact, id)
-    assert Repo.aggregate(FactRevision, :count) == 1
+    assert %{current_revision_id: ^old, pending_revision_id: ^completed_rev} = Repo.get!(Fact, id)
+    assert Repo.aggregate(FactRevision, :count) == 2
   end
 
-  test "mixed semantic recall waits for the selected dedicated version and reranks one union",
+  test "semantic recall waits for dedicated versions to be ready and reranks them together",
        c do
     {:ok, %{"id" => id, "revision_id" => selected}} =
       register(c, :fact, "", "Dedicated current", "semantic")
 
     assert %{"status" => "confirmed"} = confirm(c, id, selected, nil)
     vector = [1.0 | List.duplicate(0.0, 1023)]
-    expect(AIMock, :embed_query, 2, fn "term" -> {:ok, vector} end)
+    expect(AIMock, :embed_query, 1, fn "term" -> {:ok, vector} end)
     assert {:error, :fact_index_updating} = Facts.list(%{q: "term"})
 
     audit = %{actor_id: insert(:multica_agent).id, channel: "mcp"}
 
-    assert {:ok, %{"fact_id" => legacy, "pending_revision_id" => earlier}} =
+    assert {:ok, %{"fact_id" => other, "pending_revision_id" => earlier}} =
              LegacyKnowledgeFixture.register(
                Facts,
                %{subject: "Legacy", statement: "Approved", request_id: "legacy"},
                audit
              )
 
-    assert %{"status" => "confirmed"} = confirm(c, legacy, earlier, nil)
+    assert %{"status" => "confirmed"} = confirm(c, other, earlier, nil)
 
     encoded = Pgvector.new(vector)
-    physical = Repo.get!(FactRevision, selected).document_revision_id
 
-    {1, _} =
-      Repo.update_all(from(r in FactRevision, where: r.id == ^earlier), set: [embedding: encoded])
+    for rev_id <- [selected, earlier] do
+      physical = Repo.get!(FactRevision, rev_id).document_revision_id
 
-    {1, _} =
       Repo.update_all(from(ch in Chunk, where: ch.revision_id == ^physical),
         set: [embedding: encoded]
       )
 
-    {1, _} =
       Repo.update_all(from(s in ChunkIndexState, where: s.revision_id == ^physical),
         set: [state: :ready]
       )
+    end
 
-    expect(AIMock, :rerank, fn "term", ["Legacy\n\nApproved", "Dedicated current"] ->
-      {:ok, [%{index: 1, score: 0.9}, %{index: 0, score: 0.6}]}
+    expect(AIMock, :rerank, fn "term", texts ->
+      sel_idx = Enum.find_index(texts, &(&1 == "Dedicated current"))
+      other_idx = Enum.find_index(texts, &(&1 == "Approved"))
+      assert is_integer(sel_idx) and is_integer(other_idx)
+      {:ok, [%{index: sel_idx, score: 0.9}, %{index: other_idx, score: 0.6}]}
     end)
 
     assert {:ok, [first, second]} = Facts.list(%{q: "term", limit: 2})
     assert %{revision_id: ^selected, summary: "Dedicated current"} = first
-    assert %{revision_id: ^earlier, statement: "Approved"} = second
+    assert %{revision_id: ^earlier, summary: "Approved"} = second
   end
 
   defp register(c, type, title, markdown, key),

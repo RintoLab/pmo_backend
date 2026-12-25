@@ -14,6 +14,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   alias RintoPMO.References
   alias RintoPMO.References.Resolver
   alias RintoPMO.Reviews
+  alias RintoPMO.Reviews.DraftBook
 
   @pdf "%PDF-1.7 example"
 
@@ -184,7 +185,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert {:ok, _another} = create_document(actor, "[same file](#{link.uri})")
     {:ok, image_reference} = References.parse(image.uri)
     assert [_] = Links.backlinks(image_reference)
-    [%{block_id: block_id}] = doc.latest_revision.blocks
+    [_title, %{block_id: block_id}] = doc.latest_revision.blocks
 
     assert {:ok, _revision} =
              Documents.create_revision(doc, %{
@@ -196,7 +197,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
              })
 
     old = Documents.get_revision!(doc, doc.latest_revision.id)
-    assert [%{content: old_markdown}] = old.blocks
+    assert [%{role: :title}, %{role: :body, content: old_markdown}] = old.blocks
     assert old_markdown =~ image.uri
     assert Links.backlinks(image_reference) == []
     assert :ok = Attachments.cleanup_expired(DateTime.add(image.bind_expires_at, 1))
@@ -234,22 +235,27 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     assert {:error, :unresolvable_references, %{reason: :storage_failed}} =
              create_document(actor, markdown)
 
-    assert {:error, %Ecto.Changeset{}} = create_document(actor, markdown, "")
-    assert Repo.aggregate(Document, :count) == 0
+    assert {:error, :validation_error, %{title: ["can't be blank"]}} =
+             create_document(actor, markdown, "")
+
+    assert Repo.aggregate(from(d in Document, where: d.is_native), :count) == 0
     assert Repo.get(Upload, Key.id(upload.res_key))
     refute Repo.get(Attachment, Key.id(upload.res_key))
     assert {:error, :not_found} = Attachments.download_url(upload.uri)
 
+    put_object(objects, "attachments", upload.res_key, @pdf, "application/octet-stream")
+    Agent.update(objects, &put_in(&1, [{"attachments", upload.res_key}, :source_marker], "other"))
     stage(objects, upload, "another file")
 
     assert {:error, :unresolvable_references, %{reason: :object_changed}} =
              create_document(actor, markdown)
 
+    Agent.update(objects, &Map.delete(&1, {"attachments", upload.res_key}))
     stage(objects, upload)
     assert {:ok, _doc} = create_document(actor, markdown)
   end
 
-  test "Fact saves bind new uploads while leaving existing snapshot references alone", %{
+  test "Fact saves bind dedicated uploads and isolate them from shared attachment downloads", %{
     objects: objects
   } do
     actor = insert(:multica_agent)
@@ -266,17 +272,14 @@ defmodule RintoPMO.Attachments.LifecycleTest do
                audit
              )
 
-    assert {:ok, _, 300} = Attachments.download_url(registration.uri)
+    assert Repo.get!(Attachment, Key.id(registration.res_key)).is_dedicated == true
+    assert {:error, :not_found} = Attachments.download_url(registration.uri)
 
     assert {:ok, _} =
              Facts.confirm(
                %{id: fact, revision_id: base, expected_current_revision_id: nil},
                audit
              )
-
-    # Simulate a preexisting dangling reference in the approved snapshot. It is
-    # inherited unchanged, not introduced by the correction or the research.
-    Repo.delete!(Attachments.get_attachment!(registration.res_key))
 
     assert {:ok, %{"revision_id" => candidate}} =
              LegacyKnowledgeFixture.propose(
@@ -290,7 +293,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
                audit
              )
 
-    assert {:ok, _, 300} = Attachments.download_url(correction.uri)
+    assert Repo.get!(Attachment, Key.id(correction.res_key)).is_dedicated == true
 
     assert {:ok, %{"exploration_request_id" => request}} =
              Facts.request_exploration(
@@ -312,15 +315,14 @@ defmodule RintoPMO.Attachments.LifecycleTest do
                audit
              )
 
-    assert {:ok, _, 300} = Attachments.download_url(research.uri)
+    assert Repo.get!(Attachment, Key.id(research.res_key)).is_dedicated == true
 
     assert {:ok,
             [
               %{
                 revision_id: ^followup,
                 current_revision_id: ^base,
-                statement: ^statement,
-                evidence: ^evidence
+                reviewable: true
               }
             ]} = Facts.list_candidates()
   end
@@ -340,7 +342,9 @@ defmodule RintoPMO.Attachments.LifecycleTest do
              revise(doc, removed, actor, markdown)
   end
 
-  test "a draft edit does not recheck an attachment URI already in the saved body" do
+  test "dedicated draft edit enforces attachment availability via Dedicated.bind" do
+    human = insert(:human_profile)
+    caller = {:web, human.id, RintoPMO.Actors.actor_token_generation()}
     attachment = insert(:attachment)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
     markdown = "[old file](rinto://attachment/#{attachment.id})"
@@ -350,8 +354,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
 
     Repo.delete!(attachment)
 
-    assert {:ok, _draft} =
-             Reviews.update_document(review.id, draft.id, %{
+    assert {:error, :validation_error, %{attachments: _}} =
+             DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown <> " — corrected",
                base_version: draft.version
              })
@@ -366,7 +370,8 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   test "draft book snapshot and rejected stale save follow the same binding boundary", %{
     objects: objects
   } do
-    actor = insert(:actor)
+    actor = insert(:human_profile)
+    caller = {:web, actor.id, RintoPMO.Actors.actor_token_generation()}
     upload = application(actor)
     stage(objects, upload)
     {:ok, review} = Reviews.create_review(%{title: "drafts"})
@@ -377,7 +382,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     markdown = "[file](#{upload.uri})"
 
     assert {:error, :stale_review_document} =
-             Reviews.update_document(review.id, draft.id, %{
+             DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown,
                base_version: draft.version + 1
              })
@@ -385,7 +390,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
     refute Repo.get(Attachment, Key.id(upload.res_key))
 
     assert {:ok, updated} =
-             Reviews.update_document(review.id, draft.id, %{
+             DraftBook.update(caller, review.id, draft.id, %{
                markdown: markdown,
                base_version: draft.version
              })
@@ -627,14 +632,20 @@ defmodule RintoPMO.Attachments.LifecycleTest do
   end
 
   defp create_document(actor, markdown, title \\ "with attachment") do
+    req = insert(:requirement)
+
     Documents.create_document(%{
       actor_id: actor.id,
+      requirement_id: req.id,
+      kind: :general,
       title: title,
       markdown: markdown
     })
   end
 
   defp revise(doc, revision, actor, content) do
+    body_block = Enum.find(revision.blocks, &(&1.role == :body))
+
     Documents.create_revision(doc, %{
       actor_id: actor.id,
       base_revision_id: revision.id,
@@ -642,7 +653,7 @@ defmodule RintoPMO.Attachments.LifecycleTest do
         %{
           op: "update",
           actor_id: actor.id,
-          block_id: hd(revision.blocks).block_id,
+          block_id: body_block.block_id,
           content: content
         }
       ]

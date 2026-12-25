@@ -23,9 +23,15 @@ defmodule RintoPMOWeb.V1.ReviewJSON do
   def document_summary(document),
     do: Map.take(document, [:id, :review_id, :title, :version, :inserted_at, :updated_at])
 
-  def document(%{result: "committed"} = receipt), do: receipt
+  def document(receipt, opts \\ [])
+  def document(%{result: "committed"} = receipt, _opts), do: receipt
 
-  def document(document), do: Map.merge(document_summary(document), content_data(document))
+  def document(document, opts) do
+    document
+    |> document_summary()
+    |> Map.merge(content_data(document))
+    |> maybe_content_ref(document.document_id, document.document_revision_id, opts)
+  end
 
   def content_data(record) do
     view = Map.take(record, [:markdown, :content_source, :revision_id, :creator_id, :result])
@@ -42,8 +48,27 @@ defmodule RintoPMOWeb.V1.ReviewJSON do
     end
   end
 
-  def revision_summary(revision),
-    do: Map.take(revision, [:id, :document_id, :title, :version, :inserted_at])
+  def revision_summary(revision, opts \\ []) do
+    revision
+    |> Map.take([:id, :document_id, :title, :version, :inserted_at])
+    |> maybe_content_ref(
+      Map.get(revision, :content_document_id),
+      Map.get(revision, :document_revision_id),
+      opts
+    )
+  end
 
-  def revision(revision), do: Map.merge(revision_summary(revision), content_data(revision))
+  def revision(revision, opts \\ []) do
+    revision
+    |> revision_summary(opts)
+    |> Map.merge(content_data(revision))
+  end
+
+  defp maybe_content_ref(view, doc_id, rev_id, opts) do
+    if Keyword.get(opts, :include_content_ref, false) and is_binary(doc_id) and is_binary(rev_id) do
+      Map.merge(view, %{content_document_id: doc_id, document_revision_id: rev_id})
+    else
+      view
+    end
+  end
 end

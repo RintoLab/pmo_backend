@@ -281,8 +281,25 @@ defmodule RintoPMO.Knowledge.CardDecisionConcurrencyTest do
       set: [current_revision_id: nil, pending_revision_id: nil]
     )
 
-    Repo.delete!(Repo.get!(FactRevision, card.revision))
-    Repo.delete!(Repo.get!(Fact, card.id))
+    fact = Repo.get!(Fact, card.id)
+    fact_rev = Repo.get!(FactRevision, card.revision)
+
+    if fact_rev.document_revision_id do
+      Repo.delete_all(
+        from j in Oban.Job,
+          where:
+            j.worker == "RintoPMO.Documents.ChunkIndexWorker" and
+              fragment("?->>'revision_id' = ?", j.args, ^fact_rev.document_revision_id)
+      )
+    end
+
+    Repo.delete!(fact_rev)
+    Repo.delete!(fact)
+
+    if fact.document_id do
+      Repo.delete_all(from d in RintoPMO.Documents.Document, where: d.id == ^fact.document_id)
+    end
+
     Repo.delete!(Repo.get!(Target, card.target))
     Repo.delete!(Repo.get!(Bot, card.bot))
     Repo.delete!(card.agent)

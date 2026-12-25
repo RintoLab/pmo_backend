@@ -622,7 +622,7 @@ defmodule RintoPMO.Knowledge.RevisionWrites do
   rescue
     error in Ecto.ConstraintError ->
       if error.constraint in @cutover_constraints,
-        do: {:error, :legacy_content_not_connected},
+        do: {:error, :content_integrity_error},
         else: reraise(error, __STACKTRACE__)
   end
 

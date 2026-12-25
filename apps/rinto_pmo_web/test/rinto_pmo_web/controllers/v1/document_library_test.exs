@@ -14,29 +14,26 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     :ok
   end
 
-  test "intersects real label bindings, literal latest title, phase, kind and pin before paging",
+  test "intersects real label bindings, literal latest title and pin before paging",
        %{conn: conn} do
     api = label("API")
     ui = label("UI")
-    both = fixture("API% Alpha", 1, kind: :spec)
-    either = fixture("API% Beta", 2, kind: :spec)
-    neither = fixture("API% no label", 3, kind: :spec)
-    wrong_title = fixture("APIx not a match", 4, kind: :spec)
-    old_title = fixture("API% old revision", 5, kind: :spec)
-    wrong_kind = fixture("API% RFC", 6, kind: :rfc)
-    wrong_status = fixture("API% formal", 7, kind: :spec, status: :formal)
-    pinned = fixture("API% pinned", 8, kind: :spec, pin: true)
-    archived = fixture("API% archived", 9, kind: :spec)
-    requirement_doc = fixture("API% requirement artifact", 10, kind: :spec)
+    both = fixture("API% Alpha", 1)
+    either = fixture("API% Beta", 2)
+    neither = fixture("API% no label", 3)
+    wrong_title = fixture("APIx not a match", 4)
+    old_title = fixture("API% old revision", 5)
+    pinned = fixture("API% pinned", 8, pin: true)
+    archived = fixture("API% archived", 9)
+    requirement_doc = fixture("API% requirement artifact", 10)
 
-    insert_revision_after(old_title, document: old_title.document, title: "Renamed")
+    next_rev = insert_revision_after(old_title, document: old_title.document)
+    insert(:document_block, revision: next_rev, role: :title, position: 0, content: "Renamed")
 
     for rev <- [
           both,
           wrong_title,
           old_title,
-          wrong_kind,
-          wrong_status,
           pinned,
           archived,
           requirement_doc
@@ -48,7 +45,7 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     assert {:ok, _} = Documents.archive_document(archived.document)
     move_to_requirement(requirement_doc.document)
 
-    filters = %{status: "draft", pin: "false", name: " api% ", kind: "spec", limit: 1}
+    filters = %{pin: "false", name: " api% ", limit: 1}
     ids = Enum.join([api.id, ui.id, api.id], ",")
     tagged = Map.put(filters, :label_ids, ids)
 
@@ -78,7 +75,8 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     a1 = fixture("apple", 2)
     a2 = fixture("Apple", 2)
     z = fixture("Zebra", 1)
-    insert_revision_after(z, document: z.document, title: "Zebra", inserted_at: at(9))
+    z_next = insert_revision_after(z, document: z.document, inserted_at: at(9))
+    insert(:document_block, revision: z_next, role: :title, position: 0, content: "Zebra")
     a1.document |> Ecto.Changeset.change(updated_at: at(15)) |> Repo.update!()
     [a_first, a_last] = Enum.sort([a1.document_id, a2.document_id])
     za = [z.document_id, a_first, a_last]
@@ -98,16 +96,65 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     end
   end
 
-  test "supports all five kinds and keeps applied distinct from draft and formal", %{conn: conn} do
+  test "library excludes lifecycle kind/status while requirement scope supports all five kinds",
+       %{
+         conn: conn
+       } do
+    native = fixture("Native note", 1)
+    assert page(conn, %{}) == {[native.document_id], 1}
+    assert page(conn, %{status: "draft"}) == {[], 0}
+    assert page(conn, %{kind: "spec"}) == {[], 0}
+
+    req = insert(:requirement)
+
     for kind <- [:general, :rfc, :spec, :plan, :task] do
-      rev = fixture(Atom.to_string(kind), 1, kind: kind)
-      assert page(conn, %{status: "draft", kind: kind}) == {[rev.document_id], 1}
+      doc =
+        insert(:document, requirement_id: req.id, kind: kind, status: :draft, locked: nil)
+
+      rev = insert(:document_revision, document: doc, inserted_at: at(1))
+      insert(:document_block, revision: rev, role: :title, position: 0, content: "#{kind}")
+
+      assert %{"data" => [%{"id" => doc_id}]} =
+               conn
+               |> get(~p"/api/v1/documents", %{
+                 requirement_id: req.id,
+                 status: "draft",
+                 kind: kind
+               })
+               |> json_response(200)
+
+      assert doc_id == doc.id
     end
 
-    formal = fixture("Formal task", 2, kind: :task, status: :formal)
-    fixture("Applied task", 3, kind: :task, status: :applied)
-    assert page(conn, %{status: "formal", kind: "task"}) == {[formal.document_id], 1}
-    assert {_, 3} = page(conn, %{kind: "task"})
+    formal_doc =
+      insert(:document, requirement_id: req.id, kind: :task, status: :formal, locked: nil)
+
+    formal_rev = insert(:document_revision, document: formal_doc, inserted_at: at(2))
+    insert(:document_block, revision: formal_rev, role: :title, position: 0, content: "Formal")
+
+    applied_doc =
+      insert(:document, requirement_id: req.id, kind: :task, status: :applied, locked: nil)
+
+    applied_rev = insert(:document_revision, document: applied_doc, inserted_at: at(3))
+    insert(:document_block, revision: applied_rev, role: :title, position: 0, content: "Applied")
+
+    assert %{"data" => [%{"id" => formal_id}]} =
+             conn
+             |> get(~p"/api/v1/documents", %{
+               requirement_id: req.id,
+               status: "formal",
+               kind: "task"
+             })
+             |> json_response(200)
+
+    assert formal_id == formal_doc.id
+
+    assert %{"data" => tasks} =
+             conn
+             |> get(~p"/api/v1/documents", %{requirement_id: req.id, kind: "task"})
+             |> json_response(200)
+
+    assert length(tasks) == 3
   end
 
   test "pin and unpin update the matching set, not just the order",
@@ -243,7 +290,9 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
 
   defp fixture(title, day, attrs \\ []) do
     document = insert(:document, attrs)
-    insert(:document_revision, document: document, title: title, inserted_at: at(day))
+    rev = insert(:document_revision, document: document, inserted_at: at(day))
+    insert(:document_block, revision: rev, role: :title, position: 0, content: title)
+    rev
   end
 
   defp at(day), do: DateTime.add(~U[2026-01-01 00:00:00.000000Z], day, :day)
@@ -255,7 +304,16 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
 
   defp move_to_requirement(document) do
     requirement = insert(:requirement)
-    document |> Ecto.Changeset.change(requirement_id: requirement.id) |> Repo.update!()
+
+    document
+    |> Ecto.Changeset.change(
+      requirement_id: requirement.id,
+      status: :draft,
+      kind: :general,
+      locked: nil
+    )
+    |> Repo.update!()
+
     requirement
   end
 

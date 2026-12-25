@@ -163,7 +163,7 @@ defmodule RintoPMO.Requirements do
   @create "tool:requirement_create"
   @update "tool:requirement_update"
   @text_fields ~w(title description)
-  @preconditions ~w(base_body_revision_id expected_legacy_body)
+  @preconditions ~w(base_body_revision_id)
 
   def create_requirement(caller, attrs) do
     Authority.write(caller, @create, fn repo, auth ->
@@ -218,12 +218,7 @@ defmodule RintoPMO.Requirements do
            {:ok, updated, outcome, revision} <- apply_update(repo, auth, current, attrs),
            receipt = update_receipt(updated, outcome, revision, attrs),
            {:ok, value} <- response(caller, updated.id, receipt) do
-        needs_template =
-          current.content_source == :legacy and Enum.any?(@text_fields, &Map.has_key?(attrs, &1))
-
-        {:ok,
-         {outcome, value,
-          fn auth -> not needs_template or Authority.allowed?(auth, Body.current_grant()) end}}
+        {:ok, {outcome, value, fn _auth -> true end}}
       end
     end)
     |> Guard.unwrap_error()
@@ -250,18 +245,6 @@ defmodule RintoPMO.Requirements do
     with {:ok, updated} <- repo.update(changes),
          {:ok, outcome} <- record_update(current, updated),
          do: {:ok, updated, outcome, nil}
-  end
-
-  defp update_text(repo, auth, %{content_source: :legacy} = current, attrs) do
-    with :ok <- Authority.need(auth, Body.current_grant()),
-         {:ok, _} <- Body.resolve(repo, current, :current),
-         :ok <- legacy_precondition(current, attrs),
-         attrs = Web.normalize_fields(attrs, [:description]),
-         {:ok, updated} <- repo.update(Requirement.changeset(current, attrs)),
-         :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:description], current)),
-         {:ok, outcome} <- record_update(current, updated) do
-      {:ok, updated, outcome, nil}
-    end
   end
 
   defp update_text(repo, auth, current, attrs) do
@@ -309,20 +292,8 @@ defmodule RintoPMO.Requirements do
 
   defp normalize_description(input, _supplied?), do: input
 
-  defp legacy_precondition(
-         current,
-         %{"expected_legacy_body" => %{"title" => t, "description" => d} = values} = attrs
-       )
-       when is_binary(t) and is_binary(d) and map_size(values) == 2 and
-              not is_map_key(attrs, "base_body_revision_id"),
-       do: match_base({current.title, current.description}, {t, d})
-
-  defp legacy_precondition(_, _),
-    do: invalid(:expected_legacy_body, "provide both original values and no body revision")
-
-  defp dedicated_precondition(%{"base_body_revision_id" => base} = attrs)
-       when is_binary(base) and byte_size(base) == 36 and
-              not is_map_key(attrs, "expected_legacy_body") do
+  defp dedicated_precondition(%{"base_body_revision_id" => base})
+       when is_binary(base) and byte_size(base) == 36 do
     case Ecto.UUID.cast(base) do
       {:ok, id} -> {:ok, id}
       :error -> invalid_base()
@@ -332,7 +303,7 @@ defmodule RintoPMO.Requirements do
   defp dedicated_precondition(_), do: invalid_base()
 
   defp invalid_base,
-    do: invalid(:base_body_revision_id, "provide the read body revision and no legacy values")
+    do: invalid(:base_body_revision_id, "provide the read body revision")
 
   defp match_base(value, value), do: :ok
   defp match_base(_, _), do: {:error, :stale_requirement_body}

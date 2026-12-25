@@ -105,9 +105,6 @@ defmodule RintoPMO.Documents.ScopeTransfer do
 
   defp safe_transition(_repo, %{requirement_id: same}, _head, same), do: :ok
 
-  defp safe_transition(_repo, %{content_format: :legacy}, _head, nil),
-    do: invalid(:requirement_id, "cannot prove a lossless transfer of the legacy content chain")
-
   defp safe_transition(repo, %{requirement_id: nil, locked: false} = document, head, target)
        when not is_nil(target) do
     with :ok <- clean(repo, document, head),

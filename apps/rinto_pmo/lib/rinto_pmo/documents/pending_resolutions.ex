@@ -328,7 +328,7 @@ defmodule RintoPMO.Documents.PendingResolutions do
 
         {:ok, read_history(repo, within_history_authority(query, current), filters)}
       else
-        other when other in [false, :legacy, :requirement, :dedicated] -> error(:not_found)
+        other when other in [false, :requirement, :dedicated] -> error(:not_found)
         error -> error
       end
     end)

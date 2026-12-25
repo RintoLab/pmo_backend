@@ -2,7 +2,10 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   @moduledoc false
   use RintoPMO, :context
 
+  alias RintoPMO.Documents.DocumentBlock
+
   alias RintoPMO.Knowledge.{
+    Content,
     Fact,
     FactIndex,
     FactReads,
@@ -120,6 +123,8 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     do: where(query, [h], not is_nil(h.archived_at) == ^value)
 
   defp view({habit, revision}) do
+    revision = hydrate_revision(habit, revision)
+
     habit
     |> Map.take([
       :id,
@@ -135,6 +140,8 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   end
 
   defp history_revision(habit, revision) do
+    revision = hydrate_revision(habit, revision)
+
     revision_fields(revision)
     |> Map.put(:revision_id, revision.id)
     |> Map.merge(
@@ -151,6 +158,13 @@ defmodule RintoPMO.Knowledge.HabitManagement do
       ])
     )
     |> Map.merge(FactReads.revision_state(habit, revision))
+  end
+
+  defp hydrate_revision(habit, revision) do
+    case Content.resolve(Repo, habit, revision) do
+      {:ok, source} -> %{revision | subject: source.title, statement: source.markdown}
+      {:error, _} -> revision
+    end
   end
 
   defp revision_fields(revision) do
@@ -186,11 +200,25 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     :habit
     |> FactIndex.current()
     |> FactIndex.filter_labels(:habit, label_filter(label_id))
-    |> select([r, h], %{
+    |> join(:left, [r, _h], t in DocumentBlock,
+      on: t.revision_id == r.document_revision_id and t.role == :title and t.position == 0
+    )
+    |> join(:left, [r, _h], body in subquery(FactIndex.effective_body_subquery()),
+      on: body.revision_id == r.document_revision_id
+    )
+    |> join(:left, [r, _h], chunk in subquery(FactIndex.ready_chunk_subquery()),
+      on: chunk.revision_id == r.document_revision_id
+    )
+    |> select([r, h, t, body, chunk], %{
       id: h.id,
       version: r.habit_content_seq,
-      text: r.statement,
-      embedding: r.embedding,
+      text:
+        fragment(
+          "concat_ws(E'\\n\\n', NULLIF(btrim(?), ''), NULLIF(?, ''))",
+          t.content,
+          body.body
+        ),
+      embedding: chunk.embedding,
       confirmed_at: r.reviewed_at
     })
   end

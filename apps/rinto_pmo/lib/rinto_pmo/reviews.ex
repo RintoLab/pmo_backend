@@ -132,27 +132,6 @@ defmodule RintoPMO.Reviews do
     end
   end
 
-  def update_document(review_id, id, attrs) do
-    attrs = Web.normalize_fields(attrs, [:markdown])
-
-    Repo.transact(fn repo ->
-      review = lock_review!(review_id)
-      document = get_document!(review.id, id)
-      changeset = ReviewDocument.update_changeset(document, attrs)
-
-      with :legacy <- document.content_source,
-           {:ok, _valid} <- Changeset.apply_action(changeset, :update),
-           :ok <- check_version(document, Changeset.get_field(changeset, :base_version)),
-           :ok <- Guard.bind_and_check(repo, [], Guard.prose(attrs, [:markdown], document)) do
-        save_document(review, document, changeset)
-      else
-        :dedicated -> {:error, :content_integrity_error}
-        error -> error
-      end
-    end)
-    |> Guard.unwrap_error()
-  end
-
   def list_revisions(review_id, document_id) do
     document = get_document!(review_id, document_id)
 
@@ -182,34 +161,6 @@ defmodule RintoPMO.Reviews do
     if review.archived_at, do: Repo.rollback(:review_archived)
     review
   end
-
-  defp check_version(%{version: version}, version), do: :ok
-  defp check_version(_document, _version), do: {:error, :stale_review_document}
-
-  defp save_document(review, document, changeset) do
-    if Changeset.changed?(changeset, :title) or Changeset.changed?(changeset, :markdown) do
-      with {:ok, saved} <-
-             changeset |> Changeset.put_change(:version, document.version + 1) |> Repo.update() do
-        snapshot!(saved)
-        touch!(review)
-        {:ok, saved}
-      end
-    else
-      {:ok, document}
-    end
-  end
-
-  defp snapshot!(document) do
-    Repo.insert!(%DocumentRevision{
-      document_id: document.id,
-      title: document.title,
-      markdown: document.markdown,
-      version: document.version
-    })
-  end
-
-  defp touch!(review),
-    do: review |> Changeset.change(updated_at: DateTime.utc_now()) |> Repo.update!()
 
   defp status_filter(query, nil), do: query
   defp status_filter(query, status), do: where(query, [r], r.status == ^status)

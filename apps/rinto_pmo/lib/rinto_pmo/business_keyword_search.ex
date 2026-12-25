@@ -160,21 +160,13 @@ defmodule RintoPMO.BusinessKeywordSearch do
         id: f.id,
         revision_id: r.id,
         version: r.habit_content_seq,
-        title:
-          fragment(
-            "CASE WHEN ? = 'legacy' THEN ? ELSE ? END",
-            f.content_source,
-            r.subject,
-            t.content
-          ),
+        title: t.content,
         title_block_id: t.block_id,
-        applies_to: r.applies_to,
-        evidence: r.evidence,
+        applies_to: type(^nil, :string),
+        evidence: type(^nil, :string),
         markdown:
           fragment(
-            "CASE WHEN ? = 'legacy' THEN ? ELSE (SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body') END",
-            f.content_source,
-            r.statement,
+            "(SELECT coalesce(string_agg(b.content, '' ORDER BY b.position), '') FROM document_blocks b WHERE b.revision_id = ? AND b.role = 'body')",
             v.id
           )
       }

@@ -51,7 +51,14 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     assert Repo.get_by!(RevisionEvent, document_id: item.document_id).source == :create
 
     version = path <> "/revisions/" <> old["revision_id"]
-    assert data(get(c.conn, version <> "/annotations")) == []
+
+    assert %{"error" => "not_found"} =
+             c.conn |> get(version <> "/annotations") |> json_response(404)
+
+    unified =
+      "/api/v1/documents/#{old["content_document_id"]}/revisions/#{old["document_revision_id"]}"
+
+    assert data(get(c.conn, unified <> "/annotations")) == []
 
     annotation = %{
       "content" => "Discuss second group",
@@ -61,16 +68,16 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     assert %{"error" => "validation_error"} =
              c.conn
-             |> post(version <> "/annotations", put_in(annotation, ["selection", "start"], 4))
+             |> post(unified <> "/annotations", put_in(annotation, ["selection", "start"], 4))
              |> json_response(422)
 
-    root = data(post(c.conn, version <> "/annotations", annotation), 201)
-    assert root["selected_text"] == "甲🙂" and root["revision_id"] == old["revision_id"]
-    root_url = version <> "/annotations/" <> root["annotation_id"]
+    root = data(post(c.conn, unified <> "/annotations", annotation), 201)
+    assert root["selected_text"] == "甲🙂" and root["revision_id"] == old["document_revision_id"]
+    root_url = unified <> "/annotations/" <> root["id"]
     assert data(post(c.conn, root_url <> "/confirm", %{}))["confirmed_at"]
 
-    assert %{"error" => "draft_book_discussion_closed"} =
-             c.conn |> post(root_url <> "/replies", %{content: "closed"}) |> json_response(409)
+    assert %{"content" => "reply while confirmed"} =
+             data(post(c.conn, root_url <> "/replies", %{content: "reply while confirmed"}), 201)
 
     assert data(delete(c.conn, root_url <> "/confirm"))["confirmed_at"] == nil
 
@@ -79,6 +86,8 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     updated = data(patch(c.conn, path, %{base_version: 1, title: "Only title"}))
     assert updated["version"] == 2
+    refute Map.has_key?(updated, "content_document_id")
+    refute Map.has_key?(updated, "document_revision_id")
 
     assert Enum.map(updated["blocks"], & &1["block_id"]) ==
              Enum.map(old["blocks"], & &1["block_id"])
@@ -97,18 +106,21 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
              )
     end
 
-    assert %{"revision_id" => revision, "creator_id" => author} =
-             data(get(c.conn, path <> "?page=content"))
+    assert %{
+             "revision_id" => revision,
+             "creator_id" => author,
+             "content_document_id" => paged_doc,
+             "document_revision_id" => paged_rev
+           } = data(get(c.conn, path <> "?page=content"))
 
     assert revision == updated["revision_id"] and author == c.current_actor.id
+    assert paged_doc == old["content_document_id"]
     assert data(get(c.conn, version))["creator_id"] == author
 
     assert %{"error" => "not_found"} =
              c.conn
              |> get(
-               path <>
-                 "/revisions/" <>
-                 updated["revision_id"] <> "/annotations/" <> root["annotation_id"]
+               "/api/v1/documents/#{paged_doc}/revisions/#{paged_rev}/annotations/#{root["id"]}"
              )
              |> json_response(404)
 
@@ -182,18 +194,21 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     base = book(c, "book")
     item = create(c, base, "No attachments in body", "Body")
-    version = base <> "/#{item["id"]}/revisions/#{item["revision_id"]}"
+    loaded = data(get(c.conn, base <> "/#{item["id"]}"))
+
+    unified =
+      "/api/v1/documents/#{loaded["content_document_id"]}/revisions/#{loaded["document_revision_id"]}"
 
     root =
       data(
-        post(c.conn, version <> "/annotations", %{
+        post(c.conn, unified <> "/annotations", %{
           content: "[file](rinto://attachment/#{file.id})"
         }),
         201
       )
 
     assert %{"error" => "not_found"} =
-             c.conn |> get(version <> "/attachments/#{file.id}/content") |> json_response(404)
+             c.conn |> get(unified <> "/attachments/#{file.id}/content") |> json_response(404)
 
     Req.Test.stub(Storage, fn conn ->
       assert conn.method == "GET"
@@ -208,7 +223,7 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     response =
       get(
         c.conn,
-        version <> "/annotations/#{root["annotation_id"]}/attachments/#{file.id}/content"
+        unified <> "/annotations/#{root["id"]}/attachments/#{file.id}/content"
       )
 
     assert response(response, 200) == "synthetic bytes"
@@ -218,8 +233,6 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
   test "search filters by authorized current source and refuses an equal-count changed prefix",
        c do
     base = book(c, "Searchable")
-    [book_id | _] = String.split(String.replace_prefix(base, "/api/v1/worksets/", ""), "/")
-    {:ok, _legacy} = RintoPMO.LegacyDraftFixture.create(book_id, %{title: "期限 old"})
     first = create(c, base, "期限 A", "[visible](https://example.test/hidden_destination)")
     second = create(c, base, "期限 B", "20% or 20xx")
     archived = book(c, "Archived")
@@ -331,7 +344,7 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
     assert requirement_id == requirement.id
     third = search_next(c, query, second)
     assert [%{"source" => "fact", "id" => ^fact, "revision_id" => ^a} = hit] = third["items"]
-    refute Map.has_key?(hit, "anchor")
+    assert %{"block_id" => _, "start" => 0, "end" => 6} = hit["anchor"]
 
     assert {:ok, %{"revision_id" => b}} =
              LegacyKnowledgeFixture.propose(

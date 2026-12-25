@@ -164,7 +164,13 @@ defmodule RintoPMO.Documents.D2ScopeTest do
              Documents.update_scoped_content(
                d,
                c.actor,
-               Map.merge(inputs(d), %{"title" => "Only my draft", "working_copy_version" => 0})
+               Map.merge(inputs(d), %{
+                 "title" => "Only my draft",
+                 "expected_mode" => "manual",
+                 "intent" => "proposal_only",
+                 "working_copy_id" => nil,
+                 "working_copy_version" => 0
+               })
              )
 
     assert Repo.aggregate(WorkingCopy, :count) == 1

@@ -11,9 +11,7 @@ defmodule RintoPMO.RequirementMulticaIssueConcurrencyTest do
     requirement = db(fn -> insert(:requirement) end)
 
     on_exit(fn ->
-      db(fn ->
-        Repo.delete!(requirement)
-      end)
+      db(fn -> cleanup_requirements([requirement]) end)
     end)
 
     issue_id = Ecto.UUID.generate()

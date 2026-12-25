@@ -16,76 +16,16 @@ defmodule RintoPMO.Knowledge.FactIndex do
 
   @dimensions 1024
   @recall_limit 50
-  @worker_batch_size 5
-  @worker_timeout_ms 30_000
 
-  def fill(type \\ :fact) do
-    rows =
-      current(type)
-      |> legacy()
-      |> missing()
-      |> where(
-        [revision],
-        is_nil(revision.embedding_retry_at) or revision.embedding_retry_at <= ^DateTime.utc_now()
-      )
-      |> order_by([revision], asc_nulls_first: revision.embedding_retry_at, asc: revision.id)
-      |> limit(@worker_batch_size)
-      |> index_rows()
-      |> Repo.all()
+  def fill(_type \\ :fact), do: :empty
 
-    outcomes = fill_rows(rows)
-
-    cond do
-      :error in outcomes -> {:failed, :fact_embedding_unavailable}
-      length(rows) == @worker_batch_size -> :full
-      rows == [] -> :empty
-      true -> :done
-    end
-  end
-
-  def fill_revision(id) do
-    row =
-      from(r in FactRevision, where: r.id == ^id and is_nil(r.document_revision_id))
-      |> missing()
-      |> index_rows()
-      |> Repo.one()
-
-    case row do
-      nil ->
-        :ok
-
-      row ->
-        case record_embedding(row, embed(row.text)) do
-          :ok -> :ok
-          :error -> {:error, :fact_embedding_unavailable}
-        end
-    end
-  end
-
-  defp fill_rows(rows) do
-    answers =
-      Task.Supervisor.async_stream_nolink(
-        RintoPMO.TaskSupervisor,
-        rows,
-        fn row -> embed(row.text) end,
-        max_concurrency: @worker_batch_size,
-        timeout: @worker_timeout_ms,
-        on_timeout: :kill_task
-      )
-
-    rows
-    |> Enum.zip(answers)
-    |> Enum.map(fn
-      {row, {:ok, answer}} -> record_embedding(row, answer)
-      {row, {:exit, _reason}} -> record_embedding(row, :error)
-    end)
-  end
+  def fill_revision(_id), do: :ok
 
   def search(label_id, query, limit) do
     visible = visible_library(label_id)
 
     if Repo.exists?(visible) do
-      with :ok <- complete_index(legacy(visible)),
+      with :ok <- dedicated_index_ready(visible),
            {:ok, vector} <- query_vector(query) do
         rank_current(visible, query, vector, limit, 1, &allow_read/0)
       end
@@ -97,7 +37,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
   # Unlike the retired search interface, v2 reads never create fact vectors.
   def search_visible(visible, query, limit, authorize \\ &allow_read/0) do
     if Repo.exists?(visible) do
-      with :ok <- index_ready(legacy(visible)),
+      with :ok <- dedicated_index_ready(visible),
            {:ok, vector} <- query_vector(query) do
         rank_current(visible, query, vector, limit, 1, authorize)
       end
@@ -108,22 +48,12 @@ defmodule RintoPMO.Knowledge.FactIndex do
 
   defp allow_read, do: :ok
 
-  defp index_ready(visible) do
-    case Repo.one(
-           visible
-           |> missing()
-           |> order_by([r], desc_nulls_last: r.embedding_retry_at)
-           |> limit(1)
-           |> select([r], {r.id, r.embedding_retry_at})
-         ) do
-      nil ->
-        :ok
+  defp dedicated_index_ready(visible) do
+    profile = ChunkIndex.profile()
 
-      {_, retry_at} ->
-        if retry_at && DateTime.after?(retry_at, DateTime.utc_now()),
-          do: unavailable(:fact_embedding),
-          else: updating()
-    end
+    visible
+    |> eligible_dedicated(profile)
+    |> check_dedicated_readiness()
   end
 
   def list_effective(label_id, query) do
@@ -141,24 +71,55 @@ defmodule RintoPMO.Knowledge.FactIndex do
   end
 
   defp effective(label_id) do
+    profile = ChunkIndex.profile()
+
     visible_library(label_id)
-    |> select([revision, fact], %{
+    |> join(:left, [r, _f], t in DocumentBlock,
+      on: t.revision_id == r.document_revision_id and t.role == :title and t.position == 0
+    )
+    |> join(:left, [r, _f], body in subquery(effective_body_subquery()),
+      on: body.revision_id == r.document_revision_id
+    )
+    |> join(:left, [r, _f], chunk in subquery(ready_chunk_subquery(profile)),
+      on: chunk.revision_id == r.document_revision_id
+    )
+    |> select([revision, fact, t, body, chunk], %{
       id: fact.id,
       version: revision.id,
       confirmed_at: revision.reviewed_at,
-      embedding: revision.embedding,
-      subject: revision.subject,
-      applies_to: revision.applies_to,
-      statement: revision.statement,
+      embedding: chunk.embedding,
+      subject: coalesce(t.content, ""),
+      applies_to: fragment("NULL::text"),
+      statement: coalesce(body.body, ""),
       text:
         fragment(
-          "concat_ws(E'\\n\\n', ?, CASE WHEN btrim(?) <> '' THEN ? END, ?)",
-          revision.subject,
-          revision.applies_to,
-          revision.applies_to,
-          revision.statement
+          "concat_ws(E'\\n\\n', NULLIF(btrim(?), ''), NULLIF(?, ''))",
+          t.content,
+          body.body
         )
     })
+  end
+
+  @doc false
+  def effective_body_subquery do
+    from b in DocumentBlock,
+      where: b.role == :body,
+      group_by: b.revision_id,
+      select: %{
+        revision_id: b.revision_id,
+        body: fragment("string_agg(?, '' ORDER BY ?)", b.content, b.position)
+      }
+  end
+
+  @doc false
+  def ready_chunk_subquery(profile \\ ChunkIndex.profile()) do
+    from c in Chunk,
+      join: s in ChunkIndexState,
+      on: s.revision_id == c.revision_id and s.index_profile == c.index_profile,
+      where: c.index_profile == ^profile and s.state == :ready and not is_nil(c.embedding),
+      distinct: [asc: c.revision_id],
+      order_by: [asc: c.revision_id, asc: c.id],
+      select: %{revision_id: c.revision_id, embedding: c.embedding}
   end
 
   defp visible_library(nil), do: current(:fact)
@@ -200,87 +161,6 @@ defmodule RintoPMO.Knowledge.FactIndex do
       where: is_nil(f.archived_at) and r.status == :confirmed
   end
 
-  defp missing(query), do: where(query, [revision], is_nil(revision.embedding))
-  defp legacy(query), do: where(query, [_r, f], f.content_source == :legacy)
-
-  defp index_rows(query) do
-    select(query, [revision], %{
-      id: revision.id,
-      embedding_failures: revision.embedding_failures,
-      embedding_retry_at: revision.embedding_retry_at,
-      text:
-        fragment(
-          "concat_ws(E'\\n\\n', CASE WHEN ? IS NOT NULL THEN NULLIF(?, '') ELSE ? END, ?, ?)",
-          revision.habit_content_seq,
-          revision.subject,
-          revision.subject,
-          revision.applies_to,
-          revision.statement
-        )
-    })
-  end
-
-  defp complete_index(visible) do
-    max_rows = config(:sync_rows)
-    now = DateTime.utc_now()
-
-    rows =
-      visible
-      |> missing()
-      |> order_by([revision], desc_nulls_last: revision.embedding_retry_at, asc: revision.id)
-      |> limit(^(max_rows + 1))
-      |> index_rows()
-      |> Repo.all()
-
-    cond do
-      Enum.any?(rows, &cooling_down?(&1, now)) -> unavailable(:fact_embedding)
-      length(rows) > max_rows -> updating()
-      true -> embed_with_budget(rows)
-    end
-  end
-
-  defp cooling_down?(%{embedding_retry_at: nil}, _now), do: false
-  defp cooling_down?(%{embedding_retry_at: at}, now), do: DateTime.after?(at, now)
-
-  defp embed_with_budget([]), do: :ok
-
-  defp embed_with_budget(rows) do
-    deadline = System.monotonic_time(:millisecond) + config(:sync_ms)
-
-    Enum.reduce_while(rows, :ok, fn row, :ok ->
-      remaining = deadline - System.monotonic_time(:millisecond)
-
-      case timed_embedding(row.text, remaining) do
-        :timeout -> {:halt, updating()}
-        answer -> row |> record_embedding(answer) |> sync_result()
-      end
-    end)
-  end
-
-  defp sync_result(:ok), do: {:cont, :ok}
-  defp sync_result(:error), do: {:halt, unavailable(:fact_embedding)}
-
-  defp timed_embedding(_text, remaining) when remaining <= 0, do: :timeout
-
-  defp timed_embedding(text, remaining) do
-    task = Task.Supervisor.async_nolink(RintoPMO.TaskSupervisor, fn -> embed(text) end)
-
-    case Task.yield(task, remaining) || Task.shutdown(task, :brutal_kill) do
-      {:ok, answer} -> answer
-      {:exit, _} -> :error
-      nil -> :timeout
-    end
-  end
-
-  defp embed(text) do
-    with {:ok, [vector]} <- Utils.module(:ai).embed_documents([text]),
-         {:ok, vector} <- to_vector(vector) do
-      {:ok, vector}
-    else
-      _ -> :error
-    end
-  end
-
   defp query_vector(query) do
     with {:ok, vector} <- Utils.module(:ai).embed_query(query),
          {:ok, vector} <- to_vector(vector) do
@@ -300,46 +180,12 @@ defmodule RintoPMO.Knowledge.FactIndex do
 
   defp to_vector(_vector), do: :error
 
-  defp record_embedding(%{id: id}, {:ok, vector}) do
-    from(r in FactRevision, where: r.id == ^id and is_nil(r.embedding))
-    |> Repo.update_all(set: [embedding: vector, embedding_failures: 0, embedding_retry_at: nil])
-
-    :ok
-  end
-
-  defp record_embedding(row, :error) do
-    attempts = row.embedding_failures + 1
-
-    delay =
-      min(
-        config(:retry_initial_seconds) * Integer.pow(2, min(attempts - 1, 16)),
-        config(:retry_max_seconds)
-      )
-
-    retry_at = DateTime.add(DateTime.utc_now(), delay, :second)
-
-    from(r in FactRevision,
-      where:
-        r.id == ^row.id and is_nil(r.embedding) and
-          r.embedding_failures == ^row.embedding_failures,
-      where:
-        fragment(
-          "? IS NOT DISTINCT FROM ?",
-          r.embedding_retry_at,
-          type(^row.embedding_retry_at, :utc_datetime_usec)
-        )
-    )
-    |> Repo.update_all(set: [embedding_failures: attempts, embedding_retry_at: retry_at])
-
-    :error
-  end
-
   defp rank_current(visible, query, vector, limit, retries, authorize) do
-    with {:ok, candidates} <- mixed_snapshot(visible, vector),
+    with {:ok, candidates} <- dedicated_candidates(visible, vector),
          :ok <- authorize.(),
          {:ok, ranked} <- SemanticRead.rerank(query, candidates),
          :ok <- authorize.(),
-         {:ok, latest} <- mixed_snapshot(visible, vector) do
+         {:ok, latest} <- dedicated_candidates(visible, vector) do
       cond do
         latest == candidates ->
           {:ok,
@@ -367,37 +213,32 @@ defmodule RintoPMO.Knowledge.FactIndex do
     end
   end
 
-  defp mixed_snapshot(visible, vector) do
-    dedicated = where(visible, [_r, f], f.content_source == :dedicated)
+  defp dedicated_candidates(query, vector) do
+    profile = ChunkIndex.profile()
+    eligible = eligible_dedicated(query, profile)
 
-    with {:ok, old} <- snapshot(legacy(visible), vector),
-         {:ok, new} <- dedicated_candidates(dedicated, vector) do
-      {:ok, old ++ new}
+    with :ok <- check_dedicated_readiness(eligible) do
+      {:ok, recall_dedicated(eligible, profile, vector)}
     end
   end
 
-  defp dedicated_candidates(query, vector) do
-    profile = ChunkIndex.profile()
-
-    eligible =
-      from [r, f] in query,
-        left_join: d in Document,
-        on: d.id == f.document_id and not d.is_native and d.content_format == :blocks_v2,
-        left_join: v in DocumentRevision,
-        on: v.document_id == d.id and v.id == r.document_revision_id,
-        left_join: s in ChunkIndexState,
-        on: s.revision_id == v.id and s.index_profile == ^profile,
-        select: %{revision: r.id, fact: f.id, physical: v.id, doc: d.id, state: s.state}
-
-    recall_when_ready(eligible, profile, vector)
+  defp eligible_dedicated(query, profile) do
+    from [r, f] in query,
+      left_join: d in Document,
+      on: d.id == f.document_id and not d.is_native and d.content_format == :blocks_v2,
+      left_join: v in DocumentRevision,
+      on: v.document_id == d.id and v.id == r.document_revision_id,
+      left_join: s in ChunkIndexState,
+      on: s.revision_id == v.id and s.index_profile == ^profile,
+      select: %{revision: r.id, fact: f.id, physical: v.id, doc: d.id, state: s.state}
   end
 
-  defp recall_when_ready(eligible, profile, vector) do
+  defp check_dedicated_readiness(eligible) do
     readiness = from row in subquery(eligible), select: {row.physical, row.state}
 
     case Repo.all(readiness) do
       [] ->
-        {:ok, []}
+        :ok
 
       states ->
         cond do
@@ -411,7 +252,7 @@ defmodule RintoPMO.Knowledge.FactIndex do
             updating()
 
           true ->
-            {:ok, recall_dedicated(eligible, profile, vector)}
+            :ok
         end
     end
   end
@@ -455,57 +296,6 @@ defmodule RintoPMO.Knowledge.FactIndex do
       }
   end
 
-  # Both readiness and recall are evaluated by the same statement. The outer
-  # join keeps the readiness row even when there is no visible fact.
-  defp snapshot(visible, vector) do
-    incomplete =
-      visible
-      |> missing()
-      |> select([r], %{id: r.id, retry_at: r.embedding_retry_at})
-      |> order_by([r], desc_nulls_last: r.embedding_retry_at)
-      |> limit(1)
-
-    nearest =
-      visible
-      |> where([revision], not is_nil(revision.embedding))
-      |> order_by([revision],
-        asc: fragment("? <=> ?", revision.embedding, ^vector),
-        asc: revision.id
-      )
-      |> limit(@recall_limit)
-      |> index_rows()
-      |> select_merge([revision, fact], %{
-        fact_id: fact.id,
-        subject: revision.subject,
-        applies_to: revision.applies_to,
-        statement: revision.statement,
-        distance: fragment("? <=> ?", revision.embedding, ^vector)
-      })
-
-    rows =
-      Repo.all(
-        from snapshot in fragment("(SELECT 1)"),
-          left_join: pending in subquery(incomplete),
-          on: true,
-          left_join: hit in subquery(nearest),
-          on: is_nil(pending.id),
-          order_by: [asc: hit.distance, asc: hit.id],
-          select: {pending.id, pending.retry_at, hit}
-      )
-
-    case rows do
-      [{pending, retry_at, _}] when not is_nil(pending) ->
-        if retry_at && DateTime.after?(retry_at, DateTime.utc_now()),
-          do: unavailable(:fact_embedding),
-          else: updating()
-
-      _ ->
-        # An outer-joined projection can be a map with every field nil.
-        # Do not send the placeholder to rerank when no legacy hits exist.
-        {:ok, for({nil, nil, %{id: id} = row} <- rows, is_binary(id), do: row)}
-    end
-  end
-
   defp search_result(hit) do
     hit
     |> Map.take([:fact_id, :subject, :applies_to, :statement, :score])
@@ -517,6 +307,4 @@ defmodule RintoPMO.Knowledge.FactIndex do
 
   defp updating, do: {:error, :fact_index_updating}
   defp unavailable(stage), do: {:error, :ai_unavailable, %{stage: stage}}
-
-  defp config(key), do: :rinto_pmo |> Application.fetch_env!(__MODULE__) |> Keyword.fetch!(key)
 end

@@ -12,9 +12,7 @@ defmodule RintoPMO.RequirementEstimateConcurrencyTest do
     parent = self()
 
     on_exit(fn ->
-      db(fn ->
-        Repo.delete!(requirement)
-      end)
+      db(fn -> cleanup_requirements([requirement]) end)
     end)
 
     tasks =

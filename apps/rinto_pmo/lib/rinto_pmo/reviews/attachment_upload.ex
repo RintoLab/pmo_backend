@@ -2,7 +2,7 @@ defmodule RintoPMO.Reviews.AttachmentUpload do
   @moduledoc false
 
   alias RintoPMO.{Attachments, Repo}
-  alias RintoPMO.Reviews.{Authority, Discussion, DraftBook}
+  alias RintoPMO.Reviews.{Authority, DraftBook}
 
   # A grant stages bytes only. It is neither an attachment nor authority to
   # write the draft later. The normal save/discussion transaction binds it.
@@ -28,11 +28,6 @@ defmodule RintoPMO.Reviews.AttachmentUpload do
   defp check_target(repo, _auth, book, {:edit, item, base}) do
     with {:ok, item} <- DraftBook.fetch_item(repo, book, item, :lock),
          do: DraftBook.check_attachment_upload(repo, item, base)
-  end
-
-  defp check_target(repo, auth, book, {:discussion, item, revision, root}) do
-    with {:ok, item} <- DraftBook.fetch_item(repo, book, item, :lock),
-         do: Discussion.check_attachment_upload(repo, auth, item, revision, root)
   end
 
   defp prepare_general(attrs) do

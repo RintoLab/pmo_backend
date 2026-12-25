@@ -8,6 +8,8 @@ defmodule RintoPMO.Documents do
   alias Ecto.Changeset
   alias RintoPMO.Actors.Actor
   alias RintoPMO.Documents.BlockOps
+  alias RintoPMO.Documents.ContentBlocks
+  alias RintoPMO.Documents.ContentRevision
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.DocumentBlock
   alias RintoPMO.Documents.DocumentLabel
@@ -22,7 +24,6 @@ defmodule RintoPMO.Documents do
   alias RintoPMO.Documents.WorkingCopies
   alias RintoPMO.EventBus
   alias RintoPMO.Knowledge.{Label, Labels}
-  alias RintoPMO.Links
   alias RintoPMO.PublishWebhooks
   alias RintoPMO.References
   alias RintoPMO.References.{Guard, Web}
@@ -77,6 +78,7 @@ defmodule RintoPMO.Documents do
   def list_library(%{sort: sort, limit: limit, offset: offset} = filters) do
     matches =
       library_documents()
+      |> with_list_title()
       |> filter_documents(
         Map.reject(Map.take(filters, [:kind, :status]), fn {_, v} -> is_nil(v) end)
       )
@@ -103,13 +105,18 @@ defmodule RintoPMO.Documents do
         left_join: revision in DocumentRevision,
         as: :revision,
         on: revision.id == entry.revision_id,
-        select: {total.total, document, revision}
+        left_join: title_block in DocumentBlock,
+        as: :title_block,
+        on:
+          title_block.revision_id == revision.id and title_block.role == :title and
+            title_block.position == 0,
+        select: {total.total, document, revision, coalesce(title_block.content, revision.title)}
 
-    [{total, _, _} | _] = rows = query |> sort_library(sort) |> Repo.all()
+    [{total, _, _, _} | _] = rows = query |> sort_library(sort) |> Repo.all()
 
     documents =
-      for {_total, %Document{} = document, revision} <- rows,
-          do: %{document | latest_revision: revision}
+      for {_total, %Document{} = document, revision, title} <- rows,
+          do: %{document | latest_revision: %{revision | title: title}}
 
     %{documents: documents, total: total}
   end
@@ -142,7 +149,11 @@ defmodule RintoPMO.Documents do
         where(query, [document: d], d.pin == ^pin)
 
       {:name, name}, query when is_binary(name) ->
-        where(query, [revision: r], fragment("strpos(lower(?), lower(?)) > 0", r.title, ^name))
+        where(
+          query,
+          [revision: r, title_block: t],
+          fragment("strpos(lower(?), lower(?)) > 0", coalesce(t.content, r.title), ^name)
+        )
 
       _, query ->
         query
@@ -154,10 +165,21 @@ defmodule RintoPMO.Documents do
 
     query =
       case sort do
-        :revision_desc -> order_by(query, [revision: r], desc: r.inserted_at)
-        :revision_asc -> order_by(query, [revision: r], asc: r.inserted_at)
-        :title_asc -> order_by(query, [revision: r], asc: fragment("lower(?)", r.title))
-        :title_desc -> order_by(query, [revision: r], desc: fragment("lower(?)", r.title))
+        :revision_desc ->
+          order_by(query, [revision: r], desc: r.inserted_at)
+
+        :revision_asc ->
+          order_by(query, [revision: r], asc: r.inserted_at)
+
+        :title_asc ->
+          order_by(query, [revision: r, title_block: t],
+            asc: fragment("lower(?)", coalesce(t.content, r.title))
+          )
+
+        :title_desc ->
+          order_by(query, [revision: r, title_block: t],
+            desc: fragment("lower(?)", coalesce(t.content, r.title))
+          )
       end
 
     order_by(query, [document: d], asc: d.id)
@@ -277,42 +299,78 @@ defmodule RintoPMO.Documents do
   """
   @impl true
   def create_document(attrs) do
-    attrs = Web.normalize_fields(attrs, [:markdown, :change_summary])
+    attrs = normalize_creation_attrs(attrs)
 
-    Guard.save(
-      Guard.prose(attrs, [:markdown]),
-      Guard.prose(attrs, [:change_summary]),
-      &create_document_record(&1, attrs)
-    )
+    Repo.transact(fn repo -> create_document_record(repo, attrs) end)
+    |> unwrap_error()
   end
 
-  defp create_document_record(repo, attrs) do
-    with {:ok, attrs} <- split_markdown(attrs, attr(attrs, :actor_id, nil)) do
-      insert_document(repo, attrs)
+  defp normalize_creation_attrs(attrs) when is_map(attrs) do
+    markdown = attr(attrs, :markdown, nil)
+
+    if is_binary(markdown) and String.valid?(markdown) and
+         :binary.match(markdown, <<0>>) == :nomatch do
+      Web.normalize_fields(attrs, [:markdown, :change_summary])
+    else
+      attrs
     end
   end
 
-  # Creation does not go through `insert_revision/4` -- the first revision and
-  # its blocks are nested into the document's own changeset -- so it needs its
-  # own call into the index. Without this, a document created with references
-  # in its body would have none of them indexed until something else happened
-  # to save it.
-  defp insert_document(repo, attrs) do
+  defp create_document_record(repo, attrs) do
+    title = attr(attrs, :title, nil)
+    markdown = attr(attrs, :markdown, "") || ""
+
+    with {:ok, actor} <- creation_actor(repo, attr(attrs, :actor_id, nil)),
+         :ok <- validate_creation_title(title),
+         {:ok, source} <- creation_source(title, markdown),
+         {:ok, document} <- insert_blocks_v2_document(repo, attrs),
+         blocks = ContentBlocks.initialize(source, actor.id),
+         {:ok, revision} <-
+           ContentRevision.append(repo, actor, {document, nil}, blocks, :create,
+             change_summary: attr(attrs, :change_summary, nil)
+           ),
+         :ok <- record_requirement_doc_created(document) do
+      {:ok, %{document | latest_revision: revision, creator_id: actor.id}}
+    end
+  end
+
+  defp creation_actor(_repo, nil),
+    do: {:error, {:validation_error, %{actor_id: ["can't be blank"]}}}
+
+  defp creation_actor(repo, actor_id) do
+    case repo.get(Actor, actor_id) do
+      %Actor{} = actor -> {:ok, actor}
+      nil -> {:error, {:validation_error, %{actor_id: ["does not exist"]}}}
+    end
+  end
+
+  defp validate_creation_title(title) when is_binary(title) do
+    if String.trim(title) != "",
+      do: :ok,
+      else: {:error, {:validation_error, %{title: ["can't be blank"]}}}
+  end
+
+  defp validate_creation_title(_title),
+    do: {:error, {:validation_error, %{title: ["can't be blank"]}}}
+
+  defp creation_source(title, markdown) do
+    case ContentBlocks.source(title, markdown) do
+      {:ok, source} -> {:ok, source}
+      {:error, code, details} -> {:error, {code, details}}
+    end
+  end
+
+  defp insert_blocks_v2_document(repo, attrs) do
     %Document{}
     |> Document.creation_changeset(attrs)
     |> validate_requirement()
     |> repo.insert()
-    |> case do
-      {:ok, %Document{revisions: [revision]} = document} ->
-        Links.sync_document(repo, revision)
+  end
 
-        with :ok <- EventBus.record_document("document.created", %{"document_id" => document.id}) do
-          {:ok, %{document | latest_revision: revision}}
-        end
+  defp record_requirement_doc_created(%Document{requirement_id: nil}), do: :ok
 
-      {:error, %Changeset{} = changeset} ->
-        {:error, changeset}
-    end
+  defp record_requirement_doc_created(%Document{id: id}) do
+    EventBus.record_document("document.created", %{"document_id" => id})
   end
 
   @doc """
@@ -330,43 +388,20 @@ defmodule RintoPMO.Documents do
   end
 
   @impl true
-  def update_document_metadata(%Document{} = document, attrs) do
+  def update_document_metadata(%Document{} = document, _attrs) do
     Repo.transact(fn repo ->
       current =
         repo.one!(
           from d in Document, where: d.id == ^document.id and d.is_native, lock: "FOR UPDATE"
         )
 
-      update_legacy_metadata(repo, current, attrs)
+      if is_nil(current.requirement_id),
+        do: {:error, {:intent_required, %{missing: ["scope"]}}},
+        else:
+          {:error,
+           {:intent_required, %{missing: ["scope", "scope_binding_id", "base_revision_id"]}}}
     end)
     |> unwrap_error()
-  end
-
-  defp update_legacy_metadata(_repo, %Document{content_format: :blocks_v2}, _attrs),
-    do: {:error, {:intent_required, %{missing: ["scope"]}}}
-
-  defp update_legacy_metadata(_repo, %Document{requirement_id: id}, _attrs) when not is_nil(id),
-    do:
-      {:error, {:intent_required, %{missing: ["scope", "scope_binding_id", "base_revision_id"]}}}
-
-  defp update_legacy_metadata(_repo, _current, attrs)
-       when is_map_key(attrs, "requirement_id") or is_map_key(attrs, :requirement_id),
-       do:
-         {:error,
-          {:intent_required,
-           %{missing: ["scope", "scope_binding_id", "base_revision_id", "expected_mode"]}}}
-
-  defp update_legacy_metadata(repo, current, attrs) do
-    changeset = current |> Document.metadata_changeset(attrs)
-
-    changeset =
-      if current.archived_at,
-        do: Changeset.add_error(changeset, :archived_at, "cannot classify an archived document"),
-        else: changeset
-
-    with {:ok, updated} <- repo.update(changeset) do
-      {:ok, %{updated | latest_revision: get_document!(updated.id).latest_revision}}
-    end
   end
 
   @doc """
@@ -500,16 +535,6 @@ defmodule RintoPMO.Documents do
   end
 
   defp normalize_op_contents(other), do: other
-
-  # Compare what will actually be stored, not intermediate operations that
-  # might add and then remove an attachment before the revision is saved.
-  defp changed_block_bodies(previous, entries) do
-    old = Map.new(previous, &{&1.block_id, &1.content})
-
-    for %{block_id: id, content: current} <- entries,
-        current != old[id],
-        do: {old[id], current}
-  end
 
   defp insert_new_revision(%Document{} = document, attrs) do
     Repo.transact(fn repo ->
@@ -721,50 +746,9 @@ defmodule RintoPMO.Documents do
 
   defp scoped_content(repo, document, head, actor, attrs, _transport) do
     with {:ok, attrs} <- RequirementContent.verify(document, head, attrs) do
-      if document.content_format == :blocks_v2,
-        do: NativeDocuments.update_content_locked(repo, document, head, actor, attrs),
-        else: write_legacy_scoped_content(repo, document, head, actor, attrs)
+      NativeDocuments.update_content_locked(repo, document, head, actor, attrs)
     end
   end
-
-  defp write_legacy_scoped_content(repo, document, head, actor, attrs) do
-    if Map.has_key?(attrs, "base_revision_id") do
-      with :ok <- check_base(head, attrs),
-           :ok <- legacy_scoped_content_present(document, attrs) do
-        save_legacy_scoped(repo, document, head, actor, attrs)
-      end
-    else
-      {:error, {:intent_required, %{missing: ["base_revision_id"]}}}
-    end
-  end
-
-  defp legacy_scoped_content_present(%Document{status: :formal}, %{
-         "resolve_pending_ids" => [_ | _]
-       }),
-       do: :ok
-
-  defp legacy_scoped_content_present(_document, attrs), do: content_present(attrs)
-
-  defp save_legacy_scoped(repo, %Document{status: :draft} = document, head, actor, attrs) do
-    attrs =
-      attrs
-      |> Map.update("block_ops", [], &BlockOps.credit(&1, actor.id))
-      |> Web.normalize_fields([:change_summary])
-
-    case insert_revision(repo, document, head, attrs, skip_unchanged: true) do
-      {:ok, :unchanged} ->
-        {:ok, %{outcome: :unchanged, current_revision_id: head.id}}
-
-      {:ok, revision} ->
-        {:ok, %{outcome: :published, revision: revision, previous_revision_id: head.id}}
-
-      error ->
-        error
-    end
-  end
-
-  defp save_legacy_scoped(repo, document, head, actor, attrs),
-    do: write_content(repo, document, head, actor, attrs)
 
   defp editable_content(%Document{archived_at: nil, status: status})
        when status in [:draft, :formal], do: :ok
@@ -874,22 +858,6 @@ defmodule RintoPMO.Documents do
 
   defp name_document(reason, _document), do: reason
 
-  defp split_markdown(attrs, author_id) do
-    case attr(attrs, :markdown, nil) do
-      nil ->
-        {:ok, put_blocks(attrs, [], author_id)}
-
-      markdown when is_binary(markdown) ->
-        case Markdown.split(markdown) do
-          {:ok, contents} -> {:ok, put_blocks(attrs, contents, author_id)}
-          {:error, _reason} -> {:error, invalid_markdown(attrs, author_id)}
-        end
-
-      _other ->
-        {:error, invalid_markdown(attrs, author_id)}
-    end
-  end
-
   # Validate ownership while holding the requirement's row lock.
   defp validate_requirement(changeset) do
     case Changeset.get_field(changeset, :requirement_id) do
@@ -905,23 +873,6 @@ defmodule RintoPMO.Documents do
     end
   end
 
-  # Every block of a new document is credited to the one actor that wrote the
-  # body. Per-block authorship only starts to differ once revisions land, and
-  # those carry their own `actor_id` per operation.
-  defp put_blocks(attrs, contents, actor_id) do
-    blocks = Enum.map(contents, &%{actor_id: actor_id, content: &1})
-
-    attrs
-    |> Map.drop([:markdown, "markdown", :actor_id, "actor_id", :blocks, "blocks"])
-    |> Map.put(:blocks, blocks)
-  end
-
-  defp invalid_markdown(attrs, author_id) do
-    %Document{}
-    |> Document.creation_changeset(put_blocks(attrs, [], author_id))
-    |> Changeset.add_error(:markdown, "is invalid")
-  end
-
   defp filter_documents(query, filter) do
     query = Scope.apply(query, filter)
 
@@ -935,130 +886,82 @@ defmodule RintoPMO.Documents do
   end
 
   defp insert_revision(repo, document, parent, attrs, opts \\ []) do
-    revision = %DocumentRevision{
-      id: next_revision_id(parent),
-      document_id: document.id,
-      parent_id: parent.id
-    }
-
-    changeset = DocumentRevision.next_changeset(revision, parent, attrs)
-
-    cond do
-      not changeset.valid? ->
-        {:error, changeset}
-
-      Changeset.get_field(changeset, :base_revision_id) != parent.id ->
-        {:error, {:stale_document, %{current_revision_id: parent.id}}}
-
-      true ->
-        case BlockOps.apply(parent.blocks, attr(attrs, :block_ops, [])) do
-          {:ok, block_entries} ->
-            maybe_append(repo, parent, changeset, block_entries, attrs, opts[:skip_unchanged])
-
-          {:error, code, details} ->
-            {:error, {code, details}}
-        end
+    with {:ok, parent_title, parent_body} <- split_parent_blocks(parent),
+         :ok <- check_base(parent, attrs),
+         {:ok, title} <- resolve_revision_title(attrs, parent_title.content),
+         {:ok, actor} <- resolve_revision_actor(repo, attrs, parent),
+         {:ok, body_entries} <- apply_revision_block_ops(parent_body, attr(attrs, :block_ops, [])) do
+      maybe_append_v2(
+        repo,
+        actor,
+        {document, parent, parent_title, parent_body},
+        %{title: title, body_entries: body_entries, attrs: attrs, skip?: opts[:skip_unchanged]}
+      )
     end
   end
 
-  defp maybe_append(repo, parent, changeset, entries, attrs, skip?) do
-    if skip? && unchanged?(parent, changeset, entries),
-      do: {:ok, :unchanged},
-      else: bind_and_insert_revision(repo, parent, changeset, entries, attrs)
-  end
+  defp split_parent_blocks(%DocumentRevision{blocks: [%{role: :title} = title | body]}),
+    do: {:ok, title, body}
 
-  defp unchanged?(parent, changeset, entries) do
-    parent.title == Changeset.get_field(changeset, :title) and
-      Enum.map(parent.blocks, &{&1.block_id, &1.content}) ==
-        Enum.map(entries, &{&1.block_id, &1.content})
-  end
+  defp split_parent_blocks(_parent),
+    do: {:error, {:validation_error, %{blocks: ["invalid revision snapshot"]}}}
 
-  defp bind_and_insert_revision(repo, parent, changeset, entries, attrs) do
-    with :ok <-
-           Guard.bind_and_check(
-             repo,
-             changed_block_bodies(parent.blocks, entries),
-             Guard.prose(attrs, [:change_summary])
-           ) do
-      supersede(repo, parent)
+  defp resolve_revision_title(attrs, default_title) do
+    title = attr(attrs, :title, default_title)
 
-      changeset
-      |> put_block_snapshots(entries, parent.blocks)
-      |> repo.insert()
-      |> index_revision(repo, parent)
+    if is_binary(title) and String.trim(title) != "" do
+      {:ok, title}
+    else
+      {:error, {:validation_error, %{title: ["can't be blank"]}}}
     end
   end
 
-  # Before the insert, not after: `document_revisions_one_latest_per_document`
-  # permits one current revision per document at every moment rather than
-  # merely at commit, and a partial unique index cannot be deferred. Both
-  # statements are in the caller's transaction, so an insert that fails takes
-  # this back with it and the parent is the latest again.
-  defp supersede(repo, %DocumentRevision{id: id}) do
-    DocumentRevision
-    |> where([revision], revision.id == ^id)
-    |> repo.update_all(set: [is_latest: false])
+  defp resolve_revision_actor(repo, attrs, parent) do
+    actor_id = attr(attrs, :actor_id, nil) || parent.creator_id
+
+    case actor_id && repo.get(Actor, actor_id) do
+      %Actor{} = actor -> {:ok, actor}
+      _ -> {:error, {:validation_error, %{actor_id: ["can't be blank"]}}}
+    end
   end
 
-  # In the same transaction as the revision, because an index written afterwards
-  # has a window where the body says one thing and "who points at this?" says
-  # another. See `RintoPMO.Links`.
-  defp index_revision({:ok, %DocumentRevision{} = revision}, repo, parent) do
-    Links.sync_document(repo, revision)
-    retire_embeddings(repo, parent)
-    {:ok, revision}
+  defp apply_revision_block_ops(parent_body, ops) do
+    case BlockOps.apply(parent_body, ops) do
+      {:ok, entries} -> {:ok, entries}
+      {:error, code, details} -> {:error, {code, details}}
+    end
   end
 
-  defp index_revision(result, _repo, _parent), do: result
+  defp maybe_append_v2(
+         repo,
+         actor,
+         {document, parent, parent_title, parent_body},
+         %{title: title, body_entries: body_entries, attrs: attrs, skip?: skip?}
+       ) do
+    unchanged =
+      parent_title.content == title and
+        Enum.map(parent_body, &{&1.block_id, &1.content}) ==
+          Enum.map(body_entries, &{&1.block_id, &1.content})
 
-  # Whatever the new revision needed has been carried onto its own rows, so the
-  # superseded ones are holding four kilobytes apiece to answer a question
-  # nobody asks: history is not searched. Clearing them also leaves exactly one
-  # snapshot of each block carrying a vector, which is what lets the embedding
-  # worker recognise its own backlog without qualifying every row.
-  defp retire_embeddings(repo, %DocumentRevision{id: id}) do
-    DocumentBlock
-    |> where([block], block.revision_id == ^id)
-    |> where([block], not is_nil(block.embedding))
-    |> repo.update_all(set: [embedding: nil])
+    if skip? == true and unchanged do
+      {:ok, :unchanged}
+    else
+      title_actor_id = if title == parent_title.content, do: parent_title.actor_id, else: actor.id
+
+      title_entry = %{
+        block_id: parent_title.block_id,
+        actor_id: title_actor_id,
+        content: title,
+        role: :title
+      }
+
+      blocks = [title_entry | Enum.map(body_entries, &Map.put(&1, :role, :body))]
+
+      ContentRevision.append(repo, actor, {document, parent}, blocks, :direct,
+        change_summary: Web.normalize(attr(attrs, :change_summary, nil))
+      )
+    end
   end
-
-  @doc false
-  # Every block of a revision is written as a new row, including the ones nobody
-  # touched -- so a vector would be lost on all of them each time one changed,
-  # and nineteen blocks out of twenty would be re-embedded for nothing.
-  #
-  # They are not lost, because the previous revision's blocks are already in
-  # hand here: `BlockOps.apply/2` was just run against them. A block whose
-  # content is byte-for-byte what it was carries its vector forward; one that
-  # changed, or that did not exist before, starts null and the embedding worker
-  # picks it up.
-  #
-  # **The invalidation is structural.** Nothing compares anything at read time
-  # and nothing has to remember to clear a column, because a new row simply has
-  # no vector unless the text it holds is the text the vector was made from.
-  defp put_block_snapshots(changeset, block_entries, previous_blocks) do
-    previous = Map.new(previous_blocks, &{&1.block_id, &1})
-
-    block_changesets =
-      block_entries
-      |> Enum.with_index()
-      |> Enum.map(fn {entry, position} ->
-        %DocumentBlock{
-          block_id: entry.block_id,
-          position: position,
-          embedding: carried_forward(previous[entry.block_id], entry.content)
-        }
-        |> DocumentBlock.changeset(%{actor_id: entry.actor_id, content: entry.content})
-      end)
-
-    Changeset.put_assoc(changeset, :blocks, block_changesets)
-  end
-
-  defp carried_forward(%DocumentBlock{content: content, embedding: embedding}, content),
-    do: embedding
-
-  defp carried_forward(_absent_or_changed, _content), do: nil
 
   defp latest_revision!(%Document{} = document, options) do
     latest_revision!(Repo, document, options)
@@ -1078,11 +981,6 @@ defmodule RintoPMO.Documents do
     else
       revision
     end
-  end
-
-  defp next_revision_id(%DocumentRevision{} = parent) do
-    timestamp = max(System.system_time(:millisecond), UUIDv7.timestamp(parent.id) + 1)
-    UUIDv7.generate(timestamp)
   end
 
   defp attr(attrs, key, default) do
@@ -1108,66 +1006,6 @@ defmodule RintoPMO.Documents do
   defp ensure_current(%DocumentRevision{id: id}, _other),
     do: {:error, {:stale_document, %{current_revision_id: id}}}
 
-  @doc false
-  def append_legacy_publication(
-        repo,
-        %Document{content_format: :legacy, requirement_id: required} = document,
-        parent,
-        %Actor{} = actor,
-        body
-      )
-      when not is_nil(required) do
-    revision = %DocumentRevision{
-      id: next_revision_id(parent),
-      document_id: document.id,
-      parent_id: parent.id,
-      creator_id: actor.id
-    }
-
-    changeset =
-      DocumentRevision.next_changeset(revision, parent, %{
-        base_revision_id: parent.id,
-        title: body["title"]
-      })
-
-    entries =
-      Enum.map(body["blocks"], fn b ->
-        %{block_id: b["block_id"], actor_id: b["actor_id"], content: b["content"]}
-      end)
-
-    if changeset.valid?,
-      do: bind_and_insert_revision(repo, parent, changeset, entries, %{}),
-      else: {:error, changeset}
-  end
-
-  @impl true
-  def commit_scoped_legacy(%Document{} = document, attrs) do
-    Repo.transact(&commit_scoped_within(&1, document, attrs)) |> unwrap_error()
-  end
-
-  @impl true
-  def commit_scoped_legacy_many(commits) do
-    with :ok <- ensure_distinct_documents(commits) do
-      Repo.transact(fn repo -> commit_each(repo, commits, &commit_scoped_within/3) end)
-      |> unwrap_error()
-    end
-  end
-
-  defp commit_scoped_within(repo, document, attrs) do
-    with {:ok, current, head} <- Scope.locked_head(repo, document.id, :write),
-         :ok <- Scope.verify_binding(current, attrs),
-         :ok <- legacy_requirement(current),
-         :ok <- check_base(head, attrs) do
-      commit_within(repo, current, attrs)
-    end
-  end
-
-  defp legacy_requirement(%Document{content_format: :legacy, requirement_id: id})
-       when not is_nil(id), do: :ok
-
-  defp legacy_requirement(_),
-    do: {:error, {:validation_error, %{action: ["use publication preview and confirmation"]}}}
-
   defp commit_within(repo, document, attrs) do
     {current, parent} = locked_head(repo, document, "FOR UPDATE")
 
@@ -1189,25 +1027,41 @@ defmodule RintoPMO.Documents do
 
   defp publish_working_changes(repo, document, parent, attrs, {selected, body}) do
     selected_ids = Enum.map(selected, & &1.id)
+    owner = repo.get!(Actor, attr(attrs, :actor_id, nil))
+    {:ok, parent_title, _parent_body} = split_parent_blocks(parent)
 
-    revision =
-      %DocumentRevision{
-        id: next_revision_id(parent),
-        document_id: document.id,
-        parent_id: parent.id
-      }
-      |> DocumentRevision.next_changeset(parent, %{
-        base_revision_id: parent.id,
-        title: body["title"],
-        change_summary: Web.normalize(attr(attrs, :change_summary, nil))
-      })
+    title_actor_id =
+      case Enum.find(selected, &(&1.change["operation"] == "title")) do
+        nil -> parent_title.actor_id
+        proposal -> proposal.actor_id
+      end
 
-    entries =
+    title_entry = %{
+      block_id: parent_title.block_id,
+      actor_id: title_actor_id,
+      content: body["title"],
+      role: :title
+    }
+
+    body_entries =
       Enum.map(body["blocks"], fn block ->
-        %{block_id: block["block_id"], actor_id: block["actor_id"], content: block["content"]}
+        %{
+          block_id: block["block_id"],
+          actor_id: block["actor_id"],
+          content: block["content"],
+          role: :body
+        }
       end)
 
-    with {:ok, revision} <- bind_and_insert_revision(repo, parent, revision, entries, attrs),
+    with {:ok, revision} <-
+           ContentRevision.append(
+             repo,
+             owner,
+             {document, parent},
+             [title_entry | body_entries],
+             :manual,
+             change_summary: Web.normalize(attr(attrs, :change_summary, nil))
+           ),
          :ok <- WorkingCopies.finish_publication(repo, document, parent, revision, selected),
          :ok <- confirm_annotations(document, revision, attrs),
          :ok <- PublishWebhooks.enqueue_publication(repo, document, revision, selected_ids),

@@ -118,15 +118,20 @@ defmodule RintoPMO.Knowledge.FactReads do
   def list_candidates(type, attrs) do
     spec = {:default, {:enum, ~w(pending rejected)}, "pending"}
 
-    with {:ok, %{status: status}} <- Input.parse(attrs, status: spec) do
-      candidates =
-        revisions(type)
-        |> by_candidate(status)
-        |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
-        |> Repo.all()
-        |> Enum.map(fn {fact, revision} -> candidate(fact, revision) end)
-
+    with {:ok, %{status: status}} <- Input.parse(attrs, status: spec),
+         rows =
+           revisions(type)
+           |> by_candidate(status)
+           |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
+           |> Repo.all(),
+         {:ok, candidates} <- Change.map_all(rows, &hydrate_candidate/1) do
       budget(candidates)
+    end
+  end
+
+  defp hydrate_candidate({fact, revision}) do
+    with {:ok, hydrated} <- hydrate_dedicated(fact, revision) do
+      {:ok, candidate(fact, hydrated)}
     end
   end
 
@@ -138,9 +143,6 @@ defmodule RintoPMO.Knowledge.FactReads do
       end
     end
   end
-
-  defp approval_snapshot(%Fact{content_source: :legacy} = fact, revision),
-    do: {:ok, candidate(fact, revision)}
 
   defp approval_snapshot(fact, revision) do
     with {:ok, source} <- Content.resolve(Repo, fact, revision) do
@@ -271,9 +273,6 @@ defmodule RintoPMO.Knowledge.FactReads do
     |> Enum.group_by(&elem(&1, 0), fn {_, label} -> Label.view(label) end)
   end
 
-  defp revision_projection(%{content_source: :legacy} = fact, revision, view),
-    do: {:ok, revision_view(fact, revision, view)}
-
   defp revision_projection(fact, revision, view) do
     with {:ok, snapshot} <- Content.resolve(Repo, fact, revision),
          {:ok, body} <- dedicated_text(snapshot.markdown, view) do
@@ -380,18 +379,9 @@ defmodule RintoPMO.Knowledge.FactReads do
   end
 
   defp management_revision(revision, fact) do
-    classification = classify(fact, revision)
-
-    state =
-      case classification do
-        "current_confirmed" -> "current"
-        "historical_confirmed" -> "historical"
-        "current_pending" -> "pending"
-        "superseded" -> "stale"
-        "rejected" -> "rejected"
-      end
-
+    state = management_state(classify(fact, revision))
     confirmed = revision.status == :confirmed
+    revision = maybe_hydrate(fact, revision)
 
     Map.take(revision, [:id | @fields] ++ @review)
     |> Map.merge(%{
@@ -400,5 +390,24 @@ defmodule RintoPMO.Knowledge.FactReads do
       confirmed_at: if(confirmed, do: revision.reviewed_at),
       confirmed_by: if(confirmed, do: revision.reviewed_by)
     })
+  end
+
+  defp management_state("current_confirmed"), do: "current"
+  defp management_state("historical_confirmed"), do: "historical"
+  defp management_state("current_pending"), do: "pending"
+  defp management_state("superseded"), do: "stale"
+  defp management_state("rejected"), do: "rejected"
+
+  defp maybe_hydrate(fact, revision) do
+    case hydrate_dedicated(fact, revision) do
+      {:ok, hydrated} -> hydrated
+      {:error, _} -> revision
+    end
+  end
+
+  defp hydrate_dedicated(fact, revision) do
+    with {:ok, source} <- Content.resolve(Repo, fact, revision) do
+      {:ok, %{revision | subject: source.title, statement: source.markdown}}
+    end
   end
 end

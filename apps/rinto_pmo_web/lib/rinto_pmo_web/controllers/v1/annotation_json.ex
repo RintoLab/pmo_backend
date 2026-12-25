@@ -3,7 +3,7 @@ defmodule RintoPMOWeb.V1.AnnotationJSON do
   alias RintoPMOWeb.V1.AnnotationReplyJSON
 
   def index(%{annotations: annotations}) do
-    %{data: Enum.map(annotations, &summary/1)}
+    %{data: Enum.map(annotations, &data/1)}
   end
 
   def show(%{annotation: annotation}) do

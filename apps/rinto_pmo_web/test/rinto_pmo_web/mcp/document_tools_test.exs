@@ -13,7 +13,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
 
   describe "document-list" do
     test "lists the document's own summary, passed through the shared filters" do
-      revision = insert(:document_revision, title: "Rollout")
+      revision = %{insert(:document_revision) | title: "Rollout"}
       document = %{revision.document | latest_revision: revision}
 
       expect(DocumentsMock, :list_documents, fn filter ->
@@ -29,7 +29,7 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
 
       assert row["id"] == document.id
       assert row["title"] == "Rollout"
-      assert row["status"] == "draft"
+      assert row["status"] == nil
     end
 
     test "an id that is not one is refused like the REST API refuses it" do
@@ -96,32 +96,41 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
   end
 
   describe "document-classify" do
-    test "legacy purpose-only classification does not request an ownership change" do
-      document = insert(:document)
+    test "requirement purpose-only classification does not request an ownership change", c do
+      stub_with(DocumentsMock, RintoPMO.Documents)
+      req = insert(:requirement)
 
-      expect(DocumentsMock, :get_document!, fn _id -> document end)
-
-      expect(DocumentsMock, :update_document_metadata, fn ^document, attrs ->
-        assert attrs == %{"kind" => "rfc"}
-        {:ok, document}
-      end)
+      {:ok, document} =
+        RintoPMO.Documents.create_document(%{
+          title: "Spec",
+          kind: "spec",
+          requirement_id: req.id,
+          actor_id: c.human_actor.id
+        })
 
       assert {:ok, message} =
                call(@server, "document-classify", %{
                  "document_id" => document.id,
-                 "kind" => "rfc"
+                 "kind" => "rfc",
+                 "scope" => "requirement",
+                 "scope_binding_id" => document.scope_binding_id,
+                 "base_revision_id" => document.latest_revision.id,
+                 "expected_requirement_id" => req.id,
+                 "expected_mode" => "direct",
+                 "expected_status" => "draft"
                })
 
       assert message == "updated document metadata #{document.id}"
+      assert RintoPMO.Documents.get_document!(document.id).kind == :rfc
     end
 
-    test "unbound legacy ownership requests never fall back to metadata", c do
+    test "independent native ownership requests are forbidden via document-classify", c do
       stub_with(DocumentsMock, RintoPMO.Documents)
       req = insert(:requirement)
 
       for condition <- [:clean, :draft, :consumed] do
         {:ok, doc} =
-          RintoPMO.Documents.create_document(%{title: "Legacy", actor_id: c.human_actor.id})
+          RintoPMO.Documents.create_document(%{title: "Native", actor_id: c.human_actor.id})
 
         head = doc.latest_revision
 
@@ -143,26 +152,18 @@ defmodule RintoPMOWeb.MCP.DocumentToolsTest do
         end
 
         minimal = %{"document_id" => doc.id, "requirement_id" => req.id}
-        assert refusal!(call(@server, "document-classify", minimal)) =~ "intent_required"
+        assert refusal!(call(@server, "document-classify", minimal)) =~ "forbidden"
 
         observed =
           Map.merge(minimal, %{
             "scope" => "native",
-            "scope_binding_id" => nil,
+            "scope_binding_id" => doc.scope_binding_id,
             "expected_requirement_id" => nil,
             "base_revision_id" => head.id,
-            "expected_mode" => "read_only"
+            "expected_mode" => "direct"
           })
 
-        assert refusal!(
-                 call(
-                   @server,
-                   "document-classify",
-                   Map.put(observed, "scope_binding_id", UUIDv7.generate())
-                 )
-               ) =~ "document_scope_conflict"
-
-        assert refusal!(call(@server, "document-classify", observed)) =~ "document_read_only"
+        assert refusal!(call(@server, "document-classify", observed)) =~ "forbidden"
         stored = RintoPMO.Documents.get_document!(doc.id)
         assert stored.requirement_id == nil and stored.latest_revision.id == head.id
       end

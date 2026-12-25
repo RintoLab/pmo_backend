@@ -9,38 +9,41 @@ defmodule RintoPMO.AnnotationsTest do
   alias RintoPMO.Annotations.Annotation
 
   describe "annotations" do
-    test "creates an annotation with optional anchor snapshots" do
-      document = insert(:document)
+    test "creates an annotation anchored to a revision block and selection" do
+      %{document: document, revision: revision, blocks: [block | _]} =
+        document_with_blocks(["Full block body with selected slice here"])
+
       actor = insert(:actor)
-      block_id = UUIDv7.generate()
 
       assert {:ok, %Annotation{} = annotation} =
                Annotations.create_annotation(document, %{
                  actor_id: actor.id,
-                 block_id: block_id,
-                 block_text: "Full block body",
-                 selected_text: "selected slice",
+                 revision_id: revision.id,
+                 block_id: block.block_id,
+                 selection: %{"start" => 21, "end" => 35, "quote" => "selected slice"},
                  content: "Please tighten this"
                })
 
       assert annotation.document_id == document.id
       assert annotation.actor_id == actor.id
-      assert annotation.block_id == block_id
-      assert annotation.block_text == "Full block body"
+      assert annotation.block_id == block.block_id
+      assert annotation.block_text == "Full block body with selected slice here"
       assert annotation.selected_text == "selected slice"
       assert annotation.content == "Please tighten this"
     end
 
     test "creates an empty opinion anchored to selected text and can update its snapshot" do
-      document = insert(:document)
+      %{document: document, revision: revision, blocks: [block | _]} =
+        document_with_blocks(["Full block body with selected slice here"])
+
       actor = insert(:actor)
-      block_id = UUIDv7.generate()
 
       assert {:ok, annotation} =
                Annotations.create_annotation(document, %{
                  actor_id: actor.id,
-                 block_id: block_id,
-                 selected_text: "selected slice",
+                 revision_id: revision.id,
+                 block_id: block.block_id,
+                 selection: %{"start" => 21, "end" => 35, "quote" => "selected slice"},
                  content: ""
                })
 
@@ -49,26 +52,34 @@ defmodule RintoPMO.AnnotationsTest do
       assert {:ok, updated} = Annotations.update_annotation(annotation, %{block_text: "snapshot"})
       assert updated.content == ""
 
-      assert {:error, changeset} =
-               Annotations.update_annotation(annotation, %{selected_text: nil})
-
-      assert "can't be blank" in errors_on(changeset).content
+      assert {:ok, preserved} = Annotations.update_annotation(annotation, %{selected_text: nil})
+      assert preserved.selected_text == "selected slice"
+      assert preserved.content == ""
     end
 
-    test "requires actor and content" do
-      document = insert(:document)
+    test "requires revision anchor, actor, and content" do
+      %{document: document, revision: revision} = document_with_blocks(["Body"])
 
-      assert {:error, changeset} = Annotations.create_annotation(document, %{})
+      assert {:error, :validation_error, %{anchor: _}} =
+               Annotations.create_annotation(document, %{})
+
+      assert {:error, changeset} =
+               Annotations.create_annotation(document, %{revision_id: revision.id})
+
       assert "can't be blank" in errors_on(changeset).actor_id
       assert "can't be blank" in errors_on(changeset).content
     end
 
     test "rejects blank annotation content" do
-      document = insert(:document)
+      %{document: document, revision: revision} = document_with_blocks(["Body"])
       actor = insert(:actor)
 
       assert {:error, changeset} =
-               Annotations.create_annotation(document, %{actor_id: actor.id, content: ""})
+               Annotations.create_annotation(document, %{
+                 actor_id: actor.id,
+                 revision_id: revision.id,
+                 content: ""
+               })
 
       assert content_errors = errors_on(changeset).content
 
@@ -76,42 +87,46 @@ defmodule RintoPMO.AnnotationsTest do
                Enum.any?(content_errors, &String.contains?(&1, "at least"))
     end
 
-    test "lists annotations without replies and filters by block_id" do
-      document = insert(:document)
-      other = insert(:document)
+    test "lists annotations with replies preloaded and filters by block_id" do
+      %{document: document, revision: revision, blocks: [block | _]} =
+        document_with_blocks(["Target block"])
+
+      %{document: other, revision: other_rev} = document_with_blocks(["Other block"])
       actor = insert(:actor)
-      block_id = UUIDv7.generate()
 
       {:ok, matched} =
         Annotations.create_annotation(document, %{
           actor_id: actor.id,
-          block_id: block_id,
+          revision_id: revision.id,
+          block_id: block.block_id,
           content: "Matched"
         })
 
       {:ok, unanchored} =
         Annotations.create_annotation(document, %{
           actor_id: actor.id,
+          revision_id: revision.id,
           content: "Unanchored"
         })
 
       {:ok, _other_doc} =
         Annotations.create_annotation(other, %{
           actor_id: actor.id,
+          revision_id: other_rev.id,
           content: "Other document"
         })
 
       assert annotation_ids(Annotations.list_annotations(document, %{})) ==
                MapSet.new([matched.id, unanchored.id])
 
-      assert annotation_ids(Annotations.list_annotations(document, %{block_id: block_id})) ==
+      assert annotation_ids(Annotations.list_annotations(document, %{block_id: block.block_id})) ==
                MapSet.new([matched.id])
 
       assert annotation_ids(Annotations.list_annotations(document, %{block_id: nil})) ==
                MapSet.new([unanchored.id])
 
       listed = Annotations.list_annotations(document, %{})
-      assert Enum.all?(listed, &(not Ecto.assoc_loaded?(&1.replies)))
+      assert Enum.all?(listed, &Ecto.assoc_loaded?(&1.replies))
     end
 
     test "updates content and deletes the annotation" do
@@ -133,11 +148,15 @@ defmodule RintoPMO.AnnotationsTest do
 
   describe "confirmation" do
     test "starts unconfirmed" do
-      document = insert(:document)
+      %{document: document, revision: revision} = document_with_blocks(["Body"])
       actor = insert(:actor)
 
       assert {:ok, annotation} =
-               Annotations.create_annotation(document, %{actor_id: actor.id, content: "Note"})
+               Annotations.create_annotation(document, %{
+                 actor_id: actor.id,
+                 revision_id: revision.id,
+                 content: "Note"
+               })
 
       assert annotation.confirmed_at == nil
       assert annotation.confirmed_by_revision_id == nil
@@ -164,8 +183,6 @@ defmodule RintoPMO.AnnotationsTest do
       assert again.confirmed_by_revision_id == nil
     end
 
-    # "I looked and it needs no change" is a confirmation like any other.
-    # Which of the two it was is the pointer's presence, not a second state.
     test "confirms without naming a revision" do
       annotation = insert(:annotation)
 
@@ -180,7 +197,6 @@ defmodule RintoPMO.AnnotationsTest do
 
       {:ok, first} = Annotations.confirm_annotation(annotation, %{})
 
-      # Naming the revision afterwards is not a second ending.
       assert {:ok, second} =
                Annotations.confirm_annotation(first, %{confirmed_by_revision_id: revision.id})
 
@@ -213,7 +229,6 @@ defmodule RintoPMO.AnnotationsTest do
       assert "does not exist" in errors_on(changeset).confirmed_by_revision_id
     end
 
-    # Editing the wording must never be able to close a thread.
     test "update_annotation cannot confirm" do
       annotation = insert(:annotation)
 
@@ -229,12 +244,13 @@ defmodule RintoPMO.AnnotationsTest do
     end
 
     test "create_annotation cannot arrive confirmed" do
-      document = insert(:document)
+      %{document: document, revision: revision} = document_with_blocks(["Body"])
       actor = insert(:actor)
 
       assert {:ok, annotation} =
                Annotations.create_annotation(document, %{
                  "actor_id" => actor.id,
+                 "revision_id" => revision.id,
                  "content" => "Note",
                  "confirmed_at" => DateTime.utc_now()
                })
@@ -243,14 +259,22 @@ defmodule RintoPMO.AnnotationsTest do
     end
 
     test "filters the list by whether it has been confirmed" do
-      document = insert(:document)
+      %{document: document, revision: revision} = document_with_blocks(["Body"])
       actor = insert(:actor)
 
       {:ok, open} =
-        Annotations.create_annotation(document, %{actor_id: actor.id, content: "Open"})
+        Annotations.create_annotation(document, %{
+          actor_id: actor.id,
+          revision_id: revision.id,
+          content: "Open"
+        })
 
       {:ok, to_confirm} =
-        Annotations.create_annotation(document, %{actor_id: actor.id, content: "Settled"})
+        Annotations.create_annotation(document, %{
+          actor_id: actor.id,
+          revision_id: revision.id,
+          content: "Settled"
+        })
 
       {:ok, confirmed} = Annotations.confirm_annotation(to_confirm, %{})
 
@@ -265,31 +289,41 @@ defmodule RintoPMO.AnnotationsTest do
     end
 
     test "combines the confirmed and block_id filters" do
-      document = insert(:document)
+      %{document: document, revision: revision, blocks: [block | _]} =
+        document_with_blocks(["Anchored block"])
+
       actor = insert(:actor)
-      block_id = UUIDv7.generate()
 
       {:ok, anchored_open} =
         Annotations.create_annotation(document, %{
           actor_id: actor.id,
-          block_id: block_id,
+          revision_id: revision.id,
+          block_id: block.block_id,
           content: "Anchored open"
         })
 
       {:ok, anchored_other} =
         Annotations.create_annotation(document, %{
           actor_id: actor.id,
-          block_id: block_id,
+          revision_id: revision.id,
+          block_id: block.block_id,
           content: "Anchored settled"
         })
 
       {:ok, _confirmed} = Annotations.confirm_annotation(anchored_other, %{})
 
       {:ok, _unanchored} =
-        Annotations.create_annotation(document, %{actor_id: actor.id, content: "Unanchored"})
+        Annotations.create_annotation(document, %{
+          actor_id: actor.id,
+          revision_id: revision.id,
+          content: "Unanchored"
+        })
 
       assert annotation_ids(
-               Annotations.list_annotations(document, %{block_id: block_id, confirmed: false})
+               Annotations.list_annotations(document, %{
+                 block_id: block.block_id,
+                 confirmed: false
+               })
              ) == MapSet.new([anchored_open.id])
     end
   end
@@ -376,16 +410,17 @@ defmodule RintoPMO.AnnotationsTest do
   describe "who a note is by, and where it lands" do
     setup do
       stub_with(ActorsMock, Actors)
-      # Building a document to anchor onto files it in the default project.
       :ok
     end
 
-    test "snapshots the block's text when the caller named a block but no text" do
-      %{document: document, blocks: [block | _rest]} = document_with_blocks(["## One\n\nText"])
+    test "snapshots the block's text from the exact revision block" do
+      %{document: document, revision: revision, blocks: [block | _rest]} =
+        document_with_blocks(["## One\n\nText"])
 
       assert {:ok, annotation} =
                Annotations.create_annotation(document, %{
                  "actor_id" => insert(:actor).id,
+                 "revision_id" => revision.id,
                  "block_id" => block.block_id,
                  "content" => "Wrong."
                })
@@ -394,55 +429,43 @@ defmodule RintoPMO.AnnotationsTest do
       assert annotation.block_text == block.content
     end
 
-    # A client that captured the text when somebody highlighted it holds the
-    # snapshot matching its `selected_text`. Replacing it with what the block
-    # says now would leave the two describing different revisions.
-    test "keeps a block_text the caller supplied" do
-      %{document: document, blocks: [block | _rest]} = document_with_blocks(["## One\n\nText"])
+    test "derives block_text from the persisted revision block under blocks_v2" do
+      %{document: document, revision: revision, blocks: [block | _rest]} =
+        document_with_blocks(["## One\n\nText"])
 
       assert {:ok, annotation} =
                Annotations.create_annotation(document, %{
                  "actor_id" => insert(:actor).id,
+                 "revision_id" => revision.id,
                  "block_id" => block.block_id,
-                 "block_text" => "what it said when I highlighted it",
+                 "block_text" => "stale client text",
                  "content" => "Wrong."
                })
 
-      assert annotation.block_text == "what it said when I highlighted it"
+      assert annotation.block_text == block.content
     end
 
-    test "writes the note unanchored when the block is not there" do
-      %{document: document} = document_with_blocks(["## One\n\nText"])
+    test "rejects a block_id that does not belong to the named revision" do
+      %{document: document, revision: revision} = document_with_blocks(["## One\n\nText"])
 
-      assert {:ok, annotation} =
+      assert {:error, :validation_error, %{anchor: _}} =
                Annotations.create_annotation(document, %{
                  "actor_id" => insert(:actor).id,
+                 "revision_id" => revision.id,
                  "block_id" => Ecto.UUID.generate(),
-                 "block_text" => "a block that never existed",
-                 "content" => "Still worth saying."
+                 "content" => "Missing block."
                })
-
-      # Dropped, not kept: an id pointing at no block claims an anchor it does
-      # not have, and every reader of `block_id` would have to defend against it.
-      assert annotation.block_id == nil
-      assert annotation.block_text == nil
-      assert annotation.content == "Still worth saying."
     end
 
-    # Silence is not evidence. A caller holding a document whose blocks were
-    # never loaded has said nothing about whether the anchor is good.
-    test "leaves the anchor alone when the document's blocks were never loaded" do
+    test "rejects annotations without an explicit revision_id or proposal_id" do
       document = insert(:document)
-      block_id = UUIDv7.generate()
 
-      assert {:ok, annotation} =
+      assert {:error, :validation_error, %{anchor: _}} =
                Annotations.create_annotation(document, %{
                  "actor_id" => insert(:actor).id,
-                 "block_id" => block_id,
-                 "content" => "Unverifiable, and kept."
+                 "block_id" => UUIDv7.generate(),
+                 "content" => "Unanchored legacy call."
                })
-
-      assert annotation.block_id == block_id
     end
   end
 
@@ -465,10 +488,6 @@ defmodule RintoPMO.AnnotationsTest do
 
       assert reply.actor_id == caller.id
     end
-
-    # Nothing stores the topic, and signing no longer depends on which
-    # assistant it was configured with, so `conversation_id` says only "a model
-    # is writing this". Looking the topic up would not make that truer.
   end
 
   defp document_with_blocks(sections) do
@@ -480,7 +499,8 @@ defmodule RintoPMO.AnnotationsTest do
       })
 
     document = RintoPMO.Documents.get_document!(document.id)
-    %{document: document, blocks: document.latest_revision.blocks}
+    body_blocks = Enum.filter(document.latest_revision.blocks, &(&1.role == :body))
+    %{document: document, revision: document.latest_revision, blocks: body_blocks}
   end
 
   defp annotation_ids(annotations) do

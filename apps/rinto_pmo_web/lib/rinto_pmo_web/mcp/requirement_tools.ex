@@ -75,15 +75,7 @@ defmodule RintoPMOWeb.MCP.RequirementTools do
               "description" => Schema.string("Replacement description as Markdown"),
               "priority" => Schema.integer("1 highest to 5", minimum: 1, maximum: 5),
               "base_body_revision_id" =>
-                Schema.uuid("Exact body version read before editing a dedicated requirement"),
-              "expected_legacy_body" =>
-                Schema.object(
-                  %{
-                    "title" => Schema.string("Original title"),
-                    "description" => Schema.string("Original description")
-                  },
-                  ["title", "description"]
-                )
+                Schema.uuid("Exact body version read before editing a dedicated requirement")
             },
             ["id"]
           )

@@ -1,7 +1,7 @@
 defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
   use RintoPMOWeb.ConnCase, async: true
 
-  alias RintoPMO.{Annotations, Documents, Repo, Search}
+  alias RintoPMO.{Annotations, Documents, Search}
   alias RintoPMO.Documents.{ChunkIndex, NativeDocuments, ScopeTransfer}
 
   setup do
@@ -182,7 +182,7 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
                  "scope" => "requirement",
                  "scope_binding_id" => binding,
                  "status" => "draft",
-                 "content_format" => "legacy",
+                 "content_format" => "blocks_v2",
                  "requirement_id" => requirement
                } = detail
            } = get_json(path)
@@ -196,7 +196,7 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
     assert %{
              "data" => %{
                "scope" => "requirement",
-               "content_format" => "legacy",
+               "content_format" => "blocks_v2",
                "working_copies" => [
                  %{"id" => nil, "version" => 0, "base_revision_id" => original}
                ]
@@ -207,6 +207,7 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
       Map.merge(input, %{
         "intent" => "proposal_only",
         "expected_mode" => "manual",
+        "working_copy_id" => nil,
         "working_copy_version" => 0,
         "title" => "New title"
       })
@@ -223,7 +224,12 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
            } =
              put_json(path <> "/content", body, 200)
 
-    continued = Map.merge(body, %{"working_copy_version" => 1, "title" => "Reviewed title"})
+    continued =
+      Map.merge(body, %{
+        "working_copy_id" => copy_id,
+        "working_copy_version" => 1,
+        "title" => "Reviewed title"
+      })
 
     assert %{
              "data" => %{
@@ -338,27 +344,29 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
     refute Map.has_key?(hit, "document_block_id")
   end
 
-  test "one requirement search sees both formats, then discards a hit moved during rerank", c do
+  test "one requirement search sees created and transferred blocks_v2 docs, then discards a hit moved during rerank",
+       c do
     req = insert(:requirement)
     elsewhere = insert(:requirement)
     vector = List.duplicate(0.2, 1024)
 
-    {:ok, legacy} =
+    {:ok, created} =
       Documents.create_document(%{
         actor_id: c.current_actor.id,
         requirement_id: req.id,
-        title: "Legacy",
-        markdown: "legacy retention"
+        title: "First",
+        markdown: "first retention"
       })
 
-    [legacy_block] = legacy.latest_revision.blocks
+    [_title_block, body_block] = created.latest_revision.blocks
 
-    legacy_block
-    |> Ecto.Changeset.change(
-      embedding: vector,
-      embedding_profile: RintoPMO.Embeddings.document_profile()
-    )
-    |> Repo.update!()
+    assert :ok =
+             ChunkIndex.fill(created.latest_revision.id, ChunkIndex.profile(), fn [
+                                                                                    "First",
+                                                                                    "first retention"
+                                                                                  ] ->
+               {:ok, [vector, vector]}
+             end)
 
     {:ok, native} =
       NativeDocuments.create(c.current_actor, %{
@@ -400,7 +408,9 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
     expect(RintoPMO.AIMock, :embed_query, fn "retention" -> {:ok, vector} end)
 
     expect(RintoPMO.AIMock, :rerank, fn "retention", texts ->
-      assert texts == ["D2", "D2 retention", "legacy retention"]
+      d2_idx = Enum.find_index(texts, &(&1 == "D2 retention"))
+      first_idx = Enum.find_index(texts, &(&1 == "first retention"))
+      assert is_integer(d2_idx) and is_integer(first_idx)
 
       assert {:ok, _} =
                ScopeTransfer.perform(attached.id, c.current_actor, %{
@@ -413,16 +423,16 @@ defmodule RintoPMOWeb.V1.D2PairingProtocolTest do
                  "requirement_id" => elsewhere.id
                })
 
-      {:ok, [%{index: 1, score: 0.99}, %{index: 2, score: 0.8}]}
+      {:ok, [%{index: d2_idx, score: 0.99}, %{index: first_idx, score: 0.8}]}
     end)
 
     assert %{"data" => [hit], "index_status" => "ready"} =
              get_json("/search?q=retention&type=block&scope=requirement&requirement_id=#{req.id}")
 
-    assert hit["document_id"] == legacy.id and hit["revision_id"] == legacy.latest_revision.id
+    assert hit["document_id"] == created.id and hit["revision_id"] == created.latest_revision.id
 
-    assert hit["block_id"] == legacy_block.block_id and hit["start_byte"] == 0 and
-             hit["end_byte"] == byte_size(legacy_block.content)
+    assert hit["block_id"] == body_block.block_id and hit["start_byte"] == 0 and
+             hit["end_byte"] == byte_size(body_block.content)
 
     assert %{"error" => "validation_error"} =
              api_conn()

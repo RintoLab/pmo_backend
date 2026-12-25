@@ -28,21 +28,6 @@ defmodule RintoPMO.Knowledge.Content do
   end
 
   def resolve(
-        _repo,
-        %Fact{content_source: :legacy, document_id: nil, id: id},
-        %FactRevision{
-          fact_id: id,
-          content_document_id: nil,
-          document_revision_id: nil,
-          subject: subject,
-          statement: statement
-        } = revision
-      )
-      when is_binary(subject) and is_binary(statement) do
-    {:ok, %{revision: revision, title: subject, markdown: statement, blocks: [], physical: nil}}
-  end
-
-  def resolve(
         repo,
         %Fact{content_source: :dedicated, document_id: doc, id: id},
         %FactRevision{

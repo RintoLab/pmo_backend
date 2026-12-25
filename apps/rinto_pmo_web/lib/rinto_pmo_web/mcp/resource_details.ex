@@ -134,15 +134,6 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   def read("case", id, _parent, selectors, context),
     do: Reads.show(CaseTools.access(context), id, selectors[:scope])
 
-  defp document_body(%{content_format: :legacy} = document, revision) do
-    %{
-      id: document.id,
-      title: revision.title,
-      revision_id: revision.id,
-      markdown: Enum.map_join(revision.blocks, "\n\n", & &1.content)
-    }
-  end
-
   defp document_body(document, revision) do
     %{document: document, revision: revision, current_revision_id: revision.id}
     |> DocumentContentJSON.content(false)

@@ -1,13 +1,16 @@
 defmodule RintoPMO.ReviewsTest do
   use RintoPMO.DataCase, async: true
 
+  alias RintoPMO.Actors
+  alias RintoPMO.Documents.Document
   alias RintoPMO.Reviews
-  alias RintoPMO.Reviews.DocumentRevision
-  alias RintoPMO.Reviews.ReviewDocument
+  alias RintoPMO.Reviews.{DocumentRevision, DraftBook, ReviewDocument}
 
   setup do
+    human = insert(:human_profile)
+    caller = {:web, human.id, Actors.actor_token_generation()}
     {:ok, review} = Reviews.create_review(%{title: "  Cross-session review  "})
-    %{review: review}
+    %{review: review, caller: caller}
   end
 
   test "meta is JSONB context preserved by unrelated edits and archive operations", %{
@@ -83,7 +86,8 @@ defmodule RintoPMO.ReviewsTest do
   end
 
   test "independent reviews can complete and reopen without changing notes or archive state", %{
-    review: review
+    review: review,
+    caller: caller
   } do
     assert %{rows: [[nil]]} = Repo.query!("SELECT to_regclass('projects')")
     assert review.status == :open
@@ -100,7 +104,10 @@ defmodule RintoPMO.ReviewsTest do
     assert [%{id: ^id}] = Reviews.list_reviews()
 
     assert {:ok, %{version: 2}} =
-             Reviews.update_document(review.id, document.id, %{base_version: 1, markdown: "Final"})
+             DraftBook.update(caller, review.id, document.id, %{
+               base_version: 1,
+               markdown: "Final"
+             })
 
     assert Reviews.get_review!(review.id).status == :completed
     {:ok, _} = Reviews.set_archived(review.id, true)
@@ -110,7 +117,7 @@ defmodule RintoPMO.ReviewsTest do
     assert {:error, :review_archived} = Reviews.update_review(review.id, %{status: :open})
     assert {:ok, %{status: :completed}} = Reviews.set_archived(review.id, false)
     assert {:ok, %{status: :open}} = Reviews.update_review(review.id, %{status: :open})
-    assert Reviews.get_document!(review.id, document.id).markdown == "Final"
+    assert {:ok, %{markdown: "Final"}} = DraftBook.read_document(caller, review.id, document.id)
     assert length(Reviews.list_revisions(review.id, document.id)) == 2
   end
 
@@ -127,8 +134,9 @@ defmodule RintoPMO.ReviewsTest do
   end
 
   test "notes save immediately, preserve arbitrary Markdown and create no ordinary documents or work",
-       %{review: review} do
-    counts = Enum.map(["documents", "oban_jobs"], &Repo.aggregate(&1, :count))
+       %{review: review, caller: caller} do
+    native_count = Repo.aggregate(from(d in Document, where: d.is_native), :count)
+    jobs_count = Repo.aggregate("oban_jobs", :count)
     text = "# Findings\n\n[Unresolved reference](rinto://document/#{UUIDv7.generate()})\n\n  "
 
     {:ok, document} =
@@ -140,38 +148,40 @@ defmodule RintoPMO.ReviewsTest do
     assert Reviews.get_review!(review.id).title == "Cross-session review"
     assert Reviews.get_review!(review.id).document_count == 1
 
-    assert Enum.map(["documents", "oban_jobs"], &Repo.aggregate(&1, :count)) ==
-             counts
+    assert Repo.aggregate(from(d in Document, where: d.is_native), :count) == native_count
+    assert Repo.aggregate("oban_jobs", :count) == jobs_count + 1
 
     [revision] = Reviews.list_revisions(review.id, document.id)
-    assert Reviews.get_revision!(review.id, document.id, revision.id).markdown == text
+
+    assert {:ok, %{markdown: ^text}} =
+             DraftBook.read_revision(caller, review.id, document.id, revision.id)
   end
 
   test "stale sessions cannot overwrite a saved version, and restoring history creates a new version",
-       %{review: review} do
+       %{review: review, caller: caller} do
     {:ok, document} =
       RintoPMO.LegacyDraftFixture.create(review.id, %{title: "Notes", markdown: "first"})
 
     [original] = Reviews.list_revisions(review.id, document.id)
 
     {:ok, saved} =
-      Reviews.update_document(review.id, document.id, %{base_version: 1, markdown: "second"})
+      DraftBook.update(caller, review.id, document.id, %{base_version: 1, markdown: "second"})
 
     assert saved.version == 2
 
     assert {:error, :stale_review_document} =
-             Reviews.update_document(review.id, document.id, %{
+             DraftBook.update(caller, review.id, document.id, %{
                base_version: 1,
                markdown: "lost update"
              })
 
-    assert Reviews.get_document!(review.id, document.id).markdown == "second"
+    assert {:ok, %{markdown: "second"}} = DraftBook.read_document(caller, review.id, document.id)
     assert Repo.aggregate(DocumentRevision, :count) == 2
 
-    old = Reviews.get_revision!(review.id, document.id, original.id)
+    {:ok, old} = DraftBook.read_revision(caller, review.id, document.id, original.id)
 
     {:ok, restored} =
-      Reviews.update_document(review.id, document.id, %{
+      DraftBook.update(caller, review.id, document.id, %{
         base_version: 2,
         title: old.title,
         markdown: old.markdown
@@ -183,18 +193,19 @@ defmodule RintoPMO.ReviewsTest do
   end
 
   test "partial saves preserve content, empty clears it, and no-op saves do not add history", %{
-    review: review
+    review: review,
+    caller: caller
   } do
     {:ok, document} =
       RintoPMO.LegacyDraftFixture.create(review.id, %{title: "Notes", markdown: "body"})
 
     {:ok, renamed} =
-      Reviews.update_document(review.id, document.id, %{base_version: 1, title: "Renamed"})
+      DraftBook.update(caller, review.id, document.id, %{base_version: 1, title: "Renamed"})
 
     assert renamed.markdown == "body"
 
     {:ok, same} =
-      Reviews.update_document(review.id, document.id, %{
+      DraftBook.update(caller, review.id, document.id, %{
         base_version: 2,
         title: "Renamed",
         markdown: "body"
@@ -203,14 +214,15 @@ defmodule RintoPMO.ReviewsTest do
     assert same.version == 2
 
     {:ok, empty} =
-      Reviews.update_document(review.id, document.id, %{base_version: 2, markdown: ""})
+      DraftBook.update(caller, review.id, document.id, %{base_version: 2, markdown: ""})
 
     assert empty.markdown == ""
     assert empty.version == 3
   end
 
   test "invalid content and missing versions are refused without partial writes", %{
-    review: review
+    review: review,
+    caller: caller
   } do
     for attrs <- [%{title: nil}, %{title: "  "}, %{title: "Notes", markdown: nil}] do
       assert {:error, %Ecto.Changeset{}} = RintoPMO.LegacyDraftFixture.create(review.id, attrs)
@@ -226,7 +238,8 @@ defmodule RintoPMO.ReviewsTest do
           %{base_version: 1, markdown: nil},
           %{base_version: 1, title: nil}
         ] do
-      assert {:error, %Ecto.Changeset{}} = Reviews.update_document(review.id, document.id, attrs)
+      assert {:error, %Ecto.Changeset{}} =
+               DraftBook.update(caller, review.id, document.id, attrs)
     end
 
     assert Reviews.get_document!(review.id, document.id).version == 1
@@ -235,7 +248,8 @@ defmodule RintoPMO.ReviewsTest do
   end
 
   test "ownership is exclusive and immutable, including historical snapshots", %{
-    review: review
+    review: review,
+    caller: caller
   } do
     {:ok, other} = Reviews.create_review(%{title: "Other"})
 
@@ -245,14 +259,16 @@ defmodule RintoPMO.ReviewsTest do
     assert document.review_id == review.id
 
     {:ok, updated} =
-      Reviews.update_document(review.id, document.id, %{base_version: 1, review_id: other.id})
+      DraftBook.update(caller, review.id, document.id, %{base_version: 1, review_id: other.id})
 
     assert updated.review_id == review.id
     assert_raise Ecto.NoResultsError, fn -> Reviews.get_document!(other.id, document.id) end
 
-    assert_raise Ecto.NoResultsError, fn ->
-      Reviews.update_document(other.id, document.id, %{base_version: 1, markdown: "wrong scope"})
-    end
+    assert {:error, :not_found} =
+             DraftBook.update(caller, other.id, document.id, %{
+               base_version: 1,
+               markdown: "wrong scope"
+             })
 
     [revision] = Reviews.list_revisions(review.id, document.id)
 
@@ -267,7 +283,10 @@ defmodule RintoPMO.ReviewsTest do
     end
   end
 
-  test "archive retains reads and history, blocks writes, and can be restored", %{review: review} do
+  test "archive retains reads and history, blocks writes, and can be restored", %{
+    review: review,
+    caller: caller
+  } do
     {:ok, document} = RintoPMO.LegacyDraftFixture.create(review.id, %{title: "Notes"})
     {:ok, archived} = Reviews.set_archived(review.id, true)
     assert archived.archived_at
@@ -281,13 +300,13 @@ defmodule RintoPMO.ReviewsTest do
              RintoPMO.LegacyDraftFixture.create(review.id, %{title: "New"})
 
     assert {:error, :review_archived} =
-             Reviews.update_document(review.id, document.id, %{base_version: 1, markdown: "new"})
+             DraftBook.update(caller, review.id, document.id, %{base_version: 1, markdown: "new"})
 
     assert {:error, :review_archived} = Reviews.update_review(review.id, %{title: "New"})
     assert {:ok, %{archived_at: nil}} = Reviews.set_archived(review.id, false)
 
     assert {:ok, %{version: 2}} =
-             Reviews.update_document(review.id, document.id, %{base_version: 1, markdown: "new"})
+             DraftBook.update(caller, review.id, document.id, %{base_version: 1, markdown: "new"})
   end
 
   test "status and literal text filters isolate results; directory reads omit bodies", %{

@@ -25,9 +25,6 @@ defmodule RintoPMO.Reviews.Content do
     end
   end
 
-  def project(_repo, %{content_source: :legacy}, %{content_document_id: nil} = r),
-    do: {:ok, %{r | content_source: :legacy}}
-
   def project(repo, %{content_source: :dedicated, document_id: id} = item, r)
       when is_binary(id) and r.content_document_id == id and is_binary(r.document_revision_id) do
     query =
@@ -68,6 +65,7 @@ defmodule RintoPMO.Reviews.Content do
       | title: revision.title,
         markdown: revision.markdown,
         revision_id: revision.id,
+        document_revision_id: revision.document_revision_id,
         creator_id: revision.creator_id,
         blocks: revision.blocks
     }
