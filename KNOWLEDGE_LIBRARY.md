@@ -8,24 +8,22 @@
 
 - `habit-list({})` 和 `fact-list({})` 只列未归档的当前已确认修订，各用同名 `tool:habit-list`、`tool:fact-list` 授权。解码后的工具结果是数组，不是 `{records:[…]}`；无匹配返回 `[]`。默认 `essential` 投影含 `habit_id` 或 `fact_id`、`revision_id`、`subject`、`applies_to`、`statement`，Habit 另有 `content_seq`。`view:"full"` 才带证据、标签与审计；管理态筛选走下文 Web 只读投影。
 - 如 `fact-list({"label_ids":["<label UUID>"],"q":"…","limit":10})`：先限定生效状态和直接标签再做语义查询。有 `q` 时默认最多返回 10 条；无 `q` 时按条目 ID 排序且不调用模型，省略 `limit` 不限行数。无论是否传 `q`，显式 `limit` 范围为 1–50。超传输预算不截断；索引未就绪或查询服务失败不当作空匹配。客户端按结果顺序使用明确返回的修订。
-- `skill-list({})`（`tool:skill-list`）仅列每条 Skill 的当前摘要，不返回正文或管理态待审记录。读正文、直接标签、来源及同版配套文件 `files` 用 `skill-show({"id":"<skill UUID>"})`（`tool:skill-show`）。
-- 分发当前 Skill 时，用独立授权 `tool:skill-export` 调用 `skill-export({"id":"<skill UUID>"})` 获取 `SKILL.md`，或加 `"format":"archive"` 获取含根 `SKILL.md` 与同版全部配套文件的 `skill.zip` Base64，核对返回的 `revision_id`。不含标签、来源或二进制附件，且不会写入或自动导入。详见 [导出契约](deploy/mcp-skill-revisions.md#rinto-243-导出-skillmd)。
-- `fact-show` / `habit-show` 有各自的同名工具授权，传 `id`；默认读生效版，可按需传 `view:"full"` 或 `include_revisions:true`。Fact/Habit/Skill 也可凭各自独立的 `resource_template:rinto://<type>/{id}` 授权调用 `resources/read`，传 `rinto://<type>/<UUID>`，显式 `?include_revisions=true` 请求历史。Fact/Habit 资源可加 `?view=full`；工具 grant 不赋予模板权限，反之亦然。
-- 原下划线工具和 `*_skill_read` 已退役。旧授权不自动映射到现行知识工具。没有 `view:"management"`、`view:"effective"`、单值 `label_id`、`confirmed`、`archived` 或 `include_pending` 等 MCP 列表兼容参数。
+- `fact-show` / `habit-show` 有各自的同名工具授权，传 `id`；默认读生效版，可按需传 `view:"full"` 或 `include_revisions:true`。Fact/Habit 也可凭各自独立的 `resource_template:rinto://<type>/{id}` 授权调用 `resources/read`，传 `rinto://<type>/<UUID>`，显式 `?include_revisions=true` 请求历史，并可加 `?view=full`；工具 grant 不赋予模板权限，反之亦然。
+- 原下划线工具已退役。旧授权不自动映射到现行知识工具。没有 `view:"management"`、`view:"effective"`、单值 `label_id`、`confirmed`、`archived` 或 `include_pending` 等 MCP 列表兼容参数。
 
 ## Web 只读投影与确认
 
 使用页面现有合法 Bearer。保持原详情书签，旧带 project 的 fact 地址只用 fact UUID 读取，不据此过滤。页面投影请求：
 
-- `GET /api/v1/knowledge-library?tab=habit|fact|skill` → `{tab, records, labels}`。Habit 和 Fact 支持 `label_id`、`confirmed=true|false`、`archived=true|false` 交集；不传为不限。返回标签目录；Fact 以 current revision 是否存在判断确认，与 pending 候选独立。管理页 Skill 同时展示已通过与待审。
-- 三个列表均支持 `label_ids=<uuid>,<uuid>` 与 `label_match=any|all`（默认 `any`）。最多传 50 个 UUID，重复值不影响结果；不选标签就省略 `label_ids`。旧版 `label_id` 保留，与 `label_ids` 互斥。Skill 只匹配自身直接绑定的标签，不匹配来源习惯的标签。
-- 加 `id=<uuid>` → `{tab, detail, labels, changes}`。此处是直接绑定标签；`changes` 记录 `action, version, performed_at, operator_id, channel, channel_subject`。Skill 候选返回确切 `body` 与 `sources`（`habit_id,content_seq,fully_covered,latest_content_seq,review_needed`）。
-- `POST /api/v1/habits/{id}/confirm` 与 `/skills/{id}/confirm`：`{"expected_content_seq":7}`。 `POST /api/v1/facts/{id}/confirm`：`{"revision_id":"…","expected_current_revision_id":null}`；更正时传所见 current ID。
+- `GET /api/v1/knowledge-library?tab=habit|fact` → `{tab, records, labels}`。Habit 和 Fact 支持 `label_id`、`confirmed=true|false`、`archived=true|false` 交集；不传为不限。返回标签目录；Fact 以 current revision 是否存在判断确认，与 pending 候选独立。
+- 两个列表均支持 `label_ids=<uuid>,<uuid>` 与 `label_match=any|all`（默认 `any`）。最多传 50 个 UUID，重复值不影响结果；不选标签就省略 `label_ids`。旧版 `label_id` 保留，与 `label_ids` 互斥。
+- 加 `id=<uuid>` → `{tab, detail, labels, changes}`。此处是直接绑定标签；`changes` 记录 `action, version, performed_at, operator_id, channel, channel_subject`。
+- `POST /api/v1/habits/{id}/confirm`：`{"expected_content_seq":7}`。 `POST /api/v1/facts/{id}/confirm`：`{"revision_id":"…","expected_current_revision_id":null}`；更正时传所见 current ID。
 - 按钮携带渲染时的版本，不先刷成最新版再提交。200 的 `status` 区分 `confirmed` 和 `already_confirmed`；409 表示所见版本已失效或事实已归档；重读状态后再决定是否确认。不要从 Actor 或 project 推导授权和标签。不放开编辑、归档或标签写。
 
 ## Feishu 服务端回调适配
 
-通知规则可选三类各自 `.created/.updated`。只有产生新候选的事件含审批按钮；Fact/Habit 的决定更新对应原卡，见 `RINTO-167-feishu-approval.md`（亦含 RINTO-168 三动作和探索事件契约）。以下是旧 Habit 单按钮卡的 `action.value`：
+通知规则可选 Fact 与 Habit 各自修订及更新事件。只有产生新候选的事件含审批按钮；Fact/Habit 的决定更新对应原卡，见 `RINTO-167-feishu-approval.md`（亦含 RINTO-168 三动作和探索事件契约）。以下是旧 Habit 单按钮卡的 `action.value`：
 
     {"kind":"knowledge_confirm","operation":"habit_confirm","delivery_id":"<delivery UUID>","params":{"id":"<habit UUID>","expected_content_seq":7}}
 
@@ -42,6 +40,6 @@
 以下为历史记录，不是当前 MCP 调用指南。依据 RINTO-105 的 `RINTO-105-v4.2.md` 与 RINTO-106 评论 `01a23d01-9ee2-7b81-aede-d02b54497c19`。
 
 - 当时的生效列表和旧临时提示按生效状态与直接标签限定查询。默认 `qwen3` 的距离与重排阈值由隔离样例验证；真实推理效果须在目标环境验证，替换模型须重新校准。现行列表契约见上文，不沿用旧的“返回全部达标项”语义。
-- DDL 移除了 Fact 项目列，保留修订及标签外键，并要求三类记录的创建者、Skill 的确切正文和来源代次非空。若切换前发现旧项目事实或缺字段，拒绝继续；不删除行、不填占位 actor、不推断标签。
+- DDL 移除了 Fact 项目列，保留修订及标签外键，并要求记录的创建者非空。若切换前发现旧项目事实或缺字段，拒绝继续；不删除行、不填占位 actor、不推断标签。
 - 旧通用知识 REST（项目级 Fact 列表/搜索、临时提示、写入和旧审批路径）已移除。旧项目级列表/搜索书签不迁移；按资源 ID 打开的详情不依赖项目归属。
 - `mise run check` 使用隔离 pgvector/Postgres、假推理和假通知。生产授权、订阅和推理配置不由联调修改。

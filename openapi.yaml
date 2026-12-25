@@ -100,7 +100,7 @@ tags:
 
 '
 - name: Knowledge Library
-  description: Habits, published skill provenance and facts.
+  description: Habits and facts.
 paths:
   /references/target/{type}/{id}:
     get:
@@ -420,7 +420,7 @@ paths:
         `*.revision_decided` (change: confirmed, rejected). A rule may select
         either or both. `*.updated` covers metadata changes, and `*.created`
         is no longer a selectable Fact/Habit type. Revision-level and
-        resource-level exploration types and Skill events remain unchanged.
+        resource-level exploration types remain unchanged.
         All addresses support external/gitea workflow start and completion and
         external/multica agent.notification. Availability is not a subscription.
         The `pmo` requirement types `requirement.created`, `requirement.updated`,
@@ -892,26 +892,6 @@ paths:
         "503":
           description: "The notification could not be recorded."
           content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
-  /skills/{id}/confirm:
-    post:
-      tags: ["Knowledge Library"]
-      operationId: "confirmSkill"
-      summary: "Confirm the exact skill version displayed"
-      security: [{ActorToken: []}]
-      parameters: [{"$ref": "#/components/parameters/KnowledgeRecordId"}]
-      requestBody:
-        required: true
-        content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeContentConfirmationInput"}}}
-      responses:
-        "200":
-          description: "Confirmed or already confirmed; replay preserves attribution and time."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/KnowledgeSkillConfirmation"}}}
-        "401": {"$ref": "#/components/responses/Unauthorized"}
-        "404": {"$ref": "#/components/responses/NotFound"}
-        "409":
-          description: "Stale version."
-          content: {"application/json": {"schema": {"$ref": "#/components/schemas/APIError"}}}
-        "422": {"$ref": "#/components/responses/KnowledgeValidationError"}
   /facts/{id}/confirm:
     post:
       tags: ["Knowledge Library"]
@@ -1908,10 +1888,9 @@ paths:
       description: >-
         Fact and Habit reads default to effective confirmed, unarchived versions only.
         Pending candidates require a separately authorized management projection.
-        Exact history is read at the business revision endpoints. Skill label filters
-        match direct Skill labels only. No writes.
+        Exact history is read at the business revision endpoints. No writes.
       parameters:
-        - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact, skill]}}
+        - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
         - in: query
           name: label_id
@@ -1920,7 +1899,7 @@ paths:
         - in: query
           name: label_ids
           description: >-
-            Comma-separated label UUIDs for Fact, Habit, and Skill lists only (no id).
+            Comma-separated label UUIDs for Fact and Habit lists only (no id).
             Duplicates have no effect; an unknown UUID matches no binding.
             Omit when no labels are selected.
           style: form
@@ -3771,7 +3750,7 @@ paths:
                       type: object
                       required: [resource, operation, capability_keys]
                       properties:
-                        resource: {type: string, enum: [document, document_category, document_history, document_search, business_search, annotation, requirement, requirement_history, requirement_annotation, draft_book, draft_book_history, draft_book_annotation, fact, fact_annotation, habit, habit_annotation, case, skill, label, property, attachment, reference, planning]}
+                        resource: {type: string, enum: [document, document_category, document_history, document_search, business_search, annotation, requirement, requirement_history, requirement_annotation, draft_book, draft_book_history, draft_book_annotation, fact, fact_annotation, habit, habit_annotation, case, label, property, attachment, reference, planning]}
                         operation: {type: string, enum: [read, write, bind, special]}
                         capability_keys: {type: array, uniqueItems: true, items: {type: string}}
                   actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
@@ -8732,7 +8711,7 @@ components:
       enum: [document.created, document.published, requirement.status_changed, requirement.created, requirement.updated, requirement.archived,
              habit.revision_proposed, habit.revision_decided, habit.updated, habit.exploration_requested,
              fact.revision_proposed, fact.revision_decided, fact.updated, fact.exploration_requested,
-             skill.created, skill.updated, skill.source_review_needed, fact.resource_exploration_requested, habit.resource_exploration_requested]
+             fact.resource_exploration_requested, habit.resource_exploration_requested]
     BusEventType:
       oneOf:
         - {$ref: '#/components/schemas/BusExternalEvent'}
@@ -9141,12 +9120,11 @@ components:
         - $ref: '#/components/schemas/KnowledgeRevisionPointers'
         - type: object
           properties:
-            skills: {type: array, items: {$ref: '#/components/schemas/KnowledgeSkill'}}
             revisions:
               type: array
               description: All revisions, newest first, including the displayed revision.
               items: {$ref: '#/components/schemas/KnowledgeHabitRevision'}
-          required: [skills, revisions]
+          required: [revisions]
     KnowledgeRevisionClassification:
       type: string
       enum: [current_confirmed, historical_confirmed, current_pending, superseded, rejected]
@@ -9239,20 +9217,6 @@ components:
         receipt_id: {type: string, format: uuid}
         status: {type: string, enum: [submitted]}
       required: [receipt_id, status]
-    KnowledgeSkill:
-      type: "object"
-      properties:
-        id: {"type": "string", "format": "uuid"}
-        actor_id: {"type": "string", "format": "uuid"}
-        content_seq: {"type": "integer", "minimum": 1}
-        approved: {"type": "boolean"}
-        approved_at: {"type": "string", "format": "date-time", "nullable": true}
-        approved_by: {"type": "string", "format": "uuid", "nullable": true}
-        name: {"type": "string"}
-        artifact_ref: {"type": "string"}
-        recorded_at: {"type": "string", "format": "date-time"}
-        recorded_via: {"$ref": "#/components/schemas/KnowledgeAudit"}
-      required: ["id", "actor_id", "name", "artifact_ref", "recorded_at", "recorded_via"]
     KnowledgeContentConfirmationInput:
       type: "object"
       properties:
@@ -9273,15 +9237,6 @@ components:
         archived: {"type": "boolean"}
         status: {"$ref": "#/components/schemas/KnowledgeConfirmationStatus"}
       required: ["id", "content_seq", "confirmed", "confirmed_at", "confirmed_by", "archived", "status"]
-    KnowledgeSkillConfirmation:
-      type: "object"
-      properties:
-        skill_id: {"type": "string", "format": "uuid"}
-        content_seq: {"type": "integer", "minimum": 1}
-        approved_at: {"type": "string", "format": "date-time"}
-        approved_by: {"type": "string", "format": "uuid", "nullable": true}
-        status: {"$ref": "#/components/schemas/KnowledgeConfirmationStatus"}
-      required: ["skill_id", "content_seq", "approved_at", "approved_by", "status"]
     KnowledgeLibraryFactConfirmationInput:
       type: "object"
       properties:
@@ -9626,7 +9581,7 @@ components:
     KnowledgeLibraryProjection:
       type: "object"
       properties:
-        tab: {"type": "string", "enum": ["habit", "fact", "skill"]}
+        tab: {"type": "string", "enum": ["habit", "fact"]}
         projection: {type: string, enum: [management]}
         next_cursor: {type: string, nullable: true}
         records: {"type": "array", "items": {"$ref": "#/components/schemas/KnowledgeLibraryRecord"}}
@@ -9638,24 +9593,6 @@ components:
       anyOf:
         - $ref: "#/components/schemas/EffectiveKnowledgeRecord"
         - $ref: "#/components/schemas/ManagementKnowledgeRecord"
-        - $ref: "#/components/schemas/KnowledgeSkillObservation"
-    KnowledgeSkillObservation:
-      allOf:
-        - $ref: "#/components/schemas/KnowledgeSkill"
-        - type: "object"
-          properties:
-            body: {"type": "string"}
-            sources:
-              type: "array"
-              items:
-                type: "object"
-                properties:
-                  habit_id: {"type": "string", "format": "uuid"}
-                  content_seq: {"type": "integer", "minimum": 1}
-                  fully_covered: {"type": "boolean"}
-                  latest_content_seq: {"type": "integer", "minimum": 1}
-                  review_needed: {"type": "boolean"}
-                required: ["habit_id", "content_seq", "fully_covered", "latest_content_seq", "review_needed"]
     KnowledgeFactVersion:
       type: object
       properties:

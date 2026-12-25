@@ -1,11 +1,11 @@
 defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
   use RintoPMOWeb, :controller
 
-  alias RintoPMO.Knowledge.{Change, Input, Labels, LibraryProjection, Skills}
+  alias RintoPMO.Knowledge.{Input, LibraryProjection}
   alias RintoPMO.Reviews.Authority
   alias RintoPMOWeb.{Endpoint, Plugs.ActorToken}
 
-  @tabs %{"habit" => :habit, "fact" => :fact, "skill" => :skill}
+  @tabs %{"habit" => :habit, "fact" => :fact}
   @max_label_ids_bytes 50 * 37 - 1
   @management_salt "knowledge-library-management:v1"
 
@@ -58,16 +58,6 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
     do: Input.invalid(:label_ids, "cannot be combined with label_id")
 
   defp validate_labels(_filters), do: :ok
-
-  defp view(_conn, :skill, %{id: nil} = filters),
-    do: {:ok, %{tab: :skill, records: Skills.list(filters, true), labels: Labels.list()}}
-
-  defp view(_conn, :skill, %{id: id}) do
-    with {:ok, record} <- Skills.show(id, true),
-         {:ok, labels} <- Labels.list_for(:skill, id) do
-      {:ok, %{tab: :skill, detail: record, labels: labels, changes: Change.list(:skill, id)}}
-    end
-  end
 
   defp view(conn, type, filters) do
     caller = ActorToken.draft_book_caller(conn)

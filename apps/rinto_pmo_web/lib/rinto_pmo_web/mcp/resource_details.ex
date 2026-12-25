@@ -15,7 +15,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     WorkingCopies
   }
 
-  alias RintoPMO.Knowledge.{Labels, SkillRevisions}
+  alias RintoPMO.Knowledge.Labels
   alias RintoPMO.{MCPCredentials, Repo, Requirements, Reviews}
   alias RintoPMO.Requirements.{Body, Tracking}
   alias RintoPMOWeb.MCP.{CaseTools, KnowledgeRead}
@@ -125,10 +125,6 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
       false -> {:error, :not_found}
       {:error, code, _} when code in [:not_found, :proposal_expired] -> {:error, :not_found}
     end
-  end
-
-  def read("skill", id, _parent, selectors, _context) do
-    SkillRevisions.show(Map.put(selectors, :id, id))
   end
 
   def read(type, id, _parent, selectors, context) when is_map_key(@knowledge, type) do

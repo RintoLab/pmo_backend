@@ -24,7 +24,7 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
   for {kind, index} <- [fact: FactIndex, habit: HabitManagement] do
     @kind kind
     @index index
-    test "#{kind} assembly and effective reads keep all qualified results, not just the first rerank batch" do
+    test "#{kind} effective reads keep all qualified results, not just the first rerank batch" do
       {:ok, %{id: label}} = RintoPMO.PropertyFixture.label("topic", "target")
       for index <- 1..51, do: stored(@kind, "good #{index}", label, vector())
       edge = stored(@kind, "threshold-match", label, vector())
@@ -32,7 +32,6 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
       stored(@kind, "cosine-excluded", label, vector(0.0, 1.0))
       stored(@kind, "unbound outside label", nil, nil)
 
-      assert {:ok, %{count: 54}} = @index.temporary_skill(label, nil)
       assert {:ok, plain} = @index.list_effective(label, nil)
 
       assert Enum.map(plain, &record_text/1) ==
@@ -40,29 +39,15 @@ defmodule RintoPMOWeb.MCP.KnowledgeSemanticTest do
                  ["threshold-match", "weak score", "cosine-excluded"]
 
       expect_rank(2)
-
-      assert {:ok, %{markdown: markdown, count: 52, byte_length: length}} =
-               @index.temporary_skill(label, "check")
-
-      assert byte_size(markdown) == length
-      assert markdown =~ "threshold-match"
-      assert markdown =~ "good 51"
-      refute markdown =~ "weak score"
-      refute markdown =~ "cosine-excluded"
-      refute markdown =~ "unbound outside label"
-
-      expect_rank(2)
       assert {:ok, ranked} = @index.list_effective(label, "check")
       assert length(ranked) == 52
       assert List.last(ranked).id == edge.id
       assert ranked == Enum.sort_by(Enum.take(plain, 51), & &1.id) ++ [Enum.at(plain, 51)]
 
-      for read <- [&@index.temporary_skill/2, &@index.list_effective/2] do
-        expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
-        expect(AIMock, :rerank, fn "check", batch -> scores(batch) end)
-        expect(AIMock, :rerank, fn "check", _batch -> {:error, {:http, 503, "fixture"}} end)
-        assert {:error, :ai_unavailable, %{stage: :rerank}} = read.(label, "check")
-      end
+      expect(AIMock, :embed_query, fn "check" -> {:ok, vector()} end)
+      expect(AIMock, :rerank, fn "check", batch -> scores(batch) end)
+      expect(AIMock, :rerank, fn "check", _batch -> {:error, {:http, 503, "fixture"}} end)
+      assert {:error, :ai_unavailable, %{stage: :rerank}} = @index.list_effective(label, "check")
     end
   end
 

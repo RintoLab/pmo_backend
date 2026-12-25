@@ -7,6 +7,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
   alias RintoPMOWeb.MCP.FixtureEndpoint
   alias RintoPMOWeb.MCP.FixtureServer, as: All
   alias RintoPMOWeb.MCP.ResourceReleaseFixtureServer
+  alias RintoPMOWeb.MCP.Servers.All, as: PublishedAll
   alias RintoPMOWeb.MCP.Toolsets
 
   describe "authentication" do
@@ -64,24 +65,28 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                Capabilities.catalog(server)
     end
 
-    test "publishes Skill export under its own key without aliases" do
-      server = Capabilities.publish(All.server([]), ["tool:skill-export"])
-      assert [%{name: "skill-export"}] = server.tools
+    test "publishes 92 tools, 1 prompt and 9 resource templates with no Skill components" do
+      catalog = Capabilities.catalog(PublishedAll.server([]))
+      assert length(catalog.tools) == 92
+      assert length(catalog.prompts) == 1
+      assert length(catalog.resource_templates) == 9
+      assert catalog.resources == []
 
-      assert %{tools: [%{name: "skill-export", key: "tool:skill-export", aliases: []}]} =
-               Capabilities.catalog(server)
+      all_entries = catalog |> Map.values() |> List.flatten()
+      refute Enum.any?(all_entries, &String.contains?(&1.key, "skill"))
+      refute Enum.any?(all_entries, &String.contains?(&1.name, "skill"))
     end
 
-    test "removes the export catalog entry when its publication is withdrawn" do
+    test "removes a catalog entry when its publication is withdrawn" do
       public = Capabilities.catalog(ResourceReleaseFixtureServer.server([]))
-      assert Enum.any?(public.tools, &(&1.key == "tool:skill-export"))
+      assert Enum.any?(public.tools, &(&1.key == "tool:label-list"))
 
       hidden =
-        [unpublished: ["tool:skill-export"]]
+        [unpublished: ["tool:label-list"]]
         |> ResourceReleaseFixtureServer.server()
         |> Capabilities.catalog()
 
-      assert hidden.tools == Enum.reject(public.tools, &(&1.key == "tool:skill-export"))
+      assert hidden.tools == Enum.reject(public.tools, &(&1.key == "tool:label-list"))
     end
 
     test "retains the toolset classifications" do
@@ -105,13 +110,9 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       assert %{"result" => %{"prompts" => prompts}} =
                conn |> mcp_request(path, "prompts/list") |> json_response(200)
 
-      sources =
-        JSON.encode!([%{source_id: UUIDv7.generate(), source_revision_id: UUIDv7.generate()}])
-
       for {name, arg, value, instruction, boundary} <- [
             {"review_habit_candidates", "source", "RINTO-91 comment", "registered_via.source",
-             "不确认"},
-            {"skill-prepare", "sources", sources, "不能以当前版或其他版代替", "不自动保存"}
+             "不确认"}
           ] do
         assert %{"arguments" => [%{"name" => ^arg, "required" => true}]} =
                  Enum.find(prompts, &(&1["name"] == name))
@@ -143,8 +144,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
 
       for params <- [
             params,
-            %{params | "arguments" => %{}},
-            %{"name" => "skill-prepare", "arguments" => %{"sources" => "not-json"}}
+            %{params | "arguments" => %{}}
           ] do
         assert %{"error" => %{"code" => -32_602}} =
                  conn |> mcp_request(path, "prompts/get", params) |> json_response(200)

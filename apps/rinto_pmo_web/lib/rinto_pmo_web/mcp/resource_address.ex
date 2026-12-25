@@ -6,9 +6,7 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   alias RintoPMOWeb.MCP.KnowledgeRead
   alias RintoPMOWeb.RequirementContentPage
 
-  @knowledge ~w(fact habit skill)
-  @full_view_types ~w(fact habit)
-  @history "include_revisions=true"
+  @knowledge ~w(fact habit)
 
   @type selectors :: %{
           optional(:include_revisions) => true,
@@ -90,9 +88,6 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   defp page(%URI{path: "/habits/" <> id, query: query}),
     do: knowledge("habit", id, query_terms(query))
 
-  defp page(%URI{path: "/skills/" <> id, query: query}),
-    do: knowledge("skill", id, query_terms(query))
-
   defp page(%URI{path: "/cases/" <> id, query: query}), do: case_identity(id, query)
 
   defp page(uri) do
@@ -109,24 +104,10 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   defp query_terms(nil), do: []
   defp query_terms(query), do: String.split(query, "&", parts: 7)
 
-  defp knowledge(type, id, terms) when type in @full_view_types do
+  defp knowledge(type, id, terms) do
     with {:ok, selectors} <- KnowledgeRead.uri_selectors(terms),
          do: identity(type, id, nil, selectors)
   end
-
-  defp knowledge(type, id, terms) do
-    with {:ok, selectors} <- selectors(type, terms, %{}) do
-      identity(type, id, nil, selectors)
-    end
-  end
-
-  defp selectors(_type, [], selected), do: {:ok, selected}
-
-  defp selectors(type, [@history | rest], selected)
-       when not is_map_key(selected, :include_revisions),
-       do: selectors(type, rest, Map.put(selected, :include_revisions, true))
-
-  defp selectors(_type, _terms, _selected), do: :error
 
   defp identity(type, id, parent, selectors) when byte_size(id) == 36 do
     with {:ok, id} <- Ecto.UUID.cast(id), do: {:ok, {type, id, parent, selectors}}
@@ -148,9 +129,8 @@ defmodule RintoPMOWeb.MCP.ResourceAddress do
   defp uri_query("requirement", %{page: _} = selectors),
     do: URI.encode_query(Map.take(selectors, [:page, :cursor]))
 
-  defp uri_query(type, selectors) when type in @full_view_types,
+  defp uri_query(type, selectors) when type in @knowledge,
     do: KnowledgeRead.uri_query(selectors)
 
-  defp uri_query(_type, %{include_revisions: _}), do: @history
   defp uri_query(_type, _selectors), do: ""
 end

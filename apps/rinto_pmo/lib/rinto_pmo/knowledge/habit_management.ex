@@ -10,9 +10,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     Habits,
     Labels,
     RevisionWrites,
-    SemanticRead,
-    Skill,
-    SkillSource
+    SemanticRead
   }
 
   # The existing REST management/confirmation contract and hidden tool fixture
@@ -73,7 +71,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
   def show(id, :latest) do
     case Repo.one(where(management(:latest), [h], h.id == ^id)) do
       nil -> {:error, :not_found}
-      row -> {:ok, Map.put(view(row), :skills, skills(id))}
+      row -> {:ok, view(row)}
     end
   end
 
@@ -85,8 +83,7 @@ defmodule RintoPMO.Knowledge.HabitManagement do
     {:ok,
      list_view({habit, selected}, :preferred)
      |> Map.merge(Map.take(habit, [:current_revision_id, :pending_revision_id]))
-     |> Map.put(:revisions, history)
-     |> Map.put(:skills, skills(habit.id))}
+     |> Map.put(:revisions, history)}
   end
 
   defp list_view({habit, revision} = row, :preferred),
@@ -167,31 +164,6 @@ defmodule RintoPMO.Knowledge.HabitManagement do
       confirmed_by: if(confirmed, do: revision.reviewed_by)
     }
   end
-
-  defp skills(id) do
-    Repo.all(
-      from s in Skill,
-        join: src in SkillSource,
-        on: src.skill_id == s.id,
-        where: src.habit_id == ^id,
-        order_by: s.id,
-        select:
-          map(s, [
-            :id,
-            :name,
-            :artifact_ref,
-            :actor_id,
-            :content_seq,
-            :recorded_at,
-            :recorded_via,
-            :approved_at
-          ])
-    )
-    |> Enum.map(&Map.put(&1, :approved, not is_nil(&1.approved_at)))
-  end
-
-  def temporary_skill(label_id, query),
-    do: effective(label_id) |> SemanticRead.markdown(query, :habit)
 
   def list_effective(label_id, query) do
     with {:ok, rows} <-

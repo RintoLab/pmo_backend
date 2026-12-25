@@ -31,9 +31,18 @@ defmodule RintoPMO.EventBus.Routing do
                  )
              )
            )
-  # Existing PMO subscriptions predate the revision workflow. They still
+  # Existing PMO subscriptions predate the revision workflow or Skill removal. They still
   # route accepted work, but are not options for a new or replacement rule.
-  @stored_sources Map.merge(%{"fact.created" => "pmo", "habit.created" => "pmo"}, @sources)
+  @stored_sources Map.merge(
+                    %{
+                      "fact.created" => "pmo",
+                      "habit.created" => "pmo",
+                      "skill.created" => "pmo",
+                      "skill.updated" => "pmo",
+                      "skill.source_review_needed" => "pmo"
+                    },
+                    @sources
+                  )
   def source(type), do: Map.get(@sources, type)
   def events, do: Enum.map(@sources, fn {type, source} -> %{source: source, type: type} end)
 

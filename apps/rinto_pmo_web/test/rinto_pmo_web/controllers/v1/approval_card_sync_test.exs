@@ -261,7 +261,7 @@ defmodule RintoPMOWeb.V1.ApprovalCardSyncTest do
     end
 
     for type <- ~w(skill.created skill.updated skill.source_review_needed),
-        do: assert(%{"source" => "pmo", "type" => type} in events)
+        do: refute(%{"source" => "pmo", "type" => type} in events)
   end
 
   test "a failed result POST does not prevent the original-card PATCH" do

@@ -17,7 +17,7 @@ git rev-parse HEAD
 
 In the copied file, set `PMO_DEV_SHA` to the printed SHA, choose a distinct `PMO_DEV_INSTANCE` (a lowercase DNS label, at most 59 characters), and fill in a dedicated sandbox DB password and API token. Use different credentials for each project. The file is ignored by Git. Use a clean source worktree: Compose builds the **files in that worktree**; it does not check out the SHA you enter. Check `git status --short` before building. Do not export conflicting `PMO_DEV_*` variables in the shell, since Compose gives shell values precedence over the instance file.
 
-By default the template builds its own checkout. To build a different snapshot (including main before this template lands), set `PMO_DEV_SOURCE` to the absolute path of that clean checkout and `PMO_DEV_DOCKERFILE` to the absolute path of *this* template's `deploy/dev/Dockerfile`; record the **source** checkout's SHA. The Dockerfile-specific ignore file limits the build context to application sources and required config and skills; it excludes Git data, dotenv files, credentials and build caches.
+By default the template builds its own checkout. To build a different snapshot (including main before this template lands), set `PMO_DEV_SOURCE` to the absolute path of that clean checkout and `PMO_DEV_DOCKERFILE` to the absolute path of *this* template's `deploy/dev/Dockerfile`; record the **source** checkout's SHA. The Dockerfile-specific ignore file limits the build context to application sources and required config; it excludes Git data, dotenv files, credentials and build caches.
 
 ```sh
 docker compose -p pmo-be-task17-main -f deploy/dev/compose.dev.yaml \

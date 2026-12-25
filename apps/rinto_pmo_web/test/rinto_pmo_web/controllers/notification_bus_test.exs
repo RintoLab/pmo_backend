@@ -6,7 +6,7 @@ defmodule RintoPMOWeb.NotificationBusTest do
 
   alias RintoPMO.{Documents, EventBus, Notify, Repo, Requirements}
   alias RintoPMO.Documents.WorkingCopies
-  alias RintoPMO.EventBus.{Deliver, Delivery, ProcessEvent, Receipt, Rule, Target}
+  alias RintoPMO.EventBus.{BotChannel, Deliver, Delivery, ProcessEvent, Receipt, Rule, Target}
   alias RintoPMO.Knowledge.{Facts, Habits}
   alias RintoPMO.LegacyKnowledgeFixture
   alias RintoPMO.Notify.{Bot, CredentialMigration, Onboarding, Registration}
@@ -242,7 +242,8 @@ defmodule RintoPMOWeb.NotificationBusTest do
   test "pre-revision PMO subscriptions remain readable and routable, not writable" do
     target = register(%{channel: "webhook", name: "legacy", destination_url: receiver(:old)})
 
-    for type <- ~w(fact.created habit.created) do
+    for type <-
+          ~w(fact.created habit.created skill.created skill.updated skill.source_review_needed) do
       id = rule([target], ["document.created", "document.published"])
       path = @base <> "/rules/" <> id
       # Restore the saved selector and unprocessed receipt shape from before RINTO-186.
@@ -294,6 +295,45 @@ defmodule RintoPMOWeb.NotificationBusTest do
                build_conn() |> authenticate() |> put(path, replacement) |> json_response(200)
 
       assert [%{"type" => ^type}] = history(id)
+    end
+  end
+
+  test "skill-only enabled rules remain readable, toggleable, and replaceable without retired_inputs" do
+    target = register(%{channel: "webhook", name: "skill-only", destination_url: receiver(:old)})
+    id = rule([target], ["document.created"])
+    path = @base <> "/rules/" <> id
+
+    Repo.update_all(from(r in Rule, where: r.rule_id == ^id), set: [type: "skill.created"])
+
+    %{"rules" => rows} =
+      build_conn() |> authenticate() |> get(@base <> "/rules") |> json_response(200)
+
+    row = Enum.find(rows, &(&1["id"] == id))
+    assert row["enabled"] == true
+    assert row["retired_inputs"] == []
+    assert row["events"] == ["skill.created"]
+    assert row["inputs"] == [%{"source" => "pmo", "source_id" => nil, "type" => "skill.created"}]
+
+    toggle(id, false)
+    toggle(id, true)
+
+    replacement = %{
+      name: "replaced",
+      enabled: true,
+      inputs: [%{source_id: nil, type: "document.created"}],
+      target_ids: [target]
+    }
+
+    assert %{"events" => ["document.created"], "retired_inputs" => []} =
+             build_conn() |> authenticate() |> put(path, replacement) |> json_response(200)
+
+    for type <- ~w(skill.created skill.updated skill.source_review_needed) do
+      assert {:error, :rejected} =
+               BotChannel.send_event(target, Ecto.UUID.generate(), %{
+                 source: "pmo",
+                 type: type,
+                 payload: %{"resource_id" => Ecto.UUID.generate(), "change" => "created"}
+               })
     end
   end
 

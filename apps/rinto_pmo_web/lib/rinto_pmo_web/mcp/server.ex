@@ -23,8 +23,6 @@ defmodule RintoPMOWeb.MCP.Server do
   alias RintoPMOWeb.MCP.RequirementTools
   alias RintoPMOWeb.MCP.Resources
   alias RintoPMOWeb.MCP.RevisionTools
-  alias RintoPMOWeb.MCP.SkillPrompts
-  alias RintoPMOWeb.MCP.SkillTools
 
   # Exact protocol identities (not canonical token grant aliases). New definitions
   # stay private until an approved release explicitly adds their identities here.
@@ -62,8 +60,6 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:requirement-create_annotation tool:requirement-reply_annotation
     tool:requirement-transition tool:requirement-schedule tool:requirement-set_estimate
     tool:requirement-bind_multica_issue
-    tool:skill-create tool:skill-list tool:skill-show tool:skill-export tool:skill-bind_label tool:skill-unbind_label
-    prompt:skill-prepare
     prompt:requirement-estimate tool:planning-calibration
     resource_template:rinto://requirement/{id}
     resource_template:rinto://draft_book/{id}
@@ -73,7 +69,6 @@ defmodule RintoPMOWeb.MCP.Server do
     resource_template:rinto://proposal/{id}
     resource_template:rinto://fact/{id}
     resource_template:rinto://habit/{id}
-    resource_template:rinto://skill/{id}
   )
 
   @doc "Builds the public registry for the combined MCP endpoint."
@@ -102,7 +97,6 @@ defmodule RintoPMOWeb.MCP.Server do
     |> FastestMCP.add_middleware(&Resources.route_read/2)
     |> Resources.register()
     |> HabitPrompts.register()
-    |> SkillPrompts.register()
     |> AttachmentTools.register()
     |> RequirementTools.register()
     |> DraftBookTools.register()
@@ -115,6 +109,5 @@ defmodule RintoPMOWeb.MCP.Server do
     |> KnowledgeDiscussionTools.register()
     |> BusinessSearchTool.register()
     |> CaseTools.register()
-    |> SkillTools.register()
   end
 end

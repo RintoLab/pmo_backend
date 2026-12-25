@@ -2,7 +2,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   @moduledoc false
 
   alias FastestMCP.Transport.Serializer
-  alias RintoPMO.Knowledge.{Approval, Facts, Input, Labels, Skills}
+  alias RintoPMO.Knowledge.{Approval, Facts, Input, Labels}
   alias RintoPMO.Knowledge.ResourceExploration
   alias RintoPMO.Properties.Text
   alias RintoPMOWeb.MCP.Schema
@@ -17,8 +17,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
 
   def fields(:label_list), do: [k: optional(@label_text), v: optional(@label_text)]
   def fields(:fact_label_unbind), do: [id: :id, label_id: :id]
-
-  def fields(:skill_confirm), do: [id: :id, expected_content_seq: @sequence]
 
   def fields(:fact_register) do
     [
@@ -139,8 +137,6 @@ defmodule RintoPMOWeb.KnowledgeAPI do
     end
   end
 
-  defp execute(:skill_confirm, attrs, audit, _transport), do: Skills.confirm(attrs, audit)
-
   defp execute(:fact_request_exploration, attrs, audit, :http),
     do: Facts.request_exploration(attrs, audit)
 
@@ -148,7 +144,7 @@ defmodule RintoPMOWeb.KnowledgeAPI do
   def within_budget(answer, error, serializer_opts \\ []) do
     with {:ok, result} <- answer do
       required = result |> encoded_result(serializer_opts) |> IO.iodata_length()
-      available = min(config(:skill_server_bytes), config(:skill_client_bytes))
+      available = min(config(:knowledge_server_bytes), config(:knowledge_client_bytes))
 
       if required <= available do
         {:ok, result}
