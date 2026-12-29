@@ -7,13 +7,12 @@ COPY mix.exs mix.lock VERSION ./
 COPY config/ config/
 COPY apps/rinto_pmo/mix.exs apps/rinto_pmo/mix.exs
 COPY apps/rinto_pmo_web/mix.exs apps/rinto_pmo_web/mix.exs
-# Dev config reads DB settings at compile time, but the build never connects.
-RUN DB_HOST=db DB_USER=pilot DB_PASSWORD=build-only mix deps.get --check-locked \
-    && DB_HOST=db DB_USER=pilot DB_PASSWORD=build-only mix deps.compile
+RUN mix deps.get --check-locked \
+    && mix deps.compile
 
 COPY .formatter.exs ./
 COPY apps/ apps/
-RUN DB_HOST=db DB_USER=pilot DB_PASSWORD=build-only mix compile \
+RUN mix compile \
     && useradd --create-home --shell /bin/sh pilot \
     && chown -R pilot:pilot /app /opt/mix
 

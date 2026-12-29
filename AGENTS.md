@@ -9,20 +9,14 @@ This is a web application written using the Phoenix web framework.
 ### Local development
 
 - For cross-worktree frontend/backend pairing, see the [isolated development guide](deploy/dev/README.md) for Compose, private Tidewave MCP registration, identity checks and cleanup.
-- Start Phoenix with `mise run dev`. On `/mcp`, discover the tools and resource
+- Start Phoenix with `mix phx.server` (or `mise run dev`). On `/mcp`, discover the tools and resource
   templates granted to the current credential. See the [publication guide](deploy/mcp-publication.md)
   for active document and requirement operations. Task operations are not published
   via MCP; use the existing Web or authenticated REST workflows when authorized.
-- Every repository task must extend mise's `development` task template. It sources
-  `.env.dev` with Bash; that file first sources `.env`, then sets development
-  overrides. Copy `.env.dev.example` to `.env.dev` when setting up a checkout.
-  `.env` contains shared values and is loaded into the project terminal; development
-  overrides, especially `RINTO_TOKEN`, belong in `.env.dev`. Keep both files
-  compatible with Bash assignments. Task-specific settings and cleared variables
-  take precedence over the template's environment.
-- Run `mise run check` to execute the required `mix check` alias with `.env.dev`
-  loaded for that task. Other direct Mix commands that need development overrides
-  must likewise receive their environment explicitly.
+- `mise.toml` only pins Erlang/Elixir and provides plain forwarding tasks (`dev`, `check`); it does not inject `.env` or `.env.dev` into the shell. Runtime configuration is loaded per `config_env()` by `config/runtime.exs` from `envs/.env.<env>` and gitignored `envs/.env.<env>.local` (pure `KEY=value` syntax; OS environment variables always take precedence; `RINTO_ENV_DIR=""` disables file loading; `prod` never reads dotenv files).
+- Run `mix check` (or `mise run check`) directly; `mix test` and IDE test runners load `envs/.env.test(.local)` and never read `envs/.env.dev(.local)`.
+- Before running `mix test` or `mix ecto.*` after upgrading or switching database targets, open a fresh shell/IDE (or `unset DATABASE_URL DB_USER DB_PASSWORD DB_HOST RINTO_TOKEN`) and confirm the resolved target without connecting or printing secrets:
+  `MIX_ENV=test mix run --no-start -e 'IO.inspect(Keyword.take(RintoPMO.Repo.config(), [:hostname, :port, :database]))'`.
 
 ### Phoenix v1.8 guidelines
 

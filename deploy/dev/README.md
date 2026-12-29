@@ -86,16 +86,16 @@ Compare all three values to the handoff. Then call `get_source_location` for a r
 
 ### Optional: official Tidewave MCP proxy
 
-Use the stdio proxy only if you need it, for example to select a backend port per call without replacing a local HTTP registration. Run from the upgraded **backend checkout root** on the Docker host (Elixir 1.20 / OTP 29), even if the runtime is an older snapshot. The root lock pins dev Tidewave `0.9.2`. The dummy DB values only satisfy dev config while loading Mix; the proxy does not start Phoenix or use a database.
+Use the stdio proxy only if you need it, for example to select a backend port per call without replacing a local HTTP registration. Run from the upgraded **backend checkout root** on the Docker host (Elixir 1.20 / OTP 29), even if the runtime is an older snapshot. The root lock pins dev Tidewave `0.9.2`. Database settings are loaded at runtime via `envs/.env.dev` and the proxy does not start Phoenix or connect to PostgreSQL.
 
 ```sh
 # From the upgraded backend checkout, with Elixir, Hex and Rebar available:
 export BACKEND_DIR="$PWD"
-MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix deps.get --check-locked
-MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix deps.compile
+MIX_ENV=dev mix deps.get --check-locked
+MIX_ENV=dev mix deps.compile
 
 # Configure the client to launch this stdio command from BACKEND_DIR:
-MIX_ENV=dev DB_HOST=127.0.0.1 DB_USER=unused DB_PASSWORD=unused mix tidewave.proxy --no-browser-tools
+MIX_ENV=dev mix tidewave.proxy --no-browser-tools
 ```
 
 Review the task-local configuration. Pass the operator-verified loopback port as an explicit integer `port` with every proxy call, including identity and source calls. For HTTP registrations the URL already selects the port. Apply the same identity and source checks in both cases.

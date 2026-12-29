@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -51,9 +52,25 @@ func TestPMOFactRoundTrip(t *testing.T) {
 	}
 	server := httptest.NewServer(mux)
 	defer server.Close()
+	pmoDBURL := os.Getenv("PMO_DATABASE_URL")
+	if pmoDBURL == "" {
+		t.Fatal("PMO_DATABASE_URL must be set")
+	}
 	cmd := exec.Command("mix", "test", filepath.Join(suite, "round_trip_test.exs"))
 	cmd.Dir = filepath.Join(root, "apps/rinto_pmo")
-	cmd.Env = append(os.Environ(), "FACT_TEST_ORIGIN="+server.URL, "FACT_TEST_DIR="+dir)
+	env := make([]string, 0, len(os.Environ())+4)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "DATABASE_URL=") || strings.HasPrefix(entry, "RINTO_ENV_DIR=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	cmd.Env = append(env,
+		"DATABASE_URL="+pmoDBURL,
+		"RINTO_ENV_DIR=",
+		"FACT_TEST_ORIGIN="+server.URL,
+		"FACT_TEST_DIR="+dir,
+	)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {

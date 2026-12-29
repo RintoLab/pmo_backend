@@ -5,9 +5,8 @@ services:
       dockerfile: ${PMO_DEV_DOCKERFILE:-deploy/dev/Dockerfile}
     environment:
       PORT: "4000"
-      DB_HOST: db
-      DB_USER: pilot
-      DB_PASSWORD: ${PMO_DEV_DB_PASSWORD:?set a sandbox database password}
+      RINTO_ENV_DIR: ""
+      PMO_DEV_DB_PASSWORD: ${PMO_DEV_DB_PASSWORD:?set a sandbox database password}
       RINTO_S3_ENDPOINT: http://s3:9090
       RINTO_S3_REGION: us-east-1
       RINTO_S3_BUCKET: pmo-dev
@@ -24,6 +23,9 @@ services:
       - /bin/sh
       - -ec
       - |
+        encoded_pw="$$(elixir -e 'IO.write(URI.encode(System.fetch_env!("PMO_DEV_DB_PASSWORD"), &URI.char_unreserved?/1))')"
+        export DATABASE_URL="ecto://pilot:$${encoded_pw}@db/rinto_pmo_dev"
+        unset PMO_DEV_DB_PASSWORD
         mix ecto.setup
         mix rinto.actors.setup_human --name "sandbox-$$RINTO_INSTANCE_ID"
         exec mix phx.server

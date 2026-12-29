@@ -73,7 +73,7 @@ RINTO-24 实现 PMO 设计 R2.2 §1–7，固定修订 `01a225f3-e0c4-7eb6-a911-
 
 ## 本地验收
 
-前置为仓库 `mise.toml` 中的 Elixir/OTP、可丢弃的 PostgreSQL 测试库和 pgvector 扩展。设置 `DB_HOST`、`DB_USER`、`DB_PASSWORD`。测试默认连接 PostgreSQL 的 5432 端口。测试使用 Req 替身、可推进的投递时钟和单聊事件夹具，无需配置 Multica 或真实飞书密钥。
+前置为仓库 `mise.toml` 中的 Elixir/OTP、可丢弃的 PostgreSQL 测试库和 pgvector 扩展。通过 `envs/.env.test.local` 或 `DATABASE_URL` 指向隔离测试库（默认 `envs/.env.test` 指向本机 5432 端口的 `rinto_pmo_test`）。测试使用 Req 替身、可推进的投递时钟和单聊事件夹具，无需配置 Multica 或真实飞书密钥。
 
 ```sh
 mix deps.get

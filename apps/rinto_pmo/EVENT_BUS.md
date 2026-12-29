@@ -194,7 +194,7 @@ curl -i "$url" -H 'Content-Type: application/json' \
 
 ## Reproduce locally
 
-Use the repository's Elixir/OTP, disposable PostgreSQL with pgvector, `.env` / `.env.dev` (`DB_HOST`, `DB_USER`, `DB_PASSWORD`), migrations and dependencies. From the umbrella root:
+Use the repository's Elixir/OTP, disposable PostgreSQL with pgvector, `envs/.env.test` / `envs/.env.test.local` (or explicit `DATABASE_URL`), migrations and dependencies. From the umbrella root:
 
 ```sh
 mise exec -- mix test apps/rinto_pmo_web/test/rinto_pmo_web/controllers/{notification_bus,inbound_race,notify_controller}_test.exs

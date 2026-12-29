@@ -7,8 +7,7 @@ if [ ! -f apps/rinto_pmo/mix.exs ]; then
   exit 1
 fi
 
-export MIX_ENV="${MIX_ENV:-dev}" SHELL="${SHELL:-/bin/sh}" \
-  DB_HOST="${DB_HOST:-127.0.0.1}" DB_USER="${DB_USER:-unused}" DB_PASSWORD="${DB_PASSWORD:-unused}"
+export MIX_ENV="${MIX_ENV:-dev}" SHELL="${SHELL:-/bin/sh}"
 
 case "${1:-update}" in
   update)

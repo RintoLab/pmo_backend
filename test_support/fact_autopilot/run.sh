@@ -15,19 +15,18 @@ cleanup() {
   rm -rf -- "$tmp"
 }
 trap cleanup EXIT
-export DB_USER=postgres MIX_ENV=test MIX_TEST_PARTITION=fact_autopilot PGPORT=5432
-DB_PASSWORD=$(openssl rand -hex 24)
-export DB_PASSWORD
-cid=$(docker run -d --network bridge -e "POSTGRES_PASSWORD=$DB_PASSWORD" pgvector/pgvector:pg17)
-DB_HOST=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$cid")
-[[ -n $DB_HOST ]] || { echo 'No private bridge address; refusing to run' >&2; exit 1; }
-export DB_HOST
+export MIX_ENV=test MIX_TEST_PARTITION=fact_autopilot PGPORT=5432
+db_password=$(openssl rand -hex 24)
+cid=$(docker run -d --network bridge -e "POSTGRES_PASSWORD=$db_password" pgvector/pgvector:pg17)
+db_host=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$cid")
+[[ -n $db_host ]] || { echo 'No private bridge address; refusing to run' >&2; exit 1; }
 for _ in {1..60}; do
   if docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
   sleep 1
 done
 docker exec "$cid" createdb -U postgres multica_fact_test
-export DATABASE_URL="postgres://postgres:$DB_PASSWORD@$DB_HOST:$PGPORT/multica_fact_test?sslmode=disable"
+export DATABASE_URL="postgres://postgres:$db_password@$db_host:$PGPORT/multica_fact_test?sslmode=disable"
+export PMO_DATABASE_URL="ecto://postgres:$db_password@$db_host:$PGPORT/rinto_pmo_test"
 cd "$multica/server"
 go run ./cmd/migrate up
 # Go overlays add a test to the upstream package without modifying the checkout.

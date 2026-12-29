@@ -74,12 +74,12 @@ arbitrary document navigation is not guaranteed to be offline).
 
 The listener is opt-in. With no preview origin, storage still works and grant
 creation returns `503 prototype_preview_unavailable`; PMO never serves the
-prototype on its normal listener. For local testing, add to `.env.dev`:
+prototype on its normal listener. For local testing, add to gitignored `envs/.env.dev.local` (pure `KEY=value`, without `export`):
 
-```bash
-export RINTO_PROTOTYPE_PREVIEW_ORIGIN=http://127.0.0.1:4101
-export RINTO_PROTOTYPE_FRAME_ORIGIN=http://localhost:5173
-export RINTO_PROTOTYPE_PREVIEW_PORT=4101
+```dotenv
+RINTO_PROTOTYPE_PREVIEW_ORIGIN=http://127.0.0.1:4101
+RINTO_PROTOTYPE_FRAME_ORIGIN=http://localhost:5173
+RINTO_PROTOTYPE_PREVIEW_PORT=4101
 ```
 
 Open the frontend and call the API through `localhost`, **not** `127.0.0.1`.

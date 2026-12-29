@@ -1,21 +1,36 @@
 # RintoPMO.Umbrella
 
-To start your Phoenix server: 
+To start your Phoenix server:
 
-* Run `mix setup` with your database environment variables supplied to install and setup dependencies
-* Start Phoenix with `mise run dev`; this only starts the server with its development environment
+* Review tracked defaults in `envs/.env.dev` and `envs/.env.test`, and place personal overrides (such as a remote PostgreSQL `DATABASE_URL` or local `RINTO_TOKEN`) in gitignored `envs/.env.dev.local` / `envs/.env.test.local`
+* Run `mix setup` to install dependencies and set up the development database
+* Start Phoenix with `mix phx.server` (or `mise run dev`)
 
-Run `mise run check` for the backend checks.
+Run `mix check` (or `mise run check`) for the backend checks.
 
 RINTO-268: [properties define labels](HABIT_LABELS.md); PostgreSQL normalizes names and values to lowercase; resource bindings still use label UUIDs. All six label tables must be empty at cutover. This is a [hard cut with mandatory writer drain](infra/release/README.md#rinto-268), not a rolling deployment.
 
-Mise loads `.env` into the project terminal for shared values. Copy
-`.env.dev.example` to `.env.dev` for development overrides: every repository
-task extends the `development` task template, which sources `.env.dev` with
-Bash. That file sources `.env` first, then applies its overrides only to the
-task and its children. Keep both files compatible with Bash assignments and
-quote values containing spaces or shell metacharacters. Keep the development
-`RINTO_TOKEN` in `.env.dev`, outside the shared `.env`. Both local files are ignored by Git.
+### Local environment configuration (`Dotenvy` + `mise`)
+
+`mise.toml` only manages the Erlang/Elixir toolchain and plain forwarding tasks (`dev`, `check`); it does not inject application environment variables into your shell. Runtime configuration is loaded by `config/runtime.exs` via `Dotenvy` per `config_env()`:
+
+* `envs/.env.dev` / `envs/.env.test` (tracked): pure static `KEY=value` non-sensitive defaults (`DATABASE_URL`, plus local S3 defaults in `envs/.env.dev` solely to satisfy `:dev` startup validation—they do not mean MinIO, the bucket, or `RINTO_TOKEN` are provisioned).
+* `envs/.env.dev.local` / `envs/.env.test.local` (gitignored): personal overrides and credentials (percent-encode reserved characters such as `@:/?#%` in `DATABASE_URL` passwords; pure `KEY=value` only, no Bash syntax or `$()`).
+* System / CI / container environment variables always take precedence over local dotenv files. Set `RINTO_ENV_DIR=""` to disable dotenv file loading completely. `MIX_ENV=prod` never reads dotenv files.
+* Standalone external CLI tool variables (such as `APIFOX_ACCESS_TOKEN`) belong in your shell profile or gitignored `mise.local.toml`.
+
+**Migrating from legacy `.env` / `.env.dev` / `config/*.secret.exs`:**
+
+1. Legacy `.env`, `.env.dev`, and `config/*.secret.exs` remain ignored by Git and are no longer read. Copy any needed personal values manually into `envs/.env.dev.local` or `envs/.env.test.local` as pure `KEY=value` lines (never copy `set -a` / `source` shell commands).
+2. Open a fresh terminal and restart your IDE (or `unset DATABASE_URL DB_USER DB_PASSWORD DB_HOST RINTO_TOKEN` and verify only variable names—never print secret values) so stale shell exports cannot override `envs/.env.test(.local)`.
+3. Before running `mix test` or `mix ecto.*` for the first time or after switching database targets, verify the resolved target without connecting or printing credentials:
+
+```sh
+MIX_ENV=test mix run --no-start -e '
+  repo = RintoPMO.Repo.config()
+  IO.inspect(Keyword.take(repo, [:hostname, :port, :database]))
+'
+```
 
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 

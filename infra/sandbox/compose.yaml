@@ -8,6 +8,8 @@ services:
     platform: linux/amd64
     user: "${PMO_BACKEND_USER:-0:0}"
     working_dir: /app
+    environment:
+      RINTO_ENV_DIR: ""
     env_file:
       - path: "${PMO_BACKEND_ENV_FILE:?set the path to the API env file}"
         format: raw

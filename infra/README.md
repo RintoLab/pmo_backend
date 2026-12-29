@@ -59,7 +59,7 @@ docker run --rm --user "$PMO_BACKEND_USER" \
 
 #### 2. Initialize database and human actor
 
-With the Compose variables and `PMO_BACKEND_ENV_FILE` from Step 3 set, run setup from `/app/apps/rinto_pmo` (`ecto.setup` is defined in `apps/rinto_pmo/mix.exs`, not the umbrella root; use `mix ecto.migrate` for incremental migrations). Both tasks are idempotent. If `DB_USER` is not a superuser, ensure it can create `rinto_pmo_dev` (when not pre-created) and run `CREATE EXTENSION IF NOT EXISTS vector` (or pre-enable `vector` in `rinto_pmo_dev`).
+With the Compose variables and `PMO_BACKEND_ENV_FILE` from Step 3 set, run setup from `/app/apps/rinto_pmo` (`ecto.setup` is defined in `apps/rinto_pmo/mix.exs`, not the umbrella root; use `mix ecto.migrate` for incremental migrations). Both tasks are idempotent. If the database user in `DATABASE_URL` is not a superuser, ensure it can create `rinto_pmo_dev` (when not pre-created) and run `CREATE EXTENSION IF NOT EXISTS vector` (or pre-enable `vector` in `rinto_pmo_dev`).
 
 ```sh
 docker compose -p "${PMO_SANDBOX_PROJECT:-pmo-sandbox}" -f infra/sandbox/compose.yaml \
@@ -69,10 +69,10 @@ docker compose -p "${PMO_SANDBOX_PROJECT:-pmo-sandbox}" -f infra/sandbox/compose
 
 #### 3. Configure and start
 
-- **Compose variables**: required `PMO_BACKEND_IMAGE`, `PMO_BACKEND_ENV_FILE` (`format: raw`), `PMO_BACKEND_WORKTREE`, `PMO_BACKEND_DEPS`, `PMO_BACKEND_BUILD`; optional `PMO_BACKEND_USER` (defaults to `0:0`, set `"$(id -u):$(id -g)"` to match host UID/GID).
-- **Required at boot (`MIX_ENV=dev`)**:
-  - `config/dev.exs`: `DB_HOST` (e.g. `db`), `DB_USER`, `DB_PASSWORD` (database `rinto_pmo_dev`).
-  - `config/runtime.exs`: `RINTO_S3_ENDPOINT` (e.g. `http://minio:9000`), `RINTO_S3_BUCKET`, `RINTO_S3_REGION` (`= MINIO_SITE_REGION`), `RINTO_S3_ACCESS_KEY_ID`, `RINTO_S3_SECRET_ACCESS_KEY`.
+- **Compose variables**: required `PMO_BACKEND_IMAGE`, `PMO_BACKEND_ENV_FILE` (`format: raw`), `PMO_BACKEND_WORKTREE`, `PMO_BACKEND_DEPS`, `PMO_BACKEND_BUILD`; optional `PMO_BACKEND_USER` (defaults to `0:0`, set `"$(id -u):$(id -g)"` to match host UID/GID). `compose.yaml` sets `RINTO_ENV_DIR=""` on `api` so bind-mounted host `envs/.env.*.local` files never leak into the container.
+- **Required at boot (`MIX_ENV=dev`, read in `config/runtime.exs`)**:
+  - `DATABASE_URL` (e.g. `ecto://postgres:<url-encoded-password>@db/rinto_pmo_dev`).
+  - `RINTO_S3_ENDPOINT` (e.g. `http://minio:9000`), `RINTO_S3_BUCKET`, `RINTO_S3_REGION` (`= MINIO_SITE_REGION`), `RINTO_S3_ACCESS_KEY_ID`, `RINTO_S3_SECRET_ACCESS_KEY`.
 - **Optional (with defaults) & frontend pairing**:
   - Defaults: `MIX_ENV` (`dev`), `PORT` (`4000`), `SHELL` (`/bin/sh`), `RINTO_S3_PROVIDER` (`custom`), `RINTO_S3_BUCKET_ADDRESSING` (`path`, or `virtual` for `aliyun`), `RINTO_S3_ENDPOINT_MODE` (`service`), `RINTO_ATTACHMENT_UPLOAD_TTL_SECONDS` (`600`), `RINTO_ATTACHMENT_BIND_TTL_SECONDS` (`86400`, `>=` upload TTL).
   - Pairing & auth: `RINTO_S3_DOWNLOAD_ENDPOINT` (defaults to `RINTO_S3_ENDPOINT`; set to frontend `S3_ORIGIN` to sign browser `PUT`/`GET`), `RINTO_TOKEN` (optional at boot, required for authenticated REST/WS; matches frontend `API_TOKEN`), `RINTO_FRONTEND_ORIGIN` (optional in `dev`, required in `prod`; when non-empty, requires an `https://` origin without a path even in `dev` to match an HTTPS frontend `WEB_ORIGIN`—leave blank for local `http://` pairing).

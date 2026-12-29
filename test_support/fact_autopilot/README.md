@@ -9,7 +9,7 @@ Use Linux with a locally reachable Docker bridge, `pgvector/pgvector:pg17`, Go 1
 ```sh
 git clone https://github.com/multica-ai/multica.git ../multica-fixture
 git -C ../multica-fixture checkout --detach 35b54a3742bb51bdf5ffa688655367ec98044862
-# With .env / .env.dev set up for isolated development per repository instructions:
+# Uses a disposable Postgres container with separate Multica DATABASE_URL and PMO_DATABASE_URL (RINTO_ENV_DIR=""):
 MIX_ENV=test mise exec -- mix deps.get
 mise x go@1.26.11 -- test_support/fact_autopilot/run.sh ../multica-fixture
 ```

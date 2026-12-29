@@ -2,11 +2,12 @@
 # Run from the umbrella root. Only this freshly created disposable database is used.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export MIX_ENV=test DB_USER=postgres DB_PASSWORD="$(openssl rand -hex 16)" MIX_TEST_PARTITION=
-unset DATABASE_URL
-cid=$(docker run -d -e POSTGRES_PASSWORD="$DB_PASSWORD" pgvector/pgvector:pg17)
+export MIX_ENV=test MIX_TEST_PARTITION= RINTO_ENV_DIR=
+db_password="$(openssl rand -hex 16)"
+cid=$(docker run -d -e POSTGRES_PASSWORD="$db_password" pgvector/pgvector:pg17)
 trap 'docker rm -f "$cid" >/dev/null' EXIT
-export DB_HOST=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$cid")
+db_host=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$cid")
+export DATABASE_URL="ecto://postgres:${db_password}@${db_host}/rinto_pmo_test"
 for _ in {1..30}; do docker exec "$cid" pg_isready -U postgres >/dev/null && break; sleep 1; done
 mix ecto.create --quiet
 mix ecto.migrate --quiet
