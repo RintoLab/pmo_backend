@@ -524,6 +524,7 @@ if config_env() in [:dev, :test] do
 
   config :rinto_pmo, RintoPMO.Repo,
     url: database_url,
+    port: parsed_database_uri.port || 5432,
     socket_options: maybe_ipv6
 end
 

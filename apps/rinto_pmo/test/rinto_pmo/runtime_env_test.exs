@@ -10,6 +10,7 @@ defmodule RintoPMO.RuntimeEnvTest do
     "RINTO_ENV_DIR",
     "DATABASE_URL",
     "MIX_TEST_PARTITION",
+    "PGPORT",
     "ECTO_IPV6",
     "POOL_SIZE",
     "PORT",
@@ -24,6 +25,12 @@ defmodule RintoPMO.RuntimeEnvTest do
     "RINTO_MULTICA_WEB_ORIGIN",
     "RINTO_AI_TOKEN",
     "RINTO_AI_BASE_URL",
+    "RINTO_AI_EMBEDDING_URI",
+    "RINTO_AI_RERANK_URI",
+    "RINTO_AI_SCORE_URI",
+    "RINTO_AI_EMBEDDING_MODEL",
+    "RINTO_AI_RERANK_MODEL",
+    "RINTO_AI_SCORE_MODEL",
     "RINTO_S3_ENDPOINT",
     "RINTO_S3_DOWNLOAD_ENDPOINT",
     "RINTO_S3_PROVIDER",
@@ -170,7 +177,23 @@ defmodule RintoPMO.RuntimeEnvTest do
       assert get_in(cfg, [:rinto_pmo, :owner_name]) == nil
       assert get_in(cfg, [:rinto_pmo_web, :tidewave_allowed_origins]) == nil
       # Default test does not pick up dev AI token
-      assert get_in(cfg, [:rinto_pmo, :ai]) == nil
+      assert get_in(cfg, [:rinto_pmo, :ai, :token]) == nil
+
+      # Explicit OS RINTO_AI_* model/URI overrides in :test retain existing contract without leaking dev token
+      for {env_key, opt_key, env_val, expected_val} <- [
+            {"RINTO_AI_EMBEDDING_URI", :embedding_uri, "custom/emb", "/custom/emb"},
+            {"RINTO_AI_RERANK_URI", :rerank_uri, "/custom/rerank", "/custom/rerank"},
+            {"RINTO_AI_SCORE_URI", :score_uri, "custom/score", "/custom/score"},
+            {"RINTO_AI_EMBEDDING_MODEL", :embedding_model, "qwen3-4b", "qwen3-4b"},
+            {"RINTO_AI_RERANK_MODEL", :rerank_model, "qwen3-rerank-4b", "qwen3-rerank-4b"},
+            {"RINTO_AI_SCORE_MODEL", :score_model, "qwen3-score-4b", "qwen3-score-4b"}
+          ] do
+        System.put_env(env_key, env_val)
+        cfg_override = read_runtime(:test)
+        assert get_in(cfg_override, [:rinto_pmo, :ai, opt_key]) == expected_val
+        assert get_in(cfg_override, [:rinto_pmo, :ai, :token]) == nil
+        System.delete_env(env_key)
+      end
 
       # Explicit OS RINTO_AI_TOKEN override in :test retains existing contract
       System.put_env("RINTO_AI_TOKEN", "explicit-os-ai-token")
@@ -216,6 +239,7 @@ defmodule RintoPMO.RuntimeEnvTest do
       assert get_in(cfg, [:rinto_pmo, RintoPMO.Repo, :url]) ==
                "ecto://postgres:real@db.prod/real_prod"
 
+      assert get_in(cfg, [:rinto_pmo, RintoPMO.Repo, :port]) == nil
       assert get_in(cfg, [:rinto_pmo, RintoPMO.Repo, :pool_size]) == 10
     end
   end
@@ -525,6 +549,39 @@ defmodule RintoPMO.RuntimeEnvTest do
 
       assert read_runtime(:dev) |> get_in([:rinto_pmo, RintoPMO.Repo, :url]) ==
                "ecto://postgres:pw@localhost/rinto_pmo_dev"
+    end
+
+    test "unifies dev/test port across Repo.config, ecto.create (Postgrex), and Repo connection even when PGPORT is set" do
+      System.put_env(%{
+        "RINTO_ENV_DIR" => "",
+        "PGPORT" => "55439",
+        "RINTO_S3_ENDPOINT" => "http://localhost:9000",
+        "RINTO_S3_REGION" => "us-east-1",
+        "RINTO_S3_BUCKET" => "b",
+        "RINTO_S3_ACCESS_KEY_ID" => "k",
+        "RINTO_S3_SECRET_ACCESS_KEY" => "s"
+      })
+
+      test_base =
+        @test_config |> Config.Reader.read!(env: :test) |> get_in([:rinto_pmo, RintoPMO.Repo])
+
+      for env <- [:dev, :test] do
+        base = if env == :test, do: test_base, else: [pool_size: 10]
+
+        # Omitted port defaults to 5432 in Repo.config and Postgrex.Utils.default_opts, ignoring PGPORT
+        System.put_env("DATABASE_URL", "ecto://postgres:pw@localhost/rinto_pmo_#{env}")
+        runtime_repo = read_runtime(env) |> get_in([:rinto_pmo, RintoPMO.Repo])
+        merged = simulate_ecto_init_config(base, runtime_repo)
+        assert merged[:port] == 5432
+        assert Postgrex.Utils.default_opts(merged)[:port] == 5432
+
+        # Explicit custom port is preserved and ignores PGPORT
+        System.put_env("DATABASE_URL", "ecto://postgres:pw@localhost:5433/rinto_pmo_#{env}")
+        runtime_repo_custom = read_runtime(env) |> get_in([:rinto_pmo, RintoPMO.Repo])
+        merged_custom = simulate_ecto_init_config(base, runtime_repo_custom)
+        assert merged_custom[:port] == 5433
+        assert Postgrex.Utils.default_opts(merged_custom)[:port] == 5433
+      end
     end
 
     test "sanitizes Ecto URL parse failures and forbidden query/partition inputs in :dev and :test (with and without partition)" do

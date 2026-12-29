@@ -1,12 +1,27 @@
 # RintoPMO.Umbrella
 
-To start your Phoenix server:
+To start your Phoenix server or run backend checks:
 
-* Review tracked defaults in `envs/.env.dev` and `envs/.env.test`, and place personal overrides (such as a remote PostgreSQL `DATABASE_URL` or local `RINTO_TOKEN`) in gitignored `envs/.env.dev.local` / `envs/.env.test.local`
-* Run `mix setup` to install dependencies and set up the development database
-* Start Phoenix with `mix phx.server` (or `mise run dev`)
+1. Review tracked defaults in `envs/.env.dev` and `envs/.env.test`, and place personal overrides (such as a remote PostgreSQL `DATABASE_URL` or local `RINTO_TOKEN`) in gitignored `envs/.env.dev.local` / `envs/.env.test.local`. If upgrading from legacy `.env` / `.env.dev` / `config/*.secret.exs`, migrate needed personal values manually first (never copy Bash `set -a`/`source` commands) and open a fresh shell and IDE (or run `unset DATABASE_URL DB_USER DB_PASSWORD DB_HOST RINTO_TOKEN PGPORT`, checking only variable names—never print secret values).
+2. **Before any command that creates or migrates a database** (`mix setup`, `mix ecto.*`, `mix test`, `mix check`) or after switching targets, verify the resolved target without connecting or printing credentials, using the **exact same working directory, `MIX_ENV`, `MIX_TEST_PARTITION`, and any explicit `DATABASE_URL` override** as the command you are about to run (stop immediately if host, port, or database is unexpected or ambiguous; do not check only `test` before writing to `dev`):
 
-Run `mix check` (or `mise run check`) for the backend checks.
+```sh
+# Before dev writes (`mix setup`, `MIX_ENV=dev mix ecto.*`):
+MIX_ENV=dev mix run --no-start -e '
+  repo = RintoPMO.Repo.config()
+  IO.inspect(Keyword.take(repo, [:hostname, :port, :database]))
+'
+
+# Before test writes (`mix test`, `mix check`; include MIX_TEST_PARTITION=... or DATABASE_URL=... if set):
+MIX_ENV=test mix run --no-start -e '
+  repo = RintoPMO.Repo.config()
+  IO.inspect(Keyword.take(repo, [:hostname, :port, :database]))
+'
+```
+
+3. After confirming the matching target:
+   * Run `mix setup` to install dependencies and set up the development database, then start Phoenix with `mix phx.server` (or `mise run dev`).
+   * Run `mix check` (or `mise run check`) for the backend checks.
 
 RINTO-268: [properties define labels](HABIT_LABELS.md); PostgreSQL normalizes names and values to lowercase; resource bindings still use label UUIDs. All six label tables must be empty at cutover. This is a [hard cut with mandatory writer drain](infra/release/README.md#rinto-268), not a rolling deployment.
 
@@ -17,20 +32,8 @@ RINTO-268: [properties define labels](HABIT_LABELS.md); PostgreSQL normalizes na
 * `envs/.env.dev` / `envs/.env.test` (tracked): pure static `KEY=value` non-sensitive defaults (`DATABASE_URL`, plus local S3 defaults in `envs/.env.dev` solely to satisfy `:dev` startup validation—they do not mean MinIO, the bucket, or `RINTO_TOKEN` are provisioned).
 * `envs/.env.dev.local` / `envs/.env.test.local` (gitignored): personal overrides and credentials (percent-encode reserved characters such as `@:/?#%` in `DATABASE_URL` passwords; pure `KEY=value` only, no Bash syntax or `$()`).
 * System / CI / container environment variables always take precedence over local dotenv files. Set `RINTO_ENV_DIR=""` to disable dotenv file loading completely. `MIX_ENV=prod` never reads dotenv files.
+* Legacy `.env`, `.env.dev`, and `config/*.secret.exs` remain ignored by Git and are no longer read.
 * Standalone external CLI tool variables (such as `APIFOX_ACCESS_TOKEN`) belong in your shell profile or gitignored `mise.local.toml`.
-
-**Migrating from legacy `.env` / `.env.dev` / `config/*.secret.exs`:**
-
-1. Legacy `.env`, `.env.dev`, and `config/*.secret.exs` remain ignored by Git and are no longer read. Copy any needed personal values manually into `envs/.env.dev.local` or `envs/.env.test.local` as pure `KEY=value` lines (never copy `set -a` / `source` shell commands).
-2. Open a fresh terminal and restart your IDE (or `unset DATABASE_URL DB_USER DB_PASSWORD DB_HOST RINTO_TOKEN` and verify only variable names—never print secret values) so stale shell exports cannot override `envs/.env.test(.local)`.
-3. Before running `mix test` or `mix ecto.*` for the first time or after switching database targets, verify the resolved target without connecting or printing credentials:
-
-```sh
-MIX_ENV=test mix run --no-start -e '
-  repo = RintoPMO.Repo.config()
-  IO.inspect(Keyword.take(repo, [:hostname, :port, :database]))
-'
-```
 
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
