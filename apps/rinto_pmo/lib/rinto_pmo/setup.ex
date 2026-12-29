@@ -44,7 +44,10 @@ defmodule RintoPMO.Setup do
   """
   @spec default_name() :: String.t()
   def default_name do
-    System.get_env("RINTO_OWNER_NAME") || System.get_env("USER") || "Me"
+    System.get_env("RINTO_OWNER_NAME") ||
+      Application.get_env(:rinto_pmo, :owner_name) ||
+      System.get_env("USER") ||
+      "Me"
   end
 
   @doc """

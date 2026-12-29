@@ -37,13 +37,7 @@ defmodule RintoPMOWeb.Endpoint do
     raise_on_missing_only: code_reloading?
 
   if Mix.env() == :dev do
-    plug Tidewave,
-      allow_remote_access: true,
-      allowed_origins:
-        System.get_env("TIDEWAVE_ALLOWED_ORIGINS", "")
-        |> String.split(",", trim: true)
-        |> Enum.map(&String.trim/1)
-        |> Enum.reject(&(&1 == ""))
+    plug :tidewave_mcp
   end
 
   # Code reloading can be explicitly enabled under the
@@ -93,6 +87,14 @@ defmodule RintoPMOWeb.Endpoint do
       conn
     else
       Plug.Telemetry.call(conn, @request_telemetry)
+    end
+  end
+
+  if Mix.env() == :dev do
+    defp tidewave_mcp(conn, _opts) do
+      origins = Application.get_env(:rinto_pmo_web, :tidewave_allowed_origins, [])
+      config = Tidewave.init(allow_remote_access: true, allowed_origins: origins)
+      Tidewave.call(conn, config)
     end
   end
 end

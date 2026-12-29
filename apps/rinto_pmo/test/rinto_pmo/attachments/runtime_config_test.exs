@@ -10,6 +10,7 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
 
   setup do
     env = %{
+      "RINTO_ENV_DIR" => "",
       "RINTO_S3_ENDPOINT" => "https://s3.example.test",
       "RINTO_S3_DOWNLOAD_ENDPOINT" => "",
       "RINTO_S3_PROVIDER" => "",
@@ -28,10 +29,16 @@ defmodule RintoPMO.Attachments.RuntimeConfigTest do
       "RINTO_INBOUND_WEBHOOK_ORIGIN" => ""
     }
 
-    previous = Map.new([@upload_ttl, @bind_ttl | Map.keys(env)], &{&1, System.get_env(&1)})
+    previous =
+      Map.new(
+        [@upload_ttl, @bind_ttl, "MIX_TEST_PARTITION" | Map.keys(env)],
+        &{&1, System.get_env(&1)}
+      )
+
     System.put_env(env)
     System.delete_env(@upload_ttl)
     System.delete_env(@bind_ttl)
+    System.delete_env("MIX_TEST_PARTITION")
 
     on_exit(fn ->
       Enum.each(previous, fn

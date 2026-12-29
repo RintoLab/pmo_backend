@@ -2,14 +2,9 @@ import Config
 
 # Configure your database
 #
-# The MIX_TEST_PARTITION environment variable can be used
-# to provide built-in test partitioning in CI environment.
-# Run `mix help test` for more information.
+# Connection URL and MIX_TEST_PARTITION suffixing are loaded at runtime
+# in config/runtime.exs. Run `mix help test` for more information.
 config :rinto_pmo, RintoPMO.Repo,
-  username: System.fetch_env!("DB_USER"),
-  password: System.fetch_env!("DB_PASSWORD"),
-  hostname: System.fetch_env!("DB_HOST"),
-  database: "rinto_pmo_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 

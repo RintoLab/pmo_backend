@@ -7,11 +7,82 @@ import Config
 # any compile-time configuration in here, as it won't be applied.
 # The block below contains prod specific runtime configuration.
 
+no_shell_cmd = fn _cmd, _args, _opts ->
+  throw(:dotenv_command_substitution_disabled)
+end
+
+vars =
+  case config_env() do
+    env when env in [:dev, :test] ->
+      file_sources =
+        case System.get_env("RINTO_ENV_DIR") do
+          "" ->
+            []
+
+          custom_dir when is_binary(custom_dir) ->
+            [
+              Path.absname(".env.#{env}", custom_dir),
+              Path.absname(".env.#{env}.local", custom_dir)
+            ]
+
+          nil ->
+            env_dir = Path.expand("../envs", __DIR__)
+
+            [
+              Path.absname(".env.#{env}", env_dir),
+              Path.absname(".env.#{env}.local", env_dir)
+            ]
+        end
+
+      file_sources
+      |> Enum.reduce(%{}, fn file, acc ->
+        try do
+          case Dotenvy.source([acc, file],
+                 side_effect: nil,
+                 sys_cmd_fn: no_shell_cmd,
+                 parser: RintoPMO.DotenvParser
+               ) do
+            {:ok, merged} ->
+              merged
+
+            {:error, _reason} ->
+              raise "failed to parse dotenv file #{Path.basename(file)} (use pure KEY=value syntax without shell commands)"
+          end
+        rescue
+          e in RuntimeError ->
+            if String.starts_with?(e.message, "failed to parse dotenv file ") do
+              reraise e, __STACKTRACE__
+            else
+              raise "failed to parse dotenv file #{Path.basename(file)} (use pure KEY=value syntax without shell commands)"
+            end
+
+          _ ->
+            raise "failed to parse dotenv file #{Path.basename(file)} (use pure KEY=value syntax without shell commands)"
+        catch
+          :throw, :dotenv_command_substitution_disabled ->
+            raise "command substitution $() is disabled in dotenv file #{Path.basename(file)}"
+        end
+      end)
+      |> Map.merge(System.get_env())
+
+    _prod ->
+      Dotenvy.source!([System.get_env()], side_effect: nil)
+  end
+
+get_env = fn name -> Map.get(vars, name) end
+
+get_env_default = fn name, default ->
+  case Map.get(vars, name) do
+    nil -> default
+    value -> value
+  end
+end
+
 config :rinto_pmo_web, RintoPMOWeb.Endpoint,
-  http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+  http: [port: String.to_integer(get_env_default.("PORT", "4000"))]
 
 positive_seconds = fn name, default ->
-  case Integer.parse(System.get_env(name, default)) do
+  case Integer.parse(get_env_default.(name, default)) do
     {seconds, ""} when seconds > 0 -> seconds
     _invalid -> raise "#{name} must be a positive integer in seconds"
   end
@@ -28,8 +99,26 @@ config :rinto_pmo, RintoPMO.Attachments,
   upload_expires_in: upload_ttl,
   bind_expires_in: bind_ttl
 
+if config_env() == :dev do
+  tidewave_allowed_origins =
+    get_env_default.("TIDEWAVE_ALLOWED_ORIGINS", "")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+
+  config :rinto_pmo_web, :tidewave_allowed_origins, tidewave_allowed_origins
+end
+
 if config_env() != :test do
-  case System.get_env("RINTO_FRONTEND_ORIGIN") do
+  case get_env.("RINTO_OWNER_NAME") do
+    owner_name when is_binary(owner_name) and owner_name != "" ->
+      config :rinto_pmo, :owner_name, owner_name
+
+    _ ->
+      :ok
+  end
+
+  case get_env.("RINTO_FRONTEND_ORIGIN") do
     value when value in [nil, ""] ->
       if config_env() == :prod,
         do: raise("RINTO_FRONTEND_ORIGIN is required for stable PMO links")
@@ -44,19 +133,19 @@ if config_env() != :test do
       end
   end
 
-  case System.get_env("RINTO_PROTOTYPE_PREVIEW_ORIGIN") do
+  case get_env.("RINTO_PROTOTYPE_PREVIEW_ORIGIN") do
     origin when origin in [nil, ""] ->
       :ok
 
     origin ->
-      dev_instance = if config_env() == :dev, do: System.get_env("RINTO_PROTOTYPE_DEV_INSTANCE")
+      dev_instance = if config_env() == :dev, do: get_env.("RINTO_PROTOTYPE_DEV_INSTANCE")
 
       config :rinto_pmo_web, RintoPMOWeb.PrototypePreview.Settings,
         origin: origin,
-        frame_origin: System.get_env("RINTO_PROTOTYPE_FRAME_ORIGIN"),
-        api_host: System.get_env("PHX_HOST", "localhost"),
-        bind_ip: System.get_env("RINTO_PROTOTYPE_PREVIEW_BIND_IP"),
-        port: String.to_integer(System.get_env("RINTO_PROTOTYPE_PREVIEW_PORT", "4101")),
+        frame_origin: get_env.("RINTO_PROTOTYPE_FRAME_ORIGIN"),
+        api_host: get_env_default.("PHX_HOST", "localhost"),
+        bind_ip: get_env.("RINTO_PROTOTYPE_PREVIEW_BIND_IP"),
+        port: String.to_integer(get_env_default.("RINTO_PROTOTYPE_PREVIEW_PORT", "4101")),
         dev_instance: dev_instance
 
       if dev_instance do
@@ -71,7 +160,7 @@ if config_env() != :test do
   end
 
   # Sender-facing HTTP(S) origin, independent of the management request host.
-  case System.get_env("RINTO_INBOUND_WEBHOOK_ORIGIN") do
+  case get_env.("RINTO_INBOUND_WEBHOOK_ORIGIN") do
     value when value in [nil, ""] ->
       :ok
 
@@ -89,7 +178,7 @@ if config_env() != :test do
   end
 
   # Browser-facing origin for issue links, independent of the Multica chat API.
-  case "RINTO_MULTICA_WEB_ORIGIN" |> System.get_env("") |> String.trim() do
+  case "RINTO_MULTICA_WEB_ORIGIN" |> get_env_default.("") |> String.trim() do
     "" ->
       :ok
 
@@ -115,7 +204,7 @@ if config_env() != :test do
   end
 
   # Admin-supplied, source-specific browse origins; never take one from the event.
-  case Jason.decode(System.get_env("RINTO_GITEA_BROWSER_BASES", "{}")) do
+  case Jason.decode(get_env_default.("RINTO_GITEA_BROWSER_BASES", "{}")) do
     {:ok, bases} when is_map(bases) ->
       config :rinto_pmo, :gitea_browser_bases, bases
 
@@ -124,10 +213,10 @@ if config_env() != :test do
   end
 
   webhook_secret =
-    System.get_env("RINTO_WEBHOOK_SECRET_KEY_BASE") || System.get_env("SECRET_KEY_BASE")
+    get_env.("RINTO_WEBHOOK_SECRET_KEY_BASE") || get_env.("SECRET_KEY_BASE")
 
   webhook_trusted_hosts =
-    System.get_env("RINTO_WEBHOOK_TRUSTED_HOSTS", "")
+    get_env_default.("RINTO_WEBHOOK_TRUSTED_HOSTS", "")
     |> String.split(",", trim: true)
     |> Enum.map(fn host -> host |> String.trim() |> String.downcase() end)
 
@@ -136,9 +225,9 @@ if config_env() != :test do
     publish_webhook_trusted_hosts: webhook_trusted_hosts
 
   config :rinto_pmo, RintoPMO.MulticaChat.Client,
-    origin: System.get_env("RINTO_MULTICA_CHAT_ORIGIN"),
-    workspace_id: System.get_env("RINTO_MULTICA_CHAT_WORKSPACE_ID"),
-    token: System.get_env("RINTO_MULTICA_CHAT_TOKEN")
+    origin: get_env.("RINTO_MULTICA_CHAT_ORIGIN"),
+    workspace_id: get_env.("RINTO_MULTICA_CHAT_WORKSPACE_ID"),
+    token: get_env.("RINTO_MULTICA_CHAT_TOKEN")
 end
 
 # erlexec's exec-port refuses to start without SHELL, which releases running
@@ -157,20 +246,20 @@ end
 # should do. `:test` is skipped so that a developer's own `RINTO_TOKEN` cannot
 # quietly become what the suite authenticates with.
 if config_env() != :test do
-  config :rinto_pmo, RintoPMO.Actors, token: System.get_env("RINTO_TOKEN")
+  config :rinto_pmo, RintoPMO.Actors, token: get_env.("RINTO_TOKEN")
 end
 
 # Change mode only behind a drained management ingress. Absence of a verified
 # restriction set is not an empty set. Tests supply an isolated policy.
 if config_env() != :test do
   config :rinto_pmo, :mcp_grant_policy,
-    mode: System.get_env("RINTO_MCP_WRITE_MODE"),
-    generation: System.get_env("RINTO_MCP_WRITE_GENERATION"),
-    restricted: System.get_env("RINTO_MCP_RESTRICTED_IDS")
+    mode: get_env.("RINTO_MCP_WRITE_MODE"),
+    generation: get_env.("RINTO_MCP_WRITE_GENERATION"),
+    restricted: get_env.("RINTO_MCP_RESTRICTED_IDS")
 end
 
 # This deadline controls management input only; it never affects existing grants.
-case System.get_env("RINTO_MCP_LEGACY_KEY_ISSUANCE_UNTIL") do
+case get_env.("RINTO_MCP_LEGACY_KEY_ISSUANCE_UNTIL") do
   nil ->
     :ok
 
@@ -197,7 +286,7 @@ end
 # truthy here -- so without this the release would send `Bearer ` and read the
 # service's 401 back as an outage, which is the one diagnosis that sends
 # somebody to look at the wrong machine.
-ai_token = "RINTO_AI_TOKEN" |> System.get_env("") |> String.trim()
+ai_token = "RINTO_AI_TOKEN" |> get_env_default.("") |> String.trim()
 
 if ai_token != "" do
   config :rinto_pmo, :ai, token: ai_token
@@ -217,7 +306,7 @@ end
 # there is not a question this file can ask, and a release that refused to
 # start over a typo'd URI would take the whole API down for the one feature
 # that degrades gracefully anyway.
-ai_env = fn name -> name |> System.get_env("") |> String.trim() end
+ai_env = fn name -> name |> get_env_default.("") |> String.trim() end
 
 ai_base_url =
   case ai_env.("RINTO_AI_BASE_URL") do
@@ -283,7 +372,7 @@ if ai_overrides != [] do
 end
 
 if config_env() != :test do
-  env = fn name -> String.trim(System.get_env(name, "")) end
+  env = fn name -> String.trim(get_env_default.(name, "")) end
 
   required = fn name ->
     case env.(name) do
@@ -376,20 +465,82 @@ if config_env() != :test do
     secret_access_key: required.("RINTO_S3_SECRET_ACCESS_KEY")
 end
 
+if config_env() in [:dev, :test] do
+  raw_database_url = get_env.("DATABASE_URL")
+
+  if is_nil(raw_database_url) or String.trim(raw_database_url) == "" do
+    raise "environment variable DATABASE_URL is missing or blank"
+  end
+
+  parsed_database_uri =
+    case URI.new(raw_database_url) do
+      {:ok, uri} -> uri
+      {:error, _} -> raise "DATABASE_URL is not a valid URI"
+    end
+
+  database_url =
+    if config_env() == :test do
+      if is_binary(parsed_database_uri.query) and parsed_database_uri.query != "" do
+        Enum.each(URI.query_decoder(parsed_database_uri.query), fn {key, _val} ->
+          if key in ["pool", "database"] do
+            raise "DATABASE_URL query parameter #{key} is not allowed in :test"
+          end
+        end)
+      end
+
+      case get_env.("MIX_TEST_PARTITION") do
+        partition when partition in [nil, ""] ->
+          raw_database_url
+
+        partition ->
+          unless String.trim(partition) == partition and
+                   not Regex.match?(~r/[\s\/?#%\x00-\x1f\x7f]/, partition) do
+            raise "MIX_TEST_PARTITION must be a valid database name suffix"
+          end
+
+          with true <-
+                 is_binary(parsed_database_uri.scheme) and parsed_database_uri.scheme != "",
+               true <- is_binary(parsed_database_uri.host) and parsed_database_uri.host != "",
+               "/" <> db when db != "" <- parsed_database_uri.path,
+               false <- String.contains?(db, "/") do
+            URI.to_string(%{parsed_database_uri | path: parsed_database_uri.path <> partition})
+          else
+            _ ->
+              raise "DATABASE_URL must include a database name when MIX_TEST_PARTITION is set"
+          end
+      end
+    else
+      raw_database_url
+    end
+
+  try do
+    _ = Ecto.Repo.Supervisor.parse_url(database_url)
+  rescue
+    _ ->
+      raise "DATABASE_URL is not a valid Ecto database URL"
+  end
+
+  maybe_ipv6 = if get_env.("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
+
+  config :rinto_pmo, RintoPMO.Repo,
+    url: database_url,
+    socket_options: maybe_ipv6
+end
+
 if config_env() == :prod do
   database_url =
-    System.get_env("DATABASE_URL") ||
+    get_env.("DATABASE_URL") ||
       raise """
       environment variable DATABASE_URL is missing.
       For example: ecto://USER:PASS@HOST/DATABASE
       """
 
-  maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
+  maybe_ipv6 = if get_env.("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
 
   config :rinto_pmo, RintoPMO.Repo,
     # ssl: true,
     url: database_url,
-    pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10"),
+    pool_size: String.to_integer(get_env.("POOL_SIZE") || "10"),
     # For machines with several cores, consider starting multiple pools of `pool_size`
     # pool_count: 4,
     socket_options: maybe_ipv6
@@ -400,7 +551,7 @@ if config_env() == :prod do
   # to check this value into version control, so we use an environment
   # variable instead.
   secret_key_base =
-    System.get_env("SECRET_KEY_BASE") ||
+    get_env.("SECRET_KEY_BASE") ||
       raise """
       environment variable SECRET_KEY_BASE is missing.
       You can generate one by calling: mix phx.gen.secret
@@ -423,7 +574,7 @@ if config_env() == :prod do
   # everything under it. Unset falls back to `true`, which is the case where the
   # frontend and this API answer to the same name.
   browser_origins =
-    case System.get_env("BROWSER_ORIGINS") do
+    case get_env.("BROWSER_ORIGINS") do
       empty when empty in [nil, ""] -> true
       list -> list |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
     end
@@ -432,14 +583,14 @@ if config_env() == :prod do
   # running on this host, which dial it directly rather than through the proxy.
   config :rinto_pmo_web,
          :mcp_allowed_hosts,
-         ["localhost", "127.0.0.1", System.get_env("PHX_HOST") || "localhost"]
+         ["localhost", "127.0.0.1", get_env.("PHX_HOST") || "localhost"]
 
   config :rinto_pmo_web, RintoPMOWeb.Endpoint,
     # The external address this is reached at, through the reverse proxy in
     # front of it. Only `url/1` and verified routes read it, and this API
     # returns ids rather than links, so a wrong value is cosmetic -- but
     # `example.com` was worse than cosmetic to leave lying in the config.
-    url: [host: System.get_env("PHX_HOST") || "localhost", port: 443, scheme: "https"],
+    url: [host: get_env.("PHX_HOST") || "localhost", port: 443, scheme: "https"],
     check_origin: browser_origins,
     http: [
       # All interfaces, and it has to stay that way: the reverse proxy in front
@@ -491,5 +642,5 @@ if config_env() == :prod do
   #
   # Check `Plug.SSL` for all available options in `force_ssl`.
 
-  config :rinto_pmo, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+  config :rinto_pmo, :dns_cluster_query, get_env.("DNS_CLUSTER_QUERY")
 end

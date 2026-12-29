@@ -6,6 +6,8 @@ defmodule RintoPMOWeb.MulticaWebOriginTest do
 
   setup do
     env = %{
+      "RINTO_ENV_DIR" => "",
+      "DATABASE_URL" => "ecto://localhost/rinto_pmo_config_test",
       @variable => "",
       "RINTO_MULTICA_CHAT_ORIGIN" => "https://chat-api.example.test",
       "RINTO_PROTOTYPE_PREVIEW_ORIGIN" => "",

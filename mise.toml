@@ -2,23 +2,12 @@
 erlang = "29.0.4"
 elixir = "1.20.2-otp-29"
 
-[env]
-# Shared values are available to the ordinary terminal as well as tasks.
-_.file = { path = ".env", redact = true }
-
-[task_templates.development.env]
-# This Bash script sources .env, then applies development-only overrides.
-# Every repository task extends this template; the terminal never sources it.
-_.source = { path = ".env.dev", redact = true }
-
 [tasks.dev]
-extends = "development"
 description = "Start Phoenix"
 dir = "{{config_root}}"
 run = "mix phx.server"
 
 [tasks.check]
-extends = "development"
-description = "Run mix check with the development environment"
+description = "Run mix check"
 dir = "{{config_root}}"
 run = "mix check"

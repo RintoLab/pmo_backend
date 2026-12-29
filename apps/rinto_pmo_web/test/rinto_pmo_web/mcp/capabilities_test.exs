@@ -11,7 +11,19 @@ defmodule RintoPMOWeb.MCP.CapabilitiesTest do
 
   setup do
     setting = Application.fetch_env(:rinto_pmo, @setting)
-    value = System.get_env(@variable)
+
+    previous =
+      Map.new(
+        [@variable, "RINTO_ENV_DIR", "DATABASE_URL", "MIX_TEST_PARTITION"],
+        &{&1, System.get_env(&1)}
+      )
+
+    System.put_env(%{
+      "RINTO_ENV_DIR" => "",
+      "DATABASE_URL" => "ecto://localhost/rinto_pmo_config_test"
+    })
+
+    System.delete_env("MIX_TEST_PARTITION")
 
     on_exit(fn ->
       case setting do
@@ -19,7 +31,10 @@ defmodule RintoPMOWeb.MCP.CapabilitiesTest do
         :error -> Application.delete_env(:rinto_pmo, @setting)
       end
 
-      if is_nil(value), do: System.delete_env(@variable), else: System.put_env(@variable, value)
+      Enum.each(previous, fn
+        {key, nil} -> System.delete_env(key)
+        {key, value} -> System.put_env(key, value)
+      end)
     end)
   end
 

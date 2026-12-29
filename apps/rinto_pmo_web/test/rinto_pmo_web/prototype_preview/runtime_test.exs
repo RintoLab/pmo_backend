@@ -9,6 +9,8 @@ defmodule RintoPMOWeb.PrototypePreview.RuntimeTest do
 
   setup do
     env = %{
+      "RINTO_ENV_DIR" => "",
+      "DATABASE_URL" => "ecto://localhost/rinto_pmo_config_test",
       @origin => "https://preview.test",
       @bind_ip => "0.0.0.0",
       "RINTO_PROTOTYPE_FRAME_ORIGIN" => "https://app.pmo.test",

@@ -1,11 +1,7 @@
 import Config
 
-# Configure your database
+# Configure your database (connection URL is loaded at runtime in config/runtime.exs)
 config :rinto_pmo, RintoPMO.Repo,
-  username: System.fetch_env!("DB_USER"),
-  password: System.fetch_env!("DB_PASSWORD"),
-  hostname: System.fetch_env!("DB_HOST"),
-  database: "rinto_pmo_dev",
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10

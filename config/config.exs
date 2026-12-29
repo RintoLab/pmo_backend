@@ -44,7 +44,7 @@ config :rinto_pmo,
 #
 # `token` is deliberately absent from this file. It is a credential, and
 # credentials are read at runtime -- see `config/runtime.exs`, and
-# `config/dev.secret.exs` for a developer's own copy.
+# `envs/.env.dev.local` for a developer's own copy.
 #
 # Everything here that names *where the service is and what it serves* -- the
 # base URL, the three URIs, the three model names -- is a default rather than a
@@ -281,8 +281,4 @@ config :phoenix, :filter_parameters, [
 # of this file so it overrides the configuration defined above.
 if "#{config_env()}.exs" |> Path.expand(__DIR__) |> File.exists?() do
   import_config "#{config_env()}.exs"
-end
-
-if "#{config_env()}.secret.exs" |> Path.expand(__DIR__) |> File.exists?() do
-  import_config "#{config_env()}.secret.exs"
 end

@@ -25,7 +25,10 @@ erl_crash.dump
 *.secret.exs
 .env
 .env.dev
+!/envs/.env.dev
+.env.*.local
 /.env.compose.*
+mise.local.toml
 /config/cli.json
 docs/
 pmo_attachments/
