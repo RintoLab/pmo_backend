@@ -1,175 +1,236 @@
+defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest.IsolatedRepo do
+  use Ecto.Repo,
+    otp_app: :rinto_pmo,
+    adapter: Ecto.Adapters.Postgres
+end
+
 defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
 
+  alias Ecto.Adapters.Postgres
   alias Ecto.Adapters.SQL.Sandbox
   alias RintoPMO.Actors.Actor
 
   alias RintoPMO.Documents.{
     ChangeSnapshot,
-    ContentBlocks,
-    ContentRevision,
     Document,
-    NativeDocuments,
+    DocumentRevision,
     PendingResolution,
-    RevisionEvent,
-    Scope,
     WorkingCopy
   }
 
+  alias RintoPMO.Documents.DedicatedLockMigrationDownTest.IsolatedRepo
   alias RintoPMO.Repo
 
   @migration_version 20_261_231_113_025
-  @migration_path Path.expand(
-                    "../../../priv/repo/migrations/20261231113025_allow_dedicated_document_locking.exs",
-                    __DIR__
-                  )
+  @migration_mod RintoPMO.Repo.Migrations.AllowDedicatedDocumentLocking
+  @migrations_dir Path.expand("../../../priv/repo/migrations", __DIR__)
 
-  setup_all do
-    [{mod, _}] = Code.require_file(@migration_path)
-    {:ok, migration_mod: mod}
+  test "real migration down/0 refuses each of the 4 guarded states independently in an exclusive DB without touching the regular test DB" do
+    # Seed unrelated sentinel rows in the regular test DB via Sandbox.unboxed_run
+    # (never switching Sandbox mode globally) to prove zero cross-test pollution.
+    sentinels = seed_sentinels!()
+
+    try do
+      with_isolated_db(fn ->
+        actor =
+          IsolatedRepo.insert!(%Actor{
+            name: "MigOwner-#{System.unique_integer([:positive])}",
+            kind: :human,
+            source: :human,
+            enabled: true
+          })
+
+        {doc, rev} = create_dedicated_doc!(actor)
+
+        # 1. ONLY locked = true blocks rollback
+        IsolatedRepo.update_all(from(d in Document, where: d.id == ^doc.id), set: [locked: true])
+        assert_down_refused!()
+        assert IsolatedRepo.get!(Document, doc.id).locked == true
+        IsolatedRepo.update_all(from(d in Document, where: d.id == ^doc.id), set: [locked: false])
+
+        # 2. ONLY document_working_copies blocks rollback
+        wc =
+          IsolatedRepo.insert!(%WorkingCopy{
+            document_id: doc.id,
+            base_revision_id: rev.id,
+            actor_id: actor.id,
+            version: 1,
+            body: %{"title" => "WC", "blocks" => []},
+            pending: []
+          })
+
+        assert_down_refused!()
+        IsolatedRepo.delete!(wc)
+
+        # 3. ONLY document_change_snapshots blocks rollback
+        cs =
+          IsolatedRepo.insert!(%ChangeSnapshot{
+            document_id: doc.id,
+            base_revision_id: rev.id,
+            actor_id: actor.id,
+            change: %{"operation" => "title", "after" => "New"},
+            computed_at: DateTime.utc_now(),
+            source_copy_id: UUIDv7.generate(),
+            source_copy_version: 1
+          })
+
+        assert_down_refused!()
+        IsolatedRepo.delete!(cs)
+
+        # 4. ONLY document_pending_resolutions blocks rollback
+        pr =
+          IsolatedRepo.insert!(%PendingResolution{
+            document_id: doc.id,
+            pending_id: UUIDv7.generate(),
+            source_actor_id: actor.id,
+            source_base_revision_id: rev.id,
+            source_copy_id: UUIDv7.generate(),
+            source_copy_version: 1,
+            source_change: %{"operation" => "title"},
+            before_revision_id: rev.id,
+            after_revision_id: rev.id,
+            carrier_actor_id: actor.id,
+            carrier_copy_id: UUIDv7.generate(),
+            carrier_copy_version: 1,
+            resolved_by_actor_id: actor.id,
+            outcome: :discarded,
+            result_details: %{},
+            proposal_count: 0,
+            pending_count: 0
+          })
+
+        assert_down_refused!()
+
+        # Remove ONLY this pending resolution row inside the disposable DB, then prove
+        # down/0 succeeds cleanly once all 4 guarded states are absent (proving independence).
+        IsolatedRepo.query!("ALTER TABLE document_pending_resolutions DISABLE TRIGGER USER")
+
+        IsolatedRepo.delete_all(
+          from p in PendingResolution, where: p.pending_id == ^pr.pending_id
+        )
+
+        IsolatedRepo.query!("ALTER TABLE document_pending_resolutions ENABLE TRIGGER USER")
+
+        assert :ok =
+                 Ecto.Migrator.down(IsolatedRepo, @migration_version, @migration_mod, log: false)
+
+        refute IsolatedRepo.exists?(
+                 from sm in "schema_migrations", where: sm.version == ^@migration_version
+               )
+
+        assert IsolatedRepo.get!(Document, doc.id).locked == nil
+
+        assert :ok =
+                 Ecto.Migrator.up(IsolatedRepo, @migration_version, @migration_mod, log: false)
+
+        assert IsolatedRepo.exists?(
+                 from sm in "schema_migrations", where: sm.version == ^@migration_version
+               )
+
+        assert IsolatedRepo.get!(Document, doc.id).locked == false
+      end)
+
+      # Verify unrelated sentinels in the regular test DB are 100% untouched.
+      assert_sentinels_intact!(sentinels)
+    after
+      cleanup_sentinels!(sentinels)
+    end
   end
 
-  setup do
-    Sandbox.mode(Repo, :auto)
+  defp assert_down_refused! do
+    assert_raise Postgrex.Error, ~r/dedicated locking or working-copy state exists/, fn ->
+      Ecto.Migrator.down(IsolatedRepo, @migration_version, @migration_mod, log: false)
+    end
 
-    actor =
-      Repo.insert!(%Actor{
-        name: "MigOwner-#{System.unique_integer([:positive])}",
-        kind: :human,
-        source: :human,
-        enabled: true
-      })
-
-    on_exit(fn ->
-      Sandbox.mode(Repo, :auto)
-      Repo.query!("TRUNCATE document_pending_resolutions")
-
-      for doc_id <- Repo.all(from d in Document, where: not d.is_native, select: d.id) do
-        cleanup_doc!(doc_id)
-      end
-
-      Repo.delete_all(from a in Actor, where: a.id == ^actor.id)
-      Repo.query!("TRUNCATE oban_jobs, bus_receipts RESTART IDENTITY CASCADE")
-      Sandbox.mode(Repo, :manual)
-    end)
-
-    %{actor: actor}
+    assert IsolatedRepo.exists?(
+             from sm in "schema_migrations", where: sm.version == ^@migration_version
+           )
   end
 
   defp create_dedicated_doc!(actor) do
-    doc = Repo.insert!(Document.new_dedicated())
-    {:ok, source} = ContentBlocks.source("Mig Title", "Mig Body")
-    blocks = ContentBlocks.initialize(source, actor.id)
+    doc = IsolatedRepo.insert!(Document.new_dedicated())
 
-    {:ok, rev} =
-      Repo.transact(fn repo ->
-        ContentRevision.append_dedicated(repo, actor, {doc, nil}, blocks, :create)
-      end)
+    rev =
+      IsolatedRepo.insert!(%DocumentRevision{
+        document_id: doc.id,
+        creator_id: actor.id,
+        title: "Mig Title",
+        is_latest: true
+      })
 
     {doc, rev}
   end
 
-  defp cleanup_doc!(doc_id) do
-    Repo.query!("TRUNCATE document_pending_resolutions")
-    Repo.delete_all(from cs in ChangeSnapshot, where: cs.document_id == ^doc_id)
-    Repo.delete_all(from wc in WorkingCopy, where: wc.document_id == ^doc_id)
-    Repo.delete_all(from re in RevisionEvent, where: re.document_id == ^doc_id)
-    Repo.delete_all(from d in Document, where: d.id == ^doc_id)
+  defp with_isolated_db(fun) do
+    base = Repo.config()
+    db_name = "rinto_pmo_mig_down_#{System.unique_integer([:positive])}"
+
+    iso_config =
+      base
+      |> Keyword.take([:username, :password, :hostname, :port, :socket, :socket_dir, :ssl])
+      |> Keyword.merge(
+        database: db_name,
+        pool: DBConnection.ConnectionPool,
+        pool_size: 4,
+        log: false
+      )
+
+    :ok = Postgres.storage_up(iso_config)
+    {:ok, pid} = IsolatedRepo.start_link(iso_config)
+
+    try do
+      Ecto.Migrator.run(IsolatedRepo, @migrations_dir, :up, all: true, log: false)
+      fun.()
+    after
+      if Process.alive?(pid), do: GenServer.stop(pid, :normal, 5_000)
+      Postgres.storage_down(iso_config)
+    end
   end
 
-  test "real migration down/0 refuses rollback for locked=true, working copies, snapshots, and pending resolutions",
-       %{actor: actor, migration_mod: mod} do
-    # 1. Dedicated document with locked = true
-    {doc1, r1} = create_dedicated_doc!(actor)
+  defp seed_sentinels! do
+    Sandbox.unboxed_run(Repo, fn ->
+      doc = Repo.insert!(%Document{Document.new_dedicated() | locked: true})
 
-    {:ok, _} =
-      Repo.transact(fn repo ->
-        {:ok, d, h} = Scope.locked_any_head(repo, doc1.id, :write)
-
-        NativeDocuments.set_lock_locked(repo, d, h, actor, %{
-          "base_revision_id" => r1.id,
-          "locked" => true,
-          "expected_locked" => false
+      job =
+        Repo.insert!(%Oban.Job{
+          worker: "RintoPMO.SentinelWorker",
+          queue: "default",
+          state: "available",
+          args: %{"sentinel" => doc.id}
         })
-      end)
 
-    assert_raise Postgrex.Error, ~r/dedicated locking or working-copy state exists/, fn ->
-      Ecto.Migrator.down(Repo, @migration_version, mod, log: false)
-    end
+      receipt_id = UUIDv7.generate()
+      raw_receipt = Ecto.UUID.dump!(receipt_id)
 
-    assert Repo.exists?(from sm in "schema_migrations", where: sm.version == ^@migration_version)
-    assert Repo.get!(Document, doc1.id).locked == true
-    cleanup_doc!(doc1.id)
+      Repo.query!(
+        """
+        INSERT INTO bus_receipts (id, source, event_id, type, payload, digest, accepted_at, failed)
+        VALUES ($1, 'pmo', $2, 'sentinel.event', $3, $4, NOW(), false)
+        """,
+        [raw_receipt, "sentinel-#{receipt_id}", %{"sentinel_doc_id" => doc.id}, <<1, 2, 3>>]
+      )
 
-    # 2. Dedicated document with locked = false but a row in document_working_copies
-    {doc2, r2} = create_dedicated_doc!(actor)
+      %{doc_id: doc.id, job_id: job.id, receipt_id: receipt_id}
+    end)
+  end
 
-    Repo.insert!(%WorkingCopy{
-      document_id: doc2.id,
-      base_revision_id: r2.id,
-      actor_id: actor.id,
-      version: 1,
-      body: %{"title" => "WC", "blocks" => []},
-      pending: []
-    })
+  defp assert_sentinels_intact!(%{doc_id: doc_id, job_id: job_id, receipt_id: receipt_id}) do
+    Sandbox.unboxed_run(Repo, fn ->
+      assert Repo.get!(Document, doc_id).locked == true
+      assert Repo.get!(Oban.Job, job_id) != nil
 
-    assert_raise Postgrex.Error, ~r/dedicated locking or working-copy state exists/, fn ->
-      Ecto.Migrator.down(Repo, @migration_version, mod, log: false)
-    end
+      assert Repo.exists?(from r in "bus_receipts", where: r.id == ^Ecto.UUID.dump!(receipt_id))
+    end)
+  end
 
-    assert Repo.exists?(from sm in "schema_migrations", where: sm.version == ^@migration_version)
-    cleanup_doc!(doc2.id)
-
-    # 3. Dedicated document with locked = false but a row in document_change_snapshots
-    {doc3, r3} = create_dedicated_doc!(actor)
-
-    Repo.insert!(%ChangeSnapshot{
-      document_id: doc3.id,
-      base_revision_id: r3.id,
-      actor_id: actor.id,
-      change: %{"operation" => "title", "after" => "New"},
-      computed_at: DateTime.utc_now(),
-      source_copy_id: UUIDv7.generate(),
-      source_copy_version: 1
-    })
-
-    assert_raise Postgrex.Error, ~r/dedicated locking or working-copy state exists/, fn ->
-      Ecto.Migrator.down(Repo, @migration_version, mod, log: false)
-    end
-
-    assert Repo.exists?(from sm in "schema_migrations", where: sm.version == ^@migration_version)
-    cleanup_doc!(doc3.id)
-
-    # 4. Dedicated document with locked = false but a row in document_pending_resolutions
-    {doc4, r4} = create_dedicated_doc!(actor)
-
-    Repo.insert!(%PendingResolution{
-      document_id: doc4.id,
-      pending_id: UUIDv7.generate(),
-      source_actor_id: actor.id,
-      source_base_revision_id: r4.id,
-      source_copy_id: UUIDv7.generate(),
-      source_copy_version: 1,
-      source_change: %{"operation" => "title"},
-      before_revision_id: r4.id,
-      after_revision_id: r4.id,
-      carrier_actor_id: actor.id,
-      carrier_copy_id: UUIDv7.generate(),
-      carrier_copy_version: 1,
-      resolved_by_actor_id: actor.id,
-      outcome: :discarded,
-      result_details: %{},
-      proposal_count: 0,
-      pending_count: 0
-    })
-
-    assert_raise Postgrex.Error, ~r/dedicated locking or working-copy state exists/, fn ->
-      Ecto.Migrator.down(Repo, @migration_version, mod, log: false)
-    end
-
-    assert Repo.exists?(from sm in "schema_migrations", where: sm.version == ^@migration_version)
-    cleanup_doc!(doc4.id)
+  defp cleanup_sentinels!(%{doc_id: doc_id, job_id: job_id, receipt_id: receipt_id}) do
+    Sandbox.unboxed_run(Repo, fn ->
+      Repo.delete_all(from r in "bus_receipts", where: r.id == ^Ecto.UUID.dump!(receipt_id))
+      Repo.delete_all(from j in Oban.Job, where: j.id == ^job_id)
+      Repo.delete_all(from d in Document, where: d.id == ^doc_id)
+    end)
   end
 end

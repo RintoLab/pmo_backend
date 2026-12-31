@@ -141,12 +141,26 @@ defmodule RintoPMOWeb.Router do
     put "/worksets/:id", WorksetController, :update
     post "/worksets/:id/restore", WorksetController, :restore
     get "/worksets/:id/documents", WorksetController, :documents
+    post "/worksets/:id/documents", WorksetController, :create_document
+    get "/worksets/:id/documents/:document_id", WorksetController, :document
+    patch "/worksets/:id/documents/:document_id", WorksetController, :update_document
+    get "/worksets/:id/documents/:document_id/revisions", WorksetController, :revisions
+
+    get "/worksets/:id/documents/:document_id/revisions/:revision_id",
+        WorksetController,
+        :revision
+
     post "/reviews", ReviewController, :create
     get "/reviews/:id", ReviewController, :show
     patch "/reviews/:id", ReviewController, :update
     put "/reviews/:id", ReviewController, :update
     post "/reviews/:id/restore", ReviewController, :restore
     get "/reviews/:id/documents", ReviewController, :documents
+    post "/reviews/:id/documents", ReviewController, :create_document
+    get "/reviews/:id/documents/:document_id", ReviewController, :document
+    patch "/reviews/:id/documents/:document_id", ReviewController, :update_document
+    get "/reviews/:id/documents/:document_id/revisions", ReviewController, :revisions
+    get "/reviews/:id/documents/:document_id/revisions/:revision_id", ReviewController, :revision
   end
 
   scope "/api/v1", RintoPMOWeb.V1 do
@@ -218,14 +232,6 @@ defmodule RintoPMOWeb.Router do
     get "/knowledge-library", KnowledgeLibraryController, :show
 
     resources "/worksets", WorksetController, only: [:index, :delete]
-    post "/worksets/:id/documents", WorksetController, :create_document
-    get "/worksets/:id/documents/:document_id", WorksetController, :document
-    patch "/worksets/:id/documents/:document_id", WorksetController, :update_document
-    get "/worksets/:id/documents/:document_id/revisions", WorksetController, :revisions
-
-    get "/worksets/:id/documents/:document_id/revisions/:revision_id",
-        WorksetController,
-        :revision
 
     scope "/worksets/:id/prototypes" do
       get "/", WorksetPrototypeController, :index
@@ -236,11 +242,6 @@ defmodule RintoPMOWeb.Router do
 
     # Legacy collection API remains available for existing clients.
     resources "/reviews", ReviewController, only: [:index, :delete]
-    post "/reviews/:id/documents", ReviewController, :create_document
-    get "/reviews/:id/documents/:document_id", ReviewController, :document
-    patch "/reviews/:id/documents/:document_id", ReviewController, :update_document
-    get "/reviews/:id/documents/:document_id/revisions", ReviewController, :revisions
-    get "/reviews/:id/documents/:document_id/revisions/:revision_id", ReviewController, :revision
 
     # The quick prompts offered beside the composer. Rows rather than a table
     # baked into the client, so that rewording one is a request instead of a
@@ -286,7 +287,6 @@ defmodule RintoPMOWeb.Router do
 
     get "/requirements", RequirementController, :index
     get "/requirements/label-candidates", RequirementLabelController, :candidates
-    post "/requirements", RequirementController, :create
     get "/requirements/:id/labels", RequirementLabelController, :index
     get "/requirements/:id/document-references", RequirementController, :document_references
     put "/requirements/:id/labels/:label_id", RequirementLabelController, :bind
@@ -301,12 +301,6 @@ defmodule RintoPMOWeb.Router do
 
     post "/requirements/:id/body/attachments/uploads", RequirementBodyUploadController, :create,
       log: false
-
-    get "/requirements/:id/body/revisions", RequirementController, :revisions
-    get "/requirements/:id/body/revisions/:rid", RequirementController, :revision
-
-    get "/requirements/:id", RequirementController, :show
-    patch "/requirements/:id", RequirementController, :update
 
     delete "/requirements/:id", RequirementController, :delete
 
@@ -466,6 +460,17 @@ defmodule RintoPMOWeb.Router do
     get "/publish_webhook_deliveries", PublishWebhookDeliveryController, :index
     get "/publish_webhook_deliveries/:id", PublishWebhookDeliveryController, :show
     post "/publish_webhook_deliveries/:id/retry", PublishWebhookDeliveryController, :retry
+  end
+
+  # Placed after `:api` so static `/requirements/label-candidates` matches before `/:id`.
+  scope "/api/v1/requirements", RintoPMOWeb.V1 do
+    pipe_through [:no_store, :api]
+
+    post "/", RequirementController, :create
+    get "/:id/body/revisions", RequirementController, :revisions
+    get "/:id/body/revisions/:rid", RequirementController, :revision
+    get "/:id", RequirementController, :show
+    patch "/:id", RequirementController, :update
   end
 
   # The same system over MCP, for tool clients.

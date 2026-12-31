@@ -306,43 +306,108 @@ defmodule RintoPMOWeb.V1.DocumentLabelsAndDirectoryTest do
   end
 
   describe "real-route content_document_id projections and cross-version replays" do
-    test "requirements create/update and /body/revisions expose content_document_id", %{
-      conn: conn
-    } do
-      %{"data" => created} =
-        conn
-        |> post("/api/v1/requirements", %{title: "Req One", description: "Body one"})
-        |> json_response(201)
+    test "requirements create/show/update and /body/revisions expose content_document_id with no-store",
+         %{conn: conn} do
+      # Static route /requirements/label-candidates must not be shadowed by /:id
+      assert %{"data" => _} =
+               conn |> get("/api/v1/requirements/label-candidates") |> json_response(200)
+
+      create_conn =
+        post(conn, "/api/v1/requirements", %{title: "Req One", description: "Body one"})
+
+      assert get_resp_header(create_conn, "cache-control") == ["no-store"]
+      assert %{"data" => created} = json_response(create_conn, 201)
 
       assert is_binary(created["content_document_id"])
       assert is_binary(created["document_revision_id"])
 
-      %{"data" => updated} =
-        conn
-        |> patch("/api/v1/requirements/#{created["id"]}", %{
+      show_conn = get(conn, "/api/v1/requirements/#{created["id"]}")
+      assert get_resp_header(show_conn, "cache-control") == ["no-store"]
+      assert %{"data" => shown} = json_response(show_conn, 200)
+      assert shown["content_document_id"] == created["content_document_id"]
+
+      update_conn =
+        patch(conn, "/api/v1/requirements/#{created["id"]}", %{
           description: "Body two",
           base_body_revision_id: created["body_revision_id"]
         })
-        |> json_response(200)
+
+      assert get_resp_header(update_conn, "cache-control") == ["no-store"]
+      assert %{"data" => updated} = json_response(update_conn, 200)
 
       assert updated["content_document_id"] == created["content_document_id"]
       assert updated["document_revision_id"] == updated["body_revision_id"]
 
-      %{"data" => revisions} =
-        conn
-        |> get("/api/v1/requirements/#{created["id"]}/body/revisions")
-        |> json_response(200)
+      revs_conn = get(conn, "/api/v1/requirements/#{created["id"]}/body/revisions")
+      assert get_resp_header(revs_conn, "cache-control") == ["no-store"]
+      assert %{"data" => revisions} = json_response(revs_conn, 200)
 
       assert Enum.all?(revisions, &(&1["content_document_id"] == created["content_document_id"]))
 
-      %{"data" => exact} =
-        conn
-        |> get(
+      exact_conn =
+        get(
+          conn,
           "/api/v1/requirements/#{created["id"]}/body/revisions/#{updated["body_revision_id"]}"
         )
-        |> json_response(200)
+
+      assert get_resp_header(exact_conn, "cache-control") == ["no-store"]
+      assert %{"data" => exact} = json_response(exact_conn, 200)
 
       assert exact["content_document_id"] == created["content_document_id"]
+    end
+
+    test "worksets and reviews document create/show/update and revisions expose content_document_id with no-store",
+         %{conn: conn} do
+      for prefix <- ["/api/v1/worksets", "/api/v1/reviews"] do
+        book_conn = post(conn, prefix, %{title: "NoStore Book #{prefix}"})
+        assert get_resp_header(book_conn, "cache-control") == ["no-store"]
+        %{"data" => %{"id" => book_id}} = json_response(book_conn, 201)
+
+        create_conn =
+          post(conn, "#{prefix}/#{book_id}/documents", %{
+            title: "Draft Item",
+            markdown: "Initial body"
+          })
+
+        assert get_resp_header(create_conn, "cache-control") == ["no-store"]
+        assert %{"data" => created} = json_response(create_conn, 201)
+        assert is_binary(created["content_document_id"])
+        assert is_binary(created["document_revision_id"])
+
+        show_conn = get(conn, "#{prefix}/#{book_id}/documents/#{created["id"]}")
+        assert get_resp_header(show_conn, "cache-control") == ["no-store"]
+        assert %{"data" => shown} = json_response(show_conn, 200)
+        assert shown["content_document_id"] == created["content_document_id"]
+
+        patch_conn =
+          patch(conn, "#{prefix}/#{book_id}/documents/#{created["id"]}", %{
+            base_version: created["version"],
+            markdown: "Updated body"
+          })
+
+        assert get_resp_header(patch_conn, "cache-control") == ["no-store"]
+        assert %{"data" => updated} = json_response(patch_conn, 200)
+        assert updated["content_document_id"] == created["content_document_id"]
+
+        revs_conn = get(conn, "#{prefix}/#{book_id}/documents/#{created["id"]}/revisions")
+        assert get_resp_header(revs_conn, "cache-control") == ["no-store"]
+        assert %{"data" => revisions} = json_response(revs_conn, 200)
+        assert length(revisions) == 2
+
+        assert Enum.all?(
+                 revisions,
+                 &(&1["content_document_id"] == created["content_document_id"])
+               )
+
+        rev_id = hd(revisions)["id"]
+
+        rev_conn =
+          get(conn, "#{prefix}/#{book_id}/documents/#{created["id"]}/revisions/#{rev_id}")
+
+        assert get_resp_header(rev_conn, "cache-control") == ["no-store"]
+        assert %{"data" => rev} = json_response(rev_conn, 200)
+        assert rev["content_document_id"] == created["content_document_id"]
+      end
     end
 
     test "knowledge-library detail returns top-level detail.content_document_id and revisions support cross-version replay",

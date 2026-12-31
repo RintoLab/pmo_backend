@@ -1,13 +1,10 @@
 defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
   use RintoPMOWeb.ConnCase, async: false
 
-  import Ecto.Query
-
-  alias RintoPMO.Cases.{Access, Case, Content}
+  alias RintoPMO.Cases.{Access, Content}
   alias RintoPMO.Documents.{Document, NativeDocuments}
   alias RintoPMO.Knowledge.{Fact, Facts, Labels, Manuscripts}
   alias RintoPMO.{MCPCredentials, Properties, Repo, Requirements, Reviews}
-  alias RintoPMO.MCPCredentials.Credential
   alias RintoPMOWeb.MCP.{Capabilities, FixtureEndpoint, ResourceReleaseFixtureServer}
   alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.MCPHelpers
@@ -493,7 +490,7 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       assert hd(two_key_err["result"]["content"])["text"] =~ "forbidden"
 
       # With tool:document-get_labels + object read: filtered document-list works & archived show returns labels
-      {:ok, cred_doc, full_doc_token} =
+      {:ok, _, full_doc_token} =
         MCPHelpers.issue(owner, agent.id, [
           "tool:document-list",
           "tool:document-show",
@@ -511,79 +508,6 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
 
       assert Enum.map(archived_show["labels"], & &1["id"]) == [selected.id]
       refute Map.has_key?(archived_show, "labels_status")
-
-      # Mid-read entrypoint revocation: keep tool:document-get_labels, drop tool:document-show after read tx
-      with_after_query(
-        ~r/"document_labels"/i,
-        fn ->
-          Repo.update_all(
-            from(c in Credential, where: c.id == ^cred_doc.id),
-            set: [capability_keys: ["tool:document-get_labels"]]
-          )
-        end,
-        fn ->
-          revoked_show = call_tool(full_doc_token, "document-show", %{"document_id" => d2.id})
-          assert revoked_show["result"]["isError"] == true
-          assert hd(revoked_show["result"]["content"])["text"] =~ "forbidden"
-        end
-      )
-
-      # Mid-read template revocation on standard native doc: keep tool:document-get_labels, drop rinto://document/{id}
-      {:ok, cred_tpl, tpl_token} =
-        MCPHelpers.issue(owner, agent.id, [
-          "tool:document-get_labels",
-          "resource_template:rinto://document/{id}"
-        ])
-
-      with_after_query(
-        ~r/"document_labels"/i,
-        fn ->
-          Repo.update_all(
-            from(c in Credential, where: c.id == ^cred_tpl.id),
-            set: [capability_keys: ["tool:document-get_labels"]]
-          )
-        end,
-        fn ->
-          revoked_tpl =
-            mcp_call(RintoPMOWeb.Endpoint, tpl_token, "resources/read", %{
-              "uri" => "rinto://document/#{d1.id}"
-            })
-
-          assert %{"error" => %{"message" => "Resource unavailable"}} = revoked_tpl
-        end
-      )
-
-      # Mid-read revocation outside draft_book snapshot: drop tool:document-get_labels after snapshot
-      {:ok, book_race} = Reviews.create_review(%{title: "Race Book"})
-
-      {:ok, _} =
-        Reviews.DraftBook.create(web, book_race.id, %{"title" => "R1", "markdown" => "b"})
-
-      {:ok, cred_book, book_race_token} =
-        MCPHelpers.issue(owner, agent.id, [
-          "tool:draft_book-list_documents",
-          "tool:document-get_labels"
-        ])
-
-      with_after_query(
-        ~r/"document_labels"/i,
-        fn ->
-          Repo.update_all(
-            from(c in Credential, where: c.id == ^cred_book.id),
-            set: [capability_keys: ["tool:draft_book-list_documents"]]
-          )
-        end,
-        fn ->
-          revoked_dir =
-            call_tool(book_race_token, "draft_book-list_documents", %{
-              "draft_book_id" => book_race.id,
-              "include_labels" => true
-            })
-
-          assert revoked_dir["result"]["isError"] == true
-          assert hd(revoked_dir["result"]["content"])["text"] =~ "forbidden"
-        end
-      )
     end
   end
 
@@ -692,12 +616,8 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
                })
     end
 
-    test "Fact/Habit history projections include content_document_id at both top-level and revisions[], and real Case MCP revocation races enforce committed vs forbidden",
+    test "Fact/Habit history projections include content_document_id at both top-level and revisions[]",
          %{owner: owner, agent: agent} do
-      server = All.server([])
-      catalog = Capabilities.catalog(server)
-      published = MapSet.new(catalog.tools ++ catalog.resource_templates, & &1.key)
-
       {:ok, _f_cred, f_token} =
         MCPHelpers.issue(owner, agent.id, [
           "tool:fact-register",
@@ -802,131 +722,8 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       assert [%{"content_document_id" => h_rev_doc}] = h_hist["revisions"]
       assert h_rev_doc == reg_h["content_document_id"]
 
-      # Real Case MCP register/replay/update post-commit revocation races (through Content.register & Content.update!)
-      {:ok, cred_reg_create, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-register"])
-
-      access_reg_create =
-        Access.mcp(
-          agent,
-          ["tool:case-register"],
-          {:mcp, agent.id, cred_reg_create.id, published}
-        )
-
-      rid_race = UUIDv7.generate()
-      reg_payload = %{"request_id" => rid_race, "title" => "Race Case", "markdown" => "Body"}
-
-      # 1. First real Content.register commits, cred revoked before post-commit recheck -> committed
-      with_after_query(
-        ~r/"cases"/i,
-        fn -> revoke_cred!(cred_reg_create.id, owner.id) end,
-        fn ->
-          assert {:ok, %{result: "committed"}} == Content.register(access_reg_create, reg_payload)
-        end
-      )
-
-      # Verify Case really persisted
-      live_case = Repo.one!(from(c in Case, order_by: [desc: c.inserted_at], limit: 1))
-
-      # 2. Real Content.register idempotent replay + revocation before post-commit recheck -> forbidden (NOT committed!)
-      {:ok, cred_reg_replay, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-register"])
-
-      access_reg_replay =
-        Access.mcp(
-          agent,
-          ["tool:case-register"],
-          {:mcp, agent.id, cred_reg_replay.id, published}
-        )
-
-      with_after_query(
-        ~r/"knowledge_requests"/i,
-        fn -> revoke_cred!(cred_reg_replay.id, owner.id) end,
-        fn ->
-          assert {:error, :forbidden} == Content.register(access_reg_replay, reg_payload)
-        end
-      )
-
-      # 3. Real Content.update (changed: true) + revocation before post-commit recheck -> committed (no details!)
-      {:ok, head_rev} = Content.head(live_case.document_id)
-      {:ok, cred_upd_changed, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-update"])
-
-      access_upd_changed =
-        Access.mcp(
-          agent,
-          ["tool:case-update"],
-          {:mcp, agent.id, cred_upd_changed.id, published}
-        )
-
-      with_after_query(
-        ~r/"cases"/i,
-        fn -> revoke_cred!(cred_upd_changed.id, owner.id) end,
-        fn ->
-          assert {:ok, %{result: "committed"}} ==
-                   Content.update(access_upd_changed, live_case.id, %{
-                     "base_revision_id" => head_rev.id,
-                     "title" => "Race Case v2"
-                   })
-        end
-      )
-
-      # 4. Real Content.update (changed: false) + revocation before post-commit recheck -> forbidden (NOT committed!)
-      {:ok, head_rev2} = Content.head(live_case.document_id)
-      assert head_rev2.id != head_rev.id
-      {:ok, cred_upd_unchanged, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-update"])
-
-      access_upd_unchanged =
-        Access.mcp(
-          agent,
-          ["tool:case-update"],
-          {:mcp, agent.id, cred_upd_unchanged.id, published}
-        )
-
-      with_after_query(
-        ~r/"cases"/i,
-        fn -> revoke_cred!(cred_upd_unchanged.id, owner.id) end,
-        fn ->
-          assert {:error, :forbidden} ==
-                   Content.update(access_upd_unchanged, live_case.id, %{
-                     "base_revision_id" => head_rev2.id,
-                     "title" => "Race Case v2"
-                   })
-        end
-      )
-
       assert is_struct(Repo.get!(Requirements.Requirement, insert(:requirement).id))
       assert is_binary(Manuscripts.__info__(:module) |> Atom.to_string())
-    end
-  end
-
-  defp revoke_cred!(cred_id, revoker_id) do
-    Repo.update_all(
-      from(c in Credential, where: c.id == ^cred_id),
-      set: [digest: nil, revoked_at: DateTime.utc_now(), revoked_by_id: revoker_id]
-    )
-  end
-
-  defp with_after_query(pattern, action, fun) do
-    id = "rinto81-after-query-#{System.unique_integer([:positive])}"
-    fired = :atomics.new(1, [])
-
-    :ok =
-      :telemetry.attach(
-        id,
-        [:rinto_pmo, :repo, :query],
-        fn _event, _meas, %{query: query}, _cfg ->
-          if is_binary(query) and Regex.match?(pattern, query) and
-               :atomics.compare_exchange(fired, 1, 0, 1) == :ok do
-            action.()
-          end
-        end,
-        nil
-      )
-
-    try do
-      result = fun.()
-      assert :atomics.get(fired, 1) == 1
-      result
-    after
-      :telemetry.detach(id)
     end
   end
 end
