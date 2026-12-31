@@ -79,11 +79,15 @@ defmodule RintoPMO.Documents.OwnerPolicy do
     end
   end
 
-  defp classify_document_owner(_repo, %Document{is_native: true, requirement_id: nil} = doc),
-    do: {:ok, %{kind: :native, document: doc, parent: nil}}
-
-  defp classify_document_owner(_repo, %Document{is_native: true} = doc),
-    do: {:ok, %{kind: :requirement_document, document: doc, parent: nil}}
+  defp classify_document_owner(repo, %Document{is_native: true, id: id} = doc) do
+    if repo.exists?(from c in Case, where: c.document_id == ^id) do
+      Logger.error("content integrity error: case references native document_id=#{id}")
+      {:error, :content_integrity_error}
+    else
+      kind = if is_nil(doc.requirement_id), do: :native, else: :requirement_document
+      {:ok, %{kind: kind, document: doc, parent: nil}}
+    end
+  end
 
   defp classify_document_owner(repo, %Document{is_native: false} = doc),
     do: resolve_dedicated_owner(repo, doc)
@@ -164,6 +168,174 @@ defmodule RintoPMO.Documents.OwnerPolicy do
          :ok <- check_read_action(auth, owner, action) do
       {:ok, Map.merge(target, %{auth: auth, owner: owner})}
     end
+  end
+
+  @doc """
+  Authorizes and reads direct labels for any document (native or dedicated).
+  Performs an independent post-read recheck for MCP callers outside any snapshot.
+  """
+  @spec read_document_labels(term(), binary(), (binary() -> [map()])) ::
+          {:ok, %{document_id: binary(), labels: [map()], writable: boolean()}}
+          | {:error, atom()}
+  def read_document_labels(caller, document_id, loader) when is_function(loader, 1) do
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- require_label_read_tool(auth),
+         {:ok, owner} <- resolve_owner(Repo, document_id),
+         :ok <- check_document_readable(auth, owner.kind) do
+      labels = loader.(owner.document.id)
+      writable = document_labels_writable?(auth, caller, owner)
+
+      with :ok <- recheck_document_labels_read(caller, owner.document.id) do
+        {:ok, %{document_id: owner.document.id, labels: labels, writable: writable}}
+      end
+    end
+  end
+
+  @doc """
+  Authorizes and executes a direct document label mutation (`:bind` or `:unbind`)
+  within the strict fixed lock order (`Actor -> Credential -> Host chain -> Document`).
+  """
+  @spec transact_document_label_write(
+          term(),
+          binary(),
+          :bind | :unbind,
+          (module(), owner() -> {:ok, {:changed | :unchanged, term()}} | {:error, term()}),
+          keyword()
+        ) :: {:ok, term()} | {:error, term()}
+  def transact_document_label_write(caller, document_id, action, operation, opts \\ [])
+      when action in [:bind, :unbind] and is_function(operation, 2) do
+    error_mode = Keyword.get(opts, :error_mode, :rest)
+
+    result =
+      Repo.transact(fn repo ->
+        with {:ok, auth} <- Authority.lock_caller(repo, caller),
+             {:ok, initial_owner} <- resolve_owner(repo, document_id),
+             {:ok, owner} <- lock_owner_chain(repo, initial_owner),
+             :ok <- check_document_label_write_access(auth, caller, owner.kind, action),
+             :ok <- check_writable(owner, error_mode),
+             {:ok, {outcome, receipt}} <- operation.(repo, owner) do
+          {:ok, {outcome, receipt}}
+        end
+      end)
+      |> Guard.unwrap_error()
+
+    case result do
+      {:ok, {outcome, receipt}} when outcome in [:changed, :unchanged] ->
+        finalize_document_label_write(caller, document_id, action, error_mode, outcome, receipt)
+
+      error ->
+        error
+    end
+  end
+
+  defp finalize_document_label_write(_caller, _doc_id, _action, :rest, _outcome, receipt),
+    do: {:ok, receipt}
+
+  defp finalize_document_label_write(caller, doc_id, action, :mcp, outcome, receipt) do
+    with {:ok, auth} <- Authority.read(caller),
+         {:ok, owner} <- resolve_owner(Repo, doc_id),
+         :ok <- check_document_label_write_access(auth, caller, owner.kind, action) do
+      {:ok, receipt}
+    else
+      _ when outcome == :changed -> {:ok, %{result: "committed"}}
+      _ -> {:error, :forbidden}
+    end
+  end
+
+  defp require_label_read_tool(%{keys: :web}), do: :ok
+  defp require_label_read_tool(auth), do: Authority.need(auth, "tool:document-get_labels")
+
+  defp recheck_document_labels_read({:web, _, _}, _doc_id), do: :ok
+
+  defp recheck_document_labels_read(caller, doc_id) do
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- require_label_read_tool(auth),
+         {:ok, owner} <- resolve_owner(Repo, doc_id),
+         :ok <- check_document_readable(auth, owner.kind) do
+      :ok
+    end
+  end
+
+  defp document_labels_writable?(auth, caller, owner) do
+    domain_archive_error(owner.kind, owner.document, owner.parent) == :ok and
+      (document_label_action_allowed?(auth, caller, owner.kind, :bind) or
+         document_label_action_allowed?(auth, caller, owner.kind, :unbind))
+  end
+
+  defp check_document_label_write_access(auth, caller, :native, action) do
+    if document_label_action_allowed?(auth, caller, :native, action),
+      do: :ok,
+      else: {:error, :forbidden}
+  end
+
+  defp check_document_label_write_access(auth, caller, kind, action) do
+    with :ok <- check_document_readable(auth, kind) do
+      if document_label_action_allowed?(auth, caller, kind, action),
+        do: :ok,
+        else: {:error, :forbidden}
+    end
+  end
+
+  defp document_label_action_allowed?(%{keys: :web}, _caller, _kind, _action), do: true
+
+  defp document_label_action_allowed?(auth, caller, :native, action) do
+    shared_tool = shared_label_write_tool(action)
+    tool_published?(caller, shared_tool) and Authority.allowed?(auth, shared_tool)
+  end
+
+  defp document_label_action_allowed?(auth, caller, kind, action) do
+    shared_tool = shared_label_write_tool(action)
+    perm_key = domain_label_write_key(kind, action)
+
+    tool_published?(caller, shared_tool) and
+      tool_published?(caller, perm_key) and
+      Authority.allowed?(auth, perm_key)
+  end
+
+  defp shared_label_write_tool(:bind), do: "tool:document-bind_label"
+  defp shared_label_write_tool(:unbind), do: "tool:document-unbind_label"
+
+  defp domain_label_write_key(:requirement_document, action),
+    do: "permission:requirement-document_label_#{action}"
+
+  defp domain_label_write_key(:requirement_body, action),
+    do: "permission:requirement-document_label_#{action}"
+
+  defp domain_label_write_key(:draft_book, action),
+    do: "permission:draft_book-document_label_#{action}"
+
+  defp domain_label_write_key(:fact, action), do: "permission:fact-document_label_#{action}"
+  defp domain_label_write_key(:habit, action), do: "permission:habit-document_label_#{action}"
+  defp domain_label_write_key(:case, action), do: "permission:case-document_label_#{action}"
+
+  defp tool_published?({:web, _, _}, _key), do: true
+  defp tool_published?({:mcp, _, _, published}, key), do: MapSet.member?(published, key)
+
+  @doc false
+  def document_readable?(%{keys: :web}, _kind), do: true
+
+  def document_readable?(auth, kind) when kind in [:native, :requirement_document],
+    do: native_document_readable?(auth)
+
+  def document_readable?(auth, :requirement_body),
+    do: Authority.allowed?(auth, "resource_template:rinto://requirement/{id}")
+
+  def document_readable?(auth, :draft_book) do
+    Authority.allowed?(auth, "resource_template:rinto://draft_book/{id}") or
+      Authority.allowed?(auth, "tool:draft_book-show_document") or
+      Authority.allowed?(auth, "tool:draft_book-list_documents")
+  end
+
+  def document_readable?(auth, type) when type in [:fact, :habit],
+    do: knowledge_readable?(auth, type)
+
+  def document_readable?(auth, :case) do
+    Authority.allowed?(auth, "tool:case-show") or
+      Authority.allowed?(auth, "resource_template:rinto://case/{id}")
+  end
+
+  defp check_document_readable(auth, kind) do
+    if document_readable?(auth, kind), do: :ok, else: {:error, :not_found}
   end
 
   @spec recheck_read(term(), binary(), binary(), read_action()) :: :ok | {:error, atom()}
@@ -346,8 +518,13 @@ defmodule RintoPMO.Documents.OwnerPolicy do
        when kind in [:native, :requirement_document] do
     case repo.one(from d in Document, where: d.id == ^doc_id and d.is_native, lock: "FOR UPDATE") do
       %Document{} = doc ->
-        locked_kind = if is_nil(doc.requirement_id), do: :native, else: :requirement_document
-        {:ok, %{kind: locked_kind, document: doc, parent: nil}}
+        if repo.exists?(from c in Case, where: c.document_id == ^doc_id) do
+          Logger.error("content integrity error: case references native document_id=#{doc_id}")
+          {:error, :content_integrity_error}
+        else
+          locked_kind = if is_nil(doc.requirement_id), do: :native, else: :requirement_document
+          {:ok, %{kind: locked_kind, document: doc, parent: nil}}
+        end
 
       nil ->
         {:error, :not_found}
@@ -440,8 +617,26 @@ defmodule RintoPMO.Documents.OwnerPolicy do
              where: d.id == ^doc_id and not d.is_native,
              lock: "FOR UPDATE"
          ) do
-      %Document{} = doc -> doc
-      nil -> {:error, :not_found}
+      %Document{} = doc ->
+        raw_id = Ecto.UUID.dump!(doc_id)
+
+        case repo.query!(@owner_union_sql, [raw_id]).rows do
+          [_single] ->
+            doc
+
+          [] ->
+            {:error, :not_found}
+
+          rows ->
+            Logger.error(
+              "content integrity error: multiple owners for document_id=#{doc_id} owners=#{inspect(Enum.map(rows, &hd/1))}"
+            )
+
+            {:error, :content_integrity_error}
+        end
+
+      nil ->
+        {:error, :not_found}
     end
   end
 

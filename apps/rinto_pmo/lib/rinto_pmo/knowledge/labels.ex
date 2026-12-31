@@ -2,7 +2,7 @@ defmodule RintoPMO.Knowledge.Labels do
   @moduledoc "Read-only label catalogue and direct resource bindings."
   use RintoPMO, :context
 
-  alias RintoPMO.Documents.{Document, DocumentLabel}
+  alias RintoPMO.Documents.{Document, DocumentLabel, OwnerPolicy}
 
   alias RintoPMO.Knowledge.{
     Change,
@@ -66,6 +66,92 @@ defmodule RintoPMO.Knowledge.Labels do
 
   defp match_field(query, _key, nil), do: query
   defp match_field(query, key, value), do: where(query, [l], field(l, ^key) == ^value)
+
+  @spec read_document(term(), String.t()) ::
+          {:ok, %{document_id: String.t(), labels: [label()], writable: boolean()}}
+          | {:error, atom()}
+  def read_document(caller, document_id) do
+    OwnerPolicy.read_document_labels(caller, document_id, &list_document_labels(Repo, &1))
+  end
+
+  @spec bind_document(term(), String.t(), String.t(), keyword()) ::
+          {:ok, label() | %{result: String.t()}} | {:error, term()}
+  def bind_document(caller, document_id, label_id, opts \\ []) do
+    OwnerPolicy.transact_document_label_write(
+      caller,
+      document_id,
+      :bind,
+      fn repo, owner -> bind_document_locked(repo, owner.document.id, label_id) end,
+      opts
+    )
+  end
+
+  @spec unbind_document(term(), String.t(), String.t(), keyword()) ::
+          {:ok, %{unbound: boolean()} | %{result: String.t()}} | {:error, term()}
+  def unbind_document(caller, document_id, label_id, opts \\ []) do
+    OwnerPolicy.transact_document_label_write(
+      caller,
+      document_id,
+      :unbind,
+      fn repo, owner -> unbind_document_locked(repo, owner.document.id, label_id) end,
+      opts
+    )
+  end
+
+  @doc false
+  @spec list_document_labels(module(), String.t()) :: [label()]
+  def list_document_labels(repo, document_id) do
+    from(l in Label,
+      join: b in DocumentLabel,
+      on: b.label_id == l.id,
+      where: b.document_id == ^document_id
+    )
+    |> by_name_value()
+    |> repo.all()
+    |> Enum.map(&Label.view/1)
+  end
+
+  @doc false
+  @spec list_document_labels_batch(module(), [String.t()]) :: %{optional(String.t()) => [label()]}
+  def list_document_labels_batch(_repo, []), do: %{}
+
+  def list_document_labels_batch(repo, document_ids) when is_list(document_ids) do
+    from(l in Label,
+      join: b in DocumentLabel,
+      on: b.label_id == l.id,
+      where: b.document_id in ^document_ids,
+      order_by: [l.name, l.position, l.value, l.id],
+      select: {b.document_id, l}
+    )
+    |> repo.all()
+    |> Enum.group_by(&elem(&1, 0), fn {_, label} -> Label.view(label) end)
+  end
+
+  @doc false
+  def bind_document_locked(repo, document_id, label_id) do
+    with {:ok, label} <- resolve_label(repo, {:id, label_id}) do
+      {count, _} =
+        repo.insert_all(DocumentLabel, [%{document_id: document_id, label_id: label.id}],
+          conflict_target: [:document_id, :label_id],
+          on_conflict: :nothing
+        )
+
+      outcome = if count == 1, do: :changed, else: :unchanged
+      {:ok, {outcome, Label.view(label)}}
+    end
+  end
+
+  @doc false
+  def unbind_document_locked(repo, document_id, label_id) do
+    {count, _} =
+      repo.delete_all(
+        from b in DocumentLabel,
+          where: b.document_id == ^document_id and b.label_id == ^label_id
+      )
+
+    outcome = if count == 1, do: :changed, else: :unchanged
+    {:ok, {outcome, %{unbound: count == 1}}}
+  end
 
   @spec list_for(target(), String.t()) :: {:ok, [label()]} | {:error, :not_found}
   def list_for(target, id) do
@@ -165,15 +251,17 @@ defmodule RintoPMO.Knowledge.Labels do
     Repo.delete_all(from b in binding, where: field(b, ^key) == ^id and b.label_id == ^label_id)
   end
 
-  defp resolve_label({:id, id}) do
+  defp resolve_label(selector), do: resolve_label(Repo, selector)
+
+  defp resolve_label(repo, {:id, id}) do
     # property_id is immutable. Lock the parent first, just like a rename,
     # then recheck the label under SHARE (not the weaker KEY SHARE).
     with property_id when not is_nil(property_id) <-
-           Repo.one(from l in Label, where: l.id == ^id, select: l.property_id),
+           repo.one(from l in Label, where: l.id == ^id, select: l.property_id),
          %Property{} <-
-           Repo.one(from p in Property, where: p.id == ^property_id, lock: "FOR SHARE"),
+           repo.one(from p in Property, where: p.id == ^property_id, lock: "FOR SHARE"),
          %Label{} = label <-
-           Repo.one(
+           repo.one(
              from l in Label,
                where: l.id == ^id and l.property_id == ^property_id,
                lock: "FOR SHARE"
@@ -190,10 +278,7 @@ defmodule RintoPMO.Knowledge.Labels do
   def binding_schema(:requirement), do: {RequirementLabel, :requirement_id}
   def binding_schema(:document), do: {DocumentLabel, :document_id}
 
-  defp resource_query(:document, id) do
-    from d in Document,
-      where: d.id == ^id and d.is_native and is_nil(d.archived_at) and is_nil(d.requirement_id)
-  end
+  defp resource_query(:document, id), do: from(d in Document, where: d.id == ^id)
 
   defp resource_query(:requirement, id), do: from(r in Requirement, where: r.id == ^id)
   defp resource_query(type, id), do: from(r in Fact.of_type(type), where: r.id == ^id)
@@ -212,6 +297,15 @@ defmodule RintoPMO.Knowledge.Labels do
            "only open, unarchived requirements can be edited"
          )}
       end
+    end
+  end
+
+  defp lock_resource(:document, id) do
+    case Repo.one(
+           from d in Document, where: d.id == ^id and is_nil(d.archived_at), lock: "FOR UPDATE"
+         ) do
+      nil -> {:error, :not_found}
+      row -> {:ok, row}
     end
   end
 
