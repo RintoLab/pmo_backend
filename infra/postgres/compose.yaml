@@ -2,7 +2,6 @@
 services:
   db:
     image: pgvector/pgvector:pg17
-    platform: linux/amd64
     environment:
       # Stock initdb, but require a password on TCP even from loopback.
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
