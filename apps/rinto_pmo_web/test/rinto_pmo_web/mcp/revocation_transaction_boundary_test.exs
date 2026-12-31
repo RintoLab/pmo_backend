@@ -51,64 +51,27 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
   end
 
   test "draft_book-list_documents and rinto://draft_book/{id} refuse after independent connection revokes during real REPEATABLE READ READ ONLY snapshot" do
-    sentinels = seed_sentinels!()
+    with_cleanups(fn add_sentinel_cleanup ->
+      sentinels = seed_sentinels!(add_sentinel_cleanup)
 
-    try do
-      Sandbox.unboxed_run(Repo, fn ->
-        %{owner: owner, agent: agent, prop_id: prop_id, label: label} = seed_actors_and_label!()
-        server = Servers.All.server([])
+      with_cleanups(fn add_cleanup ->
+        Sandbox.unboxed_run(Repo, fn ->
+          %{owner: owner, agent: agent, label: label} = seed_actors_and_label!(add_cleanup)
+          server = Servers.All.server([])
 
-        try do
           {:ok, book} = Reviews.create_review(%{title: "Snapshot Boundary Book"})
+
+          add_cleanup.(fn ->
+            cleanup_entity_bus_and_jobs!([book.id])
+            Repo.query!("DELETE FROM reviews WHERE id = $1", [Ecto.UUID.dump!(book.id)])
+          end)
+
           web = {:web, owner.id, RintoPMO.Actors.actor_token_generation()}
           {:ok, item} = DraftBook.create(web, book.id, %{"title" => "Draft 1", "markdown" => "B"})
-          {:ok, _} = Labels.bind_document(web, item.document_id, label.id)
 
-          try do
-            # 1. draft_book-list_documents
-            cred_dir =
-              issue_cred!(owner, agent, [
-                "tool:draft_book-list_documents",
-                "tool:document-get_labels"
-              ])
-
-            ctx_dir = mcp_ctx(agent, cred_dir, server)
-            list_tool = Enum.find(server.tools, &(&1.name == "draft_book-list_documents"))
-
-            result =
-              with_snapshot_revocation(
-                cred_dir.id,
-                ["tool:draft_book-list_documents"],
-                fn ->
-                  list_tool.compiled.(
-                    %{"draft_book_id" => book.id, "include_labels" => true},
-                    ctx_dir
-                  )
-                end
-              )
-
-            assert %Result{is_error: true, content: msg} = result
-            assert msg =~ "forbidden"
-
-            # 2. rinto://draft_book/{id}
-            cred_tpl =
-              issue_cred!(owner, agent, [
-                "resource_template:rinto://draft_book/{id}",
-                "tool:document-get_labels"
-              ])
-
-            ctx_tpl = mcp_ctx(agent, cred_tpl, server)
-
-            assert {:error, :forbidden} ==
-                     with_snapshot_revocation(
-                       cred_tpl.id,
-                       ["resource_template:rinto://draft_book/{id}"],
-                       fn -> ResourceDetails.read("draft_book", book.id, nil, %{}, ctx_tpl) end
-                     )
-          after
-            cleanup_entity_bus_and_jobs!([book.id, item.id, item.document_id])
+          add_cleanup.(fn ->
+            cleanup_entity_bus_and_jobs!([item.id, item.document_id])
             raw_item = Ecto.UUID.dump!(item.id)
-            raw_book = Ecto.UUID.dump!(book.id)
             Repo.delete_all(from(dl in DocumentLabel, where: dl.document_id == ^item.document_id))
 
             Repo.query!("DELETE FROM review_document_revisions WHERE document_id = $1", [
@@ -116,29 +79,66 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
             ])
 
             Repo.query!("DELETE FROM review_documents WHERE id = $1", [raw_item])
-            Repo.query!("DELETE FROM reviews WHERE id = $1", [raw_book])
             cleanup_doc!(item.document_id)
-          end
-        after
-          cleanup_actors_and_label!(owner, agent, prop_id)
-        end
+          end)
+
+          {:ok, _} = Labels.bind_document(web, item.document_id, label.id)
+
+          # 1. draft_book-list_documents
+          cred_dir =
+            issue_cred!(owner, agent, [
+              "tool:draft_book-list_documents",
+              "tool:document-get_labels"
+            ])
+
+          ctx_dir = mcp_ctx(agent, cred_dir, server)
+          list_tool = Enum.find(server.tools, &(&1.name == "draft_book-list_documents"))
+
+          result =
+            with_snapshot_revocation(
+              cred_dir.id,
+              ["tool:draft_book-list_documents"],
+              fn ->
+                list_tool.compiled.(
+                  %{"draft_book_id" => book.id, "include_labels" => true},
+                  ctx_dir
+                )
+              end
+            )
+
+          assert %Result{is_error: true, content: msg} = result
+          assert msg =~ "forbidden"
+
+          # 2. rinto://draft_book/{id}
+          cred_tpl =
+            issue_cred!(owner, agent, [
+              "resource_template:rinto://draft_book/{id}",
+              "tool:document-get_labels"
+            ])
+
+          ctx_tpl = mcp_ctx(agent, cred_tpl, server)
+
+          assert {:error, :forbidden} ==
+                   with_snapshot_revocation(
+                     cred_tpl.id,
+                     ["resource_template:rinto://draft_book/{id}"],
+                     fn -> ResourceDetails.read("draft_book", book.id, nil, %{}, ctx_tpl) end
+                   )
+        end)
       end)
 
       assert_sentinels_intact!(sentinels)
-    after
-      cleanup_sentinels!(sentinels)
-    end
+    end)
   end
 
   test "document-show (:extended) and rinto://document/{id} (:standard) refuse after independent connection drops only entrypoint key mid-tx" do
-    sentinels = seed_sentinels!()
+    with_cleanups(fn add_sentinel_cleanup ->
+      sentinels = seed_sentinels!(add_sentinel_cleanup)
 
-    try do
-      Sandbox.unboxed_run(Repo, fn ->
-        %{owner: owner, agent: agent, prop_id: prop_id, label: label} = seed_actors_and_label!()
-        server = Servers.All.server([])
-
-        try do
+      with_cleanups(fn add_cleanup ->
+        Sandbox.unboxed_run(Repo, fn ->
+          %{owner: owner, agent: agent, label: label} = seed_actors_and_label!(add_cleanup)
+          server = Servers.All.server([])
           web = {:web, owner.id, RintoPMO.Actors.actor_token_generation()}
 
           {:ok, active_doc} =
@@ -148,6 +148,11 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
               "markdown" => "Body A"
             })
 
+          add_cleanup.(fn ->
+            cleanup_entity_bus_and_jobs!([active_doc.id])
+            cleanup_doc!(active_doc.id)
+          end)
+
           {:ok, archived_doc} =
             NativeDocuments.create(owner, %{
               "scope" => "native",
@@ -155,170 +160,177 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
               "markdown" => "Body B"
             })
 
+          add_cleanup.(fn ->
+            cleanup_entity_bus_and_jobs!([archived_doc.id])
+            cleanup_doc!(archived_doc.id)
+          end)
+
           {:ok, _} = Labels.bind_document(web, active_doc.id, label.id)
           {:ok, _} = Labels.bind_document(web, archived_doc.id, label.id)
           {:ok, _} = RintoPMO.Documents.archive_document(Repo.get!(Document, archived_doc.id))
 
-          try do
-            # 1. document-show on archived doc (:extended) — drop ONLY tool:document-show
-            cred_show =
-              issue_cred!(owner, agent, ["tool:document-show", "tool:document-get_labels"])
+          # 1. document-show on archived doc (:extended) — drop ONLY tool:document-show
+          cred_show =
+            issue_cred!(owner, agent, ["tool:document-show", "tool:document-get_labels"])
 
-            res_show =
-              with_independent_tx_update(
-                ~r/"document_labels"/i,
-                cred_show.id,
-                ["tool:document-get_labels"],
-                fn ->
-                  DocumentEditTools.show(
-                    %{"document_id" => archived_doc.id},
-                    mcp_ctx(agent, cred_show, server)
-                  )
-                end
-              )
+          res_show =
+            with_independent_tx_update(
+              ~r/"document_labels"/i,
+              cred_show.id,
+              ["tool:document-get_labels"],
+              fn ->
+                DocumentEditTools.show(
+                  %{"document_id" => archived_doc.id},
+                  mcp_ctx(agent, cred_show, server)
+                )
+              end
+            )
 
-            assert %Result{is_error: true, content: msg} = res_show
-            assert msg =~ "forbidden"
+          assert %Result{is_error: true, content: msg} = res_show
+          assert msg =~ "forbidden"
 
-            # 2. rinto://document/{id} on active doc (:standard) — drop ONLY resource_template
-            cred_tpl =
-              issue_cred!(owner, agent, [
-                "resource_template:rinto://document/{id}",
-                "tool:document-get_labels"
-              ])
+          # 2. rinto://document/{id} on active doc (:standard) — drop ONLY resource_template
+          cred_tpl =
+            issue_cred!(owner, agent, [
+              "resource_template:rinto://document/{id}",
+              "tool:document-get_labels"
+            ])
 
-            assert {:error, :forbidden} ==
-                     with_independent_tx_update(
-                       ~r/"document_labels"/i,
-                       cred_tpl.id,
-                       ["tool:document-get_labels"],
-                       fn ->
-                         ResourceDetails.read(
-                           "document",
-                           active_doc.id,
-                           nil,
-                           %{},
-                           mcp_ctx(agent, cred_tpl, server)
-                         )
-                       end
-                     )
-          after
-            cleanup_entity_bus_and_jobs!([active_doc.id, archived_doc.id])
-            cleanup_doc!(active_doc.id)
-            cleanup_doc!(archived_doc.id)
-          end
-        after
-          cleanup_actors_and_label!(owner, agent, prop_id)
-        end
+          assert {:error, :forbidden} ==
+                   with_independent_tx_update(
+                     ~r/"document_labels"/i,
+                     cred_tpl.id,
+                     ["tool:document-get_labels"],
+                     fn ->
+                       ResourceDetails.read(
+                         "document",
+                         active_doc.id,
+                         nil,
+                         %{},
+                         mcp_ctx(agent, cred_tpl, server)
+                       )
+                     end
+                   )
+        end)
       end)
 
       assert_sentinels_intact!(sentinels)
-    after
-      cleanup_sentinels!(sentinels)
-    end
+    end)
   end
 
   test "Cases.Content.register/update revoker blocks on FOR SHARE until outermost COMMIT, then post-commit recheck returns committed vs forbidden" do
-    sentinels = seed_sentinels!()
+    with_cleanups(fn add_sentinel_cleanup ->
+      sentinels = seed_sentinels!(add_sentinel_cleanup)
 
-    try do
-      Sandbox.unboxed_run(Repo, fn ->
-        %{owner: owner, agent: agent, prop_id: prop_id} = seed_actors_and_label!()
-
-        try do
+      with_cleanups(fn add_cleanup ->
+        Sandbox.unboxed_run(Repo, fn ->
+          %{owner: owner, agent: agent} = seed_actors_and_label!(add_cleanup)
           server = Servers.All.server([])
           catalog = Capabilities.catalog(server)
           published = MapSet.new(catalog.tools ++ catalog.resource_templates, & &1.key)
           rid = UUIDv7.generate()
           reg_payload = %{"request_id" => rid, "title" => "Boundary Case", "markdown" => "Body"}
 
+          add_cleanup.(fn ->
+            cleanup_registered_cases!(owner, agent.id, rid)
+          end)
+
           # 1. First Content.register (changed): revoker blocks on FOR SHARE until COMMIT -> committed
           cred1 = issue_cred!(owner, agent, ["tool:case-register"])
           acc1 = Access.mcp(agent, ["tool:case-register"], {:mcp, agent.id, cred1.id, published})
 
-          try do
-            assert {:ok, %{result: "committed"}} ==
-                     with_post_commit_revocation(
-                       ~r/"cases"/i,
-                       cred1.id,
-                       owner.id,
-                       fn -> Content.register(acc1, reg_payload) end
-                     )
+          assert {:ok, %{result: "committed"}} ==
+                   with_post_commit_revocation(
+                     ~r/"cases"/i,
+                     cred1.id,
+                     owner.id,
+                     fn -> Content.register(acc1, reg_payload) end
+                   )
 
-            %{"id" => case_id} =
-              Repo.one!(
-                from(r in "knowledge_requests",
-                  where:
-                    r.operation == "case_document_register" and r.scope == ^agent.id and
-                      r.request_id == ^rid,
-                  select: r.result
-                )
+          %{"id" => case_id} =
+            Repo.one!(
+              from(r in "knowledge_requests",
+                where:
+                  r.operation == "case_document_register" and r.scope == ^agent.id and
+                    r.request_id == ^rid,
+                select: r.result
               )
+            )
 
-            live_case = Repo.get!(Case, case_id)
+          live_case = Repo.get!(Case, case_id)
 
-            # 2. Replay Content.register (unchanged): revoker blocks until COMMIT -> forbidden
-            cred2 = issue_cred!(owner, agent, ["tool:case-register"])
+          # 2. Replay Content.register (unchanged): revoker blocks until COMMIT -> forbidden
+          cred2 = issue_cred!(owner, agent, ["tool:case-register"])
+          acc2 = Access.mcp(agent, ["tool:case-register"], {:mcp, agent.id, cred2.id, published})
 
-            acc2 =
-              Access.mcp(agent, ["tool:case-register"], {:mcp, agent.id, cred2.id, published})
+          assert {:error, :forbidden} ==
+                   with_post_commit_revocation(
+                     ~r/"knowledge_requests"/i,
+                     cred2.id,
+                     owner.id,
+                     fn -> Content.register(acc2, reg_payload) end
+                   )
 
-            assert {:error, :forbidden} ==
-                     with_post_commit_revocation(
-                       ~r/"knowledge_requests"/i,
-                       cred2.id,
-                       owner.id,
-                       fn -> Content.register(acc2, reg_payload) end
-                     )
+          # 3. Content.update (changed: true): revoker blocks until COMMIT -> committed
+          {:ok, head1} = Content.head(live_case.document_id)
+          cred3 = issue_cred!(owner, agent, ["tool:case-update"])
+          acc3 = Access.mcp(agent, ["tool:case-update"], {:mcp, agent.id, cred3.id, published})
 
-            # 3. Content.update (changed: true): revoker blocks until COMMIT -> committed
-            {:ok, head1} = Content.head(live_case.document_id)
-            cred3 = issue_cred!(owner, agent, ["tool:case-update"])
-            acc3 = Access.mcp(agent, ["tool:case-update"], {:mcp, agent.id, cred3.id, published})
+          assert {:ok, %{result: "committed"}} ==
+                   with_post_commit_revocation(
+                     ~r/"cases"/i,
+                     cred3.id,
+                     owner.id,
+                     fn ->
+                       Content.update(acc3, live_case.id, %{
+                         "base_revision_id" => head1.id,
+                         "title" => "Boundary Case v2"
+                       })
+                     end
+                   )
 
-            assert {:ok, %{result: "committed"}} ==
-                     with_post_commit_revocation(
-                       ~r/"cases"/i,
-                       cred3.id,
-                       owner.id,
-                       fn ->
-                         Content.update(acc3, live_case.id, %{
-                           "base_revision_id" => head1.id,
-                           "title" => "Boundary Case v2"
-                         })
-                       end
-                     )
+          {:ok, head2} = Content.head(live_case.document_id)
+          assert head2.id != head1.id
 
-            {:ok, head2} = Content.head(live_case.document_id)
-            assert head2.id != head1.id
+          # 4. Content.update (changed: false): revoker blocks until COMMIT -> forbidden
+          cred4 = issue_cred!(owner, agent, ["tool:case-update"])
+          acc4 = Access.mcp(agent, ["tool:case-update"], {:mcp, agent.id, cred4.id, published})
 
-            # 4. Content.update (changed: false): revoker blocks until COMMIT -> forbidden
-            cred4 = issue_cred!(owner, agent, ["tool:case-update"])
-            acc4 = Access.mcp(agent, ["tool:case-update"], {:mcp, agent.id, cred4.id, published})
-
-            assert {:error, :forbidden} ==
-                     with_post_commit_revocation(
-                       ~r/"cases"/i,
-                       cred4.id,
-                       owner.id,
-                       fn ->
-                         Content.update(acc4, live_case.id, %{
-                           "base_revision_id" => head2.id,
-                           "title" => "Boundary Case v2"
-                         })
-                       end
-                     )
-          after
-            cleanup_registered_cases!(owner, agent.id, rid)
-          end
-        after
-          cleanup_actors_and_label!(owner, agent, prop_id)
-        end
+          assert {:error, :forbidden} ==
+                   with_post_commit_revocation(
+                     ~r/"cases"/i,
+                     cred4.id,
+                     owner.id,
+                     fn ->
+                       Content.update(acc4, live_case.id, %{
+                         "base_revision_id" => head2.id,
+                         "title" => "Boundary Case v2"
+                       })
+                     end
+                   )
+        end)
       end)
 
       assert_sentinels_intact!(sentinels)
+    end)
+  end
+
+  defp with_cleanups(fun) do
+    key = {:rinto81_cleanups, make_ref()}
+    Process.put(key, [])
+
+    add_cleanup = fn cleanup ->
+      Process.put(key, [cleanup | Process.get(key, [])])
+    end
+
+    try do
+      fun.(add_cleanup)
     after
-      cleanup_sentinels!(sentinels)
+      cleanups = Process.delete(key) || []
+
+      Sandbox.unboxed_run(Repo, fn ->
+        Enum.each(cleanups, & &1.())
+      end)
     end
   end
 
@@ -541,7 +553,7 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
     %{auth: %{actor_id: agent.id, credential_id: cred.id}, server: server}
   end
 
-  defp seed_actors_and_label! do
+  defp seed_actors_and_label!(add_cleanup) do
     owner =
       Repo.insert!(%Actor{
         name: "BoundOwner-#{System.unique_integer([:positive])}",
@@ -550,6 +562,10 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
         enabled: true
       })
 
+    add_cleanup.(fn ->
+      Repo.delete_all(from(a in Actor, where: a.id == ^owner.id))
+    end)
+
     agent =
       Repo.insert!(%Actor{
         name: "BoundAgent-#{System.unique_integer([:positive])}",
@@ -557,6 +573,18 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
         source: :multica,
         enabled: true
       })
+
+    add_cleanup.(fn ->
+      raw_agent = Ecto.UUID.dump!(agent.id)
+
+      Repo.query!(
+        "DELETE FROM mcp_grant_changes WHERE credential_id IN (SELECT id FROM mcp_credentials WHERE actor_id = $1)",
+        [raw_agent]
+      )
+
+      Repo.delete_all(from(c in Credential, where: c.actor_id == ^agent.id))
+      Repo.delete_all(from(a in Actor, where: a.id == ^agent.id))
+    end)
 
     {:ok, %{id: prop_id, options: [label]}} =
       Properties.create_property(
@@ -567,7 +595,13 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
         %{actor_id: owner.id, channel: "test"}
       )
 
-    %{owner: owner, agent: agent, prop_id: prop_id, label: label}
+    add_cleanup.(fn ->
+      raw_prop = Ecto.UUID.dump!(prop_id)
+      Repo.query!("DELETE FROM labels WHERE property_id = $1", [raw_prop])
+      Repo.query!("DELETE FROM properties WHERE id = $1", [raw_prop])
+    end)
+
+    %{owner: owner, agent: agent, label: label}
   end
 
   defp issue_cred!(owner, agent, keys) do
@@ -686,24 +720,13 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
     end
   end
 
-  defp cleanup_actors_and_label!(owner, agent, prop_id) do
-    raw_agent = Ecto.UUID.dump!(agent.id)
-
-    Repo.query!(
-      "DELETE FROM mcp_grant_changes WHERE credential_id IN (SELECT id FROM mcp_credentials WHERE actor_id = $1)",
-      [raw_agent]
-    )
-
-    Repo.delete_all(from(c in Credential, where: c.actor_id == ^agent.id))
-    raw_prop = Ecto.UUID.dump!(prop_id)
-    Repo.query!("DELETE FROM labels WHERE property_id = $1", [raw_prop])
-    Repo.query!("DELETE FROM properties WHERE id = $1", [raw_prop])
-    Repo.delete_all(from(a in Actor, where: a.id in [^owner.id, ^agent.id]))
-  end
-
-  defp seed_sentinels! do
+  defp seed_sentinels!(add_cleanup) do
     Sandbox.unboxed_run(Repo, fn ->
       doc = Repo.insert!(%Document{Document.new_dedicated() | locked: true})
+
+      add_cleanup.(fn ->
+        Repo.delete_all(from(d in Document, where: d.id == ^doc.id))
+      end)
 
       job =
         Repo.insert!(%Oban.Job{
@@ -712,6 +735,10 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
           state: "available",
           args: %{"sentinel" => doc.id}
         })
+
+      add_cleanup.(fn ->
+        Repo.delete_all(from(j in Oban.Job, where: j.id == ^job.id))
+      end)
 
       receipt_id = UUIDv7.generate()
       raw_receipt = Ecto.UUID.dump!(receipt_id)
@@ -724,6 +751,10 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
         [raw_receipt, "sentinel-#{receipt_id}", %{"sentinel_doc_id" => doc.id}, <<1, 2, 3>>]
       )
 
+      add_cleanup.(fn ->
+        Repo.delete_all(from(r in "bus_receipts", where: r.id == ^raw_receipt))
+      end)
+
       %{doc_id: doc.id, job_id: job.id, receipt_id: receipt_id}
     end)
   end
@@ -734,14 +765,6 @@ defmodule RintoPMOWeb.MCP.RevocationTransactionBoundaryTest do
       assert Repo.get!(Oban.Job, job_id) != nil
 
       assert Repo.exists?(from(r in "bus_receipts", where: r.id == ^Ecto.UUID.dump!(receipt_id)))
-    end)
-  end
-
-  defp cleanup_sentinels!(%{doc_id: doc_id, job_id: job_id, receipt_id: receipt_id}) do
-    Sandbox.unboxed_run(Repo, fn ->
-      Repo.delete_all(from(r in "bus_receipts", where: r.id == ^Ecto.UUID.dump!(receipt_id)))
-      Repo.delete_all(from(j in Oban.Job, where: j.id == ^job_id))
-      Repo.delete_all(from(d in Document, where: d.id == ^doc_id))
     end)
   end
 end

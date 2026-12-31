@@ -29,11 +29,9 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
   @migrations_dir Path.expand("../../../priv/repo/migrations", __DIR__)
 
   test "real migration down/0 refuses each of the 4 guarded states independently in an exclusive DB without touching the regular test DB" do
-    # Seed unrelated sentinel rows in the regular test DB via Sandbox.unboxed_run
-    # (never switching Sandbox mode globally) to prove zero cross-test pollution.
-    sentinels = seed_sentinels!()
+    with_cleanups(fn add_sentinel_cleanup ->
+      sentinels = seed_sentinels!(add_sentinel_cleanup)
 
-    try do
       with_isolated_db(fn ->
         actor =
           IsolatedRepo.insert!(%Actor{
@@ -109,7 +107,7 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
         IsolatedRepo.query!("ALTER TABLE document_pending_resolutions DISABLE TRIGGER USER")
 
         IsolatedRepo.delete_all(
-          from p in PendingResolution, where: p.pending_id == ^pr.pending_id
+          from(p in PendingResolution, where: p.pending_id == ^pr.pending_id)
         )
 
         IsolatedRepo.query!("ALTER TABLE document_pending_resolutions ENABLE TRIGGER USER")
@@ -118,7 +116,7 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
                  Ecto.Migrator.down(IsolatedRepo, @migration_version, @migration_mod, log: false)
 
         refute IsolatedRepo.exists?(
-                 from sm in "schema_migrations", where: sm.version == ^@migration_version
+                 from(sm in "schema_migrations", where: sm.version == ^@migration_version)
                )
 
         assert IsolatedRepo.get!(Document, doc.id).locked == nil
@@ -127,7 +125,7 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
                  Ecto.Migrator.up(IsolatedRepo, @migration_version, @migration_mod, log: false)
 
         assert IsolatedRepo.exists?(
-                 from sm in "schema_migrations", where: sm.version == ^@migration_version
+                 from(sm in "schema_migrations", where: sm.version == ^@migration_version)
                )
 
         assert IsolatedRepo.get!(Document, doc.id).locked == false
@@ -135,9 +133,7 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
 
       # Verify unrelated sentinels in the regular test DB are 100% untouched.
       assert_sentinels_intact!(sentinels)
-    after
-      cleanup_sentinels!(sentinels)
-    end
+    end)
   end
 
   defp assert_down_refused! do
@@ -146,7 +142,7 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
     end
 
     assert IsolatedRepo.exists?(
-             from sm in "schema_migrations", where: sm.version == ^@migration_version
+             from(sm in "schema_migrations", where: sm.version == ^@migration_version)
            )
   end
 
@@ -179,20 +175,47 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
       )
 
     :ok = Postgres.storage_up(iso_config)
-    {:ok, pid} = IsolatedRepo.start_link(iso_config)
 
     try do
-      Ecto.Migrator.run(IsolatedRepo, @migrations_dir, :up, all: true, log: false)
-      fun.()
+      {:ok, pid} = IsolatedRepo.start_link(iso_config)
+
+      try do
+        Ecto.Migrator.run(IsolatedRepo, @migrations_dir, :up, all: true, log: false)
+        fun.()
+      after
+        if Process.alive?(pid), do: GenServer.stop(pid, :normal, 5_000)
+      end
     after
-      if Process.alive?(pid), do: GenServer.stop(pid, :normal, 5_000)
-      Postgres.storage_down(iso_config)
+      assert :ok == Postgres.storage_down(iso_config)
     end
   end
 
-  defp seed_sentinels! do
+  defp with_cleanups(fun) do
+    key = {:rinto81_cleanups, make_ref()}
+    Process.put(key, [])
+
+    add_cleanup = fn cleanup ->
+      Process.put(key, [cleanup | Process.get(key, [])])
+    end
+
+    try do
+      fun.(add_cleanup)
+    after
+      cleanups = Process.delete(key) || []
+
+      Sandbox.unboxed_run(Repo, fn ->
+        Enum.each(cleanups, & &1.())
+      end)
+    end
+  end
+
+  defp seed_sentinels!(add_cleanup) do
     Sandbox.unboxed_run(Repo, fn ->
       doc = Repo.insert!(%Document{Document.new_dedicated() | locked: true})
+
+      add_cleanup.(fn ->
+        Repo.delete_all(from(d in Document, where: d.id == ^doc.id))
+      end)
 
       job =
         Repo.insert!(%Oban.Job{
@@ -201,6 +224,10 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
           state: "available",
           args: %{"sentinel" => doc.id}
         })
+
+      add_cleanup.(fn ->
+        Repo.delete_all(from(j in Oban.Job, where: j.id == ^job.id))
+      end)
 
       receipt_id = UUIDv7.generate()
       raw_receipt = Ecto.UUID.dump!(receipt_id)
@@ -213,6 +240,10 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
         [raw_receipt, "sentinel-#{receipt_id}", %{"sentinel_doc_id" => doc.id}, <<1, 2, 3>>]
       )
 
+      add_cleanup.(fn ->
+        Repo.delete_all(from(r in "bus_receipts", where: r.id == ^raw_receipt))
+      end)
+
       %{doc_id: doc.id, job_id: job.id, receipt_id: receipt_id}
     end)
   end
@@ -222,15 +253,7 @@ defmodule RintoPMO.Documents.DedicatedLockMigrationDownTest do
       assert Repo.get!(Document, doc_id).locked == true
       assert Repo.get!(Oban.Job, job_id) != nil
 
-      assert Repo.exists?(from r in "bus_receipts", where: r.id == ^Ecto.UUID.dump!(receipt_id))
-    end)
-  end
-
-  defp cleanup_sentinels!(%{doc_id: doc_id, job_id: job_id, receipt_id: receipt_id}) do
-    Sandbox.unboxed_run(Repo, fn ->
-      Repo.delete_all(from r in "bus_receipts", where: r.id == ^Ecto.UUID.dump!(receipt_id))
-      Repo.delete_all(from j in Oban.Job, where: j.id == ^job_id)
-      Repo.delete_all(from d in Document, where: d.id == ^doc_id)
+      assert Repo.exists?(from(r in "bus_receipts", where: r.id == ^Ecto.UUID.dump!(receipt_id)))
     end)
   end
 end
