@@ -2,7 +2,6 @@
 services:
   minio:
     image: cgr.dev/chainguard/minio:latest
-    platform: linux/amd64
     # The Chainguard image supplies /usr/bin/minio and runs as UID 65532.
     command: ["server", "/data"]
     env_file:
