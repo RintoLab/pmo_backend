@@ -123,13 +123,7 @@ defmodule RintoPMO.Cases.Content do
   end
 
   defp create(source, access) do
-    doc = %Document{
-      is_native: false,
-      content_format: :blocks_v2,
-      pin: false,
-      status: nil,
-      kind: nil
-    }
+    doc = Document.new_dedicated()
 
     with {:ok, doc} <- Repo.insert(doc),
          {:ok, revision} <-

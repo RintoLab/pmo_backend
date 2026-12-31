@@ -17,7 +17,7 @@ defmodule RintoPMO.Knowledge.Content do
 
   def dedicated_document(repo) do
     true = repo.in_transaction?()
-    repo.insert(%Document{is_native: false, content_format: :blocks_v2, kind: nil, status: nil})
+    repo.insert(Document.new_dedicated())
   end
 
   def fetch(repo, %Fact{id: id} = record, revision_id) do

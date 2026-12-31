@@ -42,13 +42,7 @@ defmodule RintoPMO.Factory do
         Repo.one(from a in Actor, limit: 1) ||
         super(:multica_agent, %{})
 
-    doc =
-      Repo.insert!(%Document{
-        is_native: false,
-        content_format: :blocks_v2,
-        status: nil,
-        kind: nil
-      })
+    doc = Repo.insert!(Document.new_dedicated())
 
     base =
       %Requirement{
@@ -148,14 +142,7 @@ defmodule RintoPMO.Factory do
     base =
       cond do
         not is_native ->
-          %Document{
-            is_native: false,
-            content_format: :blocks_v2,
-            scope_binding_id: nil,
-            locked: nil,
-            status: nil,
-            kind: nil
-          }
+          Document.new_dedicated()
 
         req_bound? ->
           %Document{

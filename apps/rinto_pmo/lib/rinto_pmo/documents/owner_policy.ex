@@ -325,6 +325,16 @@ defmodule RintoPMO.Documents.OwnerPolicy do
 
   def origin_reader(_repo, _auth, _owner), do: fn _origin -> false end
 
+  @doc """
+  Host-level policy deciding whether an owner kind allows toggling `locked`
+  between direct and manual proposal modes. Dedicated real hosts (DraftBook,
+  Fact, Habit, Requirement body, Case) currently disallow lock toggling at the
+  policy boundary; the publication kernel itself stays host-agnostic.
+  """
+  @spec lock_mode_allowed?(owner_kind()) :: boolean()
+  def lock_mode_allowed?(:native), do: true
+  def lock_mode_allowed?(_kind), do: false
+
   def native_kind?(kind) when kind in [:native, :requirement_document], do: true
   def native_kind?(_), do: false
 

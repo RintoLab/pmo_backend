@@ -12,9 +12,20 @@ defmodule RintoPMO.Documents.Scope do
   def ownership(%Document{requirement_id: id}) when not is_nil(id), do: :requirement
   def ownership(%Document{content_format: :blocks_v2}), do: :native
 
-  @doc "Fetch a real visible parent and its published head in the caller's transaction."
+  @doc "Fetch a real visible native parent and its published head in the caller's transaction."
   def locked_head(repo, id, lock) do
     with {:ok, document} <- lock_parent(repo, id, lock),
+         head when not is_nil(head) <-
+           repo.one(from r in Revisions.latest(), where: r.document_id == ^id, preload: [:blocks]) do
+      {:ok, document, head}
+    else
+      _ -> {:error, {:not_found, %{}}}
+    end
+  end
+
+  @doc "Kernel helper: fetch and lock any document by primary key regardless of is_native."
+  def locked_any_head(repo, id, lock) do
+    with {:ok, document} <- lock_any_document(repo, id, lock),
          head when not is_nil(head) <-
            repo.one(from r in Revisions.latest(), where: r.document_id == ^id, preload: [:blocks]) do
       {:ok, document, head}
@@ -27,7 +38,17 @@ defmodule RintoPMO.Documents.Scope do
   def lock_parent(repo, id, mode) do
     true = repo.in_transaction?()
     query = from(d in Document, where: d.id == ^id and d.is_native)
+    lock_document_query(repo, query, mode)
+  end
 
+  @doc false
+  def lock_any_document(repo, id, mode) do
+    true = repo.in_transaction?()
+    query = from(d in Document, where: d.id == ^id)
+    lock_document_query(repo, query, mode)
+  end
+
+  defp lock_document_query(repo, query, mode) do
     query =
       case mode do
         :read -> lock(query, "FOR SHARE")
@@ -102,6 +123,20 @@ defmodule RintoPMO.Documents.Scope do
         content_format: :blocks_v2,
         is_native: true,
         requirement_id: nil,
+        locked: true
+      }),
+      do: :manual
+
+  def effective_mode(%Document{
+        content_format: :blocks_v2,
+        is_native: false,
+        locked: false
+      }),
+      do: :direct
+
+  def effective_mode(%Document{
+        content_format: :blocks_v2,
+        is_native: false,
         locked: true
       }),
       do: :manual

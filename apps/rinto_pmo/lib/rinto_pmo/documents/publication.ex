@@ -42,15 +42,53 @@ defmodule RintoPMO.Documents.Publication do
     end
   end
 
+  @doc """
+  Host-agnostic batch preview kernel over already authorized and deterministically
+  locked `targets` (`%{document_id => {document, head}}`).
+  """
+  def preview_locked_documents(repo, actor, targets, entries) do
+    with {:ok, plans, match} <- build_locked_plans(repo, actor, targets, entries, :read, false) do
+      {:ok, %{preview_match: match, previews: Enum.map(plans, &projection/1)}}
+    end
+  end
+
+  @doc """
+  Host-agnostic batch publish kernel over already authorized and deterministically
+  locked `targets` (`%{document_id => {document, head}}`).
+  """
+  def publish_locked_documents(repo, actor, targets, entries, match) when is_binary(match) do
+    with {:ok, plans, next_match} <-
+           build_locked_plans(repo, actor, targets, entries, :write, false),
+         :ok <- verify_preview(plans, next_match, match),
+         {:ok, publications} <- traverse(plans, &publish_one(repo, actor, &1)) do
+      {:ok, %{publications: publications}}
+    end
+  end
+
+  def publish_locked_documents(_repo, _actor, _targets, _entries, _match),
+    do: invalid(:preview_match, "is required")
+
   def plan(repo, actor, entries), do: build_plans(repo, actor, entries, :read)
 
   defp build_plans(repo, actor, entries, mode) do
     with :ok <- Scope.require_owner(actor),
          {:ok, ids} <- document_ids(entries),
-         {:ok, by_id} <- lock_in_order(repo, ids, mode),
-         {:ok, plans} <- traverse(entries, &plan_one(repo, &1, by_id, mode)) do
+         {:ok, by_id} <- lock_in_order(repo, ids, mode) do
+      build_locked_plans(repo, actor, by_id, entries, mode, true)
+    else
+      {:error, code, details} -> {:error, {code, details}}
+      error -> error
+    end
+  end
+
+  defp build_locked_plans(repo, actor, by_id, entries, mode, verify_binding?) do
+    with :ok <- Scope.require_owner(actor),
+         {:ok, ids} <- document_ids(entries),
+         true <- Enum.all?(ids, &Map.has_key?(by_id, &1)),
+         {:ok, plans} <- traverse(entries, &plan_one(repo, &1, by_id, mode, verify_binding?)) do
       {:ok, plans, preview_match(actor, plans)}
     else
+      false -> {:error, {:not_found, %{}}}
       {:error, code, details} -> {:error, {code, details}}
       error -> error
     end
@@ -82,11 +120,11 @@ defmodule RintoPMO.Documents.Publication do
     end
   end
 
-  defp plan_one(repo, entry, by_id, mode) do
+  defp plan_one(repo, entry, by_id, mode, verify_binding?) do
     {document, head} = Map.fetch!(by_id, entry["document_id"])
 
     with :ok <- Documents.reject_resolution_command(entry),
-         :ok <- publication_preconditions(document, head, entry),
+         :ok <- publication_preconditions(document, head, entry, verify_binding?),
          {:ok, ids} <- selection_ids(Map.get(entry, "proposal_ids")),
          {:ok, annotations} <- annotations_to_close(repo, document.id, entry, mode),
          {:ok, drafts} <- NativeDrafts.live(repo, document, head),
@@ -111,12 +149,15 @@ defmodule RintoPMO.Documents.Publication do
     end
   end
 
-  defp publication_preconditions(document, head, entry) do
-    with :ok <- Scope.verify_binding(document, entry),
+  defp publication_preconditions(document, head, entry, verify_binding?) do
+    with :ok <- maybe_verify_binding(document, entry, verify_binding?),
          :ok <- publication_mode(document, entry) do
       compare_head(head.id, entry["base_revision_id"])
     end
   end
+
+  defp maybe_verify_binding(document, entry, true), do: Scope.verify_binding(document, entry)
+  defp maybe_verify_binding(_document, _entry, false), do: :ok
 
   defp compare_head(id, id), do: :ok
   defp compare_head(_id, nil), do: {:error, {:intent_required, %{missing: ["base_revision_id"]}}}
@@ -280,17 +321,25 @@ defmodule RintoPMO.Documents.Publication do
     end
   end
 
-  defp receipt_scope(%{requirement_id: nil, locked: locked}),
-    do: %{scope: :native, locked: locked}
+  defp receipt_scope(document) do
+    case Scope.ownership(document) do
+      :native ->
+        %{scope: :native, locked: document.locked}
 
-  defp receipt_scope(document),
-    do: %{scope: :requirement, requirement_id: document.requirement_id, status: document.status}
+      :dedicated ->
+        %{scope: :dedicated, locked: document.locked}
+
+      :requirement ->
+        %{scope: :requirement, requirement_id: document.requirement_id, status: document.status}
+    end
+  end
 
   defp append(repo, actor, plan) do
     entries = NativeDrafts.entries(plan.head.blocks, plan.body)
     ContentRevision.append(repo, actor, {plan.document, plan.head}, entries, :manual)
   end
 
+  defp requirement_notices(_repo, %{is_native: false}, _revision, _selected), do: :ok
   defp requirement_notices(_repo, %{requirement_id: nil}, _revision, _selected), do: :ok
 
   defp requirement_notices(repo, document, revision, selected) do

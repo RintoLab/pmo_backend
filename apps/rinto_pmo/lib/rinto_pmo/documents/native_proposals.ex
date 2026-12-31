@@ -19,8 +19,17 @@ defmodule RintoPMO.Documents.NativeProposals do
 
   defp review_locked(repo, document_id, filter) do
     with {:ok, document, head} <- Scope.locked_head(repo, document_id, :read),
-         :ok <- native(document),
-         {:ok, drafts} <- NativeDrafts.live(repo, document, head) do
+         :ok <- native(document) do
+      review_locked_document(repo, document, head, filter)
+    end
+  end
+
+  @doc """
+  Host-agnostic proposal review kernel. Caller holds authorization and a read
+  or write lock on `document`.
+  """
+  def review_locked_document(repo, document, head, filter \\ %{}) do
+    with {:ok, drafts} <- NativeDrafts.live(repo, document, head) do
       {:ok, review_state(document, head, drafts, filter)}
     end
   end
@@ -64,10 +73,18 @@ defmodule RintoPMO.Documents.NativeProposals do
     end
   end
 
-  defp scope_meta(%{requirement_id: nil}), do: %{scope: :native}
+  defp scope_meta(document) do
+    case Scope.ownership(document) do
+      :native ->
+        %{scope: :native}
 
-  defp scope_meta(document),
-    do: %{scope: :requirement, requirement_id: document.requirement_id, status: document.status}
+      :dedicated ->
+        %{scope: :dedicated}
+
+      :requirement ->
+        %{scope: :requirement, requirement_id: document.requirement_id, status: document.status}
+    end
+  end
 
   defp native(%{is_native: true, content_format: :blocks_v2}), do: :ok
   defp native(%{is_native: true, requirement_id: id}) when not is_nil(id), do: :ok

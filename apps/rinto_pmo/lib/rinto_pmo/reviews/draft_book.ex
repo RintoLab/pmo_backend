@@ -23,13 +23,7 @@ defmodule RintoPMO.Reviews.DraftBook do
            :ok <- allowed_fields(attrs, ["document_id" | @reserved]),
            {:ok, input} <- insert_input(attrs),
            {:ok, source} <- Content.prepare(input.title, input.markdown),
-           {:ok, d} <-
-             repo.insert(%Document{
-               is_native: false,
-               content_format: :blocks_v2,
-               status: nil,
-               kind: nil
-             }),
+           {:ok, d} <- repo.insert(Document.new_dedicated()),
            {:ok, item} <-
              repo.insert(%ReviewDocument{
                review_id: book.id,

@@ -259,7 +259,22 @@ defmodule RintoPMO.Documents do
   end
 
   @doc """
-  Fetches a document with its latest revision and blocks.
+  Internal primary-key lookup across both native and dedicated documents without
+  authorization. Business controllers and ordinary document detail endpoints must
+  keep using `get_document!/1`.
+  """
+  @spec get_document(term()) :: Document.t() | nil
+  def get_document(id) when is_binary(id) and byte_size(id) == 36 do
+    case UUIDv7.cast(id) do
+      {:ok, uuid} -> Repo.get(Document, uuid)
+      :error -> nil
+    end
+  end
+
+  def get_document(_id), do: nil
+
+  @doc """
+  Fetches a native document with its latest revision and blocks.
   """
   @impl true
   def get_document!(id) do

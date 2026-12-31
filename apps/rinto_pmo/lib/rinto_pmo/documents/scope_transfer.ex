@@ -7,7 +7,6 @@ defmodule RintoPMO.Documents.ScopeTransfer do
   alias RintoPMO.Documents.{
     ContentBlocks,
     Document,
-    DocumentLabel,
     NativeDrafts,
     Scope,
     WorkingCopy
@@ -178,15 +177,7 @@ defmodule RintoPMO.Documents.ScopeTransfer do
       category_id: nil
     )
     |> repo.update()
-    |> clear_independent_labels(repo, document.requirement_id)
   end
-
-  defp clear_independent_labels({:ok, document}, repo, nil) do
-    repo.delete_all(from l in DocumentLabel, where: l.document_id == ^document.id)
-    {:ok, document}
-  end
-
-  defp clear_independent_labels(result, _repo, _source), do: result
 
   defp retire_empty_copies(_repo, %{requirement_id: id}, %{requirement_id: id}, _head), do: :ok
 

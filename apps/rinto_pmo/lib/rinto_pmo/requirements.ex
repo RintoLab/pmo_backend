@@ -176,13 +176,7 @@ defmodule RintoPMO.Requirements do
              |> put_parent(attrs)
              |> Ecto.Changeset.apply_action(:insert),
            input = normalize_description(input, Map.has_key?(attrs, "description")),
-           {:ok, d} <-
-             repo.insert(%Document{
-               is_native: false,
-               content_format: :blocks_v2,
-               status: nil,
-               kind: nil
-             }),
+           {:ok, d} <- repo.insert(Document.new_dedicated()),
            {:ok, req} <-
              repo.insert(%{
                input

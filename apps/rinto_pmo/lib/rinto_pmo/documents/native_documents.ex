@@ -99,8 +99,24 @@ defmodule RintoPMO.Documents.NativeDocuments do
         attrs,
         transport \\ :rest
       ) do
+    with :ok <- Scope.verify_binding(document, attrs) do
+      write_content_locked(repo, document, head, actor, attrs, transport)
+    end
+  end
+
+  @doc """
+  Host-agnostic content write kernel. The caller owns authorization, policy
+  checks, parent locking, and the outer transaction.
+  """
+  def write_content_locked(
+        repo,
+        %Document{content_format: :blocks_v2} = document,
+        head,
+        actor,
+        attrs,
+        transport \\ :rest
+      ) do
     with :ok <- assert_writable(document),
-         :ok <- Scope.verify_binding(document, attrs),
          {:ok, mode} <- content_intent(attrs),
          :ok <- check_mode(document, head, mode),
          :ok <- check_base(document, head, attrs) do
@@ -115,9 +131,18 @@ defmodule RintoPMO.Documents.NativeDocuments do
   end
 
   defp update_lock_locked(repo, document, head, actor, attrs) do
+    with :ok <- Scope.verify_binding(document, attrs) do
+      set_lock_locked(repo, document, head, actor, attrs)
+    end
+  end
+
+  @doc """
+  Host-agnostic lock-toggle kernel. The caller owns authorization, host policy
+  (`OwnerPolicy.lock_mode_allowed?/1`), parent locking, and the outer transaction.
+  """
+  def set_lock_locked(repo, %Document{content_format: :blocks_v2} = document, head, actor, attrs) do
     with {:ok, _current_actor} <- ResolutionAuthority.lock_actor(repo, actor, :owner),
          :ok <- assert_writable(document),
-         :ok <- Scope.verify_binding(document, attrs),
          {:ok, locked} <- lock_input(document, head, attrs),
          :ok <- check_base(document, head, attrs),
          :ok <- check_drafts(repo, document, head, locked),

@@ -16,6 +16,7 @@ defmodule RintoPMO.Documents.PendingResolutions do
   alias RintoPMO.Repo
 
   @required ~w(scope scope_binding_id base_revision_id expected_mode working_copy_id working_copy_version expected_source_actor_id)
+  @kernel_required ~w(base_revision_id expected_mode working_copy_id working_copy_version expected_source_actor_id)
 
   def preview(actor, id, pending_id, attrs) do
     run(actor, id, pending_id, attrs, "preview", :read, fn _repo, plan ->
@@ -31,9 +32,41 @@ defmodule RintoPMO.Documents.PendingResolutions do
     end)
   end
 
+  @doc """
+  Host-agnostic pending resolution preview kernel. Caller holds authorization
+  and a lock on `document`.
+  """
+  def preview_locked(repo, actor, document, head, pending_id, attrs) do
+    run_locked(repo, actor, document, head, pending_id, attrs, "preview", fn _repo, plan ->
+      {:ok, preview_view(plan)}
+    end)
+  end
+
+  @doc """
+  Host-agnostic pending resolution confirmation kernel. Caller holds
+  authorization and a write lock on `document`.
+  """
+  def confirm_locked(repo, actor, document, head, pending_id, attrs) do
+    run_locked(repo, actor, document, head, pending_id, attrs, "confirm", fn repo, plan ->
+      if match_value(plan) == attrs["preview_match"],
+        do: execute(repo, plan),
+        else: error(:publication_preview_changed)
+    end)
+  end
+
+  defp run_locked(repo, actor, document, head, pending_id, attrs, action, apply) do
+    with :ok <- input(document.id, pending_id, attrs, action, false),
+         :ok <- owner(actor),
+         {:ok, current} <- ResolutionAuthority.lock_actor(repo, actor, :owner),
+         :ok <- kernel_preconditions(document, head, attrs),
+         {:ok, plan} <- build(repo, document, head, current, pending_id, attrs) do
+      apply.(repo, plan)
+    end
+  end
+
   defp run(actor, id, pending_id, attrs, action, lock, apply) do
     Repo.transact(fn repo ->
-      with :ok <- input(id, pending_id, attrs, action),
+      with :ok <- input(id, pending_id, attrs, action, true),
            :ok <- owner(actor),
            {:ok, document, head} <- Scope.locked_head(repo, id, lock),
            {:ok, current} <- ResolutionAuthority.lock_actor(repo, actor, :owner),
@@ -48,18 +81,18 @@ defmodule RintoPMO.Documents.PendingResolutions do
   defp owner(%{source: :human, enabled: true, archived_at: nil}), do: :ok
   defp owner(_), do: error(:forbidden)
 
-  defp input(id, pending_id, attrs, action) when is_map(attrs) do
+  defp input(id, pending_id, attrs, action, native_scope?) when is_map(attrs) do
     cond do
       not valid_id?(id) -> error(:not_found)
       not valid_id?(pending_id) -> invalid(:pending_id, "must be a UUID")
-      true -> validate_packet(attrs, action)
+      true -> validate_packet(attrs, action, native_scope?)
     end
   end
 
-  defp input(_, _, _, _), do: invalid(:resolution, "must be an object")
+  defp input(_, _, _, _, _), do: invalid(:resolution, "must be an object")
 
-  defp validate_packet(attrs, action) do
-    mandatory = packet_preconditions(action)
+  defp validate_packet(attrs, action, native_scope?) do
+    mandatory = packet_preconditions(action, native_scope?)
     known = packet_fields(mandatory, attrs["decision"])
     missing = Enum.reject(mandatory, &Map.has_key?(attrs, &1))
 
@@ -73,7 +106,7 @@ defmodule RintoPMO.Documents.PendingResolutions do
       Map.keys(attrs) -- known != [] ->
         invalid(:resolution, "fields do not match this decision")
 
-      not valid_preconditions?(attrs, action) ->
+      not valid_preconditions?(attrs, action, native_scope?) ->
         invalid(:resolution, "invalid scope, head, mode or working copy")
 
       not valid_resolution?(attrs) ->
@@ -84,8 +117,10 @@ defmodule RintoPMO.Documents.PendingResolutions do
     end
   end
 
-  defp packet_preconditions("confirm"), do: ["preview_match" | @required]
-  defp packet_preconditions("preview"), do: @required
+  defp packet_preconditions("confirm", true), do: ["preview_match" | @required]
+  defp packet_preconditions("preview", true), do: @required
+  defp packet_preconditions("confirm", false), do: ["preview_match" | @kernel_required]
+  defp packet_preconditions("preview", false), do: @kernel_required
 
   defp packet_fields(mandatory, "merge_publish"), do: ~w(action decision resolution) ++ mandatory
   defp packet_fields(mandatory, _), do: ~w(action decision) ++ mandatory
@@ -98,35 +133,47 @@ defmodule RintoPMO.Documents.PendingResolutions do
 
   defp valid_resolution?(_attrs), do: true
 
-  defp valid_preconditions?(attrs, action) do
-    attrs["scope"] == "native" and attrs["expected_mode"] == "manual" and
+  defp valid_preconditions?(attrs, action, native_scope?) do
+    scope_ok? =
+      if native_scope? do
+        attrs["scope"] == "native" and
+          (is_nil(attrs["scope_binding_id"]) or valid_id?(attrs["scope_binding_id"]))
+      else
+        true
+      end
+
+    scope_ok? and attrs["expected_mode"] == "manual" and
       Enum.all?(
         ~w(base_revision_id working_copy_id expected_source_actor_id),
         &valid_id?(attrs[&1])
       ) and
-      (is_nil(attrs["scope_binding_id"]) or valid_id?(attrs["scope_binding_id"])) and
       is_integer(attrs["working_copy_version"]) and attrs["working_copy_version"] > 0 and
       (action == "preview" or is_binary(attrs["preview_match"]))
   end
 
   defp preconditions(document, head, attrs) do
     with :ok <- Scope.verify_binding(document, attrs) do
-      cond do
-        Scope.ownership(document) != :native ->
-          error(:not_found)
-
-        document.archived_at ->
-          error(:document_read_only)
-
-        not document.locked ->
-          error(:publish_mode_conflict, %{publish_mode: :direct})
-
-        head.id != attrs["base_revision_id"] ->
-          error(:stale_document, %{current_revision_id: head.id})
-
-        true ->
-          :ok
+      if Scope.ownership(document) != :native do
+        error(:not_found)
+      else
+        kernel_preconditions(document, head, attrs)
       end
+    end
+  end
+
+  defp kernel_preconditions(document, head, attrs) do
+    cond do
+      document.archived_at ->
+        error(:document_read_only)
+
+      not document.locked ->
+        error(:publish_mode_conflict, %{publish_mode: :direct})
+
+      head.id != attrs["base_revision_id"] ->
+        error(:stale_document, %{current_revision_id: head.id})
+
+      true ->
+        :ok
     end
   end
 
@@ -317,16 +364,24 @@ defmodule RintoPMO.Documents.PendingResolutions do
     end
   end
 
+  @doc """
+  Host-agnostic pending resolution history kernel. Caller holds authorization
+  and a lock on `document`.
+  """
+  def list_locked(repo, actor, document, params) do
+    with {:ok, current} <- ResolutionAuthority.lock_actor(repo, actor, :editor),
+         {:ok, filters} <- history_filters(params) do
+      query = from r in PendingResolution, where: r.document_id == ^document.id
+      {:ok, read_history(repo, within_history_authority(query, current), filters)}
+    end
+  end
+
   def list(actor, id, params) do
     Repo.transact(fn repo ->
       with true <- valid_id?(id),
            {:ok, document, _} <- Scope.locked_head(repo, id, :read),
-           :native <- Scope.ownership(document),
-           {:ok, current} <- ResolutionAuthority.lock_actor(repo, actor, :editor),
-           {:ok, filters} <- history_filters(params) do
-        query = from r in PendingResolution, where: r.document_id == ^id
-
-        {:ok, read_history(repo, within_history_authority(query, current), filters)}
+           :native <- Scope.ownership(document) do
+        list_locked(repo, actor, document, params)
       else
         other when other in [false, :requirement, :dedicated] -> error(:not_found)
         error -> error

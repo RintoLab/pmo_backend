@@ -97,6 +97,21 @@ defmodule RintoPMO.Documents.Document do
   @spec statuses() :: [status()]
   def statuses, do: @statuses
 
+  @doc """
+  Builds a new dedicated content document struct with explicit unlocked defaults.
+  """
+  @spec new_dedicated() :: t()
+  def new_dedicated do
+    %__MODULE__{
+      is_native: false,
+      content_format: :blocks_v2,
+      locked: false,
+      pin: false,
+      status: nil,
+      kind: nil
+    }
+  end
+
   @doc false
   def creation_changeset(%__MODULE__{} = document, attrs) do
     changeset =

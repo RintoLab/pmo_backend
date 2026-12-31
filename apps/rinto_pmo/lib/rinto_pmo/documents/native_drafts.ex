@@ -15,7 +15,7 @@ defmodule RintoPMO.Documents.NativeDrafts do
 
   def save(repo, document, head, actor, attrs, transport) do
     ids = Map.get(attrs, "resolve_pending_ids", [])
-    protected? = Scope.ownership(document) == :native and match?([_ | _], ids)
+    protected? = Scope.ownership(document) != :requirement and match?([_ | _], ids)
 
     with {:ok, actor} <- save_actor(repo, actor, protected?, transport),
          {:ok, copy} <- current_copy(repo, document, head, actor.id),
