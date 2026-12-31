@@ -16,37 +16,49 @@ defmodule RintoPMO.Cases.Deletion do
     Writes
   }
 
-  alias RintoPMO.Documents.{DocumentRevision, RevisionEvent}
-  alias RintoPMO.Knowledge.FactRevision
+  alias RintoPMO.Documents.{DocumentLabel, DocumentRevision, RevisionEvent}
+  alias RintoPMO.Knowledge.{FactRevision, Label}
 
-  @groups %{"facts" => :facts, "habits" => :habits, "labels" => :labels}
+  @groups %{
+    "facts" => :facts,
+    "habits" => :habits,
+    "labels" => :labels,
+    "document_labels" => :document_labels
+  }
   @unexpected [
     {"tasks", :document_id},
     {"task_document_entries", :document_id},
     {"document_change_snapshots", :document_id},
     {"document_working_copies", :document_id},
     {"document_pending_resolutions", :document_id},
-    {"document_labels", :document_id},
     {"requirements", :document_id},
     {"facts", :document_id},
     {"fact_revisions", :content_document_id}
   ]
 
   def impact(access, id, attrs) do
-    with :ok <- human(access), {:ok, id} <- Input.id(id, :id), :ok <- validate_page(attrs) do
-      Snapshot.read(fn -> read_impact(id, attrs) end)
+    with :ok <- human(access),
+         {:ok, id} <- Input.id(id, :id),
+         {:ok, include_doc_labels} <- validate_page(attrs) do
+      Snapshot.read(fn -> read_impact(id, attrs, include_doc_labels) end)
     end
   end
 
   defp validate_page(attrs) do
-    with :ok <- Input.keys(attrs, ~w(group cursor expected_impact)) do
-      case attrs do
+    with :ok <- Input.keys(attrs, ~w(group cursor expected_impact include_document_labels)),
+         {:ok, include_doc_labels} <- parse_include_document_labels(attrs) do
+      page_attrs = Map.delete(attrs, "include_document_labels")
+
+      case page_attrs do
+        %{"group" => "document_labels"} when not include_doc_labels ->
+          Input.invalid(:group, "requires include_document_labels=true")
+
         %{"group" => group, "cursor" => cursor, "expected_impact" => expected}
         when is_map_key(@groups, group) and is_binary(cursor) and is_binary(expected) ->
-          :ok
+          {:ok, include_doc_labels}
 
         empty when map_size(empty) == 0 ->
-          :ok
+          {:ok, include_doc_labels}
 
         _ ->
           Input.invalid(:cursor, "provide group, cursor and expected_impact together")
@@ -54,13 +66,24 @@ defmodule RintoPMO.Cases.Deletion do
     end
   end
 
-  defp read_impact(id, attrs) do
+  defp parse_include_document_labels(attrs) do
+    case Map.fetch(attrs, "include_document_labels") do
+      :error -> {:ok, false}
+      {:ok, "true"} -> {:ok, true}
+      {:ok, _} -> Input.invalid(:include_document_labels, "must be true when provided")
+    end
+  end
+
+  defp read_impact(id, attrs, include_doc_labels) do
     with %Case{} = record <- Repo.get(Case, id),
          {:ok, head} <- Content.head(record.document_id),
          discussion = discussion_counts(record.document_id),
-         version = version(record, head, discussion),
+         doc_labels = document_labels_for(record.document_id),
+         doc_label_ids = Enum.map(doc_labels, & &1.id),
+         :ok <- check_document_labels_scope(doc_label_ids, include_doc_labels),
+         version = version(record, head, discussion, doc_label_ids),
          :ok <- match_version(version, Map.get(attrs, "expected_impact", version)),
-         {:ok, groups} <- collect_groups(id) do
+         {:ok, groups} <- collect_groups(id, doc_labels, include_doc_labels) do
       impact_page(record, head, version, attrs, groups, discussion)
     else
       nil -> {:error, :not_found}
@@ -141,12 +164,45 @@ defmodule RintoPMO.Cases.Deletion do
     end
   end
 
-  defp collect_groups(id) do
+  defp collect_groups(id, doc_labels, include_doc_labels) do
     with {:ok, facts} <- impact_targets(id, :fact), {:ok, habits} <- impact_targets(id, :habit) do
       labels = Map.get(Reads.labels_for([id]), id, []) |> Enum.sort_by(& &1.id)
-      {:ok, %{facts: facts, habits: habits, labels: labels}}
+      base = %{facts: facts, habits: habits, labels: labels}
+
+      groups =
+        if include_doc_labels,
+          do: Map.put(base, :document_labels, doc_labels),
+          else: base
+
+      {:ok, groups}
     end
   end
+
+  defp document_labels_for(document_id) do
+    from(dl in DocumentLabel,
+      join: l in Label,
+      on: l.id == dl.label_id,
+      where: dl.document_id == ^document_id,
+      order_by: [asc: dl.label_id],
+      select: l
+    )
+    |> Repo.all()
+    |> Enum.map(&Label.view/1)
+  end
+
+  defp document_label_ids(document_id) do
+    from(dl in DocumentLabel,
+      where: dl.document_id == ^document_id,
+      order_by: [asc: dl.label_id],
+      select: dl.label_id
+    )
+    |> Repo.all()
+  end
+
+  defp check_document_labels_scope([_ | _], false),
+    do: {:error, :deletion_impact_upgrade_required}
+
+  defp check_document_labels_scope(_, _), do: :ok
 
   defp impact_targets(id, type) do
     linked = KnowledgeTargets.linked(id, type)
@@ -205,11 +261,13 @@ defmodule RintoPMO.Cases.Deletion do
   defp impact_subject(nil), do: nil
   defp impact_subject(subject), do: if(String.trim(subject) == "", do: nil, else: subject)
 
-  def delete(access, id, expected) do
+  def delete(access, id, expected, opts \\ []) do
+    include_doc_labels = Keyword.get(opts, :include_document_labels, false)
+
     with :ok <- human(access),
          {:ok, id} <- Input.id(id, :id),
          :ok <- validate_version(expected) do
-      Repo.transact(fn -> delete_locked(id, expected) end)
+      Repo.transact(fn -> delete_locked(id, expected, include_doc_labels) end)
     end
   rescue
     error in Ecto.ConstraintError ->
@@ -228,20 +286,25 @@ defmodule RintoPMO.Cases.Deletion do
          else: reraise(error, __STACKTRACE__)
   end
 
-  defp delete_locked(id, expected) do
+  defp delete_locked(id, expected, include_doc_labels) do
     with {:ok, record} <- Content.lock_case(id),
          {:ok, document} <- Content.lock_document(record),
          {:ok, head} <- Content.head(document.id),
          discussion = discussion_counts(document.id),
-         :ok <- match_version(version(record, head, discussion), expected),
+         doc_label_ids = document_label_ids(document.id),
+         :ok <- check_document_labels_scope(doc_label_ids, include_doc_labels),
+         :ok <- match_version(version(record, head, discussion, doc_label_ids), expected),
          :ok <- assert_no_unexpected_owners(document.id) do
       raw_doc_id = Ecto.UUID.dump!(document.id)
 
       # Strict reverse FK order:
+      # 0. document_labels (explicit cleanup of this Case's dedicated document bindings)
       # 1. dedicated_attachment_references (RESTRICT on revisions/annotations/replies)
       # 2. annotations (cascades annotation_replies & clears confirmed_by_revision_id)
       # 3. revision_events & mark receipts
       # 4. case record & dedicated document
+      Repo.delete_all(from dl in DocumentLabel, where: dl.document_id == ^document.id)
+
       Repo.delete_all(
         from x in "dedicated_attachment_references", where: x.document_id == ^raw_doc_id
       )
@@ -300,11 +363,11 @@ defmodule RintoPMO.Cases.Deletion do
     end
   end
 
-  defp version(record, head, discussion),
+  defp version(record, head, discussion, doc_label_ids),
     do:
       Paging.fingerprint(
         {record.id, head.id, record.pending_delete,
-         DateTime.to_unix(record.updated_at, :microsecond), discussion}
+         DateTime.to_unix(record.updated_at, :microsecond), discussion, doc_label_ids}
       )
 
   defp validate_version(value) when is_binary(value) and byte_size(value) == 43 do

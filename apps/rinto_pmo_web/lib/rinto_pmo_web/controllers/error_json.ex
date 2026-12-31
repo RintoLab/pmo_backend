@@ -30,6 +30,9 @@ defmodule RintoPMOWeb.ErrorJSON do
     forbidden: {403, "The caller is not allowed to perform this action."},
     case_revision_conflict: {409, "The Case revision has changed."},
     case_impact_changed: {409, "The Case deletion impact has changed."},
+    deletion_impact_upgrade_required:
+      {422,
+       "Refresh or upgrade to review document label deletion impact before deleting this case."},
     case_knowledge_conflict: {409, "The knowledge record cannot be linked in its current state."},
     case_content_unavailable: {503, "Case content is temporarily unavailable."},
     invalid_mcp_token_request: {422, "Send a valid MCP credential issue request as JSON."},

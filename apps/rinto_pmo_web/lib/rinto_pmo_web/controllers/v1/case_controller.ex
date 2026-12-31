@@ -66,18 +66,41 @@ defmodule RintoPMOWeb.V1.CaseController do
     end
   end
 
-  def impact(conn, %{"id" => id}), do: respond(conn, &Deletion.impact(&1, id, conn.query_params))
+  def impact(conn, %{"id" => id}) do
+    respond(conn, fn access ->
+      with :ok <- unique_query(conn, "include_document_labels"),
+           :ok <- unique_query(conn, "group"),
+           :ok <- unique_query(conn, "cursor"),
+           :ok <- unique_query(conn, "expected_impact") do
+        Deletion.impact(access, id, conn.query_params)
+      end
+    end)
+  end
 
   def delete(conn, %{"id" => id}) do
     respond(
       conn,
       fn access ->
-        with :ok <- Input.keys(conn.query_params, ["expected_impact"]),
+        with :ok <- Input.keys(conn.query_params, ["expected_impact", "include_document_labels"]),
              :ok <- unique_query(conn, "expected_impact"),
-             do: Deletion.delete(access, id, conn.query_params["expected_impact"])
+             :ok <- unique_query(conn, "include_document_labels"),
+             {:ok, include_doc_labels} <-
+               parse_include_document_labels(conn.query_params) do
+          Deletion.delete(access, id, conn.query_params["expected_impact"],
+            include_document_labels: include_doc_labels
+          )
+        end
       end,
       :no_content
     )
+  end
+
+  defp parse_include_document_labels(params) do
+    case Map.fetch(params, "include_document_labels") do
+      :error -> {:ok, false}
+      {:ok, "true"} -> {:ok, true}
+      {:ok, _} -> Input.invalid(:include_document_labels, "must be true when provided")
+    end
   end
 
   defp list(conn, kind), do: respond(conn, &Reads.list(&1, list_input(conn.query_params), kind))
