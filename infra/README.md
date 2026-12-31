@@ -36,13 +36,30 @@ docker compose -p "$COMPOSE_PROJECT_NAME" -f infra/postgres/compose.yaml up -d d
 
 ### MinIO
 
-[compose.yaml](minio/compose.yaml) · [minio.env.example](minio/minio.env.example) · [policy.json](sandbox/policy.json) · [lifecycle.json](sandbox/lifecycle.json)
+[compose.yaml](minio/compose.yaml) · [minio.env.example](minio/minio.env.example) · [init.sh](minio/init.sh) · [policy.json](sandbox/policy.json) · [lifecycle.json](sandbox/lifecycle.json)
 
-Service `minio` (`cgr.dev/chainguard/minio:latest`, UID `65532`, port `9000`) reads `PMO_MINIO_ENV_FILE` (`MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `MINIO_SITE_REGION`). Fresh named volumes (`minio-data:/data`) automatically inherit UID `65532` write permissions from the image (for host bind mounts, grant UID `65532` write access). Create the bucket and app credentials matching `RINTO_S3_BUCKET`, `RINTO_S3_REGION` (`= MINIO_SITE_REGION`), `RINTO_S3_ACCESS_KEY_ID`, and `RINTO_S3_SECRET_ACCESS_KEY`.
+Service `minio` (`cgr.dev/chainguard/minio:latest`, port `9000`) uses `minio-data:/data`. Fresh volumes inherit write permissions for UID `65532`; grant that UID write access for host bind mounts.
+
+Prepare two private **raw** files outside Git, one literal `KEY=value` per line:
+
+- `minio.env`: fill in [minio.env.example](minio/minio.env.example) with root credentials and `MINIO_SITE_REGION`.
+- `backend.env`: use [backend.env.example](sandbox/backend.env.example) or just `RINTO_S3_BUCKET` (unused lowercase DNS label, 3–63 characters; `minio` is reserved), `RINTO_S3_REGION` (same as `MINIO_SITE_REGION`), `RINTO_S3_ACCESS_KEY_ID` and `RINTO_S3_SECRET_ACCESS_KEY`.
+
+Use separate credentials for root and the app. IDs need at least 3 characters (letters, digits, `.`, `_`, `-`; start with a letter or digit). Choose strong passwords of at least 8 printable ASCII characters without spaces or `:`. In `MC_HOST` credentials, `mc` interprets `:` as a session token separator. For application user creation and authorization, the ID and password limits are 250 and 4096 characters respectively.
+
+With Docker Compose and `jq` on the host, run from the repository root. Use the same project name for both commands. The script runs `mc` in the service's network namespace; it needs neither published ports nor a Sandbox API.
 
 ```sh
+export COMPOSE_PROJECT_NAME=my-pmo
+export PMO_MINIO_ENV_FILE=/absolute/path/to/minio.env
+export PMO_BACKEND_ENV_FILE=/absolute/path/to/backend.env
 docker compose -p "$COMPOSE_PROJECT_NAME" -f infra/minio/compose.yaml up -d minio
+sh infra/minio/init.sh
 ```
+
+Run one initializer at a time. It creates a private bucket, an application user and a dedicated `pmo-attachments-<bucket>` policy granting only Get/Put/DeleteObject on `attachment-uploads/*` and `attachments/*` in that bucket. It does not install lifecycle rules. Supply the same four `RINTO_S3_*` values to the application and set its endpoint separately.
+
+Rerunning verifies the credentials and grant without changing them. If names collide or setup was interrupted, inspect the existing bucket, user and policy before proceeding. The script does not reset passwords, adopt partial setups, overwrite policies or remove data.
 
 ### Sandbox API
 
