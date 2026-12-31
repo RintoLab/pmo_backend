@@ -85,6 +85,16 @@ defmodule RintoPMOWeb.V1.CaseController do
   defp list_input(params) do
     params
     |> numeric_limit()
+    |> update_present("offset", fn
+      raw when is_binary(raw) and byte_size(raw) <= 10 ->
+        case Integer.parse(raw) do
+          {n, ""} -> n
+          _ -> raw
+        end
+
+      raw ->
+        raw
+    end)
     |> update_present("label_ids", fn
       csv when is_binary(csv) and byte_size(csv) <= 50 * 37 -> String.split(csv, ",")
       other -> other

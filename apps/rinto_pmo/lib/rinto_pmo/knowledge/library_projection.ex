@@ -26,6 +26,62 @@ defmodule RintoPMO.Knowledge.LibraryProjection do
     end
   end
 
+  # Include an unconfirmed Fact once, keeping its effective title when available.
+  # Habits expose only the effective revision on this surface.
+  def updated_page(type, filters) do
+    query = type |> updated_query(filters) |> by_confirmation(filters.confirmed)
+    total = Repo.aggregate(query, :count)
+    limit = filters.limit
+    offset = filters.offset || 0
+
+    rows =
+      from([f, c, p] in query,
+        order_by: [desc: fragment("GREATEST(?, ?)", c.proposed_at, p.proposed_at), desc: f.id],
+        limit: ^limit,
+        offset: ^offset,
+        select:
+          {f, c, p,
+           type(fragment("GREATEST(?, ?)", c.proposed_at, p.proposed_at), :utc_datetime_usec)}
+      )
+      |> Repo.all()
+
+    with {:ok, records} <- Change.map_all(rows, &updated_row/1) do
+      {:ok,
+       %{
+         tab: type,
+         records: records,
+         labels: Labels.list(),
+         total: total
+       }}
+    end
+  end
+
+  defp updated_query(type, filters) do
+    include_pending = type == :fact
+
+    query =
+      from f in Fact.of_type(type),
+        left_join: c in FactRevision,
+        on: c.id == f.current_revision_id and c.fact_id == f.id and c.status == :confirmed,
+        left_join: p in FactRevision,
+        on:
+          ^include_pending and p.id == f.pending_revision_id and p.fact_id == f.id and
+            p.status == :pending,
+        where: is_nil(f.archived_at) and (not is_nil(c.id) or not is_nil(p.id))
+
+    Labels.filter_records(query, type, filters)
+  end
+
+  defp by_confirmation(query, true), do: where(query, [_, _, p], is_nil(p.id))
+  defp by_confirmation(query, false), do: where(query, [_, _, p], not is_nil(p.id))
+  defp by_confirmation(query, nil), do: query
+
+  defp updated_row({record, current, pending, updated}) do
+    with {:ok, row} <- effective_row({record, current || pending}) do
+      {:ok, Map.merge(row, %{updated_at: updated, pending_revision_id: pending && pending.id})}
+    end
+  end
+
   def management(type, %{id: id} = filters, after_id, limit) do
     query = type |> Fact.of_type() |> Labels.filter_records(type, filters)
 
