@@ -10,8 +10,6 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
   @max_inline_bytes 24_576
 
   def history(scope, type, id, args) do
-    include_content_ref = match?({:rest, _}, scope)
-
     with {:ok, record} <- RevisionReads.record(type, id),
          binding = {scope, type, record.id, :history},
          stamp = RevisionReads.fingerprint(record),
@@ -21,7 +19,7 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
              record,
              args
              |> Map.put(:after, position)
-             |> Map.put(:include_content_ref, include_content_ref)
+             |> Map.put(:include_content_ref, true)
            ),
          :ok <- RevisionReads.unchanged(record) do
       {:ok, Map.put(result, :next_cursor, encode(binding, stamp, next))}
@@ -51,11 +49,9 @@ defmodule RintoPMOWeb.KnowledgeRevisionPage do
   def exact(_scope, _type, _id, _rid, %{include_cases: true}), do: {:error, :bad_request}
 
   def exact(scope, type, id, rid, selectors) do
-    include_content_ref = match?({:rest, _}, scope)
-
     with {:ok, record} <- RevisionReads.record(type, id),
          {:ok, header, snapshot} <-
-           RevisionReads.exact(record, rid, include_content_ref: include_content_ref),
+           RevisionReads.exact(record, rid, include_content_ref: true),
          binding = {scope, type, record.id, header.revision_id, :content},
          {:ok, value} <- exact_view(header, snapshot, record, selectors, binding),
          :ok <- RevisionReads.unchanged(record) do

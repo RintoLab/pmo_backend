@@ -49,7 +49,12 @@ defmodule RintoPMO.Knowledge.FactReads do
   def show(type, attrs, surface \\ :default) do
     with {:ok, input} <-
            Input.parse(attrs, id: :id, view: @view, include_revisions: @include_history),
-         {:ok, detail} <- show_record(type, input) do
+         {:ok, detail, doc_id} <- show_record(type, input) do
+      detail =
+        if surface == :mcp and is_binary(doc_id),
+          do: Map.put(detail, :content_document_id, doc_id),
+          else: detail
+
       if surface == :mcp and input.view == "essential" do
         labels = labels_for(type, [input.id])
         {:ok, Map.put(detail, :labels, Map.get(labels, input.id, []))}
@@ -64,19 +69,28 @@ defmodule RintoPMO.Knowledge.FactReads do
       [] ->
         {:error, :not_found}
 
-      [row] ->
-        with {:ok, [result]} <- project(type, [row], view), do: {:ok, result}
+      [{fact, _rev} = row] ->
+        with {:ok, [result]} <- project(type, [row], view),
+             do: {:ok, result, fact.document_id}
     end
   end
 
   defp show_record(type, %{id: id, include_revisions: true, view: view}) do
-    revisions(type)
-    |> where([f], f.id == ^id)
-    |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
-    |> exclude(:select)
-    |> select([f, r], {f, struct(r, ^@history_fields)})
-    |> Repo.all()
-    |> history_view(view)
+    rows =
+      revisions(type)
+      |> where([f], f.id == ^id)
+      |> order_by([_f, r], desc: r.proposed_at, desc: r.id)
+      |> exclude(:select)
+      |> select([f, r], {f, struct(r, ^@history_fields)})
+      |> Repo.all()
+
+    doc_id =
+      case rows do
+        [{fact, _} | _] -> fact.document_id
+        [] -> nil
+      end
+
+    with {:ok, result} <- history_view(rows, view), do: {:ok, result, doc_id}
   end
 
   defp history_view([], _view), do: {:error, :not_found}

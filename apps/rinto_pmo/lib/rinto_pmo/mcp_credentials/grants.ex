@@ -4,7 +4,7 @@ defmodule RintoPMO.MCPCredentials.Grants do
   the occupied cells of one locked credential, against the live catalog.
   """
 
-  @mapping_version "r8.7"
+  @mapping_version "r8.8"
   @retired ~w(tool:document-list_labels tool:document-list_label_candidates tool:reference-resolve
               tool:fact-list_candidates tool:habit-list_candidates
               tool:skill-list tool:skill-show tool:skill-create tool:skill-export
@@ -21,6 +21,18 @@ defmodule RintoPMO.MCPCredentials.Grants do
     {"document", "write", ~w(tool:document-create tool:document-update_content)},
     {"document", "bind", ~w(tool:document-bind_label tool:document-unbind_label)},
     {"document", "special", ~w(tool:document-classify tool:document-pin_proposal)},
+    {"document_label", "read", ~w(tool:document-get_labels)},
+    {"draft_book_directory", "read", ~w(tool:draft_book-list_documents)},
+    {"draft_book_document_label", "bind",
+     ~w(permission:draft_book-document_label_bind permission:draft_book-document_label_unbind)},
+    {"fact_document_label", "bind",
+     ~w(permission:fact-document_label_bind permission:fact-document_label_unbind)},
+    {"habit_document_label", "bind",
+     ~w(permission:habit-document_label_bind permission:habit-document_label_unbind)},
+    {"requirement_document_label", "bind",
+     ~w(permission:requirement-document_label_bind permission:requirement-document_label_unbind)},
+    {"case_document_label", "bind",
+     ~w(permission:case-document_label_bind permission:case-document_label_unbind)},
     {"document_category", "read", ~w(tool:document-list_categories)},
     {"document_category", "bind", ~w(tool:document-set_category)},
     {"document_history", "read", ~w(tool:document-list_revisions)},
@@ -121,9 +133,9 @@ defmodule RintoPMO.MCPCredentials.Grants do
   end
 
   defp valid_entry?(%{key: key, kind: kind, name: name}) do
-    kind in ~w(tool prompt resource resource_template) and is_binary(name) and name != "" and
-      is_binary(key) and String.starts_with?(key, kind <> ":") and key not in @retired and
-      not legacy?(key)
+    kind in ~w(tool prompt resource resource_template permission) and is_binary(name) and
+      name != "" and is_binary(key) and String.starts_with?(key, kind <> ":") and
+      key not in @retired and not legacy?(key)
   end
 
   defp policy(opts) do

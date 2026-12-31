@@ -193,6 +193,7 @@ defmodule RintoPMO.Requirements do
              id: req.id,
              parent_id: req.parent_id,
              body_revision_id: body.body_revision_id,
+             content_document_id: req.document_id,
              result: "created"
            },
            {:ok, value} <- response(caller, req.id, receipt) do
@@ -314,6 +315,11 @@ defmodule RintoPMO.Requirements do
   defp update_receipt(req, outcome, revision, attrs) do
     result = if(outcome == :changed, do: "updated", else: "unchanged")
     receipt = %{id: req.id, result: result}
+
+    receipt =
+      if is_binary(req.document_id),
+        do: Map.put(receipt, :content_document_id, req.document_id),
+        else: receipt
 
     receipt =
       if Map.has_key?(attrs, "priority"),

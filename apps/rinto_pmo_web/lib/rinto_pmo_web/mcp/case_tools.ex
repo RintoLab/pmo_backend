@@ -40,7 +40,13 @@ defmodule RintoPMOWeb.MCP.CaseTools do
     Tool.register(server, definitions)
   end
 
-  def access(context), do: Access.mcp(Caller.actor(context), Capabilities.available_keys(context))
+  def access(context),
+    do:
+      Access.mcp(
+        Caller.actor(context),
+        Capabilities.available_keys(context),
+        Caller.document_caller(context)
+      )
 
   defp call(op, args, context) do
     Reply.run(fn ->
@@ -57,13 +63,15 @@ defmodule RintoPMOWeb.MCP.CaseTools do
   end
 
   defp execute(op, access, args) when op in [:list, :search], do: Reads.list(access, args, op)
-  defp execute(:show, access, %{"id" => id} = args), do: Reads.show(access, id, args["scope"])
+
+  defp execute(:show, access, %{"id" => id} = args),
+    do: Reads.show(access, id, args["scope"], include_content_ref: true)
 
   defp execute(:revisions, access, %{"id" => id} = args),
-    do: Reads.revisions(access, id, Map.delete(args, "id"))
+    do: Reads.revisions(access, id, Map.delete(args, "id"), include_content_ref: true)
 
   defp execute(:revision, _access, %{"id" => id, "revision_id" => rid}),
-    do: Reads.revision(id, rid)
+    do: Reads.revision(id, rid, include_content_ref: true)
 
   defp execute(:register, access, args), do: Content.register(access, args)
 

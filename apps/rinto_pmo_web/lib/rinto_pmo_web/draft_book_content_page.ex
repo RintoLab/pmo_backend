@@ -88,7 +88,7 @@ defmodule RintoPMOWeb.DraftBookContentPage do
       }
 
       payload =
-        if entry in [:worksets, :reviews] and is_binary(revision.content_document_id) and
+        if entry in [:worksets, :reviews, :mcp] and is_binary(revision.content_document_id) and
              is_binary(revision.document_revision_id) do
           Map.merge(payload, %{
             content_document_id: revision.content_document_id,

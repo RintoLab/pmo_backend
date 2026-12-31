@@ -18,11 +18,13 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   alias RintoPMO.Knowledge.Labels
   alias RintoPMO.{MCPCredentials, Repo, Requirements, Reviews}
   alias RintoPMO.Requirements.{Body, Tracking}
-  alias RintoPMOWeb.MCP.{CaseTools, KnowledgeRead}
+  alias RintoPMO.Reviews.Authority
+  alias RintoPMOWeb.MCP.{Caller, CaseTools, KnowledgeRead}
   alias RintoPMOWeb.RequirementContentPage
   alias RintoPMOWeb.V1.{AnnotationJSON, DocumentContentJSON, RequirementJSON}
 
   @knowledge %{"fact" => :fact, "habit" => :habit}
+  @draft_book_resource_max_bytes 24_576
 
   # These projections are reached only through an authorized resource template.
   def read("requirement", id, _parent, %{page: "content"} = selectors, context),
@@ -46,31 +48,39 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
           :multica_issues,
           RequirementJSON.issue_references(Requirements.list_multica_issues(requirement))
         )
+        |> maybe_requirement_content_ref(requirement)
 
       RequirementContentPage.inline_mcp(detail)
     end
   end
 
-  def read("draft_book", id, _parent, _selectors, _context) do
-    book =
-      id
-      |> Reviews.get_review!()
-      |> Map.take(~w(id title description status archived_at meta)a)
+  def read("draft_book", id, _parent, _selectors, context) do
+    caller = Caller.document_caller(context)
 
-    with {:ok, documents} <- Reviews.directory(id) do
-      directory = Enum.map(documents, &Map.take(&1, [:id, :title, :version]))
-      {:ok, Map.put(book, :documents, directory)}
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- Authority.need(auth, "resource_template:rinto://draft_book/{id}"),
+         include_labels = Authority.allowed?(auth, "tool:document-get_labels"),
+         labels_status = if(include_labels, do: "included", else: "unauthorized"),
+         {:ok, %{review: review, items: documents}} <-
+           Reviews.list_book_documents(id, include_labels: include_labels),
+         {:ok, payload} <-
+           build_draft_book_resource(review, documents, include_labels, labels_status),
+         {:ok, latest} <- Authority.read(caller),
+         :ok <- Authority.need(latest, "resource_template:rinto://draft_book/{id}"),
+         :ok <-
+           if(include_labels,
+             do: Authority.need(latest, "tool:document-get_labels"),
+             else: :ok
+           ) do
+      {:ok, payload}
     end
   end
 
-  def read("document", id, _parent, _selectors, _context) do
-    Repo.transact(fn repo ->
+  def read("document", id, _parent, _selectors, context) do
+    read_with_document_labels(context, fn repo ->
       case Scope.locked_head(repo, id, :read) do
-        {:ok, document, revision} ->
-          with_document_labels(document, document_body(document, revision))
-
-        {:error, {:not_found, %{}}} ->
-          {:error, :not_found}
+        {:ok, document, revision} -> {:ok, document, document_body(document, revision)}
+        {:error, {:not_found, %{}}} -> {:error, :not_found}
       end
     end)
   end
@@ -132,7 +142,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   def read("case", id, _parent, selectors, context),
-    do: Reads.show(CaseTools.access(context), id, selectors[:scope])
+    do: Reads.show(CaseTools.access(context), id, selectors[:scope], include_content_ref: true)
 
   defp document_body(document, revision) do
     %{document: document, revision: revision, current_revision_id: revision.id}
@@ -140,15 +150,93 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     |> Map.put(:id, document.id)
   end
 
-  # Both callers hold the document row lock; do not query stale bindings for
-  # documents outside the independent library.
-  def with_document_labels(%Document{id: id, archived_at: nil, requirement_id: nil}, detail) do
-    with {:ok, labels} <- Labels.list_for(:document, id),
-         do: {:ok, Map.put(detail, :labels, labels)}
+  @doc false
+  def read_with_document_labels(context, reader) do
+    caller = optional_document_caller(context)
+    extended_allowed? = extended_label_read_allowed?(caller)
+
+    result =
+      Repo.transact(fn repo ->
+        with {:ok, document, detail} <- reader.(repo) do
+          attach_document_labels(repo, document, detail, extended_allowed?)
+        end
+      end)
+
+    case result do
+      {:ok, {:standard, payload}} ->
+        {:ok, payload}
+
+      {:ok, {:extended, payload}} ->
+        with {:ok, latest} <- Authority.read(caller),
+             :ok <- Authority.need(latest, "tool:document-get_labels") do
+          {:ok, payload}
+        end
+
+      error ->
+        error
+    end
   end
 
-  def with_document_labels(%Document{}, detail),
-    do: {:ok, Map.put(detail, :labels_status, "not_applicable")}
+  defp attach_document_labels(
+         repo,
+         %Document{id: id, archived_at: nil, requirement_id: nil},
+         detail,
+         _extended_allowed?
+       ) do
+    labels = Labels.list_document_labels(repo, id)
+    {:ok, {:standard, Map.put(detail, :labels, labels)}}
+  end
+
+  defp attach_document_labels(repo, %Document{id: id}, detail, true) do
+    labels = Labels.list_document_labels(repo, id)
+    {:ok, {:extended, Map.put(detail, :labels, labels)}}
+  end
+
+  defp attach_document_labels(_repo, %Document{}, detail, false) do
+    {:ok, {:standard, Map.put(detail, :labels_status, "unauthorized")}}
+  end
+
+  defp optional_document_caller(%{auth: %{actor_id: _, credential_id: _}, server: _} = ctx),
+    do: Caller.document_caller(ctx)
+
+  defp optional_document_caller(_ctx), do: nil
+
+  defp extended_label_read_allowed?(nil), do: false
+
+  defp extended_label_read_allowed?(caller) do
+    case Authority.read(caller) do
+      {:ok, auth} -> Authority.allowed?(auth, "tool:document-get_labels")
+      _ -> false
+    end
+  end
+
+  defp build_draft_book_resource(review, documents, include_labels, labels_status) do
+    book = Map.take(review, ~w(id title description status archived_at meta)a)
+
+    fields =
+      if include_labels,
+        do: [:id, :title, :version, :content_document_id, :content_labels],
+        else: [:id, :title, :version, :content_document_id]
+
+    payload =
+      book
+      |> Map.put(:documents, Enum.map(documents, &Map.take(&1, fields)))
+      |> Map.put(:content_labels_status, labels_status)
+
+    if byte_size(JSON.encode!(payload)) <= @draft_book_resource_max_bytes,
+      do: {:ok, payload},
+      else: {:error, :content_result_too_large}
+  end
+
+  defp maybe_requirement_content_ref(
+         detail,
+         %{document_id: doc_id, body_revision_id: rev_id}
+       )
+       when is_binary(doc_id) and is_binary(rev_id) do
+    Map.merge(detail, %{content_document_id: doc_id, document_revision_id: rev_id})
+  end
+
+  defp maybe_requirement_content_ref(detail, _), do: detail
 
   defp check_owner(%{document_id: owner} = item, parent) when is_nil(parent) or parent == owner,
     do: {:ok, item}

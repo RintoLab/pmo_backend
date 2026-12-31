@@ -10,6 +10,38 @@ defmodule RintoPMOWeb.MCP.Capabilities do
                         ~w(list create update transition set_estimate),
                         &{"requirement-" <> &1, "tool:requirement_" <> &1}
                       )
+  @published_permissions_key "__rinto_published_permissions__"
+  @permission_descriptions %{
+    "permission:draft_book-document_label_bind" => "Bind document labels on draft book documents",
+    "permission:draft_book-document_label_unbind" =>
+      "Unbind document labels on draft book documents",
+    "permission:fact-document_label_bind" => "Bind document labels on fact documents",
+    "permission:fact-document_label_unbind" => "Unbind document labels on fact documents",
+    "permission:habit-document_label_bind" => "Bind document labels on habit documents",
+    "permission:habit-document_label_unbind" => "Unbind document labels on habit documents",
+    "permission:requirement-document_label_bind" =>
+      "Bind document labels on requirement body documents",
+    "permission:requirement-document_label_unbind" =>
+      "Unbind document labels on requirement body documents",
+    "permission:case-document_label_bind" => "Bind document labels on case documents",
+    "permission:case-document_label_unbind" => "Unbind document labels on case documents"
+  }
+  @shared_tool_permissions %{
+    "tool:document-bind_label" => ~w(
+      permission:draft_book-document_label_bind
+      permission:fact-document_label_bind
+      permission:habit-document_label_bind
+      permission:requirement-document_label_bind
+      permission:case-document_label_bind
+    ),
+    "tool:document-unbind_label" => ~w(
+      permission:draft_book-document_label_unbind
+      permission:fact-document_label_unbind
+      permission:habit-document_label_unbind
+      permission:requirement-document_label_unbind
+      permission:case-document_label_unbind
+    )
+  }
 
   @doc "Keeps only explicitly published identities in the server's runtime registry."
   @spec publish(FastestMCP.Server.t(), [String.t()]) :: FastestMCP.Server.t()
@@ -27,6 +59,29 @@ defmodule RintoPMOWeb.MCP.Capabilities do
         )
     end)
   end
+
+  @doc "Records published non-component permission keys on the server."
+  @spec publish_permissions(FastestMCP.Server.t(), [String.t()]) :: FastestMCP.Server.t()
+  def publish_permissions(server, keys) when is_list(keys) do
+    published = keys |> Enum.filter(&Map.has_key?(@permission_descriptions, &1)) |> Enum.uniq()
+
+    %{
+      server
+      | dependencies:
+          Map.put(server.dependencies, @published_permissions_key, fn -> published end)
+    }
+  end
+
+  @doc false
+  @spec published_permissions(FastestMCP.Server.t()) :: [String.t()]
+  def published_permissions(%{dependencies: dependencies}) when is_map(dependencies) do
+    case Map.get(dependencies, @published_permissions_key) do
+      fun when is_function(fun, 0) -> fun.()
+      _ -> []
+    end
+  end
+
+  def published_permissions(_server), do: []
 
   @doc "Filters already-published business components by the current credential grant."
   def filter(component, %{context: context}) do
@@ -53,8 +108,20 @@ defmodule RintoPMOWeb.MCP.Capabilities do
 
     is_binary(key) and
       (key in context.capabilities or
-         (not is_nil(legacy_of(key)) and legacy_of(key) in context.capabilities))
+         (not is_nil(legacy_of(key)) and legacy_of(key) in context.capabilities) or
+         shared_permission_granted?(key, context))
   end
+
+  defp shared_permission_granted?(key, %{server: server, capabilities: capabilities})
+       when is_map_key(@shared_tool_permissions, key) do
+    published = MapSet.new(published_permissions(server))
+
+    @shared_tool_permissions
+    |> Map.fetch!(key)
+    |> Enum.any?(&(MapSet.member?(published, &1) and &1 in capabilities))
+  end
+
+  defp shared_permission_granted?(_key, _context), do: false
 
   @doc "Returns the historical stored grant for one of the seven canonical draft-book keys."
   @spec legacy_of(term()) :: String.t() | nil
@@ -126,8 +193,23 @@ defmodule RintoPMOWeb.MCP.Capabilities do
       tools: entries(server.tools),
       resources: entries(server.resources),
       resource_templates: entries(server.resource_templates),
-      prompts: entries(server.prompts)
+      prompts: entries(server.prompts),
+      permissions: permission_entries(published_permissions(server))
     }
+  end
+
+  defp permission_entries(keys) do
+    keys
+    |> Enum.map(fn key ->
+      %{
+        key: key,
+        kind: "permission",
+        name: String.trim_leading(key, "permission:"),
+        description: Map.get(@permission_descriptions, key, ""),
+        aliases: []
+      }
+    end)
+    |> Enum.sort_by(& &1.key)
   end
 
   @doc "Accepts only distinct canonical keys present in the current catalog."

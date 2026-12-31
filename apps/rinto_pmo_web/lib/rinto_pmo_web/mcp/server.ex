@@ -46,10 +46,11 @@ defmodule RintoPMOWeb.MCP.Server do
     tool:document-list_proposals tool:document-get_proposal tool:document-pin_proposal
     tool:document-list_backlinks tool:document-list_annotations tool:document-get_annotation
     tool:document-create_annotation tool:document-reply_annotation
-    tool:document-bind_label tool:document-unbind_label
+    tool:document-bind_label tool:document-unbind_label tool:document-get_labels
     tool:document-list_categories tool:document-set_category tool:document-list_revisions tool:document-search
     tool:draft_book-list tool:draft_book-create tool:draft_book-update
     tool:draft_book-archive tool:draft_book-restore
+    tool:draft_book-list_documents
     tool:draft_book-document_create tool:draft_book-document_update tool:draft_book-show_document
     tool:draft_book-list_revisions tool:draft_book-get_revision tool:draft_book-list_annotations
     tool:draft_book-create_annotation tool:draft_book-reply_annotation
@@ -71,11 +72,28 @@ defmodule RintoPMOWeb.MCP.Server do
     resource_template:rinto://habit/{id}
   )
 
+  @published_permissions ~w(
+    permission:draft_book-document_label_bind
+    permission:draft_book-document_label_unbind
+    permission:fact-document_label_bind
+    permission:fact-document_label_unbind
+    permission:habit-document_label_bind
+    permission:habit-document_label_unbind
+    permission:requirement-document_label_bind
+    permission:requirement-document_label_unbind
+    permission:case-document_label_bind
+    permission:case-document_label_unbind
+  )
+
   @doc "Builds the public registry for the combined MCP endpoint."
   @spec build(module(), keyword()) :: FastestMCP.Server.t()
   def build(module, opts) do
     {unpublished, opts} = Keyword.pop(opts, :unpublished, [])
-    module |> definition(opts) |> Capabilities.publish(@published -- unpublished)
+
+    module
+    |> definition(opts)
+    |> Capabilities.publish(@published -- unpublished)
+    |> Capabilities.publish_permissions(@published_permissions -- unpublished)
   end
 
   @doc false

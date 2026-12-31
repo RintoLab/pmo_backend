@@ -4,9 +4,13 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   alias RintoPMO.Documents.RevisionDiscussion
   alias RintoPMO.{Repo, Reviews, WorksetPrototypes}
   alias RintoPMO.Reviews.{Authority, DocumentRevision, DraftBook}
-  alias RintoPMOWeb.DraftBookContentPage
+  alias RintoPMOWeb.{DraftBookContentPage, Endpoint}
   alias RintoPMOWeb.MCP.{Caller, Reply, Schema, Tool}
-  alias RintoPMOWeb.V1.{ReviewFilter, WorksetJSON}
+  alias RintoPMOWeb.V1.{LabelFilterParams, ReviewFilter, WorksetJSON}
+
+  @list_documents_salt "draft-book-list-documents:v1"
+  @list_documents_max_age 300
+  @list_documents_max_bytes 24_576
 
   def register(server),
     do:
@@ -89,6 +93,34 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
       })
 
     [
+      tool(
+        "list_documents",
+        &list_documents/2,
+        "List and filter documents inside one draft book by text and direct document labels. " <>
+          "Label filtering and label payloads require tool:document-get_labels.",
+        Map.merge(book, %{
+          "q" => Schema.string("Literal substring to match in title or current body"),
+          "label_ids" =>
+            Schema.array(
+              "Filter by direct document label UUIDs (1-50)",
+              Schema.uuid("Label UUID"),
+              min_items: 1,
+              max_items: 50
+            ),
+          "label_match" => Schema.enum("Match any or all label_ids (default any)", ~w(any all)),
+          "include_labels" =>
+            Schema.boolean("Include content_labels on each document (default true)"),
+          "limit" => Schema.integer("Page size (default 20)", minimum: 1, maximum: 100),
+          "cursor" =>
+            Map.put(
+              Schema.string("Opaque continuation cursor from previous page"),
+              "maxLength",
+              2048
+            )
+        }),
+        ~w(draft_book_id),
+        annotations: Tool.read_only()
+      ),
       tool(
         "document_create",
         &document_create/2,
@@ -191,9 +223,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
           args["document_id"]
         )
       end,
-      fn rows ->
-        %{revisions: Enum.map(rows, &Map.drop(&1, [:content_document_id, :document_revision_id]))}
-      end
+      fn rows -> %{revisions: rows} end
     )
   end
 
@@ -202,7 +232,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
 
     version_reply(
       fn -> DraftBook.read_revision(Caller.draft_book_caller(ctx), book, item, version) end,
-      &Map.put(WorksetJSON.revision(&1), :draft_book_id, book)
+      &Map.put(WorksetJSON.revision(&1, include_content_ref: true), :draft_book_id, book)
     )
   end
 
@@ -451,8 +481,160 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
     end
   end
 
+  defp list_documents(args, ctx) do
+    caller = Caller.document_caller(ctx)
+
+    Reply.run(fn ->
+      with {:ok, book_id} <- parse_book_id(args["draft_book_id"]),
+           {:ok, q} <- ReviewFilter.query(args),
+           {:ok, label_filter} <- LabelFilterParams.parse_mcp(args),
+           {:ok, include_labels} <- parse_include_labels(args),
+           {:ok, limit} <- parse_limit(args),
+           {:ok, auth} <- Authority.read(caller),
+           :ok <- Authority.need(auth, "tool:draft_book-list_documents"),
+           {:ok, fetch_labels, labels_status, needs_label_read} <-
+             authorize_directory_labels(auth, label_filter, include_labels),
+           binding =
+             {ctx.auth.actor_id, ctx.auth.credential_id, book_id, q, label_filter, include_labels,
+              labels_status, limit},
+           {:ok, after_cursor} <- decode_list_cursor(args["cursor"], binding),
+           {:ok, %{items: items, has_more: has_more}} <-
+             Reviews.list_book_documents(book_id,
+               q: q,
+               label_ids: label_filter[:label_ids],
+               label_match: label_filter[:label_match] || "any",
+               include_labels: fetch_labels,
+               after_cursor: after_cursor,
+               limit: limit
+             ),
+           {:ok, payload} <-
+             build_directory_payload(
+               book_id,
+               items,
+               has_more,
+               fetch_labels,
+               labels_status,
+               binding
+             ),
+           :ok <- recheck_list_documents(caller, needs_label_read or fetch_labels) do
+        {:ok, Reply.as_json(payload)}
+      else
+        {:error, :content_result_too_large} ->
+          Reply.structured_error(:content_result_too_large)
+
+        error ->
+          error
+      end
+    end)
+  end
+
+  defp parse_book_id(value) when is_binary(value) and byte_size(value) == 36 do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} -> {:ok, uuid}
+      :error -> {:error, :bad_request, %{draft_book_id: ["is invalid"]}}
+    end
+  end
+
+  defp parse_book_id(_), do: {:error, :bad_request, %{draft_book_id: ["is invalid"]}}
+
+  defp parse_include_labels(args) do
+    case Map.get(args, "include_labels", true) do
+      value when is_boolean(value) -> {:ok, value}
+      _ -> {:error, :bad_request, %{include_labels: ["must be a boolean"]}}
+    end
+  end
+
+  defp parse_limit(args) do
+    case Map.get(args, "limit", 20) do
+      limit when is_integer(limit) and limit in 1..100 -> {:ok, limit}
+      _ -> {:error, :bad_request, %{limit: ["must be an integer between 1 and 100"]}}
+    end
+  end
+
+  defp authorize_directory_labels(auth, label_filter, include_labels) do
+    needs_label_read = Map.has_key?(label_filter, :label_ids)
+    can_read_labels = Authority.allowed?(auth, "tool:document-get_labels")
+
+    cond do
+      needs_label_read and not can_read_labels ->
+        {:error, :forbidden}
+
+      not include_labels ->
+        {:ok, false, "omitted", needs_label_read}
+
+      can_read_labels ->
+        {:ok, true, "included", true}
+
+      true ->
+        {:ok, false, "unauthorized", false}
+    end
+  end
+
+  defp decode_list_cursor(nil, _binding), do: {:ok, nil}
+
+  defp decode_list_cursor(token, binding) when is_binary(token) and byte_size(token) in 1..2048 do
+    case Phoenix.Token.decrypt(Endpoint, @list_documents_salt, token,
+           max_age: @list_documents_max_age
+         ) do
+      {:ok, {^binding, {inserted_at, id}}} -> {:ok, {inserted_at, id}}
+      _ -> {:error, :bad_request, %{cursor: ["is invalid"]}}
+    end
+  end
+
+  defp decode_list_cursor(_, _binding), do: {:error, :bad_request, %{cursor: ["is invalid"]}}
+
+  defp build_directory_payload(book_id, items, has_more, fetch_labels, labels_status, binding) do
+    next_cursor =
+      if has_more and items != [] do
+        last = List.last(items)
+
+        Phoenix.Token.encrypt(
+          Endpoint,
+          @list_documents_salt,
+          {binding, {last.inserted_at, last.id}}
+        )
+      else
+        nil
+      end
+
+    fields =
+      if fetch_labels,
+        do: [
+          :id,
+          :title,
+          :version,
+          :content_document_id,
+          :content_labels,
+          :inserted_at,
+          :updated_at
+        ],
+        else: [:id, :title, :version, :content_document_id, :inserted_at, :updated_at]
+
+    payload = %{
+      draft_book_id: book_id,
+      documents: Enum.map(items, &Map.take(&1, fields)),
+      content_labels_status: labels_status,
+      next_cursor: next_cursor
+    }
+
+    if byte_size(JSON.encode!(payload)) <= @list_documents_max_bytes,
+      do: {:ok, payload},
+      else: {:error, :content_result_too_large}
+  end
+
+  defp recheck_list_documents(caller, require_label_read) do
+    with {:ok, latest} <- Authority.read(caller),
+         :ok <- Authority.need(latest, "tool:draft_book-list_documents") do
+      if require_label_read,
+        do: Authority.need(latest, "tool:document-get_labels"),
+        else: :ok
+    end
+  end
+
   defp mcp_document(item) do
-    {book_id, packet} = item |> WorksetJSON.document() |> Map.pop(:workset_id)
+    {book_id, packet} =
+      item |> WorksetJSON.document(include_content_ref: true) |> Map.pop(:workset_id)
+
     Map.put(packet, :draft_book_id, book_id)
   end
 
@@ -491,10 +673,28 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   defp book_summary(book),
     do: Map.take(book, [:id, :title, :description, :status, :archived_at, :meta])
 
-  defp document_summary(%{result: "unchanged"} = document),
-    do: Map.take(document, [:id, :version, :result])
+  defp document_summary(%{result: "unchanged"} = document) do
+    document
+    |> Map.take([:id, :version, :result])
+    |> maybe_put_content_ref(document)
+  end
 
-  defp document_summary(document), do: Map.take(document, [:id, :version])
+  defp document_summary(document) do
+    document
+    |> Map.take([:id, :version])
+    |> maybe_put_content_ref(document)
+  end
+
+  defp maybe_put_content_ref(summary, %{document_id: doc_id, document_revision_id: rev_id})
+       when is_binary(doc_id) and is_binary(rev_id) do
+    Map.merge(summary, %{content_document_id: doc_id, document_revision_id: rev_id})
+  end
+
+  defp maybe_put_content_ref(summary, %{document_id: doc_id}) when is_binary(doc_id) do
+    Map.put(summary, :content_document_id, doc_id)
+  end
+
+  defp maybe_put_content_ref(summary, _), do: summary
 
   defp prototype_summary(prototype) do
     %{

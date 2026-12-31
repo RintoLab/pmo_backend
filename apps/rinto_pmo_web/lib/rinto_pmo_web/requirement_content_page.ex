@@ -96,8 +96,7 @@ defmodule RintoPMOWeb.RequirementContentPage do
       }
 
       payload =
-        if match?({:rest, _}, scope) and is_binary(body.document_id) and
-             is_binary(body.body_revision_id) do
+        if is_binary(body.document_id) and is_binary(body.body_revision_id) do
           Map.merge(payload, %{
             content_document_id: body.document_id,
             document_revision_id: body.body_revision_id

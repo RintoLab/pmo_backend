@@ -1,7 +1,7 @@
 defmodule RintoPMOWeb.MCP.DocumentEditTools do
   @moduledoc false
   alias RintoPMO.Documents.{NativeProposals, Scope, WorkingCopies}
-  alias RintoPMO.{Repo, Utils}
+  alias RintoPMO.Utils
   alias RintoPMOWeb.MCP.{Caller, Reply, ResourceDetails, Schema, Tool}
   alias RintoPMOWeb.V1.DocumentContentJSON
 
@@ -118,18 +118,16 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
     ]
   end
 
-  def show(%{"document_id" => id}, _ctx) do
-    # Keep describe's shared head lock until the direct bindings have been read.
-    Reply.run(fn -> Repo.transact(fn -> describe(id) end) end)
-  end
-
-  defp describe(id) do
-    with {:ok, description} <- documents().describe(document(id)) do
-      ResourceDetails.with_document_labels(
-        description.document,
-        DocumentContentJSON.description(description)
-      )
-    end
+  def show(%{"document_id" => id}, ctx) do
+    # Keep describe's shared head lock until the direct bindings have been read,
+    # then run any extended label authorization recheck outside the transaction.
+    Reply.run(fn ->
+      ResourceDetails.read_with_document_labels(ctx, fn _repo ->
+        with {:ok, description} <- documents().describe(document(id)) do
+          {:ok, description.document, DocumentContentJSON.description(description)}
+        end
+      end)
+    end)
   end
 
   def get_content(%{"document_id" => id} = attrs, ctx) do

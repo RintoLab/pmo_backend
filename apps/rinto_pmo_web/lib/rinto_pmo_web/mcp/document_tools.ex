@@ -22,6 +22,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   alias RintoPMOWeb.V1.BacklinkJSON
   alias RintoPMOWeb.V1.DocumentFilter
   alias RintoPMOWeb.V1.DocumentJSON
+  alias RintoPMOWeb.V1.LabelFilterParams
 
   @document_id %{"type" => "string", "description" => "The document's id"}
 
@@ -45,7 +46,15 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
           Schema.object(%{
             "status" => Schema.enum("Only this state", @statuses),
             "kind" => Schema.enum("Only this purpose", @kinds),
-            "requirement_id" => Schema.string("A requirement id, or the words none and all")
+            "requirement_id" => Schema.string("A requirement id, or the words none and all"),
+            "label_ids" =>
+              Schema.array(
+                "Filter by direct document label UUIDs (1-50); requires tool:document-get_labels",
+                Schema.uuid("Label UUID"),
+                min_items: 1,
+                max_items: 50
+              ),
+            "label_match" => Schema.enum("Match any or all label_ids (default any)", ~w(any all))
           }),
         annotations: Tool.read_only()
       ),
@@ -187,17 +196,39 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
   end
 
   @doc false
-  def list(args, _ctx) do
+  def list(args, ctx) do
     Reply.run(fn ->
       with {:ok, filter} <- DocumentFilter.parse(args),
-           {:ok, scope} <- Scope.parse(args) do
-        documents = documents().list_documents(Map.merge(filter, scope))
-        %{"data" => rows} = Reply.as_json(DocumentJSON.index(%{documents: documents}))
+           {:ok, label_filter} <- LabelFilterParams.parse_mcp(args),
+           {:ok, scope} <- Scope.parse(args),
+           :ok <- check_list_label_auth(ctx, label_filter) do
+        documents =
+          filter
+          |> Map.merge(label_filter)
+          |> Map.merge(scope)
+          |> then(&documents().list_documents(&1))
 
-        {:ok, %{documents: Enum.map(rows, &list_row/1)}}
+        with :ok <- check_list_label_auth(ctx, label_filter) do
+          %{"data" => rows} = Reply.as_json(DocumentJSON.index(%{documents: documents}))
+          {:ok, %{documents: Enum.map(rows, &list_row/1)}}
+        end
       end
     end)
   end
+
+  defp check_list_label_auth(_ctx, label_filter) when map_size(label_filter) == 0, do: :ok
+
+  defp check_list_label_auth(%{auth: %{actor_id: _, credential_id: _}, server: _} = ctx, _filter) do
+    caller = Caller.document_caller(ctx)
+
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- Authority.need(auth, "tool:document-list"),
+         :ok <- Authority.need(auth, "tool:document-get_labels") do
+      :ok
+    end
+  end
+
+  defp check_list_label_auth(_ctx, _filter), do: {:error, :forbidden}
 
   @doc false
   def create_document(%{"scope" => "native", "body" => body} = args, ctx) do

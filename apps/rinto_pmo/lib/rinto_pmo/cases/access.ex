@@ -4,12 +4,12 @@ defmodule RintoPMO.Cases.Access do
   alias RintoPMO.Actors.Actor
 
   @enforce_keys [:actor, :surface]
-  defstruct [:actor, :surface, keys: MapSet.new()]
+  defstruct [:actor, :surface, :caller, keys: MapSet.new()]
 
   def web(%Actor{kind: :human} = actor), do: %__MODULE__{actor: actor, surface: :web}
 
-  def mcp(%Actor{} = actor, keys),
-    do: %__MODULE__{actor: actor, surface: :mcp, keys: MapSet.new(keys)}
+  def mcp(%Actor{} = actor, keys, caller \\ nil),
+    do: %__MODULE__{actor: actor, surface: :mcp, caller: caller, keys: MapSet.new(keys)}
 
   def human?(%__MODULE__{actor: %Actor{kind: :human}, surface: :web}), do: true
   def human?(_), do: false
