@@ -34,7 +34,7 @@ defmodule RintoPMOWeb.MCP.ServerTest do
       names = All.server([]).tools |> Enum.map(& &1.name) |> Enum.sort()
 
       assert names == Toolsets.names(:all)
-      assert length(Enum.filter(names, &String.starts_with?(&1, "document-"))) == 20
+      assert length(Enum.filter(names, &String.starts_with?(&1, "document-"))) == 21
       refute Enum.any?(names, &String.starts_with?(&1, "doc_"))
 
       assert Enum.filter(names, &String.starts_with?(&1, ["attachment-", "attachment_"])) ==
@@ -65,11 +65,12 @@ defmodule RintoPMOWeb.MCP.ServerTest do
                Capabilities.catalog(server)
     end
 
-    test "publishes 92 tools, 1 prompt and 9 resource templates with no Skill components" do
+    test "publishes 94 tools, 1 prompt, 9 resource templates, and 10 permissions with no Skill components" do
       catalog = Capabilities.catalog(PublishedAll.server([]))
-      assert length(catalog.tools) == 92
+      assert length(catalog.tools) == 94
       assert length(catalog.prompts) == 1
       assert length(catalog.resource_templates) == 9
+      assert length(catalog.permissions) == 10
       assert catalog.resources == []
 
       all_entries = catalog |> Map.values() |> List.flatten()

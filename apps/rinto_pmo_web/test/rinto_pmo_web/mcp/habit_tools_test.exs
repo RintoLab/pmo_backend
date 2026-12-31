@@ -18,13 +18,16 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
 
     input = %{title: "", markdown: "Lead with counterexamples", request_id: "register"}
 
-    assert %{"habit_id" => id, "pending_revision_id" => first} =
+    assert %{"habit_id" => id, "pending_revision_id" => first, "content_document_id" => doc_id} =
              value(token, "habit-register", input)
+
+    assert is_binary(doc_id)
 
     assert value(token, "habit-register", input) == %{
              "habit_id" => id,
              "id" => id,
              "revision_id" => first,
+             "content_document_id" => doc_id,
              "content_seq" => 1,
              "result" => "replayed"
            }
@@ -62,7 +65,7 @@ defmodule RintoPMOWeb.MCP.HabitToolsTest do
     assert %{"markdown" => "Lead with counterexamples"} =
              value(token, "habit-show", %{id: id, view: "full"})
 
-    listed = Map.delete(effective, "labels")
+    listed = Map.drop(effective, ["labels", "content_document_id"])
     assert [^listed] = value(token, "habit-list")
     assert [] = candidates("habit")
 

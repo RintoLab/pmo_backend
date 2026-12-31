@@ -2347,7 +2347,7 @@ paths:
     x-mcp-tool:
       name: business-search
       capability_key: tool:business-search
-      credential_cell: {resource: business_search, operation: read, mapping_version: r8.7}
+      credential_cell: {resource: business_search, operation: read, mapping_version: r8.8}
       input_schema: {$ref: "#/components/schemas/BusinessSearchMCPInput"}
       structured_result: {$ref: "#/components/schemas/BusinessSearchPage"}
       description: >-
@@ -3017,7 +3017,7 @@ paths:
                 required: [actors, tools, prompts, resources, resource_templates, catalog_version, mapping_version, cells, completion_enabled]
                 properties:
                   catalog_version: {type: string, minLength: 1}
-                  mapping_version: {type: string, example: r8.7}
+                  mapping_version: {type: string, example: r8.8}
                   completion_enabled: {type: boolean}
                   cells:
                     type: array

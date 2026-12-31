@@ -79,7 +79,7 @@ defmodule RintoPMOWeb.RequirementContentPage do
     with {:ok, _} <- Authority.read(caller), do: {:ok, generation}
   end
 
-  defp page({scope, _generation, _req_id} = binding, id, cursor) do
+  defp page({_scope, _generation, _req_id} = binding, id, cursor) do
     with {:ok, body} <- read_current(id),
          snapshot = snapshot(body),
          {:ok, position} <- position(cursor, binding, snapshot),

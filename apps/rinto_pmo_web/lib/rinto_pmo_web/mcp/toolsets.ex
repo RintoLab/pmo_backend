@@ -17,11 +17,12 @@ defmodule RintoPMOWeb.MCP.Toolsets do
     requirement-list requirement-bind_multica_issue
     requirement-list_revisions requirement-get_revision requirement-list_annotations
     draft_book-list draft_book-create draft_book-update draft_book-archive draft_book-restore
+    draft_book-list_documents
     draft_book-document_create draft_book-document_update draft_book-show_document
     draft_book-list_revisions draft_book-get_revision draft_book-list_annotations
     draft_book-prototype_create draft_book-prototype_append_files
     document-list document-show document-list_backlinks document-list_annotations document-get_annotation document-get_content
-    document-bind_label document-unbind_label
+    document-get_labels document-bind_label document-unbind_label
     document-list_categories document-list_revisions document-search document-set_category
     link-convert business-search
     label-list property-list property-write

@@ -102,11 +102,17 @@ defmodule RintoPMOWeb.MCP.KnowledgeManuscriptToolsTest do
     draft = %{"title" => "A", "markdown" => "First manuscript", "request_id" => "register-once"}
     register_only = grant(c, ["tool:" <> register])
 
-    assert %{"id" => id, "revision_id" => a} =
+    assert %{"id" => id, "revision_id" => a, "content_document_id" => doc_id} =
              initial =
              wire_value(register_only, register, draft)
 
-    identity = %{"id" => id, "#{c.type}_id" => id, "revision_id" => a}
+    identity = %{
+      "id" => id,
+      "#{c.type}_id" => id,
+      "revision_id" => a,
+      "content_document_id" => doc_id
+    }
+
     identity = if c.type == :habit, do: Map.put(identity, "content_seq", 1), else: identity
 
     assert initial ==

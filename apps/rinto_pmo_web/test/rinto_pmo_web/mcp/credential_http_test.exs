@@ -99,6 +99,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                            habit-propose_correction habit-confirm habit-reject habit-bind_label
                            habit-unbind_label label-list property-list property-write
                            document-list document-show document-create document-classify
+                           document-get_labels
                            document-get_content document-update_content document-list_proposals
                            document-list_categories document-set_category document-list_revisions document-search
                            document-get_proposal document-pin_proposal document-list_backlinks
@@ -112,7 +113,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                        &{"draft_book-" <> &1, "tool:workset_" <> &1}
                      ) ++
                        Enum.map(
-                         ~w(draft_book-prototype_create draft_book-prototype_append_files),
+                         ~w(draft_book-prototype_create draft_book-prototype_append_files draft_book-list_documents),
                          &{&1, "tool:" <> &1}
                        ) ++ [{@draft_book_show, @draft_book_show_grant}]
   @draft_book_names Enum.map(@draft_book_grants, &elem(&1, 0))
@@ -302,7 +303,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     args = %{q: "R35-HTTP", sources: ~w(draft_book_item requirement_body fact habit), limit: 1}
 
     assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
-    assert catalog["mapping_version"] == "r8.7"
+    assert catalog["mapping_version"] == "r8.8"
 
     assert %{"resource" => "business_search", "operation" => "read", "capability_keys" => [key]} in catalog[
              "cells"
@@ -1292,7 +1293,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       ))
 
     assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
-    assert catalog["mapping_version"] == "r8.7"
+    assert catalog["mapping_version"] == "r8.8"
     refute Enum.any?(catalog["cells"], &(&1["resource"] == "skill"))
     refute Enum.any?(catalog["tools"], &String.contains?(&1["key"], "skill"))
     refute Enum.any?(catalog["prompts"], &(&1["key"] == "prompt:prepare_skill"))
@@ -1839,13 +1840,15 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
               value(call(base, reader, "document-show", %{document_id: id})),
               resource_value(base, reader, uri, uri)
             ] do
-          assert result["labels_status"] == "not_applicable"
+          assert result["labels_status"] == "unauthorized"
           refute Map.has_key?(result, "labels")
         end
       end
 
+      expected_code = if id == archived.id, do: "document_read_only", else: "not_found"
+
       for name <- ~w(document-bind_label document-unbind_label) do
-        assert value(call(base, token, name, args)) == %{"code" => "not_found"}
+        assert value(call(base, token, name, args)) == %{"code" => expected_code}
       end
     end
 
@@ -1917,10 +1920,10 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %{status: 200, body: catalog} = web(base, :get, @management <> "/catalog")
 
     assert Enum.sort(Map.keys(catalog)) ==
-             ~w(actors catalog_version cells completion_enabled mapping_version prompts resource_templates resources tools)
+             ~w(actors catalog_version cells completion_enabled mapping_version permissions prompts resource_templates resources tools)
 
     refute Map.has_key?(catalog, "retired")
-    assert catalog["mapping_version"] == "r8.7"
+    assert catalog["mapping_version"] == "r8.8"
 
     assert %{status: 201, body: %{"credential" => %{"id" => credential_id}, "token" => token}} =
              web(base, :post, @management, %{
@@ -2636,13 +2639,27 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     other = draft_book(base, token)
     create = %{draft_book_id: book, title: "First", markdown: "Initial **draft**"}
     payload = value(draft_call(base, token, "document_create", create))
-    assert %{"id" => doc, "version" => 1} = payload
-    assert map_size(payload) == 2
+
+    assert %{
+             "id" => doc,
+             "version" => 1,
+             "content_document_id" => content_doc_id,
+             "document_revision_id" => rev1_id
+           } = payload
+
+    assert is_binary(content_doc_id) and is_binary(rev1_id)
+    assert map_size(payload) == 4
 
     args = %{draft_book_id: book, document_id: doc, base_version: 1, markdown: "New body"}
 
-    assert %{"id" => doc, "version" => 2} ==
-             value(draft_call(base, token, "document_update", args))
+    assert %{
+             "id" => ^doc,
+             "version" => 2,
+             "content_document_id" => ^content_doc_id,
+             "document_revision_id" => rev2_id
+           } = value(draft_call(base, token, "document_update", args))
+
+    assert is_binary(rev2_id) and rev2_id != rev1_id
 
     for {edit, error} <- [
           {%{args | markdown: "Stale overwrite"}, "stale_review_document"},
@@ -2665,10 +2682,17 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
     assert %Document{is_native: false} = Repo.get!(Document, stored.document_id)
     refute Repo.exists?(from(d in Document, where: d.is_native))
 
-    assert %{"id" => doc, "version" => 3} ==
+    assert %{
+             "id" => ^doc,
+             "version" => 3,
+             "content_document_id" => ^content_doc_id,
+             "document_revision_id" => rev3_id
+           } =
              value(
                draft_call(base, token, "document_update", %{args | base_version: 2, markdown: ""})
              )
+
+    assert is_binary(rev3_id) and rev3_id != rev2_id
 
     assert {:ok, %{markdown: "", title: "First"}} = Reviews.current_revision(book, doc)
   end
@@ -5869,7 +5893,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
                "id" => ^id,
                "revision_id" => ^head,
                "title" => "Draft revision",
-               "labels_status" => "not_applicable",
+               "labels_status" => "unauthorized",
                "markdown" => ""
              } = resource_value(base, resource_token, uri, canonical)
     end
@@ -6057,7 +6081,9 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
         blocks: loaded_req.body_blocks,
         tracking: tracking,
         labels: [],
-        multica_issues: [%{issue_id: issue, url: nil}]
+        multica_issues: [%{issue_id: issue, url: nil}],
+        content_document_id: loaded_req.document_id,
+        document_revision_id: loaded_req.body_revision_id
       })
 
     assert {:ok, book} = Reviews.create_review(%{title: "Book", description: "Directory only"})
@@ -6091,7 +6117,12 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
     book_detail =
       Map.take(book, ~w(id title description status archived_at meta)a)
-      |> Map.put(:documents, [Map.take(draft, [:id, :title, :version])])
+      |> Map.put(:documents, [
+        draft
+        |> Map.take([:id, :title, :version])
+        |> Map.put(:content_document_id, draft.document_id)
+      ])
+      |> Map.put(:content_labels_status, "unauthorized")
 
     doc = insert(:document)
     original = insert(:document_revision, document: doc)
@@ -6363,7 +6394,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       path = @management <> "/" <> id
       original = Repo.get!(Credential, id)
       {catalog, row} = snapshot(base, id)
-      assert catalog["mapping_version"] == "r8.7"
+      assert catalog["mapping_version"] == "r8.8"
       assert catalog["completion_enabled"]
       assert row["capability_keys"] == keys
       assert names(mcp(base, token, "tools/list")) == ["document-show", "draft_book-get_revision"]
@@ -6439,8 +6470,8 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       isolate()
       {catalog, row} = snapshot(base, id)
       assert catalog["completion_enabled"]
-      assert catalog["mapping_version"] == "r8.7"
-      assert length(catalog["cells"]) == 46
+      assert catalog["mapping_version"] == "r8.8"
+      assert length(catalog["cells"]) == 53
       assert row["capability_keys"] == current
       assert row["retired_capability_keys"] == history
       assert row["grant_revision"] == "1"
@@ -6598,7 +6629,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
 
       gen1 = catalog_for([], "gen-1")
       assert gen1.valid
-      assert length(gen1.metadata.cells) == 46
+      assert length(gen1.metadata.cells) == 53
       keep_row_1 = Grants.project(Repo.get!(Credential, keep_id), gen1)
       assert keep_row_1.capability_keys == [@convert_grant]
       assert is_nil(keep_row_1.write_block)
@@ -6606,7 +6637,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Suspend: withdraw tool:link-convert + new generation gen-2.
       gen2 = catalog_for([@convert_grant], "gen-2")
       assert gen2.valid
-      assert length(gen2.metadata.cells) == 45
+      assert length(gen2.metadata.cells) == 52
       refute Enum.any?(gen2.metadata.cells, &(&1.resource == "reference"))
       refute gen2.metadata.catalog_version == gen1.metadata.catalog_version
 
@@ -6646,7 +6677,7 @@ defmodule RintoPMOWeb.MCP.CredentialHTTPTest do
       # Restore: re-publish tool:link-convert with a distinct generation gen-3.
       gen3 = catalog_for([], "gen-3")
       assert gen3.valid
-      assert length(gen3.metadata.cells) == 46
+      assert length(gen3.metadata.cells) == 53
       refute gen3.metadata.catalog_version == gen1.metadata.catalog_version
       refute gen3.metadata.catalog_version == gen2.metadata.catalog_version
 

@@ -229,7 +229,9 @@ defmodule RintoPMOWeb.MCP.RequirementToolsTest do
                "result" => "created"
              } = shown
 
-      assert Enum.sort(Map.keys(shown)) == ~w(body_revision_id id parent_id result)
+      assert Enum.sort(Map.keys(shown)) ==
+               ~w(body_revision_id content_document_id id parent_id result)
+
       assert is_binary(revision)
 
       assert %{title: "Export", priority: 2, status: :backlog, status_sequence: 1} =

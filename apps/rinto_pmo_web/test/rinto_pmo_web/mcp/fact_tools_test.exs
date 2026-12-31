@@ -70,13 +70,15 @@ defmodule RintoPMOWeb.MCP.FactToolsTest do
            } = essential
 
     assert summary =~ "Original"
-    assert [Map.delete(essential, "labels")] == value(token, "fact-list")
+    assert is_binary(essential["content_document_id"])
+    assert [Map.drop(essential, ["labels", "content_document_id"])] == value(token, "fact-list")
     full = value(token, "fact-show", %{id: id, view: "full"})
     assert full["fact_id"] == id
     assert full["revision_id"] == r1
+    assert full["content_document_id"] == essential["content_document_id"]
     assert full["markdown"] =~ "First evidence"
     assert full["reviewed_by"] == agent.id
-    assert [^full] = value(token, "fact-list", %{view: "full"})
+    assert [Map.delete(full, "content_document_id")] == value(token, "fact-list", %{view: "full"})
 
     r2 = propose_legacy(token, id, r1, "evidence-only", %{evidence: "Additional evidence"})
 

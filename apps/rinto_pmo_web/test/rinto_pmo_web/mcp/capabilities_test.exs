@@ -28,8 +28,23 @@ defmodule RintoPMOWeb.MCP.CapabilitiesTest do
     catalog = Capabilities.catalog(server)
     components = server.tools ++ server.resources ++ server.resource_templates ++ server.prompts
 
-    for %{key: key, name: name} <- catalog |> Map.values() |> List.flatten() do
-      assert [%{name: ^name}] = granted(components, [key])
+    component_entries =
+      catalog
+      |> Map.drop([:permissions])
+      |> Map.values()
+      |> List.flatten()
+
+    for %{key: key, name: name} <- component_entries do
+      assert [%{name: ^name}] = granted(server, components, [key])
+    end
+
+    for %{key: key, kind: "permission", name: name, aliases: []} <- catalog.permissions do
+      expected_tool =
+        if String.ends_with?(name, "_bind"),
+          do: "document-bind_label",
+          else: "document-unbind_label"
+
+      assert [%{name: ^expected_tool}] = granted(server, components, [key])
     end
 
     for offset <- [-3600, 3600], suffix <- @suffixes do
@@ -38,14 +53,14 @@ defmodule RintoPMOWeb.MCP.CapabilitiesTest do
       new = "tool:draft_book-" <> suffix
       assert Capabilities.legacy_of(new) == old
       name = "draft_book-" <> suffix
-      assert [%{name: ^name}] = granted(components, [old])
-      assert granted(components, [old]) == granted(components, [new])
+      assert [%{name: ^name}] = granted(server, components, [old])
+      assert granted(server, components, [old]) == granted(server, components, [new])
       assert Capabilities.canonical_keys([old, "tool:workset_show"]) == [new, "tool:workset_show"]
     end
 
     assert Capabilities.legacy_of("tool:draft_book-show_document") == nil
-    assert granted(components, [nil, "tool:workset_show"]) == []
-    assert granted(components, []) == []
+    assert granted(server, components, [nil, "tool:workset_show"]) == []
+    assert granted(server, components, []) == []
   end
 
   test "only the input window accepts old keys without hiding duplicates or malformed values" do
@@ -78,8 +93,11 @@ defmodule RintoPMOWeb.MCP.CapabilitiesTest do
     end
   end
 
-  defp granted(components, keys) do
-    Enum.filter(components, &Capabilities.filter(&1, %{context: %{capabilities: keys}}))
+  defp granted(server, components, keys) do
+    Enum.filter(
+      components,
+      &Capabilities.filter(&1, %{context: %{server: server, capabilities: keys}})
+    )
   end
 
   defp runtime_until do

@@ -13,9 +13,9 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
     catalog = Grants.catalog([%{key: @unmapped, name: "unclassified", kind: "tool"} | entries])
     cells = catalog.metadata.cells
     assert catalog.valid
-    assert catalog.metadata.mapping_version == "r8.7"
-    assert length(cells) == 46
-    assert length(entries) == 102
+    assert catalog.metadata.mapping_version == "r8.8"
+    assert length(cells) == 53
+    assert length(entries) == 114
 
     assert %{
              resource: "draft_book_history",
@@ -60,9 +60,9 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              Enum.sort(Enum.map(entries, & &1.key))
 
     assert Enum.frequencies_by(cells, & &1.operation) == %{
-             "read" => 21,
+             "read" => 23,
              "write" => 13,
-             "bind" => 5,
+             "bind" => 10,
              "special" => 7
            }
 
@@ -84,11 +84,21 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
       end)
 
     assert key_counts == %{
-             "read" => 46,
+             "read" => 48,
              "write" => 32,
-             "bind" => 9,
+             "bind" => 19,
              "special" => 15
            }
+
+    # RINTO-81: old document/bind cell never expands into new read/directory/permission cells
+    assert Grants.complete(["tool:document-bind_label"], cells) ==
+             ~w(tool:document-bind_label tool:document-unbind_label)
+
+    assert Grants.complete(["tool:draft_book-list"], cells) ==
+             ~w(resource_template:rinto://draft_book/{id} tool:draft_book-list tool:draft_book-show_document)
+
+    assert Grants.complete(["permission:draft_book-document_label_bind"], cells) ==
+             ~w(permission:draft_book-document_label_bind permission:draft_book-document_label_unbind)
 
     assert Enum.find(cells, &(&1.resource == "reference")) == %{
              resource: "reference",
@@ -118,7 +128,7 @@ defmodule RintoPMOWeb.MCP.GrantCatalogTest do
              "credential_cell" => %{
                "resource" => "business_search",
                "operation" => "read",
-               "mapping_version" => "r8.7"
+               "mapping_version" => "r8.8"
              },
              "input_schema" => %{"$ref" => "#/components/schemas/BusinessSearchMCPInput"},
              "structured_result" => %{"$ref" => "#/components/schemas/BusinessSearchPage"}
