@@ -109,8 +109,10 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
             ),
           "label_match" => Schema.enum("Match any or all label_ids (default any)", ~w(any all)),
           "include_labels" =>
-            Schema.boolean("Include content_labels on each document (default true)"),
-          "limit" => Schema.integer("Page size (default 20)", minimum: 1, maximum: 100),
+            Schema.boolean(
+              "Include content_labels on each document (default true when authorized; explicit true requires tool:document-get_labels)"
+            ),
+          "limit" => Schema.integer("Page size (default 50)", minimum: 1, maximum: 100),
           "cursor" =>
             Map.put(
               Schema.string("Opaque continuation cursor from previous page"),
@@ -494,10 +496,18 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
            :ok <- Authority.need(auth, "tool:draft_book-list_documents"),
            {:ok, fetch_labels, labels_status, needs_label_read} <-
              authorize_directory_labels(auth, label_filter, include_labels),
-           binding =
-             {ctx.auth.actor_id, ctx.auth.credential_id, book_id, q, label_filter, include_labels,
-              labels_status, limit},
-           {:ok, after_cursor} <- decode_list_cursor(args["cursor"], binding),
+           binding_hash =
+             cursor_binding_hash({
+               ctx.auth.actor_id,
+               ctx.auth.credential_id,
+               book_id,
+               q,
+               label_filter,
+               include_labels,
+               labels_status,
+               limit
+             }),
+           {:ok, after_cursor} <- decode_list_cursor(args["cursor"], binding_hash),
            {:ok, %{items: items, has_more: has_more}} <-
              Reviews.list_book_documents(book_id,
                q: q,
@@ -514,7 +524,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
                has_more,
                fetch_labels,
                labels_status,
-               binding
+               binding_hash
              ),
            :ok <- recheck_list_documents(caller, needs_label_read or fetch_labels) do
         {:ok, Reply.as_json(payload)}
@@ -538,14 +548,16 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
   defp parse_book_id(_), do: {:error, :bad_request, %{draft_book_id: ["is invalid"]}}
 
   defp parse_include_labels(args) do
-    case Map.get(args, "include_labels", true) do
-      value when is_boolean(value) -> {:ok, value}
-      _ -> {:error, :bad_request, %{include_labels: ["must be a boolean"]}}
+    case Map.fetch(args, "include_labels") do
+      :error -> {:ok, :default}
+      {:ok, true} -> {:ok, :explicit_true}
+      {:ok, false} -> {:ok, :explicit_false}
+      {:ok, _} -> {:error, :bad_request, %{include_labels: ["must be a boolean"]}}
     end
   end
 
   defp parse_limit(args) do
-    case Map.get(args, "limit", 20) do
+    case Map.get(args, "limit", 50) do
       limit when is_integer(limit) and limit in 1..100 -> {:ok, limit}
       _ -> {:error, :bad_request, %{limit: ["must be an integer between 1 and 100"]}}
     end
@@ -556,10 +568,10 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
     can_read_labels = Authority.allowed?(auth, "tool:document-get_labels")
 
     cond do
-      needs_label_read and not can_read_labels ->
+      (needs_label_read or include_labels == :explicit_true) and not can_read_labels ->
         {:error, :forbidden}
 
-      not include_labels ->
+      include_labels == :explicit_false ->
         {:ok, false, "omitted", needs_label_read}
 
       can_read_labels ->
@@ -570,20 +582,32 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
     end
   end
 
-  defp decode_list_cursor(nil, _binding), do: {:ok, nil}
+  defp cursor_binding_hash(binding) do
+    :crypto.hash(:sha256, :erlang.term_to_binary(binding, [:deterministic]))
+  end
 
-  defp decode_list_cursor(token, binding) when is_binary(token) and byte_size(token) in 1..2048 do
+  defp decode_list_cursor(nil, _binding_hash), do: {:ok, nil}
+
+  defp decode_list_cursor(token, binding_hash)
+       when is_binary(token) and byte_size(token) in 1..2048 do
     case Phoenix.Token.decrypt(Endpoint, @list_documents_salt, token,
            max_age: @list_documents_max_age
          ) do
-      {:ok, {^binding, {inserted_at, id}}} -> {:ok, {inserted_at, id}}
+      {:ok, {^binding_hash, {inserted_at, id}}} -> {:ok, {inserted_at, id}}
       _ -> {:error, :bad_request, %{cursor: ["is invalid"]}}
     end
   end
 
-  defp decode_list_cursor(_, _binding), do: {:error, :bad_request, %{cursor: ["is invalid"]}}
+  defp decode_list_cursor(_, _binding_hash), do: {:error, :bad_request, %{cursor: ["is invalid"]}}
 
-  defp build_directory_payload(book_id, items, has_more, fetch_labels, labels_status, binding) do
+  defp build_directory_payload(
+         book_id,
+         items,
+         has_more,
+         fetch_labels,
+         labels_status,
+         binding_hash
+       ) do
     next_cursor =
       if has_more and items != [] do
         last = List.last(items)
@@ -591,7 +615,7 @@ defmodule RintoPMOWeb.MCP.DraftBookTools do
         Phoenix.Token.encrypt(
           Endpoint,
           @list_documents_salt,
-          {binding, {last.inserted_at, last.id}}
+          {binding_hash, {last.inserted_at, last.id}}
         )
       else
         nil

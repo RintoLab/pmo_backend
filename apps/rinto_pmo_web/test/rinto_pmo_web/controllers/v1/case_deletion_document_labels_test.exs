@@ -4,7 +4,7 @@ defmodule RintoPMOWeb.V1.CaseDeletionDocumentLabelsTest do
   import Ecto.Query
 
   alias RintoPMO.Cases.Case
-  alias RintoPMO.Documents.{DocumentLabel, NativeDocuments}
+  alias RintoPMO.Documents.{DocumentLabel, NativeDocuments, WorkingCopy}
   alias RintoPMO.Knowledge.Label
   alias RintoPMO.Properties
   alias RintoPMO.Repo
@@ -224,10 +224,11 @@ defmodule RintoPMOWeb.V1.CaseDeletionDocumentLabelsTest do
   end
 
   test "remaining unexpected owner tables still block Case deletion and roll back document_labels deletion",
-       %{conn: conn, labels: [l1 | _]} do
+       %{conn: conn, owner: owner, labels: [l1 | _]} do
     c = create_case(conn, "Blocked Delete Case")
     id = c["id"]
     doc_id = c["content_document_id"]
+    rev_id = c["revision_id"]
 
     conn |> put("/api/v1/documents/#{doc_id}/labels/#{l1.id}", %{}) |> json_response(200)
 
@@ -236,8 +237,8 @@ defmodule RintoPMOWeb.V1.CaseDeletionDocumentLabelsTest do
       |> get("/api/v1/cases/#{id}/deletion-impact?include_document_labels=true")
       |> json_response(200)
 
-    # Inject an unexpected reference in tasks (one of the remaining 8 guarded tables)
-    insert(:task, document_id: doc_id)
+    # 1. Unexpected reference in tasks blocks deletion before deleting labels
+    task = insert(:task, document_id: doc_id)
 
     assert %{"error" => "case_content_unavailable"} =
              conn
@@ -246,7 +247,6 @@ defmodule RintoPMOWeb.V1.CaseDeletionDocumentLabelsTest do
              )
              |> json_response(503)
 
-    # Case and its document_labels remain intact
     assert Repo.get(Case, id) != nil
 
     assert Repo.exists?(
@@ -254,5 +254,148 @@ defmodule RintoPMOWeb.V1.CaseDeletionDocumentLabelsTest do
                where: dl.document_id == ^doc_id and dl.label_id == ^l1.id
              )
            )
+
+    Repo.delete!(task)
+
+    # 2. Unexpected reference in document_working_copies also blocks deletion
+    wc =
+      Repo.insert!(%WorkingCopy{
+        document_id: doc_id,
+        base_revision_id: rev_id,
+        actor_id: owner.id,
+        version: 1,
+        body: %{"title" => "Unexpected WC", "blocks" => []},
+        pending: []
+      })
+
+    assert %{"error" => "case_content_unavailable"} =
+             conn
+             |> delete(
+               "/api/v1/cases/#{id}?expected_impact=#{version}&include_document_labels=true"
+             )
+             |> json_response(503)
+
+    assert Repo.exists?(
+             from(dl in DocumentLabel,
+               where: dl.document_id == ^doc_id and dl.label_id == ^l1.id
+             )
+           )
+
+    Repo.delete!(wc)
+
+    # 3. Mid-transaction failure AFTER document_labels deletion rolls back labels, Case, and Document
+    trigger_fn = "rinto81_fail_case_delete_#{System.unique_integer([:positive])}"
+
+    Repo.query!("""
+    CREATE OR REPLACE FUNCTION #{trigger_fn}() RETURNS trigger AS $$
+    BEGIN
+      IF OLD.id = '#{id}'::uuid THEN
+        RAISE EXCEPTION 'simulated_post_label_delete_failure';
+      END IF;
+      RETURN OLD;
+    END;
+    $$ LANGUAGE plpgsql;
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER #{trigger_fn}_trg
+    BEFORE DELETE ON cases
+    FOR EACH ROW EXECUTE FUNCTION #{trigger_fn}();
+    """)
+
+    assert_raise Postgrex.Error, ~r/simulated_post_label_delete_failure/, fn ->
+      delete(conn, "/api/v1/cases/#{id}?expected_impact=#{version}&include_document_labels=true")
+    end
+
+    assert Repo.get(Case, id) != nil
+
+    assert Repo.exists?(
+             from(dl in DocumentLabel,
+               where: dl.document_id == ^doc_id and dl.label_id == ^l1.id
+             )
+           )
+  end
+
+  test "OpenAPI contract matches live responses for 4th group continuation, label candidates, and document labels",
+       %{conn: conn, labels: labels} do
+    openapi_path = Path.expand("../../../../../../openapi.yaml", __DIR__)
+
+    [spec] =
+      :yamerl_constr.file(String.to_charlist(openapi_path), [
+        :str_node_as_binary,
+        map_node_format: :map
+      ])
+
+    continuation_props =
+      get_in(spec, ["components", "schemas", "CaseImpactContinuation", "allOf"])
+      |> Enum.find(&Map.has_key?(&1, "properties"))
+      |> get_in(["properties", "group", "enum"])
+
+    assert "document_labels" in continuation_props
+
+    assert get_in(spec, [
+             "paths",
+             "/documents/label-candidates",
+             "get",
+             "responses",
+             "200",
+             "$ref"
+           ]) == "#/components/responses/DocumentLabelCandidateList"
+
+    cand_schema =
+      get_in(spec, [
+        "components",
+        "responses",
+        "DocumentLabelCandidateList",
+        "content",
+        "application/json",
+        "schema"
+      ])
+
+    assert cand_schema["required"] == ["data"]
+    refute Map.has_key?(cand_schema["properties"], "writable")
+
+    cand_resp = conn |> get("/api/v1/documents/label-candidates") |> json_response(200)
+    assert Map.keys(cand_resp) == ["data"]
+
+    lbl_schema =
+      get_in(spec, [
+        "components",
+        "responses",
+        "DocumentLabelList",
+        "content",
+        "application/json",
+        "schema"
+      ])
+
+    assert Enum.sort(lbl_schema["required"]) == ["data", "writable"]
+
+    c = create_case(conn, "OpenAPI Contract Case")
+    doc_id = c["content_document_id"]
+
+    for l <- Enum.take(labels, 21) do
+      conn |> put("/api/v1/documents/#{doc_id}/labels/#{l.id}", %{}) |> json_response(200)
+    end
+
+    lbl_resp = conn |> get("/api/v1/documents/#{doc_id}/labels") |> json_response(200)
+    assert Enum.sort(Map.keys(lbl_resp)) == ["data", "writable"]
+    assert is_boolean(lbl_resp["writable"])
+
+    p1 =
+      conn
+      |> get("/api/v1/cases/#{c["id"]}/deletion-impact?include_document_labels=true")
+      |> json_response(200)
+
+    cursor = p1["groups"]["document_labels"]["next_cursor"]
+
+    p2 =
+      conn
+      |> get(
+        "/api/v1/cases/#{c["id"]}/deletion-impact?include_document_labels=true&group=document_labels&cursor=#{URI.encode_www_form(cursor)}&expected_impact=#{p1["impact_version"]}"
+      )
+      |> json_response(200)
+
+    assert p2["group"] in continuation_props
+    assert is_binary(p2["id"]) and is_binary(p2["impact_version"]) and is_list(p2["items"])
   end
 end

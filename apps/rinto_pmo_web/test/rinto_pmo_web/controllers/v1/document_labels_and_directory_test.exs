@@ -126,6 +126,20 @@ defmodule RintoPMOWeb.V1.DocumentLabelsAndDirectoryTest do
       show_conn = get(conn, "/api/v1/worksets/#{book1_id}")
       assert get_resp_header(show_conn, "cache-control") == ["no-store"]
 
+      # Workset/Review PATCH and restore also return directory with content_labels + no-store
+      patch_conn = patch(conn, "/api/v1/worksets/#{book1_id}", %{title: "Book 1 Renamed"})
+      assert get_resp_header(patch_conn, "cache-control") == ["no-store"]
+      assert %{"data" => %{"documents" => [_, _]}} = json_response(patch_conn, 200)
+
+      assert response(delete(conn, "/api/v1/worksets/#{book1_id}"), 204) == ""
+      restore_conn = post(conn, "/api/v1/worksets/#{book1_id}/restore", %{})
+      assert get_resp_header(restore_conn, "cache-control") == ["no-store"]
+      assert %{"data" => %{"documents" => [_, _]}} = json_response(restore_conn, 200)
+
+      review_patch_conn = patch(conn, "/api/v1/reviews/#{book1_id}", %{title: "Book 1"})
+      assert get_resp_header(review_patch_conn, "cache-control") == ["no-store"]
+      assert %{"data" => %{"documents" => [_, _]}} = json_response(review_patch_conn, 200)
+
       assert %{"data" => %{"document_count" => 2, "documents" => [entry1, entry2]}} =
                json_response(show_conn, 200)
 
@@ -252,10 +266,9 @@ defmodule RintoPMOWeb.V1.DocumentLabelsAndDirectoryTest do
       conn |> put("/api/v1/documents/#{d1.id}/labels/#{shortlist.id}", %{}) |> json_response(200)
       conn |> put("/api/v1/documents/#{d2.id}/labels/#{selected.id}", %{}) |> json_response(200)
 
-      assert %{"data" => any_docs} =
-               conn
-               |> get("/api/v1/documents", %{label_ids: selected.id})
-               |> json_response(200)
+      list_conn = get(conn, "/api/v1/documents", %{label_ids: selected.id})
+      assert get_resp_header(list_conn, "cache-control") == ["no-store"]
+      assert %{"data" => any_docs} = json_response(list_conn, 200)
 
       assert MapSet.new(any_docs, & &1["id"]) == MapSet.new([d1.id, d2.id])
 

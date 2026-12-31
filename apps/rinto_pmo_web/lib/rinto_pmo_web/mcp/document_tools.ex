@@ -3,6 +3,7 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
   alias RintoPMO.Documents.Document
   alias RintoPMO.Documents.NativeDocuments
+  alias RintoPMO.Documents.OwnerPolicy
   alias RintoPMO.Documents.Scope
   alias RintoPMO.Documents.ScopeTransfer
   alias RintoPMO.References
@@ -222,8 +223,9 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
     caller = Caller.document_caller(ctx)
 
     with {:ok, auth} <- Authority.read(caller),
-         :ok <- Authority.need(auth, "tool:document-list") do
-      Authority.need(auth, "tool:document-get_labels")
+         :ok <- Authority.need(auth, "tool:document-list"),
+         :ok <- Authority.need(auth, "tool:document-get_labels") do
+      if OwnerPolicy.document_readable?(auth, :native), do: :ok, else: {:error, :forbidden}
     end
   end
 

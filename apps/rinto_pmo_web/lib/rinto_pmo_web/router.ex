@@ -131,12 +131,21 @@ defmodule RintoPMOWeb.Router do
   scope "/api/v1", RintoPMOWeb.V1 do
     pipe_through [:no_store, :api]
     get "/business-search", BusinessSearchController, :index
+    get "/documents", DocumentController, :index
     get "/documents/:id/labels", DocumentLabelController, :index
     put "/documents/:id/labels/:label_id", DocumentLabelController, :bind
     delete "/documents/:id/labels/:label_id", DocumentLabelController, :unbind
+    post "/worksets", WorksetController, :create
     get "/worksets/:id", WorksetController, :show
+    patch "/worksets/:id", WorksetController, :update
+    put "/worksets/:id", WorksetController, :update
+    post "/worksets/:id/restore", WorksetController, :restore
     get "/worksets/:id/documents", WorksetController, :documents
+    post "/reviews", ReviewController, :create
     get "/reviews/:id", ReviewController, :show
+    patch "/reviews/:id", ReviewController, :update
+    put "/reviews/:id", ReviewController, :update
+    post "/reviews/:id/restore", ReviewController, :restore
     get "/reviews/:id/documents", ReviewController, :documents
   end
 
@@ -208,8 +217,7 @@ defmodule RintoPMOWeb.Router do
     patch "/properties/:id", PropertyController, :update
     get "/knowledge-library", KnowledgeLibraryController, :show
 
-    resources "/worksets", WorksetController, only: [:index, :create, :update, :delete]
-    post "/worksets/:id/restore", WorksetController, :restore
+    resources "/worksets", WorksetController, only: [:index, :delete]
     post "/worksets/:id/documents", WorksetController, :create_document
     get "/worksets/:id/documents/:document_id", WorksetController, :document
     patch "/worksets/:id/documents/:document_id", WorksetController, :update_document
@@ -227,8 +235,7 @@ defmodule RintoPMOWeb.Router do
     end
 
     # Legacy collection API remains available for existing clients.
-    resources "/reviews", ReviewController, only: [:index, :create, :update, :delete]
-    post "/reviews/:id/restore", ReviewController, :restore
+    resources "/reviews", ReviewController, only: [:index, :delete]
     post "/reviews/:id/documents", ReviewController, :create_document
     get "/reviews/:id/documents/:document_id", ReviewController, :document
     patch "/reviews/:id/documents/:document_id", ReviewController, :update_document
@@ -353,7 +360,7 @@ defmodule RintoPMOWeb.Router do
     get "/documents/library", DocumentController, :library
     get "/documents/label-candidates", DocumentLabelController, :candidates
 
-    resources "/documents", DocumentController, only: [:index, :show, :create, :delete] do
+    resources "/documents", DocumentController, only: [:show, :create, :delete] do
       resources "/revisions", DocumentRevisionController,
         only: [:index],
         param: "revision_id"

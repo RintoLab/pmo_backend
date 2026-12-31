@@ -120,9 +120,11 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
 
   def show(%{"document_id" => id}, ctx) do
     # Keep describe's shared head lock until the direct bindings have been read,
-    # then run any extended label authorization recheck outside the transaction.
+    # then run independent post-read entrypoint & label authorization rechecks outside the tx.
     Reply.run(fn ->
-      ResourceDetails.read_with_document_labels(ctx, fn _repo -> describe_document(id) end)
+      ResourceDetails.read_with_document_labels(ctx, "tool:document-show", fn _repo ->
+        describe_document(id)
+      end)
     end)
   end
 

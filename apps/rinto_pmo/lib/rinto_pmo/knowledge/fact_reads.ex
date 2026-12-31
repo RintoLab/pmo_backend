@@ -49,7 +49,7 @@ defmodule RintoPMO.Knowledge.FactReads do
   def show(type, attrs, surface \\ :default) do
     with {:ok, input} <-
            Input.parse(attrs, id: :id, view: @view, include_revisions: @include_history),
-         {:ok, detail, doc_id} <- show_record(type, input) do
+         {:ok, detail, doc_id} <- show_record(type, input, surface) do
       detail =
         if surface == :mcp and is_binary(doc_id),
           do: Map.put(detail, :content_document_id, doc_id),
@@ -64,7 +64,7 @@ defmodule RintoPMO.Knowledge.FactReads do
     end
   end
 
-  defp show_record(type, %{id: id, include_revisions: false, view: view}) do
+  defp show_record(type, %{id: id, include_revisions: false, view: view}, _surface) do
     case Repo.all(where(current(type, nil), [_r, f], f.id == ^id)) do
       [] ->
         {:error, :not_found}
@@ -75,7 +75,7 @@ defmodule RintoPMO.Knowledge.FactReads do
     end
   end
 
-  defp show_record(type, %{id: id, include_revisions: true, view: view}) do
+  defp show_record(type, %{id: id, include_revisions: true, view: view}, surface) do
     rows =
       revisions(type)
       |> where([f], f.id == ^id)
@@ -90,21 +90,39 @@ defmodule RintoPMO.Knowledge.FactReads do
         [] -> nil
       end
 
-    with {:ok, result} <- history_view(rows, view), do: {:ok, result, doc_id}
+    with {:ok, result} <- history_view(rows, view, surface), do: {:ok, result, doc_id}
   end
 
-  defp history_view([], _view), do: {:error, :not_found}
+  defp history_view([], _view, _surface), do: {:error, :not_found}
 
-  defp history_view([{fact, _} | _] = rows, view) do
-    with {:ok, history} <- Change.map_all(rows, &history_revision(&1, view)),
+  defp history_view([{fact, _} | _] = rows, view, surface) do
+    with {:ok, history} <- Change.map_all(rows, &history_revision(&1, view, surface)),
          {:ok, header} <- history_header(fact, rows, view) do
       {:ok, header |> Map.merge(revision_pointers(fact)) |> Map.put(:revisions, history)}
     end
   end
 
-  defp history_revision({fact, revision}, view) do
-    with {:ok, data} <- revision_projection(fact, revision, view),
-         do: {:ok, Map.merge(data, revision_state(fact, revision))}
+  defp history_revision({fact, revision}, view, surface) do
+    with {:ok, data} <- revision_projection(fact, revision, view) do
+      entry = Map.merge(data, revision_state(fact, revision))
+
+      entry =
+        if surface == :mcp,
+          do: put_history_content_ref(entry, fact, revision),
+          else: entry
+
+      {:ok, entry}
+    end
+  end
+
+  defp put_history_content_ref(entry, fact, revision) do
+    doc_id = revision.content_document_id || fact.document_id
+    rev_id = revision.document_revision_id
+
+    entry =
+      if is_binary(doc_id), do: Map.put(entry, :content_document_id, doc_id), else: entry
+
+    if is_binary(rev_id), do: Map.put(entry, :document_revision_id, rev_id), else: entry
   end
 
   defp history_header(fact, rows, view) do

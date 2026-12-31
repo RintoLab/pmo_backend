@@ -3,11 +3,11 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
 
   import Ecto.Query
 
-  alias RintoPMO.Cases.{Access, Content}
+  alias RintoPMO.Cases.{Access, Case, Content}
   alias RintoPMO.Documents.{Document, NativeDocuments}
   alias RintoPMO.Knowledge.{Fact, Facts, Labels, Manuscripts}
   alias RintoPMO.{MCPCredentials, Properties, Repo, Requirements, Reviews}
-  alias RintoPMO.Reviews.Authority
+  alias RintoPMO.MCPCredentials.Credential
   alias RintoPMOWeb.MCP.{Capabilities, FixtureEndpoint, ResourceReleaseFixtureServer}
   alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.MCPHelpers
@@ -261,7 +261,7 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
           "resource_template:rinto://draft_book/{id}"
         ])
 
-      # include_labels: true without tool:document-get_labels -> unauthorized, omits content_labels
+      # Omitted include_labels without tool:document-get_labels -> unauthorized, omits content_labels
       res_unauth =
         call_tool(no_label_token, "draft_book-list_documents", %{"draft_book_id" => book.id})
         |> tool_json()
@@ -270,6 +270,16 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       assert length(res_unauth["documents"]) == 3
       assert Enum.all?(res_unauth["documents"], &is_binary(&1["content_document_id"]))
       refute Enum.any?(res_unauth["documents"], &Map.has_key?(&1, "content_labels"))
+
+      # Explicit include_labels: true without tool:document-get_labels -> forbidden!
+      res_explicit_true =
+        call_tool(no_label_token, "draft_book-list_documents", %{
+          "draft_book_id" => book.id,
+          "include_labels" => true
+        })
+
+      assert res_explicit_true["result"]["isError"] == true
+      assert hd(res_explicit_true["result"]["content"])["text"] =~ "forbidden"
 
       # include_labels: false without tool:document-get_labels -> omitted
       res_omitted =
@@ -351,6 +361,85 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       assert res_book_full["content_labels_status"] == "included"
       assert Enum.all?(res_book_full["documents"], &is_list(&1["content_labels"]))
 
+      # 50 distinct label_ids cursor stays well under 2048 bytes and continues cleanly on page 2
+      fifty_ids = [selected.id | for(_ <- 1..49, do: UUIDv7.generate())]
+
+      p50_1 =
+        call_tool(full_token, "draft_book-list_documents", %{
+          "draft_book_id" => book.id,
+          "label_ids" => fifty_ids,
+          "label_match" => "any",
+          "limit" => 1
+        })
+        |> tool_json()
+
+      assert is_binary(p50_1["next_cursor"])
+      assert byte_size(p50_1["next_cursor"]) < 2048
+      assert [%{"id" => p50_first_id}] = p50_1["documents"]
+      assert p50_first_id == d1.id
+
+      p50_2 =
+        call_tool(full_token, "draft_book-list_documents", %{
+          "draft_book_id" => book.id,
+          "label_ids" => fifty_ids,
+          "label_match" => "any",
+          "limit" => 1,
+          "cursor" => p50_1["next_cursor"]
+        })
+        |> tool_json()
+
+      assert [%{"id" => p50_second_id}] = p50_2["documents"]
+      assert p50_second_id == d2.id
+      assert p50_2["next_cursor"] == nil
+
+      # Default limit is 50 (75 docs -> 50 on page 1, 25 on page 2); oversized resource -> too large
+      {:ok, big_book} = Reviews.create_review(%{title: "Big Book"})
+
+      for i <- 1..75 do
+        title = "Item #{String.pad_leading("#{i}", 2, "0")} " <> String.duplicate("x", 240)
+
+        {:ok, _} =
+          Reviews.DraftBook.create(web, big_book.id, %{"title" => title, "markdown" => "b"})
+      end
+
+      big_p1 =
+        call_tool(no_label_token, "draft_book-list_documents", %{
+          "draft_book_id" => big_book.id,
+          "include_labels" => false
+        })
+        |> tool_json()
+
+      assert length(big_p1["documents"]) == 50
+      assert is_binary(big_p1["next_cursor"])
+
+      big_p2 =
+        call_tool(no_label_token, "draft_book-list_documents", %{
+          "draft_book_id" => big_book.id,
+          "include_labels" => false,
+          "cursor" => big_p1["next_cursor"]
+        })
+        |> tool_json()
+
+      assert length(big_p2["documents"]) == 25
+      assert big_p2["next_cursor"] == nil
+
+      # Template-only token on oversized draft_book returns structured content_result_too_large
+      {:ok, _, book_tpl_only} =
+        MCPHelpers.issue(owner, agent.id, ["resource_template:rinto://draft_book/{id}"])
+
+      assert tool_names(book_tpl_only) == []
+
+      oversized =
+        mcp_call(RintoPMOWeb.Endpoint, book_tpl_only, "resources/read", %{
+          "uri" => "rinto://draft_book/#{big_book.id}"
+        })
+
+      assert %{"error" => %{"code" => -32_602, "message" => msg, "data" => data}} = oversized
+      details = get_in(data, ["fastestmcp", "details"]) || data
+      assert details["code"] == "content_result_too_large"
+      refute msg =~ "page=content"
+      refute Map.has_key?(details, "page")
+
       # document-get_labels returns real labels and writable: false (no bind permission)
       lbls =
         call_tool(full_token, "document-get_labels", %{"document_id" => d1.document_id})
@@ -395,12 +484,21 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       assert filtered_err["result"]["isError"] == true
       assert hd(filtered_err["result"]["content"])["text"] =~ "forbidden"
 
-      # With tool:document-get_labels: filtered document-list works & archived show returns labels
-      {:ok, _, full_doc_token} =
+      # Exact 2-key counterexample: list + get_labels without native object read -> forbidden
+      {:ok, _, two_key_token} =
+        MCPHelpers.issue(owner, agent.id, ["tool:document-list", "tool:document-get_labels"])
+
+      two_key_err = call_tool(two_key_token, "document-list", %{"label_ids" => [selected.id]})
+      assert two_key_err["result"]["isError"] == true
+      assert hd(two_key_err["result"]["content"])["text"] =~ "forbidden"
+
+      # With tool:document-get_labels + object read: filtered document-list works & archived show returns labels
+      {:ok, cred_doc, full_doc_token} =
         MCPHelpers.issue(owner, agent.id, [
           "tool:document-list",
           "tool:document-show",
-          "tool:document-get_labels"
+          "tool:document-get_labels",
+          "resource_template:rinto://document/{id}"
         ])
 
       filtered_ok =
@@ -413,6 +511,79 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
 
       assert Enum.map(archived_show["labels"], & &1["id"]) == [selected.id]
       refute Map.has_key?(archived_show, "labels_status")
+
+      # Mid-read entrypoint revocation: keep tool:document-get_labels, drop tool:document-show after read tx
+      with_after_query(
+        ~r/"document_labels"/i,
+        fn ->
+          Repo.update_all(
+            from(c in Credential, where: c.id == ^cred_doc.id),
+            set: [capability_keys: ["tool:document-get_labels"]]
+          )
+        end,
+        fn ->
+          revoked_show = call_tool(full_doc_token, "document-show", %{"document_id" => d2.id})
+          assert revoked_show["result"]["isError"] == true
+          assert hd(revoked_show["result"]["content"])["text"] =~ "forbidden"
+        end
+      )
+
+      # Mid-read template revocation on standard native doc: keep tool:document-get_labels, drop rinto://document/{id}
+      {:ok, cred_tpl, tpl_token} =
+        MCPHelpers.issue(owner, agent.id, [
+          "tool:document-get_labels",
+          "resource_template:rinto://document/{id}"
+        ])
+
+      with_after_query(
+        ~r/"document_labels"/i,
+        fn ->
+          Repo.update_all(
+            from(c in Credential, where: c.id == ^cred_tpl.id),
+            set: [capability_keys: ["tool:document-get_labels"]]
+          )
+        end,
+        fn ->
+          revoked_tpl =
+            mcp_call(RintoPMOWeb.Endpoint, tpl_token, "resources/read", %{
+              "uri" => "rinto://document/#{d1.id}"
+            })
+
+          assert %{"error" => %{"message" => "Resource unavailable"}} = revoked_tpl
+        end
+      )
+
+      # Mid-read revocation outside draft_book snapshot: drop tool:document-get_labels after snapshot
+      {:ok, book_race} = Reviews.create_review(%{title: "Race Book"})
+
+      {:ok, _} =
+        Reviews.DraftBook.create(web, book_race.id, %{"title" => "R1", "markdown" => "b"})
+
+      {:ok, cred_book, book_race_token} =
+        MCPHelpers.issue(owner, agent.id, [
+          "tool:draft_book-list_documents",
+          "tool:document-get_labels"
+        ])
+
+      with_after_query(
+        ~r/"document_labels"/i,
+        fn ->
+          Repo.update_all(
+            from(c in Credential, where: c.id == ^cred_book.id),
+            set: [capability_keys: ["tool:draft_book-list_documents"]]
+          )
+        end,
+        fn ->
+          revoked_dir =
+            call_tool(book_race_token, "draft_book-list_documents", %{
+              "draft_book_id" => book_race.id,
+              "include_labels" => true
+            })
+
+          assert revoked_dir["result"]["isError"] == true
+          assert hd(revoked_dir["result"]["content"])["text"] =~ "forbidden"
+        end
+      )
     end
   end
 
@@ -521,28 +692,23 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
                })
     end
 
-    test "Case MCP post-commit grant loss distinguishes changed (committed) vs unchanged/replay (forbidden)",
+    test "Fact/Habit history projections include content_document_id at both top-level and revisions[], and real Case MCP revocation races enforce committed vs forbidden",
          %{owner: owner, agent: agent} do
-      # Issue credential for register + update, then verify via Authority.write semantics
-      {:ok, cred, _token} =
-        MCPHelpers.issue(owner, agent.id, ["tool:case-register", "tool:case-update"])
-
       server = All.server([])
       catalog = Capabilities.catalog(server)
       published = MapSet.new(catalog.tools ++ catalog.resource_templates, & &1.key)
-      caller = {:mcp, agent.id, cred.id, published}
-      access = Access.mcp(agent, ["tool:case-register", "tool:case-update"], caller)
 
-      # Verify Fact pending B isolation is intact alongside MCP content_document_id
-      {:ok, f_cred, f_token} =
+      {:ok, _f_cred, f_token} =
         MCPHelpers.issue(owner, agent.id, [
           "tool:fact-register",
           "tool:fact-propose_correction",
           "tool:fact-show",
-          "tool:case-register"
+          "tool:fact-list",
+          "resource_template:rinto://fact/{id}",
+          "tool:habit-register",
+          "tool:habit-show",
+          "resource_template:rinto://habit/{id}"
         ])
-
-      assert is_binary(f_cred.id)
 
       reg_f =
         call_tool(f_token, "fact-register", %{
@@ -555,7 +721,28 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       fact = Repo.get!(Fact, reg_f["id"])
       assert reg_f["content_document_id"] == fact.document_id
 
-      # Confirm A, then propose pending B: default fact-show still returns A + content_document_id
+      # Pending-only: include_revisions=true and page=history have top-level + revisions[] content_document_id
+      pending_hist =
+        call_tool(f_token, "fact-show", %{"id" => fact.id, "include_revisions" => true})
+        |> tool_json()
+
+      assert pending_hist["content_document_id"] == fact.document_id
+      assert [%{"content_document_id" => pend_doc_id}] = pending_hist["revisions"]
+      assert pend_doc_id == fact.document_id
+
+      pending_page =
+        call_tool(f_token, "fact-show", %{
+          "id" => fact.id,
+          "include_revisions" => true,
+          "page" => "history"
+        })
+        |> tool_json()
+
+      assert pending_page["content_document_id"] == fact.document_id
+      assert [%{"content_document_id" => pend_page_doc}] = pending_page["revisions"]
+      assert pend_page_doc == fact.document_id
+
+      # Confirm A, propose pending B: default returns A; history has top-level + revisions[] content_document_id
       {:ok, _} =
         Facts.confirm(
           %{
@@ -584,68 +771,162 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       assert shown_f["title"] == "Fact A"
       assert shown_f["content_document_id"] == fact.document_id
 
-      # Also verify normal Case register + replay + update works with valid caller
-      rid = UUIDv7.generate()
+      for res <- [
+            call_tool(f_token, "fact-show", %{"id" => fact.id, "include_revisions" => true})
+            |> tool_json(),
+            read_resource(f_token, "rinto://fact/#{fact.id}?include_revisions=true"),
+            call_tool(f_token, "fact-show", %{
+              "id" => fact.id,
+              "include_revisions" => true,
+              "page" => "history"
+            })
+            |> tool_json(),
+            read_resource(f_token, "rinto://fact/#{fact.id}?include_revisions=true&page=history")
+          ] do
+        assert res["content_document_id"] == fact.document_id
+        assert length(res["revisions"]) == 2
+        assert Enum.all?(res["revisions"], &(&1["content_document_id"] == fact.document_id))
+      end
 
-      {:ok, c_reg} =
-        Content.register(access, %{"request_id" => rid, "title" => "C1", "markdown" => "M1"})
+      # Habit pending-only resource template also exposes top-level + revisions[] content_document_id
+      reg_h =
+        call_tool(f_token, "habit-register", %{
+          "request_id" => "h-reg-1",
+          "title" => "Habit A",
+          "markdown" => "Habit Body"
+        })
+        |> tool_json()
 
-      assert c_reg["replayed"] == false
-      assert is_binary(c_reg["content_document_id"])
+      h_hist = read_resource(f_token, "rinto://habit/#{reg_h["id"]}?include_revisions=true")
+      assert h_hist["content_document_id"] == reg_h["content_document_id"]
+      assert [%{"content_document_id" => h_rev_doc}] = h_hist["revisions"]
+      assert h_rev_doc == reg_h["content_document_id"]
 
-      {:ok, c_rep} =
-        Content.register(access, %{"request_id" => rid, "title" => "C1", "markdown" => "M1"})
+      # Real Case MCP register/replay/update post-commit revocation races (through Content.register & Content.update!)
+      {:ok, cred_reg_create, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-register"])
 
-      assert c_rep["replayed"] == true
-      assert c_rep["content_document_id"] == c_reg["content_document_id"]
+      access_reg_create =
+        Access.mcp(
+          agent,
+          ["tool:case-register"],
+          {:mcp, agent.id, cred_reg_create.id, published}
+        )
 
-      # Verify post-commit grant loss directly through Authority.write with real credential revocation
-      {:ok, cred_changed, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-register"])
-      caller_changed = {:mcp, agent.id, cred_changed.id, published}
+      rid_race = UUIDv7.generate()
+      reg_payload = %{"request_id" => rid_race, "title" => "Race Case", "markdown" => "Body"}
 
-      assert {:ok, %{result: "committed"}} =
-               Authority.write(
-                 caller_changed,
-                 "tool:case-register",
-                 fn repo, _auth ->
-                   repo.update_all(
-                     from(c in MCPCredentials.Credential, where: c.id == ^cred_changed.id),
-                     set: [digest: nil, revoked_at: DateTime.utc_now(), revoked_by_id: owner.id]
-                   )
+      # 1. First real Content.register commits, cred revoked before post-commit recheck -> committed
+      with_after_query(
+        ~r/"cases"/i,
+        fn -> revoke_cred!(cred_reg_create.id, owner.id) end,
+        fn ->
+          assert {:ok, %{result: "committed"}} == Content.register(access_reg_create, reg_payload)
+        end
+      )
 
-                   {:ok,
-                    {:changed,
-                     %{
-                       "id" => c_reg["id"],
-                       "content_document_id" => c_reg["content_document_id"]
-                     }, fn _ -> true end}}
-                 end
-               )
+      # Verify Case really persisted
+      live_case = Repo.one!(from(c in Case, order_by: [desc: c.inserted_at], limit: 1))
 
-      {:ok, cred_unchanged, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-register"])
-      caller_unchanged = {:mcp, agent.id, cred_unchanged.id, published}
+      # 2. Real Content.register idempotent replay + revocation before post-commit recheck -> forbidden (NOT committed!)
+      {:ok, cred_reg_replay, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-register"])
 
-      assert {:error, :forbidden} =
-               Authority.write(
-                 caller_unchanged,
-                 "tool:case-register",
-                 fn repo, _auth ->
-                   repo.update_all(
-                     from(c in MCPCredentials.Credential, where: c.id == ^cred_unchanged.id),
-                     set: [digest: nil, revoked_at: DateTime.utc_now(), revoked_by_id: owner.id]
-                   )
+      access_reg_replay =
+        Access.mcp(
+          agent,
+          ["tool:case-register"],
+          {:mcp, agent.id, cred_reg_replay.id, published}
+        )
 
-                   {:ok,
-                    {:unchanged,
-                     %{
-                       "id" => c_reg["id"],
-                       "content_document_id" => c_reg["content_document_id"]
-                     }, fn _ -> true end}}
-                 end
-               )
+      with_after_query(
+        ~r/"knowledge_requests"/i,
+        fn -> revoke_cred!(cred_reg_replay.id, owner.id) end,
+        fn ->
+          assert {:error, :forbidden} == Content.register(access_reg_replay, reg_payload)
+        end
+      )
+
+      # 3. Real Content.update (changed: true) + revocation before post-commit recheck -> committed (no details!)
+      {:ok, head_rev} = Content.head(live_case.document_id)
+      {:ok, cred_upd_changed, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-update"])
+
+      access_upd_changed =
+        Access.mcp(
+          agent,
+          ["tool:case-update"],
+          {:mcp, agent.id, cred_upd_changed.id, published}
+        )
+
+      with_after_query(
+        ~r/"cases"/i,
+        fn -> revoke_cred!(cred_upd_changed.id, owner.id) end,
+        fn ->
+          assert {:ok, %{result: "committed"}} ==
+                   Content.update(access_upd_changed, live_case.id, %{
+                     "base_revision_id" => head_rev.id,
+                     "title" => "Race Case v2"
+                   })
+        end
+      )
+
+      # 4. Real Content.update (changed: false) + revocation before post-commit recheck -> forbidden (NOT committed!)
+      {:ok, head_rev2} = Content.head(live_case.document_id)
+      assert head_rev2.id != head_rev.id
+      {:ok, cred_upd_unchanged, _} = MCPHelpers.issue(owner, agent.id, ["tool:case-update"])
+
+      access_upd_unchanged =
+        Access.mcp(
+          agent,
+          ["tool:case-update"],
+          {:mcp, agent.id, cred_upd_unchanged.id, published}
+        )
+
+      with_after_query(
+        ~r/"cases"/i,
+        fn -> revoke_cred!(cred_upd_unchanged.id, owner.id) end,
+        fn ->
+          assert {:error, :forbidden} ==
+                   Content.update(access_upd_unchanged, live_case.id, %{
+                     "base_revision_id" => head_rev2.id,
+                     "title" => "Race Case v2"
+                   })
+        end
+      )
 
       assert is_struct(Repo.get!(Requirements.Requirement, insert(:requirement).id))
       assert is_binary(Manuscripts.__info__(:module) |> Atom.to_string())
+    end
+  end
+
+  defp revoke_cred!(cred_id, revoker_id) do
+    Repo.update_all(
+      from(c in Credential, where: c.id == ^cred_id),
+      set: [digest: nil, revoked_at: DateTime.utc_now(), revoked_by_id: revoker_id]
+    )
+  end
+
+  defp with_after_query(pattern, action, fun) do
+    id = "rinto81-after-query-#{System.unique_integer([:positive])}"
+    fired = :atomics.new(1, [])
+
+    :ok =
+      :telemetry.attach(
+        id,
+        [:rinto_pmo, :repo, :query],
+        fn _event, _meas, %{query: query}, _cfg ->
+          if is_binary(query) and Regex.match?(pattern, query) and
+               :atomics.compare_exchange(fired, 1, 0, 1) == :ok do
+            action.()
+          end
+        end,
+        nil
+      )
+
+    try do
+      result = fun.()
+      assert :atomics.get(fired, 1) == 1
+      result
+    after
+      :telemetry.detach(id)
     end
   end
 end

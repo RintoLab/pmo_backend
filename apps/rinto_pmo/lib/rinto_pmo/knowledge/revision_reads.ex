@@ -81,9 +81,10 @@ defmodule RintoPMO.Knowledge.RevisionReads do
   end
 
   defp directory_view(record, rows, opts) do
-    header_opts = [include_content_ref: Map.get(opts, :include_content_ref, false)]
+    include_ref = Map.get(opts, :include_content_ref, false)
+    header_opts = [include_content_ref: include_ref]
 
-    %{
+    view = %{
       type: record.type,
       id: record.id,
       content_source: record.content_source,
@@ -91,6 +92,10 @@ defmodule RintoPMO.Knowledge.RevisionReads do
       pending_revision_id: record.pending_revision_id,
       revisions: Enum.map(rows, &header(record, &1, header_opts))
     }
+
+    if include_ref and is_binary(record.document_id),
+      do: Map.put(view, :content_document_id, record.document_id),
+      else: view
   end
 
   defp header(record, revision, opts) do

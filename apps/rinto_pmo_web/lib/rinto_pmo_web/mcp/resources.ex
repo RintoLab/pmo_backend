@@ -114,10 +114,24 @@ defmodule RintoPMOWeb.MCP.Resources do
       details: %{code: "content_read_changed"}
   end
 
-  defp raise_read_error({:error, :content_result_too_large, details}) do
+  defp raise_read_error({:error, :content_result_too_large}) do
+    raise Error,
+      code: :invalid_params,
+      message: "Resource exceeds the inline read limit",
+      details: %{code: "content_result_too_large"}
+  end
+
+  defp raise_read_error({:error, :content_result_too_large, %{page: "content"} = details}) do
     raise Error,
       code: :invalid_params,
       message: "Read complete current content with page=content",
+      details: Map.put(details, :code, "content_result_too_large")
+  end
+
+  defp raise_read_error({:error, :content_result_too_large, details}) do
+    raise Error,
+      code: :invalid_params,
+      message: "Resource exceeds the inline read limit",
       details: Map.put(details, :code, "content_result_too_large")
   end
 

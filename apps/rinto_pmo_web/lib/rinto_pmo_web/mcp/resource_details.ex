@@ -77,7 +77,7 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   def read("document", id, _parent, _selectors, context) do
-    read_with_document_labels(context, fn repo ->
+    read_with_document_labels(context, "resource_template:rinto://document/{id}", fn repo ->
       case Scope.locked_head(repo, id, :read) do
         {:ok, document, revision} -> {:ok, document, document_body(document, revision)}
         {:error, {:not_found, %{}}} -> {:error, :not_found}
@@ -151,31 +151,47 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
   end
 
   @doc false
-  def read_with_document_labels(context, reader) do
+  def read_with_document_labels(context, entry_key, reader) do
     caller = optional_document_caller(context)
-    extended_allowed? = extended_label_read_allowed?(caller)
 
-    result =
-      Repo.transact(fn repo ->
-        with {:ok, document, detail} <- reader.(repo) do
-          attach_document_labels(repo, document, detail, extended_allowed?)
-        end
-      end)
-
-    case result do
-      {:ok, {:standard, payload}} ->
-        {:ok, payload}
-
-      {:ok, {:extended, payload}} ->
-        with {:ok, latest} <- Authority.read(caller),
-             :ok <- Authority.need(latest, "tool:document-get_labels") do
-          {:ok, payload}
-        end
-
-      error ->
-        error
+    with {:ok, extended_allowed?} <- precheck_document_read(caller, entry_key) do
+      result = read_document_tx(reader, extended_allowed?)
+      recheck_document_read(caller, entry_key, result)
     end
   end
+
+  defp read_document_tx(reader, extended_allowed?) do
+    Repo.transact(fn repo ->
+      with {:ok, document, detail} <- reader.(repo) do
+        attach_document_labels(repo, document, detail, extended_allowed?)
+      end
+    end)
+  end
+
+  defp precheck_document_read(nil, _entry_key), do: {:ok, false}
+
+  defp precheck_document_read(caller, entry_key) do
+    with {:ok, auth} <- Authority.read(caller),
+         :ok <- Authority.need(auth, entry_key) do
+      {:ok, Authority.allowed?(auth, "tool:document-get_labels")}
+    end
+  end
+
+  defp recheck_document_read(nil, _entry_key, {:ok, {_mode, payload}}), do: {:ok, payload}
+
+  defp recheck_document_read(caller, entry_key, {:ok, {mode, payload}}) do
+    with {:ok, latest} <- Authority.read(caller),
+         :ok <- Authority.need(latest, entry_key),
+         :ok <-
+           if(mode == :extended,
+             do: Authority.need(latest, "tool:document-get_labels"),
+             else: :ok
+           ) do
+      {:ok, payload}
+    end
+  end
+
+  defp recheck_document_read(_caller, _entry_key, error), do: error
 
   defp attach_document_labels(
          repo,
@@ -200,15 +216,6 @@ defmodule RintoPMOWeb.MCP.ResourceDetails do
     do: Caller.document_caller(ctx)
 
   defp optional_document_caller(_ctx), do: nil
-
-  defp extended_label_read_allowed?(nil), do: false
-
-  defp extended_label_read_allowed?(caller) do
-    case Authority.read(caller) do
-      {:ok, auth} -> Authority.allowed?(auth, "tool:document-get_labels")
-      _ -> false
-    end
-  end
 
   defp build_draft_book_resource(review, documents, include_labels, labels_status) do
     book = Map.take(review, ~w(id title description status archived_at meta)a)

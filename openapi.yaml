@@ -4140,7 +4140,7 @@ paths:
       summary: List labels bound to at least one document in the library
       description: Independent of the current list filters and pagination; not the global catalogue.
       responses:
-        '200': {$ref: '#/components/responses/DocumentLabelList'}
+        '200': {$ref: '#/components/responses/DocumentLabelCandidateList'}
         '401': {$ref: '#/components/responses/Unauthorized'}
   /documents/{document_id}/labels:
     parameters:
@@ -7779,6 +7779,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/APIError"
+    DocumentLabelCandidateList:
+      description: Directly bound candidate labels in key/value order
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
     DocumentLabelList:
       description: Directly bound key/value pairs in key/value order and current writability
       content:
@@ -8938,7 +8947,7 @@ components:
           required: [id, group, impact_version]
           properties:
             id: {type: string, format: uuid}
-            group: {type: string, enum: [facts, habits, labels]}
+            group: {type: string, enum: [facts, habits, labels, document_labels]}
             impact_version: {type: string}
     CaseImpactPage:
       type: object

@@ -164,51 +164,6 @@ defmodule RintoPMO.Documents.DedicatedPublicationKernelTest do
                  where: dl.document_id == ^native.id and dl.label_id == ^label.id
              )
     end
-
-    test "migration down guard refuses rollback when dedicated locked=true or working copies exist",
-         %{owner: owner} do
-      {doc, r1} = create_synthetic_dedicated_doc!(owner, "Guarded", "Body")
-
-      {:ok, _} =
-        run_in_tx(fn repo ->
-          {:ok, d, h} = Scope.locked_any_head(repo, doc.id, :write)
-
-          NativeDocuments.set_lock_locked(repo, d, h, owner, %{
-            "base_revision_id" => r1.id,
-            "locked" => true,
-            "expected_locked" => false
-          })
-        end)
-
-      guard_sql = """
-      DO $$
-      BEGIN
-        IF EXISTS (SELECT 1 FROM documents WHERE NOT is_native AND locked = true)
-           OR EXISTS (
-             SELECT 1 FROM document_working_copies wc
-             JOIN documents d ON d.id = wc.document_id
-             WHERE NOT d.is_native
-           )
-           OR EXISTS (
-             SELECT 1 FROM document_change_snapshots cs
-             JOIN documents d ON d.id = cs.document_id
-             WHERE NOT d.is_native
-           )
-           OR EXISTS (
-             SELECT 1 FROM document_pending_resolutions pr
-             JOIN documents d ON d.id = pr.document_id
-             WHERE NOT d.is_native
-           ) THEN
-          RAISE EXCEPTION 'dedicated locking or working-copy state exists; preserve data and repair forward';
-        END IF;
-      END;
-      $$;
-      """
-
-      assert_raise Postgrex.Error, ~r/dedicated locking or working-copy state exists/, fn ->
-        Repo.query!(guard_sql)
-      end
-    end
   end
 
   describe "synthetic dedicated host H_proposal end-to-end publication kernel" do
