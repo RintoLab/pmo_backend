@@ -86,8 +86,9 @@ defmodule RintoPMOWeb.V1.DraftBookBusinessTest do
 
     updated = data(patch(c.conn, path, %{base_version: 1, title: "Only title"}))
     assert updated["version"] == 2
-    refute Map.has_key?(updated, "content_document_id")
-    refute Map.has_key?(updated, "document_revision_id")
+    assert updated["content_document_id"] == old["content_document_id"]
+    assert is_binary(updated["document_revision_id"])
+    assert updated["document_revision_id"] != old["document_revision_id"]
 
     assert Enum.map(updated["blocks"], & &1["block_id"]) ==
              Enum.map(old["blocks"], & &1["block_id"])

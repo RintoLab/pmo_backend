@@ -258,7 +258,8 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
                access
              )
 
-    assert Enum.sort(Map.keys(created)) == ~w(body_revision_id id parent_id result)
+    assert Enum.sort(Map.keys(created)) ==
+             ~w(body_revision_id content_document_id id parent_id result)
 
     assert {:ok, %{"id" => ^id, "body_revision_id" => r2, "result" => "updated"} = receipt} =
              call(
@@ -274,7 +275,8 @@ defmodule RintoPMOWeb.V1.RequirementBodyTest do
       ]
 
     refute r2 == r3
-    assert Enum.sort(Map.keys(receipt)) == ~w(body_revision_id id result)
+    assert Enum.sort(Map.keys(receipt)) == ~w(body_revision_id content_document_id id result)
+    assert receipt["content_document_id"] == created["content_document_id"]
   end
 
   test "partial MCP writes reject invalid inherited references without returning their details",

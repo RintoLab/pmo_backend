@@ -198,7 +198,13 @@ defmodule RintoPMOWeb.V1.RequirementBodyRaceTest do
     refute r2 == r3
     send(pid, {ref, :resume})
 
-    assert {:ok, %{"id" => fixture.req.id, "result" => "updated", "body_revision_id" => r2}} ==
+    assert {:ok,
+            %{
+              "id" => fixture.req.id,
+              "result" => "updated",
+              "body_revision_id" => r2,
+              "content_document_id" => fixture.req.document_id
+            }} ==
              Task.await(task, 5_000)
 
     db(fn -> assert counts(fixture.req) == {3, 2} end)
