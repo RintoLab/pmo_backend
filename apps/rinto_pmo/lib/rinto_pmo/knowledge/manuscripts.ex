@@ -3,7 +3,7 @@ defmodule RintoPMO.Knowledge.Manuscripts do
 
   import Ecto.Query
   alias Ecto.Changeset
-  alias RintoPMO.Documents.ContentBlocks
+  alias RintoPMO.Documents.{ContentBlocks, Document}
   alias RintoPMO.Knowledge.{Change, Content, Fact, FactRevision, Input, Request}
   alias RintoPMO.References.{Guard, Web}
   alias RintoPMO.Repo
@@ -34,7 +34,8 @@ defmodule RintoPMO.Knowledge.Manuscripts do
         auth,
         canonical,
         fn -> create(repo, auth, type, audit, source) end,
-        fn _ -> true end
+        fn _ -> true end,
+        &backfill_registered_content_document_id(repo, type, &1)
       )
     else
       %{source: _} -> {:error, :knowledge_agent_required}
@@ -64,7 +65,8 @@ defmodule RintoPMO.Knowledge.Manuscripts do
         auth,
         fingerprint,
         fn -> write_proposal(repo, auth, record, input, source, canonical, channel) end,
-        &(Content.grant(&1, type) == :ok)
+        &(Content.grant(&1, type) == :ok),
+        &maybe_backfill_content_document_id(&1, record.document_id)
       )
     end
   end
@@ -122,7 +124,7 @@ defmodule RintoPMO.Knowledge.Manuscripts do
     end
   end
 
-  defp request(operation, scope, key, auth, fingerprint, write, visible?) do
+  defp request(operation, scope, key, auth, fingerprint, write, visible?, backfill) do
     case Request.run_with_status(
            operation,
            scope,
@@ -131,7 +133,11 @@ defmodule RintoPMO.Knowledge.Manuscripts do
            write
          ) do
       {:ok, {:replayed, receipt}} ->
-        replay = receipt |> Map.take(~w(id fact_id habit_id revision_id content_seq))
+        replay =
+          receipt
+          |> backfill.()
+          |> Map.take(~w(id fact_id habit_id revision_id content_seq content_document_id))
+
         {:ok, {:unchanged, Map.put(replay, "result", "replayed"), visible?}}
 
       {:ok, {:created, %{"result" => "unchanged"} = receipt}} ->
@@ -144,6 +150,44 @@ defmodule RintoPMO.Knowledge.Manuscripts do
         error
     end
   end
+
+  defp backfill_registered_content_document_id(
+         _repo,
+         _type,
+         %{"content_document_id" => id} = receipt
+       )
+       when is_binary(id),
+       do: receipt
+
+  defp backfill_registered_content_document_id(repo, type, receipt) do
+    id = receipt["id"] || receipt[resource_key(type)]
+
+    case id && Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        doc_id =
+          repo.one(
+            from f in Fact.of_type(type),
+              join: d in Document,
+              on: d.id == f.document_id and not d.is_native and d.content_format == :blocks_v2,
+              where: f.id == ^uuid and f.content_source == :dedicated,
+              select: f.document_id
+          )
+
+        maybe_backfill_content_document_id(receipt, doc_id)
+
+      _ ->
+        receipt
+    end
+  end
+
+  defp maybe_backfill_content_document_id(%{"content_document_id" => id} = receipt, _doc_id)
+       when is_binary(id),
+       do: receipt
+
+  defp maybe_backfill_content_document_id(receipt, doc_id) when is_binary(doc_id),
+    do: Map.put(receipt, "content_document_id", doc_id)
+
+  defp maybe_backfill_content_document_id(receipt, _doc_id), do: receipt
 
   defp create(repo, auth, type, audit, source) do
     with {:ok, doc} <- Content.dedicated_document(repo),
@@ -302,6 +346,11 @@ defmodule RintoPMO.Knowledge.Manuscripts do
 
   defp receipt(record, revision, result) do
     data = %{"id" => record.id, "revision_id" => revision.id, "result" => result}
+
+    data =
+      if is_binary(record.document_id),
+        do: Map.put(data, "content_document_id", record.document_id),
+        else: data
 
     if record.type == :habit,
       do: Map.put(data, "content_seq", revision.habit_content_seq),

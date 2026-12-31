@@ -104,9 +104,9 @@ defmodule RintoPMOWeb.V1.RequirementController do
   defp render_write(conn, %{result: "committed"} = receipt), do: json(conn, %{data: receipt})
 
   defp render_write(conn, {requirement, receipt}),
-    do: render_requirement(conn, requirement, receipt.result)
+    do: render_requirement(conn, requirement, receipt.result, true)
 
-  defp render_requirement(conn, requirement, result, include_content_ref \\ false) do
+  defp render_requirement(conn, requirement, result, include_content_ref) do
     documents = Documents.list_documents(%{requirement_id: requirement.id})
 
     render(conn, :show,

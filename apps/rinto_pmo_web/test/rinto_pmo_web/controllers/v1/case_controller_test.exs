@@ -217,12 +217,12 @@ defmodule RintoPMOWeb.V1.CaseControllerTest do
        %{conn: conn, current_actor: human} do
     receipt = register_case_receipt(conn)
     id = receipt["id"]
-    refute Map.has_key?(receipt, "content_document_id")
     refute Map.has_key?(receipt, "document_revision_id")
 
     detail = conn |> get("/api/v1/cases/#{id}") |> json_response(200)
     doc_id = detail["content_document_id"]
     rev_id = detail["document_revision_id"]
+    assert receipt["content_document_id"] == doc_id
     assert is_binary(doc_id) and rev_id == receipt["revision_id"]
 
     # List & search never expose physical IDs

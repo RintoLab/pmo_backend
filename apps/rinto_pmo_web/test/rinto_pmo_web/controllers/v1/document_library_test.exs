@@ -212,11 +212,49 @@ defmodule RintoPMOWeb.V1.DocumentLibraryTest do
     assert {ids, 2} = page(conn, %{requirement_id: requirement.id})
     assert Enum.sort(ids) == Enum.sort([api_doc.document_id, ui_doc.document_id])
 
-    for id <- [archived.document_id, artifact.document_id, UUIDv7.generate()] do
-      assert response(get(conn, ~p"/api/v1/documents/#{id}/labels"), 404)
-      assert response(put(conn, ~p"/api/v1/documents/#{id}/labels/#{ui.id}", %{}), 404)
-      assert response(delete(conn, ~p"/api/v1/documents/#{id}/labels/#{ui.id}"), 404)
-    end
+    # Archived native documents remain readable with writable: false, refusing label writes.
+    assert %{"data" => archived_labels, "writable" => false} =
+             conn
+             |> get(~p"/api/v1/documents/#{archived.document_id}/labels")
+             |> json_response(200)
+
+    assert Enum.map(archived_labels, & &1["id"]) == [archived_only.id]
+
+    assert %{"error" => "document_read_only"} =
+             conn
+             |> put(~p"/api/v1/documents/#{archived.document_id}/labels/#{ui.id}", %{})
+             |> json_response(409)
+
+    assert %{"error" => "document_read_only"} =
+             conn
+             |> delete(~p"/api/v1/documents/#{archived.document_id}/labels/#{ui.id}")
+             |> json_response(409)
+
+    # Legacy requirement-attached native documents support independent document labels
+    # while remaining excluded from the independent document library and candidates.
+    assert %{"data" => artifact_labels, "writable" => true} =
+             conn
+             |> get(~p"/api/v1/documents/#{artifact.document_id}/labels")
+             |> json_response(200)
+
+    assert Enum.map(artifact_labels, & &1["id"]) == [requirement_only.id]
+
+    assert %{"data" => %{"id" => ui_id}} =
+             conn
+             |> put(~p"/api/v1/documents/#{artifact.document_id}/labels/#{ui.id}", %{})
+             |> json_response(200)
+
+    assert ui_id == ui.id
+
+    assert response(
+             delete(conn, ~p"/api/v1/documents/#{artifact.document_id}/labels/#{ui.id}"),
+             204
+           ) == ""
+
+    missing_id = UUIDv7.generate()
+    assert response(get(conn, ~p"/api/v1/documents/#{missing_id}/labels"), 404)
+    assert response(put(conn, ~p"/api/v1/documents/#{missing_id}/labels/#{ui.id}", %{}), 404)
+    assert response(delete(conn, ~p"/api/v1/documents/#{missing_id}/labels/#{ui.id}"), 404)
   end
 
   test "only the REST owner can read and maintain bindings; unbinding retains catalogue entries",

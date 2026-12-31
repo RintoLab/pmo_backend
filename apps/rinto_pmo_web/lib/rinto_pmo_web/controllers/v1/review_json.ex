@@ -21,7 +21,17 @@ defmodule RintoPMOWeb.V1.ReviewJSON do
   end
 
   def document_summary(document),
-    do: Map.take(document, [:id, :review_id, :title, :version, :inserted_at, :updated_at])
+    do:
+      Map.take(document, [
+        :id,
+        :review_id,
+        :title,
+        :version,
+        :inserted_at,
+        :updated_at,
+        :content_document_id,
+        :content_labels
+      ])
 
   def document(receipt, opts \\ [])
   def document(%{result: "committed"} = receipt, _opts), do: receipt

@@ -34,6 +34,11 @@ defmodule RintoPMO.Cases.Content do
              fn -> create(source, access) |> Input.transaction_result() end
            )
            |> Guard.unwrap_error() do
+      receipt =
+        if outcome == :replayed,
+          do: maybe_backfill_case_document_id(receipt),
+          else: receipt
+
       {:ok, Map.put(receipt, "replayed", outcome == :replayed)}
     end
   end
@@ -129,20 +134,48 @@ defmodule RintoPMO.Cases.Content do
          {:ok, revision} <-
            append(access, doc, nil, ContentBlocks.initialize(source, access.actor.id), :create),
          {:ok, record} <- Repo.insert(%Case{document_id: doc.id}) do
-      {:ok, %{"id" => record.id, "revision_id" => revision.id}}
+      {:ok, %{"id" => record.id, "revision_id" => revision.id, "content_document_id" => doc.id}}
     end
   end
+
+  defp maybe_backfill_case_document_id(%{"content_document_id" => id} = receipt)
+       when is_binary(id),
+       do: receipt
+
+  defp maybe_backfill_case_document_id(%{"id" => id} = receipt) when is_binary(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        case Repo.one(
+               from c in Case,
+                 join: d in subquery(dedicated_documents()),
+                 on: d.id == c.document_id,
+                 where: c.id == ^uuid,
+                 select: c.document_id
+             ) do
+          doc_id when is_binary(doc_id) -> Map.put(receipt, "content_document_id", doc_id)
+          nil -> receipt
+        end
+
+      :error ->
+        receipt
+    end
+  end
+
+  defp maybe_backfill_case_document_id(receipt), do: receipt
 
   defp check_base(%{id: base}, base), do: :ok
   defp check_base(_, _), do: {:error, :case_revision_conflict}
 
   defp update_blocks(record, document, head, blocks, access) do
     if snapshot(head.blocks) == snapshot(blocks) do
-      {:ok, %{id: record.id, revision_id: head.id, changed: false}}
+      {:ok,
+       %{id: record.id, revision_id: head.id, content_document_id: document.id, changed: false}}
     else
       with {:ok, new} <- append(access, document, head, blocks, :direct) do
         touch!(record)
-        {:ok, %{id: record.id, revision_id: new.id, changed: true}}
+
+        {:ok,
+         %{id: record.id, revision_id: new.id, content_document_id: document.id, changed: true}}
       end
     end
   end

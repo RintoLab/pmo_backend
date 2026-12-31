@@ -889,7 +889,10 @@ defmodule RintoPMO.Documents do
   end
 
   defp filter_documents(query, filter) do
-    query = Scope.apply(query, filter)
+    query =
+      query
+      |> Scope.apply(filter)
+      |> Labels.filter_records(:document, filter)
 
     Enum.reduce(filter, query, fn
       {:status, status}, query ->

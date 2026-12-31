@@ -5,6 +5,7 @@ defmodule RintoPMOWeb.V1.ReviewController do
   alias RintoPMO.Reviews.{Authority, DraftBook}
   alias RintoPMOWeb.DraftBookContentPage
   alias RintoPMOWeb.Plugs.ActorToken
+  alias RintoPMOWeb.V1.LabelFilterParams
   alias RintoPMOWeb.V1.ReviewFilter
   alias RintoPMOWeb.V1.ReviewJSON
 
@@ -37,9 +38,13 @@ defmodule RintoPMOWeb.V1.ReviewController do
   end
 
   def documents(conn, %{"id" => id} = params) do
-    with {:ok, _} <- Authority.read(ActorToken.draft_book_caller(conn)),
+    caller = ActorToken.draft_book_caller(conn)
+
+    with {:ok, _} <- Authority.read(caller),
          {:ok, q} <- ReviewFilter.query(params),
-         {:ok, documents} <- Reviews.directory(id, q) do
+         {:ok, label_filter} <- LabelFilterParams.parse_rest(conn.query_string, params),
+         {:ok, documents} <- Reviews.directory(id, q, Map.to_list(label_filter)),
+         {:ok, _} <- Authority.read(caller) do
       json(conn, %{data: Enum.map(documents, &ReviewJSON.document_summary/1)})
     end
   end
@@ -62,14 +67,16 @@ defmodule RintoPMOWeb.V1.ReviewController do
   def create_document(conn, %{"id" => id}) do
     with {:ok, document} <-
            DraftBook.create(ActorToken.draft_book_caller(conn), id, conn.body_params) do
-      conn |> put_status(:created) |> json(%{data: ReviewJSON.document(document)})
+      conn
+      |> put_status(:created)
+      |> json(%{data: ReviewJSON.document(document, include_content_ref: true)})
     end
   end
 
   def update_document(conn, %{"id" => id, "document_id" => document_id}) do
     with {:ok, document} <-
            DraftBook.update(ActorToken.draft_book_caller(conn), id, document_id, conn.body_params) do
-      json(conn, %{data: ReviewJSON.document(document)})
+      json(conn, %{data: ReviewJSON.document(document, include_content_ref: true)})
     end
   end
 
@@ -99,9 +106,12 @@ defmodule RintoPMOWeb.V1.ReviewController do
   end
 
   defp render_review(conn, id) do
-    with {:ok, _} <- Authority.read(ActorToken.draft_book_caller(conn)),
-         {:ok, documents} <- Reviews.directory(id) do
-      render(conn, :show, review: Reviews.get_review!(id), documents: documents)
+    caller = ActorToken.draft_book_caller(conn)
+
+    with {:ok, _} <- Authority.read(caller),
+         {:ok, %{review: review, items: documents}} <- Reviews.list_book_documents(id),
+         {:ok, _} <- Authority.read(caller) do
+      render(conn, :show, review: review, documents: documents)
     end
   end
 end

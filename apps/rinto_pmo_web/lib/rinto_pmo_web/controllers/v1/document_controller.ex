@@ -7,6 +7,7 @@ defmodule RintoPMOWeb.V1.DocumentController do
   alias RintoPMOWeb.Plugs.ActorToken
   alias RintoPMOWeb.V1.DocumentFilter
   alias RintoPMOWeb.V1.DocumentLibraryParams
+  alias RintoPMOWeb.V1.LabelFilterParams
   alias RintoPMOWeb.V1.TaskJSON
 
   def index(conn, %{"scope" => "requirement_candidates", "requirement_id" => requirement_id}) do
@@ -17,8 +18,9 @@ defmodule RintoPMOWeb.V1.DocumentController do
 
   def index(conn, params) do
     with {:ok, filter} <- DocumentFilter.parse(params),
+         {:ok, label_filter} <- LabelFilterParams.parse_rest(conn.query_string, params),
          {:ok, scope} <- Scope.parse(params) do
-      filter = Map.merge(filter, scope)
+      filter = filter |> Map.merge(label_filter) |> Map.merge(scope)
       documents = Utils.module(:documents).list_documents(filter)
       render(conn, :index, documents: documents)
     end

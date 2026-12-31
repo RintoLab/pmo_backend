@@ -14,8 +14,11 @@ defmodule RintoPMO.Reviews do
   require Logger
 
   alias Ecto.Changeset
-  alias RintoPMO.Documents.DocumentBlock
+  alias RintoPMO.Cases.{Case, Snapshot}
+  alias RintoPMO.Documents.{Document, DocumentBlock, DocumentLabel}
+  alias RintoPMO.Knowledge.{Fact, FactRevision, Labels}
   alias RintoPMO.References.{Guard, Web}
+  alias RintoPMO.Requirements.Requirement
   alias RintoPMO.Reviews.{Content, DocumentRevision, Review, ReviewDocument}
 
   def list_reviews(filters \\ %{}) do
@@ -83,18 +86,182 @@ defmodule RintoPMO.Reviews do
   end
 
   @doc false
-  def directory(review_id, q \\ "") do
-    documents = list_documents(review_id, q)
+  def directory(review_id, q \\ "", opts \\ []) do
+    list_opts =
+      opts
+      |> Keyword.put_new(:q, q)
+      |> Keyword.put_new(:include_labels, true)
 
-    case Enum.find(documents, &is_nil(&1.title)) do
-      nil ->
-        {:ok, documents}
-
-      item ->
-        Logger.warning("Draft book directory mapping is inconsistent: document_id=#{item.id}")
-        {:error, :content_integrity_error}
+    with {:ok, %{items: items}} <- list_book_documents(review_id, list_opts) do
+      {:ok, items}
     end
   end
+
+  @doc """
+  Lists DraftBook documents inside one consistent read-only snapshot, verifying
+  every item's dedicated document mapping and single-owner integrity before
+  filtering, ordering (`inserted_at ASC, id ASC`), optional cursor pagination,
+  and optional batch label loading.
+  """
+  def list_book_documents(review_id, opts \\ []) do
+    Snapshot.read(fn -> list_book_documents_in_snapshot(review_id, opts) end)
+  end
+
+  defp list_book_documents_in_snapshot(review_id, opts) do
+    with %Review{} = review <- Repo.get(Review, review_id),
+         {:ok, total_count} <- verify_book_integrity(review_id) do
+      review = %{review | document_count: total_count}
+      q = Keyword.get(opts, :q, "")
+      label_ids = Keyword.get(opts, :label_ids)
+      label_match = Keyword.get(opts, :label_match, "any")
+      include_labels? = Keyword.get(opts, :include_labels, true)
+      after_cursor = Keyword.get(opts, :after_cursor)
+      limit = Keyword.get(opts, :limit)
+
+      query =
+        from(d in ReviewDocument,
+          join: r in DocumentRevision,
+          on: r.document_id == d.id and r.version == d.version,
+          join: t in DocumentBlock,
+          on: t.revision_id == r.document_revision_id and t.role == :title and t.position == 0,
+          where: d.review_id == ^review_id,
+          order_by: [asc: d.inserted_at, asc: d.id],
+          select: %{
+            id: d.id,
+            review_id: d.review_id,
+            version: d.version,
+            inserted_at: d.inserted_at,
+            updated_at: d.updated_at,
+            title: t.content,
+            content_source: d.content_source,
+            content_document_id: d.document_id
+          }
+        )
+        |> document_search(q)
+        |> book_label_filter(label_ids, label_match)
+        |> after_book_cursor(after_cursor)
+        |> maybe_limit_plus_one(limit)
+
+      rows = Repo.all(query)
+
+      {items, has_more} =
+        if is_integer(limit) and length(rows) > limit do
+          {Enum.take(rows, limit), true}
+        else
+          {rows, false}
+        end
+
+      items =
+        if include_labels? do
+          labels_map =
+            Labels.list_document_labels_batch(Repo, Enum.map(items, & &1.content_document_id))
+
+          Enum.map(items, fn item ->
+            Map.put(item, :content_labels, Map.get(labels_map, item.content_document_id, []))
+          end)
+        else
+          items
+        end
+
+      {:ok, %{review: review, items: items, has_more: has_more}}
+    else
+      nil -> {:error, :not_found}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp verify_book_integrity(review_id) do
+    rows =
+      from(d in ReviewDocument,
+        left_join: doc in Document,
+        on: doc.id == d.document_id and not doc.is_native and doc.content_format == :blocks_v2,
+        left_join: r in DocumentRevision,
+        on:
+          r.document_id == d.id and r.version == d.version and
+            r.content_document_id == d.document_id,
+        left_join: t in DocumentBlock,
+        on: t.revision_id == r.document_revision_id and t.role == :title and t.position == 0,
+        where: d.review_id == ^review_id,
+        select: {d.id, d.content_source, d.document_id, doc.id, r.document_revision_id, t.content}
+      )
+      |> Repo.all()
+
+    invalid =
+      Enum.find(rows, fn {_item_id, source, doc_id, joined_doc_id, rev_id, title} ->
+        source != :dedicated or not is_binary(doc_id) or doc_id != joined_doc_id or
+          not is_binary(rev_id) or not is_binary(title)
+      end)
+
+    case invalid do
+      {item_id, _, _, _, _, _} ->
+        Logger.warning("Draft book directory mapping is inconsistent: document_id=#{item_id}")
+        {:error, :content_integrity_error}
+
+      nil ->
+        doc_ids = Enum.map(rows, &elem(&1, 2))
+
+        with :ok <- verify_book_single_owners(review_id, doc_ids) do
+          {:ok, length(rows)}
+        end
+    end
+  end
+
+  defp verify_book_single_owners(_review_id, []), do: :ok
+
+  defp verify_book_single_owners(review_id, doc_ids) do
+    duplicate_within_book? = length(Enum.uniq(doc_ids)) != length(doc_ids)
+
+    other_owner? =
+      duplicate_within_book? or
+        Repo.exists?(from c in Case, where: c.document_id in ^doc_ids) or
+        Repo.exists?(from f in Fact, where: f.document_id in ^doc_ids) or
+        Repo.exists?(from fr in FactRevision, where: fr.content_document_id in ^doc_ids) or
+        Repo.exists?(from req in Requirement, where: req.document_id in ^doc_ids) or
+        Repo.exists?(
+          from rd in ReviewDocument,
+            where: rd.document_id in ^doc_ids and rd.review_id != ^review_id
+        )
+
+    if other_owner? do
+      Logger.warning("Draft book directory single-owner check failed: review_id=#{review_id}")
+
+      {:error, :content_integrity_error}
+    else
+      :ok
+    end
+  end
+
+  defp book_label_filter(query, nil, _match), do: query
+  defp book_label_filter(query, [], _match), do: query
+
+  defp book_label_filter(query, ids, "any") do
+    matches = from b in DocumentLabel, where: b.label_id in ^ids, select: b.document_id
+    where(query, [d], d.document_id in subquery(matches))
+  end
+
+  defp book_label_filter(query, ids, "all") do
+    matches =
+      from b in DocumentLabel,
+        where: b.label_id in ^ids,
+        group_by: b.document_id,
+        having: count(b.label_id) == ^length(ids),
+        select: b.document_id
+
+    where(query, [d], d.document_id in subquery(matches))
+  end
+
+  defp after_book_cursor(query, nil), do: query
+
+  defp after_book_cursor(query, {inserted_at, id}) do
+    where(
+      query,
+      [d],
+      d.inserted_at > ^inserted_at or (d.inserted_at == ^inserted_at and d.id > ^id)
+    )
+  end
+
+  defp maybe_limit_plus_one(query, nil), do: query
+  defp maybe_limit_plus_one(query, limit) when is_integer(limit), do: limit(query, ^(limit + 1))
 
   def get_document!(review_id, id),
     do: Repo.get_by!(ReviewDocument, id: id, review_id: review_id)

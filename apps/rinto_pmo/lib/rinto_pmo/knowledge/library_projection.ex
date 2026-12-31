@@ -43,9 +43,11 @@ defmodule RintoPMO.Knowledge.LibraryProjection do
   end
 
   defp effective_one(type, query, id) do
-    with {_, rev} = row <- Repo.one(where(query, [f], f.id == ^id)),
+    with {record, rev} = row <- Repo.one(where(query, [f], f.id == ^id)),
          {:ok, detail} <- effective_row(row),
          {:ok, labels} <- Labels.list_for(type, id) do
+      detail = maybe_content_document_id(detail, record)
+
       changes =
         type
         |> Change.list(id)
@@ -106,6 +108,7 @@ defmodule RintoPMO.Knowledge.LibraryProjection do
         with {:ok, revision} <- find_revision(record, selector),
              {:ok, detail} <- management_row(record, revision),
              {:ok, labels} <- Labels.list_for(type, id) do
+          detail = maybe_content_document_id(detail, record)
           {:ok, %{tab: type, projection: :management, detail: detail, labels: labels}, nil}
         end
     end
@@ -161,4 +164,9 @@ defmodule RintoPMO.Knowledge.LibraryProjection do
 
   defp sequence(row, :habit, seq), do: Map.put(row, :content_seq, seq)
   defp sequence(row, :fact, _), do: row
+
+  defp maybe_content_document_id(detail, %{document_id: doc_id}) when is_binary(doc_id),
+    do: Map.put(detail, :content_document_id, doc_id)
+
+  defp maybe_content_document_id(detail, _record), do: detail
 end
