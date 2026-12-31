@@ -11,6 +11,7 @@ defmodule RintoPMO.Documents.DedicatedPublicationKernelTest do
     Document,
     DocumentLabel,
     NativeDocuments,
+    NativeDrafts,
     NativeProposals,
     OwnerPolicy,
     PendingResolution,
@@ -377,7 +378,7 @@ defmodule RintoPMO.Documents.DedicatedPublicationKernelTest do
       {:ok, [b_copy]} =
         run_in_tx(fn repo ->
           {:ok, d, head} = Scope.locked_any_head(repo, doc.id, :read)
-          RintoPMO.Documents.NativeDrafts.read(repo, d, head, {:copies, author_b.id}, owner)
+          NativeDrafts.read(repo, d, head, {:copies, author_b.id}, owner)
         end)
 
       [pending_item] = b_copy.pending
@@ -526,7 +527,7 @@ defmodule RintoPMO.Documents.DedicatedPublicationKernelTest do
       {:ok, [b_copy]} =
         run_in_tx(fn repo ->
           {:ok, d, head} = Scope.locked_any_head(repo, doc.id, :read)
-          RintoPMO.Documents.NativeDrafts.read(repo, d, head, {:own_copy, author_b.id}, author_b)
+          NativeDrafts.read(repo, d, head, {:own_copy, author_b.id}, author_b)
         end)
 
       [pending_item] = b_copy.pending

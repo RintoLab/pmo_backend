@@ -197,23 +197,23 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
 
   @doc false
   def list(args, ctx) do
-    Reply.run(fn ->
-      with {:ok, filter} <- DocumentFilter.parse(args),
-           {:ok, label_filter} <- LabelFilterParams.parse_mcp(args),
-           {:ok, scope} <- Scope.parse(args),
-           :ok <- check_list_label_auth(ctx, label_filter) do
-        documents =
-          filter
-          |> Map.merge(label_filter)
-          |> Map.merge(scope)
-          |> then(&documents().list_documents(&1))
+    Reply.run(fn -> do_list(args, ctx) end)
+  end
 
-        with :ok <- check_list_label_auth(ctx, label_filter) do
-          %{"data" => rows} = Reply.as_json(DocumentJSON.index(%{documents: documents}))
-          {:ok, %{documents: Enum.map(rows, &list_row/1)}}
-        end
-      end
-    end)
+  defp do_list(args, ctx) do
+    with {:ok, filter} <- DocumentFilter.parse(args),
+         {:ok, label_filter} <- LabelFilterParams.parse_mcp(args),
+         {:ok, scope} <- Scope.parse(args),
+         :ok <- check_list_label_auth(ctx, label_filter),
+         documents =
+           filter
+           |> Map.merge(label_filter)
+           |> Map.merge(scope)
+           |> then(&documents().list_documents(&1)),
+         :ok <- check_list_label_auth(ctx, label_filter) do
+      %{"data" => rows} = Reply.as_json(DocumentJSON.index(%{documents: documents}))
+      {:ok, %{documents: Enum.map(rows, &list_row/1)}}
+    end
   end
 
   defp check_list_label_auth(_ctx, label_filter) when map_size(label_filter) == 0, do: :ok
@@ -222,9 +222,8 @@ defmodule RintoPMOWeb.MCP.DocumentTools do
     caller = Caller.document_caller(ctx)
 
     with {:ok, auth} <- Authority.read(caller),
-         :ok <- Authority.need(auth, "tool:document-list"),
-         :ok <- Authority.need(auth, "tool:document-get_labels") do
-      :ok
+         :ok <- Authority.need(auth, "tool:document-list") do
+      Authority.need(auth, "tool:document-get_labels")
     end
   end
 

@@ -1226,13 +1226,14 @@ paths:
       parameters:
         - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
         - {in: query, name: expected_impact, required: true, schema: {type: string}}
+        - {in: query, name: include_document_labels, schema: {type: string, enum: ["true"]}}
       responses:
         '204':
           description: "Case permanently deleted."
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
-        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '422': {description: Validation failed or deletion_impact_upgrade_required when document labels exist without include_document_labels=true.}
         '503': {description: Required Case content or impact could not be read.}
   /cases/{id}/revisions:
     get:
@@ -1425,7 +1426,8 @@ paths:
       summary: "Preview the human Web deletion impact or read one group page"
       parameters:
         - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
-        - {in: query, name: group, schema: {type: string, enum: [facts, habits, labels]}}
+        - {in: query, name: include_document_labels, schema: {type: string, enum: ["true"]}}
+        - {in: query, name: group, schema: {type: string, enum: [facts, habits, labels, document_labels]}}
         - {in: query, name: cursor, schema: {type: string}}
         - {in: query, name: expected_impact, schema: {type: string}}
       responses:
@@ -1435,7 +1437,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {description: Stale revision or impact version, denied state, or conflicting request ID.}
-        '422': {$ref: '#/components/responses/KnowledgeValidationError'}
+        '422': {description: Validation failed or deletion_impact_upgrade_required when document labels exist without include_document_labels=true.}
         '503': {description: Required Case content or impact could not be read.}
   /facts/{id}/revisions:
     parameters:
@@ -2033,6 +2035,19 @@ paths:
           description: "Literal substring in title or Markdown, case insensitive"
           schema:
             type: "string"
+        -
+          name: "label_ids"
+          in: "query"
+          description: "Comma-separated document label UUIDs (1-50)"
+          schema:
+            type: "string"
+        -
+          name: "label_match"
+          in: "query"
+          description: "Match any or all label_ids (default any; requires label_ids)"
+          schema:
+            type: "string"
+            enum: ["any", "all"]
       responses:
         "200":
           description: "Resource directory without Markdown bodies"
@@ -2713,6 +2728,19 @@ paths:
           description: "Literal substring in title or Markdown, case insensitive"
           schema:
             type: "string"
+        -
+          name: "label_ids"
+          in: "query"
+          description: "Comma-separated document label UUIDs (1-50)"
+          schema:
+            type: "string"
+        -
+          name: "label_match"
+          in: "query"
+          description: "Match any or all label_ids (default any; requires label_ids)"
+          schema:
+            type: "string"
+            enum: ["any", "all"]
       responses:
         "200":
           description: "Resource directory without Markdown bodies"
@@ -3014,7 +3042,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [actors, tools, prompts, resources, resource_templates, catalog_version, mapping_version, cells, completion_enabled]
+                required: [actors, tools, prompts, resources, resource_templates, permissions, catalog_version, mapping_version, cells, completion_enabled]
                 properties:
                   catalog_version: {type: string, minLength: 1}
                   mapping_version: {type: string, example: r8.8}
@@ -3025,7 +3053,7 @@ paths:
                       type: object
                       required: [resource, operation, capability_keys]
                       properties:
-                        resource: {type: string, enum: [document, document_category, document_history, document_search, business_search, annotation, requirement, requirement_history, requirement_annotation, draft_book, draft_book_history, draft_book_annotation, fact, fact_annotation, habit, habit_annotation, case, label, property, attachment, reference, planning]}
+                        resource: {type: string, enum: [document, document_category, document_history, document_search, document_label, draft_book_directory, draft_book_document_label, fact_document_label, habit_document_label, requirement_document_label, case_document_label, business_search, annotation, requirement, requirement_history, requirement_annotation, draft_book, draft_book_history, draft_book_annotation, fact, fact_annotation, habit, habit_annotation, case, label, property, attachment, reference, planning]}
                         operation: {type: string, enum: [read, write, bind, special]}
                         capability_keys: {type: array, uniqueItems: true, items: {type: string}}
                   actors: {type: array, items: {$ref: "#/components/schemas/McpTokenEligibleActor"}}
@@ -3033,6 +3061,7 @@ paths:
                   prompts: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
                   resources: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
                   resource_templates: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
+                  permissions: {type: array, items: {$ref: "#/components/schemas/McpCapability"}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
         "503": {$ref: "#/components/responses/McpTokenUnavailable"}
@@ -4119,7 +4148,7 @@ paths:
     get:
       tags: [Documents]
       operationId: listDocumentLabels
-      summary: Read direct label bindings of a non-archived independent document
+      summary: Read direct label bindings and writability of any readable native or dedicated document
       responses:
         '200': {$ref: '#/components/responses/DocumentLabelList'}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -4132,8 +4161,8 @@ paths:
     put:
       tags: [Documents]
       operationId: bindDocumentLabel
-      summary: Bind an existing catalogue label to a non-archived independent document
-      description: Idempotent; cannot create a label or change document ownership.
+      summary: Bind an existing catalogue label to any writable native or dedicated document
+      description: Idempotent; cannot create a label or change document ownership. Returns 409 document_read_only when the document or host is archived.
       responses:
         '200':
           description: The bound key/value pair
@@ -4147,16 +4176,18 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Document or host is archived (document_read_only)}
     delete:
       tags: [Documents]
       operationId: unbindDocumentLabel
-      summary: Remove a direct label binding from a non-archived independent document
-      description: Idempotent even when the binding does not exist. Does not delete the catalogue label.
+      summary: Remove a direct label binding from any writable native or dedicated document
+      description: Idempotent even when the binding does not exist. Does not delete the catalogue label. Returns 409 document_read_only when the document or host is archived.
       responses:
         '204': {description: Binding absent}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: Document or host is archived (document_read_only)}
   /documents:
     get:
       tags: [Documents]
@@ -4180,6 +4211,17 @@ paths:
           description: Filter document purpose.
           schema:
             $ref: "#/components/schemas/DocumentKind"
+        - name: label_ids
+          in: query
+          description: Comma-separated document label UUIDs (1-50).
+          schema:
+            type: string
+        - name: label_match
+          in: query
+          description: Match any or all label_ids (default any; requires label_ids).
+          schema:
+            type: string
+            enum: [any, all]
         - name: status
           in: query
           required: false
@@ -7738,14 +7780,15 @@ components:
           schema:
             $ref: "#/components/schemas/APIError"
     DocumentLabelList:
-      description: Directly bound key/value pairs in key/value order
+      description: Directly bound key/value pairs in key/value order and current writability
       content:
         application/json:
           schema:
             type: object
-            required: [data]
+            required: [data, writable]
             properties:
               data: {type: array, items: {$ref: '#/components/schemas/KnowledgeLabel'}}
+              writable: {type: boolean}
     RequirementLabelList:
       description: K/V pairs in key/value order
       content:
@@ -7892,7 +7935,7 @@ components:
       required: [key, kind, name, description, aliases]
       properties:
         key: {type: string}
-        kind: {type: string, enum: [tool, prompt, resource, resource_template]}
+        kind: {type: string, enum: [tool, prompt, resource, resource_template, permission]}
         name: {type: string}
         description: {type: string}
         aliases: {type: array, items: {type: string}}
@@ -8844,6 +8887,7 @@ components:
       properties:
         id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
+        content_document_id: {type: string, format: uuid}
         replayed: {type: boolean}
     CaseUpdated:
       allOf:
@@ -8852,6 +8896,7 @@ components:
           required: [revision_id]
           properties:
             revision_id: {type: string, format: uuid}
+            content_document_id: {type: string, format: uuid}
     CaseMark:
       allOf:
         - {$ref: '#/components/schemas/CaseAction'}
@@ -8874,6 +8919,7 @@ components:
                 facts: {type: integer}
                 habits: {type: integer}
                 labels: {type: integer}
+                document_labels: {type: integer}
                 annotations: {type: integer}
                 annotation_replies: {type: integer}
                 attachment_references: {type: integer}
@@ -8884,6 +8930,7 @@ components:
                 facts: {$ref: '#/components/schemas/CaseImpactPage'}
                 habits: {$ref: '#/components/schemas/CaseImpactPage'}
                 labels: {$ref: '#/components/schemas/CaseImpactPage'}
+                document_labels: {$ref: '#/components/schemas/CaseImpactPage'}
     CaseImpactContinuation:
       allOf:
         - {$ref: '#/components/schemas/CaseImpactPage'}
@@ -9238,6 +9285,8 @@ components:
         - "workset_id"
         - "title"
         - "version"
+        - "content_document_id"
+        - "content_labels"
         - "inserted_at"
         - "updated_at"
       properties:
@@ -9252,6 +9301,13 @@ components:
         version:
           type: "integer"
           minimum: 1
+        content_document_id:
+          type: "string"
+          format: "uuid"
+        content_labels:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/KnowledgeLabel"
         inserted_at:
           type: "string"
           format: "date-time"
@@ -9812,6 +9868,8 @@ components:
         - "review_id"
         - "title"
         - "version"
+        - "content_document_id"
+        - "content_labels"
         - "inserted_at"
         - "updated_at"
       properties:
@@ -9826,6 +9884,13 @@ components:
         version:
           type: "integer"
           minimum: 1
+        content_document_id:
+          type: "string"
+          format: "uuid"
+        content_labels:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/KnowledgeLabel"
         inserted_at:
           type: "string"
           format: "date-time"

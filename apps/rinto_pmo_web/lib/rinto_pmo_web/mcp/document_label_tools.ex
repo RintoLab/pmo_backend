@@ -50,9 +50,8 @@ defmodule RintoPMOWeb.MCP.DocumentLabelTools do
   @doc false
   def get_labels(%{"document_id" => value}, ctx) do
     Reply.run(fn ->
-      with {:ok, id} <- uuid(value, :document_id),
-           {:ok, result} <- Labels.read_document(Caller.document_caller(ctx), id) do
-        {:ok, result}
+      with {:ok, id} <- uuid(value, :document_id) do
+        Labels.read_document(Caller.document_caller(ctx), id)
       end
     end)
   end

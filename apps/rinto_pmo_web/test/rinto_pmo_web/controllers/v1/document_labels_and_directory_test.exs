@@ -4,6 +4,7 @@ defmodule RintoPMOWeb.V1.DocumentLabelsAndDirectoryTest do
   import Ecto.Query
 
   alias RintoPMO.Cases.Case
+  alias RintoPMO.Documents.NativeDocuments
   alias RintoPMO.Knowledge.{Fact, Labels, Manuscripts}
   alias RintoPMO.Properties
   alias RintoPMO.Repo
@@ -234,14 +235,14 @@ defmodule RintoPMOWeb.V1.DocumentLabelsAndDirectoryTest do
       req = insert(:requirement, title: "Req Scope")
 
       {:ok, d1} =
-        RintoPMO.Documents.NativeDocuments.create(owner, %{
+        NativeDocuments.create(owner, %{
           "scope" => "native",
           "title" => "Native 1",
           "markdown" => "Body 1"
         })
 
       {:ok, d2} =
-        RintoPMO.Documents.NativeDocuments.create(owner, %{
+        NativeDocuments.create(owner, %{
           "scope" => "native",
           "title" => "Native 2",
           "markdown" => "Body 2"

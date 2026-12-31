@@ -21,30 +21,14 @@ defmodule RintoPMO.Cases.Content do
 
   def register(%Access{surface: :mcp, caller: nil}, _attrs), do: {:error, :unauthorized}
 
-  def register(%Access{surface: :mcp, caller: caller, actor: actor} = access, attrs) do
+  def register(%Access{surface: :mcp, caller: caller} = access, attrs) do
     with :ok <- Input.keys(attrs, ~w(request_id title markdown)),
          {:ok, request_id} <- Input.id(attrs["request_id"], :request_id),
          :ok <- Input.title(attrs["title"]),
          :ok <- Input.text(attrs["markdown"], :markdown),
          {:ok, source} <- ContentBlocks.source(attrs["title"], attrs["markdown"]) do
       Authority.write(caller, "tool:case-register", fn _repo, _auth ->
-        case Request.run_with_status(
-               "case_document_register",
-               actor.id,
-               request_id,
-               Map.take(attrs, ~w(title markdown)),
-               fn -> create(source, access) |> Input.transaction_result() end
-             ) do
-          {:ok, {:created, receipt}} ->
-            {:ok, {:changed, Map.put(receipt, "replayed", false), fn _ -> true end}}
-
-          {:ok, {:replayed, receipt}} ->
-            receipt = receipt |> maybe_backfill_case_document_id() |> Map.put("replayed", true)
-            {:ok, {:unchanged, receipt, fn _ -> true end}}
-
-          error ->
-            error
-        end
+        mcp_register_op(access, request_id, attrs, source)
       end)
       |> Guard.unwrap_error()
     end
@@ -79,11 +63,7 @@ defmodule RintoPMO.Cases.Content do
   def update(%Access{surface: :mcp, caller: caller} = access, id, attrs) do
     with {:ok, id} <- Input.id(id, :id), {:ok, base} <- Input.correction(attrs) do
       Authority.write(caller, "tool:case-update", fn _repo, _auth ->
-        case do_update(access, id, base, attrs) |> Input.transaction_result() do
-          {:ok, %{changed: true} = receipt} -> {:ok, {:changed, receipt, fn _ -> true end}}
-          {:ok, %{changed: false} = receipt} -> {:ok, {:unchanged, receipt, fn _ -> true end}}
-          error -> error
-        end
+        mcp_update_op(access, id, base, attrs)
       end)
       |> Guard.unwrap_error()
     end
@@ -95,6 +75,34 @@ defmodule RintoPMO.Cases.Content do
         do_update(access, id, base, attrs) |> Input.transaction_result()
       end)
       |> Guard.unwrap_error()
+    end
+  end
+
+  defp mcp_register_op(%Access{actor: actor} = access, request_id, attrs, source) do
+    case Request.run_with_status(
+           "case_document_register",
+           actor.id,
+           request_id,
+           Map.take(attrs, ~w(title markdown)),
+           fn -> create(source, access) |> Input.transaction_result() end
+         ) do
+      {:ok, {:created, receipt}} ->
+        {:ok, {:changed, Map.put(receipt, "replayed", false), fn _ -> true end}}
+
+      {:ok, {:replayed, receipt}} ->
+        receipt = receipt |> maybe_backfill_case_document_id() |> Map.put("replayed", true)
+        {:ok, {:unchanged, receipt, fn _ -> true end}}
+
+      error ->
+        error
+    end
+  end
+
+  defp mcp_update_op(access, id, base, attrs) do
+    case do_update(access, id, base, attrs) |> Input.transaction_result() do
+      {:ok, %{changed: true} = receipt} -> {:ok, {:changed, receipt, fn _ -> true end}}
+      {:ok, %{changed: false} = receipt} -> {:ok, {:unchanged, receipt, fn _ -> true end}}
+      error -> error
     end
   end
 

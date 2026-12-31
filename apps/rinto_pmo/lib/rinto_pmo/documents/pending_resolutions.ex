@@ -134,21 +134,21 @@ defmodule RintoPMO.Documents.PendingResolutions do
   defp valid_resolution?(_attrs), do: true
 
   defp valid_preconditions?(attrs, action, native_scope?) do
-    scope_ok? =
-      if native_scope? do
-        attrs["scope"] == "native" and
-          (is_nil(attrs["scope_binding_id"]) or valid_id?(attrs["scope_binding_id"]))
-      else
-        true
-      end
-
-    scope_ok? and attrs["expected_mode"] == "manual" and
+    valid_scope_preconditions?(attrs, native_scope?) and
+      attrs["expected_mode"] == "manual" and
       Enum.all?(
         ~w(base_revision_id working_copy_id expected_source_actor_id),
         &valid_id?(attrs[&1])
       ) and
       is_integer(attrs["working_copy_version"]) and attrs["working_copy_version"] > 0 and
       (action == "preview" or is_binary(attrs["preview_match"]))
+  end
+
+  defp valid_scope_preconditions?(_attrs, false), do: true
+
+  defp valid_scope_preconditions?(attrs, true) do
+    attrs["scope"] == "native" and
+      (is_nil(attrs["scope_binding_id"]) or valid_id?(attrs["scope_binding_id"]))
   end
 
   defp preconditions(document, head, attrs) do

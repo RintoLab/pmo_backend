@@ -4,9 +4,17 @@ defmodule RintoPMO.Documents.DocumentLabelsPolicyTest do
   import Ecto.Query
 
   alias RintoPMO.Actors
-  alias RintoPMO.Cases.{Access, Case, Content, Writes}
+  alias RintoPMO.Cases.{Access, Case, Content, Reads, Writes}
   alias RintoPMO.Documents
-  alias RintoPMO.Documents.{ChunkIndexState, Document, NativeDocuments, ScopeTransfer}
+
+  alias RintoPMO.Documents.{
+    ChunkIndexState,
+    Document,
+    NativeDocuments,
+    OwnerPolicy,
+    ScopeTransfer
+  }
+
   alias RintoPMO.Knowledge.{Fact, Labels, Manuscripts}
   alias RintoPMO.Links.Link
   alias RintoPMO.MCPCredentials
@@ -165,7 +173,7 @@ defmodule RintoPMO.Documents.DocumentLabelsPolicyTest do
       assert fid == selected.id
       assert {:ok, [%{id: hid}]} = Labels.list_for(:habit, habit.id)
       assert hid == selected.id
-      assert {:ok, [%{id: cid}]} = RintoPMO.Cases.Reads.labels(kase.id)
+      assert {:ok, [%{id: cid}]} = Reads.labels(kase.id)
       assert cid == selected.id
 
       # Batch read helper returns grouped map
@@ -422,7 +430,7 @@ defmodule RintoPMO.Documents.DocumentLabelsPolicyTest do
         ])
 
       assert {:ok, %{result: "committed"}} =
-               RintoPMO.Documents.OwnerPolicy.transact_document_label_write(
+               OwnerPolicy.transact_document_label_write(
                  caller2,
                  book_doc_id,
                  :bind,
@@ -449,7 +457,7 @@ defmodule RintoPMO.Documents.DocumentLabelsPolicyTest do
         ])
 
       assert {:error, :forbidden} =
-               RintoPMO.Documents.OwnerPolicy.transact_document_label_write(
+               OwnerPolicy.transact_document_label_write(
                  caller3,
                  book_doc_id,
                  :bind,

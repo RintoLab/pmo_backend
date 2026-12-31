@@ -122,12 +122,14 @@ defmodule RintoPMOWeb.MCP.DocumentEditTools do
     # Keep describe's shared head lock until the direct bindings have been read,
     # then run any extended label authorization recheck outside the transaction.
     Reply.run(fn ->
-      ResourceDetails.read_with_document_labels(ctx, fn _repo ->
-        with {:ok, description} <- documents().describe(document(id)) do
-          {:ok, description.document, DocumentContentJSON.description(description)}
-        end
-      end)
+      ResourceDetails.read_with_document_labels(ctx, fn _repo -> describe_document(id) end)
     end)
+  end
+
+  defp describe_document(id) do
+    with {:ok, description} <- documents().describe(document(id)) do
+      {:ok, description.document, DocumentContentJSON.description(description)}
+    end
   end
 
   def get_content(%{"document_id" => id} = attrs, ctx) do

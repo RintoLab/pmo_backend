@@ -151,23 +151,23 @@ defmodule RintoPMO.Reviews do
           {rows, false}
         end
 
-      items =
-        if include_labels? do
-          labels_map =
-            Labels.list_document_labels_batch(Repo, Enum.map(items, & &1.content_document_id))
-
-          Enum.map(items, fn item ->
-            Map.put(item, :content_labels, Map.get(labels_map, item.content_document_id, []))
-          end)
-        else
-          items
-        end
-
+      items = maybe_load_book_labels(items, include_labels?)
       {:ok, %{review: review, items: items, has_more: has_more}}
     else
       nil -> {:error, :not_found}
       {:error, _} = error -> error
     end
+  end
+
+  defp maybe_load_book_labels(items, false), do: items
+
+  defp maybe_load_book_labels(items, true) do
+    labels_map =
+      Labels.list_document_labels_batch(Repo, Enum.map(items, & &1.content_document_id))
+
+    Enum.map(items, fn item ->
+      Map.put(item, :content_labels, Map.get(labels_map, item.content_document_id, []))
+    end)
   end
 
   defp verify_book_integrity(review_id) do
@@ -186,13 +186,7 @@ defmodule RintoPMO.Reviews do
       )
       |> Repo.all()
 
-    invalid =
-      Enum.find(rows, fn {_item_id, source, doc_id, joined_doc_id, rev_id, title} ->
-        source != :dedicated or not is_binary(doc_id) or doc_id != joined_doc_id or
-          not is_binary(rev_id) or not is_binary(title)
-      end)
-
-    case invalid do
+    case Enum.find(rows, &invalid_book_item?/1) do
       {item_id, _, _, _, _, _} ->
         Logger.warning("Draft book directory mapping is inconsistent: document_id=#{item_id}")
         {:error, :content_integrity_error}
@@ -205,6 +199,12 @@ defmodule RintoPMO.Reviews do
         end
     end
   end
+
+  defp invalid_book_item?({_item_id, :dedicated, doc_id, doc_id, rev_id, title})
+       when is_binary(doc_id) and is_binary(rev_id) and is_binary(title),
+       do: false
+
+  defp invalid_book_item?(_), do: true
 
   defp verify_book_single_owners(_review_id, []), do: :ok
 

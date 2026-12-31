@@ -5,8 +5,9 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
 
   alias RintoPMO.Cases.{Access, Content}
   alias RintoPMO.Documents.{Document, NativeDocuments}
-  alias RintoPMO.Knowledge.{Fact, Labels, Manuscripts}
+  alias RintoPMO.Knowledge.{Fact, Facts, Labels, Manuscripts}
   alias RintoPMO.{MCPCredentials, Properties, Repo, Requirements, Reviews}
+  alias RintoPMO.Reviews.Authority
   alias RintoPMOWeb.MCP.{Capabilities, FixtureEndpoint, ResourceReleaseFixtureServer}
   alias RintoPMOWeb.MCP.Servers.All
   alias RintoPMOWeb.MCPHelpers
@@ -62,9 +63,10 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       |> put_req_header("mcp-method", method)
 
     conn =
-      if name = params["name"] || params["uri"],
-        do: put_req_header(conn, "mcp-name", name),
-        else: conn
+      case params["name"] || params["uri"] do
+        nil -> conn
+        name -> put_req_header(conn, "mcp-name", name)
+      end
 
     dispatch(conn, server, :post, "/mcp", JSON.encode!(body))
     |> json_response(200)
@@ -393,7 +395,7 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       assert filtered_err["result"]["isError"] == true
       assert hd(filtered_err["result"]["content"])["text"] =~ "forbidden"
 
-      # With tool:document-get_labels: filtered document-list succeeds & document-show on archived doc returns real labels
+      # With tool:document-get_labels: filtered document-list works & archived show returns labels
       {:ok, _, full_doc_token} =
         MCPHelpers.issue(owner, agent.id, [
           "tool:document-list",
@@ -555,7 +557,7 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
 
       # Confirm A, then propose pending B: default fact-show still returns A + content_document_id
       {:ok, _} =
-        RintoPMO.Knowledge.Facts.confirm(
+        Facts.confirm(
           %{
             id: fact.id,
             revision_id: reg_f["revision_id"],
@@ -602,7 +604,7 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       caller_changed = {:mcp, agent.id, cred_changed.id, published}
 
       assert {:ok, %{result: "committed"}} =
-               RintoPMO.Reviews.Authority.write(
+               Authority.write(
                  caller_changed,
                  "tool:case-register",
                  fn repo, _auth ->
@@ -624,7 +626,7 @@ defmodule RintoPMOWeb.MCP.DocumentLabelsAndPermissionsHTTPTest do
       caller_unchanged = {:mcp, agent.id, cred_unchanged.id, published}
 
       assert {:error, :forbidden} =
-               RintoPMO.Reviews.Authority.write(
+               Authority.write(
                  caller_unchanged,
                  "tool:case-register",
                  fn repo, _auth ->

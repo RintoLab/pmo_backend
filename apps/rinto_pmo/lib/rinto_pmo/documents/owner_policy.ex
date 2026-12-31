@@ -212,9 +212,8 @@ defmodule RintoPMO.Documents.OwnerPolicy do
              {:ok, initial_owner} <- resolve_owner(repo, document_id),
              {:ok, owner} <- lock_owner_chain(repo, initial_owner),
              :ok <- check_document_label_write_access(auth, caller, owner.kind, action),
-             :ok <- check_writable(owner, error_mode),
-             {:ok, {outcome, receipt}} <- operation.(repo, owner) do
-          {:ok, {outcome, receipt}}
+             :ok <- check_writable(owner, error_mode) do
+          operation.(repo, owner)
         end
       end)
       |> Guard.unwrap_error()
@@ -250,9 +249,8 @@ defmodule RintoPMO.Documents.OwnerPolicy do
   defp recheck_document_labels_read(caller, doc_id) do
     with {:ok, auth} <- Authority.read(caller),
          :ok <- require_label_read_tool(auth),
-         {:ok, owner} <- resolve_owner(Repo, doc_id),
-         :ok <- check_document_readable(auth, owner.kind) do
-      :ok
+         {:ok, owner} <- resolve_owner(Repo, doc_id) do
+      check_document_readable(auth, owner.kind)
     end
   end
 
@@ -517,17 +515,8 @@ defmodule RintoPMO.Documents.OwnerPolicy do
   defp lock_owner_chain(repo, %{kind: kind, document: %Document{id: doc_id}})
        when kind in [:native, :requirement_document] do
     case repo.one(from d in Document, where: d.id == ^doc_id and d.is_native, lock: "FOR UPDATE") do
-      %Document{} = doc ->
-        if repo.exists?(from c in Case, where: c.document_id == ^doc_id) do
-          Logger.error("content integrity error: case references native document_id=#{doc_id}")
-          {:error, :content_integrity_error}
-        else
-          locked_kind = if is_nil(doc.requirement_id), do: :native, else: :requirement_document
-          {:ok, %{kind: locked_kind, document: doc, parent: nil}}
-        end
-
-      nil ->
-        {:error, :not_found}
+      %Document{} = doc -> verify_native_not_case_owned(repo, doc)
+      nil -> {:error, :not_found}
     end
   end
 
@@ -608,6 +597,16 @@ defmodule RintoPMO.Documents.OwnerPolicy do
     else
       nil -> {:error, :not_found}
       error -> error
+    end
+  end
+
+  defp verify_native_not_case_owned(repo, %Document{id: doc_id} = doc) do
+    if repo.exists?(from c in Case, where: c.document_id == ^doc_id) do
+      Logger.error("content integrity error: case references native document_id=#{doc_id}")
+      {:error, :content_integrity_error}
+    else
+      locked_kind = if is_nil(doc.requirement_id), do: :native, else: :requirement_document
+      {:ok, %{kind: locked_kind, document: doc, parent: nil}}
     end
   end
 
