@@ -23,13 +23,13 @@
 
 ## Feishu 服务端回调适配
 
-通知规则可选 Fact 与 Habit 各自修订及更新事件。只有产生新候选的事件含审批按钮；Fact/Habit 的决定更新对应原卡，见 `RINTO-167-feishu-approval.md`（亦含 RINTO-168 三动作和探索事件契约）。以下是旧 Habit 单按钮卡的 `action.value`：
+通知规则可选 Fact 与 Habit 各自修订及更新事件。只有产生新候选的事件含审批按钮；Fact/Habit 的决定更新对应原卡。以下是旧 Habit 单按钮卡的 `action.value`：
 
     {"kind":"knowledge_confirm","operation":"habit_confirm","delivery_id":"<delivery UUID>","params":{"id":"<habit UUID>","expected_content_seq":7}}
 
 后端为每个凭据可用、空闲且处于 `ready` 的 bot 自动托管 SDK 长连接。重测、重绑、撤销绑定或退役时停止监听；恢复就绪后重新拉起，断线按有界退避重连。每个节点检查本机绑定监听互斥；多个 PMO 实例共享数据库并可接收飞书分流的回调，不设分布式选主锁。
 
-后端通过私有 stdin 将凭据交给 `priv/notify/approval-listener.cjs`。SDK 从已认证的事件上下文取原消息 ID，双向 JSON 行把点击和反馈交给 PMO 处理，不使用 HTTP 回调或卡片临时凭证。后端用 bot、delivery UUID 和实际消息 ID 检查已成功投递的回执，再从回执还原操作目标。旧 `knowledge_confirm` 仍检查目标启用状态和当前绑定，审计为 `feishu_bot`，不冒记点击者为 PMO Actor。Fact 待审卡按修订指针判断是否可操作，无 24 小时硬过期；详见 `RINTO-152-fact-v2.md`。飞书收到超时提示时结果未确认，应先核对知识库状态；接收器不会自动重试该点击。
+后端通过私有 stdin 将凭据交给 `priv/notify/approval-listener.cjs`。SDK 从已认证的事件上下文取原消息 ID，双向 JSON 行把点击和反馈交给 PMO 处理，不使用 HTTP 回调或卡片临时凭证。后端用 bot、delivery UUID 和实际消息 ID 检查已成功投递的回执，再从回执还原操作目标。旧 `knowledge_confirm` 仍检查目标启用状态和当前绑定，审计为 `feishu_bot`，不冒记点击者为 PMO Actor。Fact 待审卡按修订指针判断是否可操作，无 24 小时硬过期。飞书收到超时提示时结果未确认，应先核对知识库状态；接收器不会自动重试该点击。
 
 **飞书侧配置**：在参与审批的飞书自建应用启用长连接回调 `card.action.trigger`（新版卡片回传交互）并发布应用配置。不需要额外启动监听进程或配置入站 HTTP 地址。知识库 REST 只接受标准 ActorToken Bearer 鉴权。
 

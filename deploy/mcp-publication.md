@@ -86,7 +86,7 @@ Fact 的 HTTPS 详情地址用 `/facts?fact=U&view=full&include_revisions=true`�
 
 ## RINTO-184 文档能力
 
-发布十四个 `document-*` 工具，见 [文档编辑接口](../RINTO-184-document-editing.md)。每项使用新的同名 `tool:<name>` grant；旧文档 grant 不迁移，不提供协议别名，也不发布 formal 提案发版工具。
+发布十四个 `document-*` 工具。每项使用新的同名 `tool:<name>` grant；旧文档 grant 不迁移，不提供协议别名，也不发布 formal 提案发版工具。
 
 ### RINTO-297 详情标签及独立文档关系
 
