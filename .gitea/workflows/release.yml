@@ -17,8 +17,7 @@ defaults:
 jobs:
   compile:
     if: ${{ !github.event.deleted }}
-    runs-on: elixir-1.20.2-erlang-29.0.4-debain-trixie-slim
-    container: gitea.kenton.wang/rinto/elixir@sha256:2c2f0e72ce70d90b822345110a6c2ce93bd4a7eccf98620de2c0a52f93d1fc2b
+    runs-on: builder-x86_64
     timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -27,6 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Select project toolchain
+        run: builder-prepare
 
       - name: Check VERSION and determine the image tag
         id: version
@@ -47,7 +49,7 @@ jobs:
 
   build:
     needs: compile
-    runs-on: image-builder
+    runs-on: image_builder-x86_64
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

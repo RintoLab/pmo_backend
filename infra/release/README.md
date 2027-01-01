@@ -62,10 +62,10 @@ Actions 不连目标机、不执行部署或数据库迁移，也不发送通知
 
 | Job | 执行环境 | 责任 |
 |---|---|---|
-| `compile` | 后端 `elixir-1.20.2-erlang-29.0.4-debain-trixie-slim`；前端 `node-24.10` | 调用 `infra/release/check-version.sh` 和 `infra/release/compile.sh` 校验版本、编译；前端还跑 Vitest。使用与 `infra/release/Dockerfile` 一致的固定编译镜像，向同一 Actions run 上传仅含产物和打包文件的 tar。 |
-| `build` | `image-builder` | 检出同一次提交（`persist-credentials: false`），下载 `image-input.tar` 后调用 `infra/release/publish.sh`，用 Buildx 将 Dockerfile 的 `build` 阶段替换为已编译产物，打包后直接推到 Gitea 并记录镜像 digest。不编译业务代码、不跑测试、不装开发工具，也不部署。 |
+| `compile` | `builder-x86_64`（统一 Builder 镜像） | 先用 `builder-prepare` 按项目 `mise.toml` 选择工具版本，再调用 `infra/release/check-version.sh` 和 `infra/release/compile.sh` 校验版本、编译；前端还跑 Vitest。向同一 Actions run 上传仅含产物和打包文件的 tar。 |
+| `build` | `image_builder-x86_64` | 检出同一次提交（`persist-credentials: false`），下载 `image-input.tar` 后调用 `infra/release/publish.sh`，用 Buildx 将 Dockerfile 的 `build` 阶段替换为已编译产物，打包后直接推到 Gitea 并记录镜像 digest。不编译业务代码、不跑测试、不装开发工具，也不部署。 |
 
-打包镜像目前为 `linux/amd64`；后端 release 自带 ERTS，编译环境的 Linux 架构和 libc 须与运行镜像相容。升级 Elixir/OTP 或 Node 时，更新对应编译 `runs-on`（若版本标签变化）、`compile.container`、`infra/release/Dockerfile` 的固定 digest 和开发版本配置；打包 runner 不需要更换语言工具链。工件用 Gitea Actions v4 artifact 接口，仅供同次运行交接，保留 3 天。`image-builder` 需要受信任的 Linux Docker daemon、全局 Buildx 插件、Git、jq、运行 JS action（如 `checkout`、`download-artifact`）的 Node 和受信任的 Gitea TLS，并能拉取固定的运行基础镜像及 BuildKit 镜像。只有编译产物跨 job 传输，不另存或传输成品镜像。执行 Actions 的 runner 需要能访问配置的 action 下载源（默认 GitHub）。
+打包镜像目前为 `linux/amd64`；后端 release 自带 ERTS，编译环境的 Linux 架构和 libc 须与运行镜像相容。升级 Elixir/OTP 或 Node 时，更新项目 `mise.toml`、Builder 镜像预装版本以及 `infra/release/Dockerfile` 的固定 digest 和开发版本配置；打包 runner 不需要更换语言工具链。工件用 Gitea Actions v4 artifact 接口，仅供同次运行交接，保留 3 天。`image_builder-x86_64` 需要受信任的 Linux Docker daemon、全局 Buildx 插件、Git、jq、运行 JS action（如 `checkout`、`download-artifact`）的 Node 和受信任的 Gitea TLS，并能拉取固定的运行基础镜像及 BuildKit 镜像。只有编译产物跨 job 传输，不另存或传输成品镜像。执行 Actions 的 runner 需要能访问配置的 action 下载源（默认 GitHub）。
 
 `latest` 在推送前用 `git ls-remote` 检查 `main` 是否已前进；当前两仓须允许匿名读取 `main`。若改为私有，应先为检出和这项检查配置受限的只读认证，否则 `latest` 会停止更新（不会误推）。不要把打包 runner 暴露给不受信任的 PR，也不要为 Actions 配置到目标机的 SSH 凭据。目标机继续由管理员使用现有 Compose 管理入口（Compose ≥2.30）。
 

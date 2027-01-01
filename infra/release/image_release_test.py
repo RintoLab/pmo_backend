@@ -17,8 +17,8 @@ SHA = "1" * 40
 OTHER_SHA = "2" * 40
 DIGEST = "sha256:" + "a" * 64
 LABELS = {
-    "backend": "elixir-1.20.2-erlang-29.0.4-debain-trixie-slim",
-    "frontend": "node-24.10",
+    "backend": "builder-x86_64",
+    "frontend": "builder-x86_64",
 }
 INPUTS = {
     "backend": ("Compile the Linux release and archive packaging inputs",
@@ -78,9 +78,9 @@ class ImageReleaseTest(unittest.TestCase):
                 compile_, build = jobs["compile"], jobs["build"]
                 self.assertEqual(compile_["if"], "${{ !github.event.deleted }}")
                 self.assertEqual(compile_["runs-on"], LABELS[component])
-                image = (self.roots[component] / "infra/release/Dockerfile").read_text()
-                self.assertIn(f"FROM {compile_['container']} AS build\n", image)
-                self.assertEqual(build["runs-on"], "image-builder")
+                self.assertNotIn("container", compile_)
+                self.assertEqual(run_step(compile_, "Select project toolchain"), "builder-prepare")
+                self.assertEqual(build["runs-on"], "image_builder-x86_64")
                 self.assertEqual(build["needs"], "compile")
                 self.assertNotIn("if", build)  # Implicit success() dependency.
                 self.assertNotIn("secrets.", str(compile_))
@@ -110,9 +110,9 @@ class ImageReleaseTest(unittest.TestCase):
   mkdir -p _build/prod/rel/pmo_backend/bin
   cp /bin/true _build/prod/rel/pmo_backend/bin/pmo_backend
 fi''',
-            "corepack": '''case "$*" in
-  'pnpm@11.18.0 install --frozen-lockfile'|'pnpm@11.18.0 test') ;;
-  'pnpm@11.18.0 run build') mkdir dist; echo built >dist/index.html ;;
+            "pnpm": '''case "$*" in
+  'install --frozen-lockfile'|'test') ;;
+  'run build') mkdir dist; echo built >dist/index.html ;;
   *) exit 99 ;;
 esac''',
             "uname": 'test "$*" = -m; echo x86_64',
