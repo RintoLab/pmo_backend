@@ -158,6 +158,36 @@ defmodule RintoPMOWeb.V1.KnowledgeReadContractTest do
              data("/api/v1/facts/#{id}/revisions/#{revision}")
   end
 
+  test "updated lists order before paging and filter pending Facts", %{audit: audit} do
+    [first, second] =
+      for name <- ["alpha", "beta"] do
+        {:ok, %{"fact_id" => id}} =
+          LegacyKnowledgeFixture.register(
+            Facts,
+            %{subject: name, statement: name, request_id: name},
+            audit
+          )
+
+        id
+      end
+
+    query = "tab=fact&sort=revision_desc&limit=1"
+    assert %{"total" => 2, "records" => [%{"id" => ^second, "updated_at" => at}]} = library(query)
+    assert is_binary(at)
+    assert %{"total" => 2, "records" => []} = library(query <> "&offset=2")
+    assert %{"total" => 2, "records" => [%{"id" => ^first}]} = library(query <> "&offset=1")
+    assert %{"total" => 0} = library(query <> "&confirmed=true")
+    assert %{"total" => 2} = library(query <> "&confirmed=false")
+    {id, rev} = habit("test", audit)
+    assert %{"records" => []} = library("tab=habit&sort=revision_desc")
+
+    assert {:ok, _} =
+             Habits.confirm(%{id: id, revision_id: rev, expected_current_revision_id: nil}, audit)
+
+    assert %{"records" => [%{"id" => ^id, "pending_revision_id" => nil}]} =
+             library("tab=habit&sort=revision_desc")
+  end
+
   defp data(path), do: (authenticate(build_conn()) |> get(path) |> json_response(200))["data"]
 
   defp library(query) do

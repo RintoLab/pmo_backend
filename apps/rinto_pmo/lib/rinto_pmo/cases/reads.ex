@@ -214,15 +214,67 @@ defmodule RintoPMO.Cases.Reads do
 
   def list(access, attrs, kind) when kind in [:list, :search] do
     allowed =
-      ~w(pending_delete label_ids label_match limit cursor view) ++
+      ~w(pending_delete label_ids label_match limit cursor view sort offset) ++
         if(kind == :search, do: ["q"], else: [])
 
     with :ok <- Input.keys(attrs, allowed),
          {:ok, filters} <- parse_list(access, attrs, kind),
+         :ok <- validate_sort(attrs),
          scope = Paging.fingerprint({:case_query, access, filters}),
          {:ok, cursor} <- Paging.cursor(attrs["cursor"], scope),
          {:ok, order} <- order_cursor(cursor) do
-      Snapshot.read(fn -> list_page(filters, order, scope) end)
+      Snapshot.read(fn -> sorted_page(attrs, filters, order, scope) end)
+    end
+  end
+
+  defp sorted_page(%{"sort" => "revision_desc"} = attrs, filters, _, _),
+    do: updated_page(filters, attrs["offset"] || 0)
+
+  defp sorted_page(_, filters, order, scope), do: list_page(filters, order, scope)
+
+  defp validate_sort(attrs) do
+    cond do
+      not Map.has_key?(attrs, "sort") and not Map.has_key?(attrs, "offset") ->
+        :ok
+
+      attrs["sort"] == "revision_desc" and is_nil(attrs["cursor"]) and
+          Map.get(attrs, "offset", 0) in 0..2_147_483_647 ->
+        :ok
+
+      true ->
+        Input.invalid(:sort, "use revision_desc with a nonnegative offset and no cursor")
+    end
+  end
+
+  defp updated_page(filters, offset) do
+    query =
+      from(c in Case,
+        join: r in DocumentRevision,
+        on: r.document_id == c.document_id and r.is_latest
+      )
+      |> by_pending(filters.pending)
+      |> by_labels(filters.labels)
+      |> by_query(filters.q)
+
+    total = Repo.aggregate(query, :count)
+    limit = filters.limit
+
+    items =
+      from([c, r] in query,
+        order_by: [desc: r.inserted_at, desc: c.id],
+        limit: ^limit,
+        offset: ^offset,
+        select: c
+      )
+      |> Repo.all()
+
+    tags = if filters.view == :full, do: labels_for(Enum.map(items, & &1.id)), else: %{}
+
+    with {:ok, results} <-
+           project(items, fn record, head ->
+             Map.put(list_item(record, head, filters.view, tags), :updated_at, head.inserted_at)
+           end) do
+      {:ok, %{items: results, next_cursor: nil, total: total}}
     end
   end
 

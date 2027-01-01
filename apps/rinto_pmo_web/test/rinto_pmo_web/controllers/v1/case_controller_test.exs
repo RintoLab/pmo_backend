@@ -57,6 +57,31 @@ defmodule RintoPMOWeb.V1.CaseControllerTest do
     refute assert_habit_impact(conn, path, true, expected, untitled, pending_untitled) == version
   end
 
+  test "updated sort promotes an edited older case before pagination", %{conn: conn} do
+    %{"id" => first, "revision_id" => rev} = register_case_receipt(conn)
+    %{"id" => second} = register_case_receipt(conn)
+
+    conn
+    |> patch("/api/v1/cases/#{first}", %{base_revision_id: rev, title: "Edited case"})
+    |> json_response(200)
+
+    for path <- [
+          "/api/v1/cases?sort=revision_desc&limit=1",
+          "/api/v1/cases/search?q=case&sort=revision_desc&limit=1"
+        ] do
+      assert %{"total" => 2, "items" => [%{"id" => ^first, "updated_at" => at}]} =
+               conn |> get(path) |> json_response(200)
+
+      assert is_binary(at)
+
+      assert %{"total" => 2, "items" => []} =
+               conn |> get(path <> "&offset=2") |> json_response(200)
+
+      assert %{"total" => 2, "items" => [%{"id" => ^second}]} =
+               conn |> get(path <> "&offset=1") |> json_response(200)
+    end
+  end
+
   test "current editing scope and exact historical revisions cannot be mixed", %{conn: conn} do
     %{"id" => id, "revision_id" => first} = register_case_receipt(conn)
     current = "/api/v1/cases/#{id}"

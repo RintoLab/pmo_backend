@@ -48,7 +48,13 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
       end
 
     if is_map_key(@tabs, query["tab"]) and not Map.has_key?(query, "id") do
-      specs ++ [label_ids: optional(:ids), label_match: {:default, {:enum, ~w(any all)}, "any"}]
+      specs ++
+        [
+          sort: optional({:enum, ~w(revision_desc)}),
+          offset: optional({:integer, 0..2_147_483_647}),
+          label_ids: optional(:ids),
+          label_match: {:default, {:enum, ~w(any all)}, "any"}
+        ]
     else
       specs
     end
@@ -67,6 +73,18 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
       with {:ok, _} <- Authority.read(caller), do: result
     end
   end
+
+  defp project(
+         _,
+         type,
+         %{sort: "revision_desc", projection: nil, cursor: nil, archived: nil} = filters
+       ) do
+    LibraryProjection.updated_page(type, filters)
+  end
+
+  defp project(_, _, %{sort: sort, offset: offset}) when not is_nil(sort) or not is_nil(offset),
+    do:
+      Input.invalid(:sort, "offset requires revision_desc without projection, cursor or archived")
 
   defp project(caller, type, %{projection: "management", confirmed: nil} = filters) do
     binding = {caller, type, Map.delete(filters, :cursor)}
@@ -107,7 +125,8 @@ defmodule RintoPMOWeb.V1.KnowledgeLibraryController do
 
   defp parse_query_value(:label_ids, _value), do: :invalid
 
-  defp parse_query_value(:limit, value) do
+  defp parse_query_value(key, value)
+       when key in [:limit, :offset] and is_binary(value) and byte_size(value) <= 10 do
     case Integer.parse(value) do
       {limit, ""} -> limit
       _ -> :invalid

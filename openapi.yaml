@@ -1131,6 +1131,8 @@ paths:
       operationId: listCases
       summary: "List cases without related knowledge"
       parameters:
+        - {in: query, name: sort, schema: {type: string, enum: [revision_desc]}, description: "Latest content revision first, ID descending on ties. Uses offset instead of cursor and returns the total match count."}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}, description: "Requires revision_desc. Number of matching records to skip."}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50}}
         - {in: query, name: cursor, schema: {type: string}}
         - {in: query, name: pending_delete, schema: {type: boolean}}
@@ -1168,6 +1170,8 @@ paths:
       operationId: searchCases
       summary: "Search case titles and current Markdown"
       parameters:
+        - {in: query, name: sort, schema: {type: string, enum: [revision_desc]}, description: "Latest content revision first, ID descending on ties. Uses offset instead of cursor and returns the total match count."}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}, description: "Requires revision_desc. Number of matching records to skip."}
         - {in: query, name: q, required: true, schema: {type: string}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50}}
         - {in: query, name: cursor, schema: {type: string}}
@@ -1613,9 +1617,14 @@ paths:
       summary: "Read the authenticated knowledge-library page projection"
       description: >-
         Fact and Habit reads default to effective confirmed, unarchived versions only.
-        Pending candidates require a separately authorized management projection.
+        The revision_desc list includes pending Facts once, retaining the effective title if present.
+        confirmed=false selects pending Facts and true excludes them. Habits remain effective only.
+        This sort cannot be combined with id, archived, projection or cursor.
+        Otherwise pending candidates require the management projection.
         Exact history is read at the business revision endpoints. No writes.
       parameters:
+        - {in: query, name: sort, schema: {type: string, enum: [revision_desc]}, description: "Latest content revision first, ID descending on ties. Uses offset instead of cursor and returns the total match count."}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}, description: "Requires revision_desc. Number of matching records to skip."}
         - {in: query, name: tab, required: true, schema: {type: string, enum: [habit, fact]}}
         - {in: query, name: id, schema: {type: string, format: uuid}}
         - in: query
@@ -8690,6 +8699,7 @@ components:
       type: object
       required: [id, revision_id, title, pending_delete]
       properties:
+        updated_at: {type: string, format: date-time, description: "Content revision timestamp for revision_desc lists."}
         id: {type: string, format: uuid}
         revision_id: {type: string, format: uuid}
         title: {type: string}
@@ -8771,6 +8781,7 @@ components:
       type: object
       required: [items, next_cursor]
       properties:
+        total: {type: integer, minimum: 0}
         items:
           type: array
           items:
@@ -9000,6 +9011,8 @@ components:
       type: object
       required: [type, id, content_source, revision_id, title]
       properties:
+        updated_at: {type: string, format: date-time, description: "Content revision timestamp for revision_desc lists."}
+        pending_revision_id: {type: string, format: uuid, nullable: true}
         type: {type: string, enum: [fact, habit]}
         id: {type: string, format: uuid}
         content_source: {type: string, enum: [dedicated]}
@@ -9024,6 +9037,7 @@ components:
     KnowledgeLibraryProjection:
       type: "object"
       properties:
+        total: {type: integer, minimum: 0}
         tab: {"type": "string", "enum": ["habit", "fact"]}
         projection: {type: string, enum: [management]}
         next_cursor: {type: string, nullable: true}
