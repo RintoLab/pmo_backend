@@ -1,6 +1,6 @@
 [tools]
-erlang = "29.0.4"
-elixir = "1.20.2-otp-29"
+erlang = "29.2.1"
+elixir = "1.20.5-otp-29"
 
 [env]
 # Shared values are available to the ordinary terminal as well as tasks.
