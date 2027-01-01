@@ -29,3 +29,8 @@ erl_crash.dump
 /config/cli.json
 docs/
 pmo_attachments/
+
+# Worktree-local coding agent configuration
+/.agents/mcp_config.json
+/.codex/config.toml
+/opencode.jsonc
